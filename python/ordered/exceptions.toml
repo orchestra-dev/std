@@ -4,17 +4,17 @@ rule = "drift:tool.importlinter.layers"
 reason = "a single pure module with no shell, so there are no layers"
 
 [[exception]]
-path = "src/ordered/_ordered.py"
+path = "src/ordered/__init__.py"
 rule = "meta-class-abc-meta"
 reason = "ABC types its __slots__ as tuple[()], so basedpyright rejects a slotted subclass such as FrozenOrderedSet; ABCMeta has no slots"
 
 [[exception]]
-path = "src/ordered/_ordered.py"
+path = "src/ordered/__init__.py"
 rule = "IMM005"
 reason = "the set operators take AbstractSet to keep Set's signature"
 
 [[exception]]
-path = "src/ordered/_ordered.py"
+path = "src/ordered/__init__.py"
 rule = "IMM006"
 reason = "the implementation of the names: FrozenList.__add__ keeps tuple's signature and the frozen types store a MappingProxyType"
 
@@ -22,3 +22,14 @@ reason = "the implementation of the names: FrozenList.__add__ keeps tuple's sign
 path = "tests/test_ordered.py"
 rule = "IMM004"
 reason = "the tests compare the ordered types against Python's own sets"
+
+[[exception]]
+path = "src/ordered/__init__.py"
+rule = "unused"
+names = ["OrderedMapping.keys", "OrderedMapping.values"]
+reason = "OrderedMapping's keys and values override Mapping's, and callers outside the package reach them through any Mapping"
+
+[[exception]]
+path = "src/ordered/__init__.py"
+rule = "non-empty-init-module"
+reason = "the package is one module, defined where callers import it from; re-exporting it from a private module would take __all__ or redundant aliases, which keep its names out of unused"
