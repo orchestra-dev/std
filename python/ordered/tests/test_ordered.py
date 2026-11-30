@@ -118,7 +118,7 @@ def test_list_operations_stay_frozen_lists(
     assert a[1:] == tuple(left[1:])
     assert hash(a) == hash(tuple(left))
     if left:
-        assert a[0] == left[0]
+        assert next(iter(a)) == next(iter(left))
 
 
 def test_capabilities() -> None:
