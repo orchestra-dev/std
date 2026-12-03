@@ -4,7 +4,7 @@ from collections.abc import Set as AbstractSet
 from hypothesis import given
 from hypothesis import strategies as st
 
-from ordered.types import (
+from ordered import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
