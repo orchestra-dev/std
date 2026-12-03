@@ -6,28 +6,28 @@ reason = "a single pure module with no shell, so there are no layers"
 [[exception]]
 path = "src/ordered/__init__.py"
 rule = "meta-class-abc-meta"
-reason = "ABC types its __slots__ as tuple[()], so basedpyright rejects a slotted subclass such as FrozenOrderedSet; ABCMeta has no slots"
+reason = "third-party-shape: typeshed types ABC.__slots__ as tuple[()], so basedpyright rejects a slotted subclass of ABC such as FrozenOrderedSet, and still asks each abstract class for ABC or ABCMeta; ABCMeta has no slots"
 
 [[exception]]
 path = "src/ordered/__init__.py"
 rule = "IMM005"
-reason = "the set operators take AbstractSet to keep Set's signature"
+reason = "inherited-signature: OrderedSet's __and__, __or__, __sub__ and __xor__ override collections.abc.Set's and take AbstractSet as they do"
 
 [[exception]]
 path = "src/ordered/__init__.py"
 rule = "IMM006"
-reason = "the implementation of the names: FrozenList.__add__ keeps tuple's signature and the frozen types store a MappingProxyType"
+reason = "ordered-implementation: FrozenList is built on tuple, so its __add__ takes tuple[S, ...], and FrozenOrderedSet and FrozenOrderedDict store their items in a MappingProxyType"
 
 [[exception]]
 path = "tests/test_ordered.py"
 rule = "IMM004"
-reason = "the tests compare the ordered types against Python's own sets"
+reason = "ordered-implementation: the tests compare FrozenOrderedSet and OrderedSet against set and frozenset"
 
 [[exception]]
 path = "src/ordered/__init__.py"
 rule = "unused"
 names = ["OrderedMapping.keys", "OrderedMapping.values"]
-reason = "OrderedMapping's keys and values override Mapping's, and callers outside the package reach them through any Mapping"
+reason = "external-caller: keys and values are public methods of the library that override Mapping's, and the projects that depend on ordered or copy it call them on any Mapping"
 
 [[exception]]
 path = "src/ordered/__init__.py"
