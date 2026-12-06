@@ -20,11 +20,5 @@ reason = "ordered-implementation: the tests compare FrozenOrderedSet and Ordered
 
 [[exception]]
 path = "src/ordered/types.py"
-rule = "unused"
-names = ["OrderedMapping.keys", "OrderedMapping.values"]
-reason = "external-caller: keys and values are public methods of the library that override Mapping's, and the projects that depend on ordered or copy it call them on any Mapping"
-
-[[exception]]
-path = "src/ordered/types.py"
 rule = "PUR003"
 reason = "ordered-implementation: FrozenOrderedSet and FrozenOrderedDict are built from an Iterable, as the frozenset and dict they replace are"
