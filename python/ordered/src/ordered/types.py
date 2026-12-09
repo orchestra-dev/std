@@ -16,15 +16,15 @@ from typing import Final, SupportsIndex, final, overload, override
 
 
 class OrderedCollection[T](Reversible[T], Collection[T], metaclass=ABCMeta):
-    __slots__: tuple[str, ...] = ()
+    __slots__: Sequence[str] = ()
 
 
 class OrderedSequence[T](Sequence[T], OrderedCollection[T], metaclass=ABCMeta):
-    __slots__: tuple[str, ...] = ()
+    __slots__: Sequence[str] = ()
 
 
 class OrderedSet[T](AbstractSet[T], OrderedCollection[T], metaclass=ABCMeta):
-    __slots__: tuple[str, ...] = ()
+    __slots__: Sequence[str] = ()
 
     @override
     def __and__(self, other: AbstractSet[object]) -> FrozenOrderedSet[T]:
@@ -49,7 +49,7 @@ class OrderedSet[T](AbstractSet[T], OrderedCollection[T], metaclass=ABCMeta):
 class OrderedMapping[K, V](
     Mapping[K, V], OrderedCollection[K], metaclass=ABCMeta
 ):
-    __slots__: tuple[str, ...] = ()
+    __slots__: Sequence[str] = ()
 
     @override
     def keys(self) -> OrderedKeysView[K]:
@@ -67,24 +67,24 @@ class OrderedMapping[K, V](
 class OrderedKeysView[K](OrderedSet[K], KeysView[K]):
     @override
     def __reversed__(self) -> Iterator[K]:
-        return reversed(tuple(self))
+        return reversed(FrozenList(self))
 
 
 class OrderedValuesView[V](OrderedCollection[V], ValuesView[V]):
     @override
     def __reversed__(self) -> Iterator[V]:
-        return reversed(tuple(self))
+        return reversed(FrozenList(self))
 
 
 class OrderedItemsView[K, V](OrderedSet[tuple[K, V]], ItemsView[K, V]):
     @override
     def __reversed__(self) -> Iterator[tuple[K, V]]:
-        return reversed(tuple(self))
+        return reversed(FrozenList(self))
 
 
 @final
 class FrozenList[T](tuple[T, ...], OrderedSequence[T]):
-    __slots__: tuple[str, ...] = ()
+    __slots__: Sequence[str] = ()
 
     @override
     def __add__[S](self, other: tuple[S, ...]) -> FrozenList[T | S]:
@@ -115,7 +115,7 @@ class FrozenList[T](tuple[T, ...], OrderedSequence[T]):
 
 @final
 class FrozenOrderedSet[T](OrderedSet[T]):
-    __slots__: tuple[str, ...] = ("_items",)
+    __slots__: Sequence[str] = ("_items",)
 
     def __init__(self, items: Iterable[T] = ()) -> None:
         self._items: Final[MappingProxyType[T, None]] = MappingProxyType(
@@ -149,7 +149,7 @@ class FrozenOrderedSet[T](OrderedSet[T]):
 
 @final
 class FrozenOrderedDict[K, V](OrderedMapping[K, V]):
-    __slots__: tuple[str, ...] = ("_items",)
+    __slots__: Sequence[str] = ("_items",)
 
     def __init__(
         self, items: Mapping[K, V] | Iterable[tuple[K, V]] = ()
