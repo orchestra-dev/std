@@ -1,5 +1,6 @@
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
+from typing import Final
 
 from hypothesis import given
 from hypothesis import strategies as st
@@ -14,8 +15,10 @@ from ordered.types import (
     OrderedSet,
 )
 
-words = st.lists(st.text(max_size=2), max_size=8)
-pairs = st.lists(st.tuples(st.text(max_size=2), st.integers()), max_size=8)
+words: Final = st.lists(st.text(max_size=2), max_size=8)
+pairs: Final = st.lists(
+    st.tuples(st.text(max_size=2), st.integers()), max_size=8
+)
 
 
 def unique(values: Sequence[str]) -> FrozenList[str]:
