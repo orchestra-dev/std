@@ -11,8 +11,9 @@ from collections.abc import (
     ValuesView,
 )
 from collections.abc import Set as AbstractSet
+from operator import getitem
 from types import MappingProxyType
-from typing import Final, SupportsIndex, cast, final, overload, override
+from typing import Final, SupportsIndex, final, overload, override
 
 
 class OrderedCollection[T](Reversible[T], Collection[T], metaclass=ABCMeta):
@@ -160,11 +161,7 @@ class FrozenOrderedDict[K, V](OrderedMapping[K, V]):
 
     @override
     def __getitem__(self, key: K) -> V:
-        missing = object()
-        value = self._items.get(key, missing)
-        if value is missing:
-            raise KeyError(key)
-        return cast("V", value)
+        return getitem(self._items, key)
 
     @override
     def __iter__(self) -> Iterator[K]:
