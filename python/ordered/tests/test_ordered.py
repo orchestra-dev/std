@@ -4,6 +4,7 @@ from typing import Final
 
 from hypothesis import given
 from hypothesis import strategies as st
+
 from ordered.types import (
     FrozenList,
     FrozenOrderedDict,
@@ -15,9 +16,7 @@ from ordered.types import (
 )
 
 words: Final = st.lists(st.text(max_size=2), max_size=8)
-pairs: Final = st.lists(
-    st.tuples(st.text(max_size=2), st.integers()), max_size=8
-)
+tables: Final = st.dictionaries(st.text(max_size=2), st.integers(), max_size=8)
 
 
 def unique(values: Sequence[str]) -> FrozenList[str]:
@@ -61,12 +60,12 @@ def test_set_equality_ignores_order(
     assert hash(a) == hash(frozenset(left))
 
 
-@given(pairs)
+@given(tables, tables)
 def test_dict_keeps_insertion_order_and_last_value(
-    entries: Sequence[tuple[str, int]],
+    first: Mapping[str, int], later: Mapping[str, int]
 ) -> None:
-    table = FrozenOrderedDict(entries)
-    expected = {key: value for key, value in entries}
+    table = FrozenOrderedDict((*first.items(), *later.items()))
+    expected = {**first, **later}
     assert FrozenList(table.items()) == FrozenList(expected.items())
     assert FrozenList(table) == FrozenList(expected)
     assert FrozenList(table.values()) == FrozenList(expected.values())
@@ -81,29 +80,31 @@ def test_dict_keeps_insertion_order_and_last_value(
     assert len(table) == len(expected)
 
 
-@given(pairs, pairs)
+@given(tables, tables)
 def test_dict_merge_matches_dict_merge(
-    left: Sequence[tuple[str, int]], right: Sequence[tuple[str, int]]
+    left: Mapping[str, int], right: Mapping[str, int]
 ) -> None:
-    merged = FrozenOrderedDict(left) | {key: value for key, value in right}
-    expected = {key: value for key, value in (*left, *right)}
+    merged = FrozenOrderedDict(left) | right
+    expected = {**left, **right}
     assert FrozenList(merged.items()) == FrozenList(expected.items())
     assert isinstance(merged, FrozenOrderedDict)
 
 
-@given(pairs)
-def test_dict_hash_ignores_order(entries: Sequence[tuple[str, int]]) -> None:
-    table = FrozenOrderedDict(entries)
+@given(tables, tables)
+def test_dict_hash_ignores_order(
+    first: Mapping[str, int], later: Mapping[str, int]
+) -> None:
+    table = FrozenOrderedDict((*first.items(), *later.items()))
     backwards = FrozenOrderedDict(
-        reversed(FrozenList({key: value for key, value in entries}.items()))
+        reversed(FrozenList({**first, **later}.items()))
     )
     assert table == backwards
     assert hash(table) == hash(backwards)
 
 
-@given(pairs, words)
+@given(tables, words)
 def test_views_are_ordered_sets(
-    entries: Sequence[tuple[str, int]], other: Sequence[str]
+    entries: Mapping[str, int], other: Sequence[str]
 ) -> None:
     table = FrozenOrderedDict(entries)
     keys = table.keys()
