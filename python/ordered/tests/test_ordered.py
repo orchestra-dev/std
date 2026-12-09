@@ -4,7 +4,6 @@ from typing import Final
 
 from hypothesis import given
 from hypothesis import strategies as st
-
 from ordered.types import (
     FrozenList,
     FrozenOrderedDict,
@@ -28,8 +27,8 @@ def unique(values: Sequence[str]) -> FrozenList[str]:
 @given(words)
 def test_set_keeps_first_occurrence_order(values: Sequence[str]) -> None:
     items = FrozenOrderedSet(values)
-    assert tuple(items) == unique(values)
-    assert tuple(reversed(items)) == unique(values)[::-1]
+    assert FrozenList(items) == unique(values)
+    assert FrozenList(reversed(items)) == unique(values)[::-1]
     assert len(items) == len(unique(values))
     assert all(value in items for value in values)
 
@@ -39,12 +38,14 @@ def test_set_operations_keep_left_then_right_order(
     left: Sequence[str], right: Sequence[str]
 ) -> None:
     a, b = FrozenOrderedSet(left), FrozenOrderedSet(right)
-    only_left = tuple(item for item in unique(left) if item not in b)
-    only_right = tuple(item for item in unique(right) if item not in a)
-    assert tuple(a & b) == tuple(item for item in unique(left) if item in b)
-    assert tuple(a | b) == unique((*left, *right))
-    assert tuple(a - b) == only_left
-    assert tuple(a ^ b) == (*only_left, *only_right)
+    only_left = FrozenList(item for item in unique(left) if item not in b)
+    only_right = FrozenList(item for item in unique(right) if item not in a)
+    assert FrozenList(a & b) == FrozenList(
+        item for item in unique(left) if item in b
+    )
+    assert FrozenList(a | b) == unique((*left, *right))
+    assert FrozenList(a - b) == only_left
+    assert FrozenList(a ^ b) == (*only_left, *only_right)
     assert isinstance(a | b, FrozenOrderedSet)
 
 
@@ -65,13 +66,17 @@ def test_dict_keeps_insertion_order_and_last_value(
     entries: Sequence[tuple[str, int]],
 ) -> None:
     table = FrozenOrderedDict(entries)
-    expected = dict(entries)
-    assert tuple(table.items()) == tuple(expected.items())
-    assert tuple(table) == tuple(expected)
-    assert tuple(table.values()) == tuple(expected.values())
-    assert tuple(reversed(table)) == tuple(reversed(expected))
-    assert tuple(reversed(table.items())) == tuple(reversed(expected.items()))
-    assert tuple(reversed(table.values())) == tuple(reversed(expected.values()))
+    expected = {key: value for key, value in entries}
+    assert FrozenList(table.items()) == FrozenList(expected.items())
+    assert FrozenList(table) == FrozenList(expected)
+    assert FrozenList(table.values()) == FrozenList(expected.values())
+    assert FrozenList(reversed(table)) == FrozenList(reversed(expected))
+    assert FrozenList(reversed(table.items())) == FrozenList(
+        reversed(expected.items())
+    )
+    assert FrozenList(reversed(table.values())) == FrozenList(
+        reversed(expected.values())
+    )
     assert table == expected
     assert len(table) == len(expected)
 
@@ -80,16 +85,18 @@ def test_dict_keeps_insertion_order_and_last_value(
 def test_dict_merge_matches_dict_merge(
     left: Sequence[tuple[str, int]], right: Sequence[tuple[str, int]]
 ) -> None:
-    merged = FrozenOrderedDict(left) | dict(right)
-    expected = dict(left) | dict(right)
-    assert tuple(merged.items()) == tuple(expected.items())
+    merged = FrozenOrderedDict(left) | {key: value for key, value in right}
+    expected = {key: value for key, value in (*left, *right)}
+    assert FrozenList(merged.items()) == FrozenList(expected.items())
     assert isinstance(merged, FrozenOrderedDict)
 
 
 @given(pairs)
 def test_dict_hash_ignores_order(entries: Sequence[tuple[str, int]]) -> None:
     table = FrozenOrderedDict(entries)
-    backwards = FrozenOrderedDict(reversed(tuple(dict(entries).items())))
+    backwards = FrozenOrderedDict(
+        reversed(FrozenList({key: value for key, value in entries}.items()))
+    )
     assert table == backwards
     assert hash(table) == hash(backwards)
 
@@ -103,8 +110,11 @@ def test_views_are_ordered_sets(
     assert isinstance(keys, OrderedSet)
     assert isinstance(table.values(), OrderedCollection)
     assert isinstance(table.items(), OrderedSet)
-    assert tuple(keys | FrozenOrderedSet(other)) == unique((*table, *other))
-    assert tuple(reversed(keys)) == tuple(reversed(tuple(table)))
+    assert FrozenList(keys | FrozenOrderedSet(other)) == unique((
+        *table,
+        *other,
+    ))
+    assert FrozenList(reversed(keys)) == FrozenList(reversed(FrozenList(table)))
 
 
 @given(words, words)
@@ -118,8 +128,8 @@ def test_list_operations_stay_frozen_lists(
     assert a * 2 == (*left, *left)
     assert isinstance(2 * a, FrozenList)
     assert isinstance(a[1:], FrozenList)
-    assert a[1:] == tuple(left[1:])
-    assert hash(a) == hash(tuple(left))
+    assert a[1:] == FrozenList(left[1:])
+    assert hash(a) == hash(FrozenList(left))
     if left:
         assert next(iter(a)) == next(iter(left))
 
