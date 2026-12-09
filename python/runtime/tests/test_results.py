@@ -1,3 +1,5 @@
+from typing import assert_never
+
 from standards_runtime.results import Err, Ok, Result
 
 
@@ -13,6 +15,8 @@ def described(result: Result[int, str]) -> str:
             return f"half is {value}"
         case Err(error=reason):
             return reason
+        case _:
+            assert_never(result)
 
 
 def test_a_result_matches_its_value_or_its_error() -> None:
