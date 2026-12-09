@@ -12,7 +12,7 @@ from collections.abc import (
 )
 from collections.abc import Set as AbstractSet
 from types import MappingProxyType
-from typing import Final, SupportsIndex, cast, overload, override
+from typing import Final, SupportsIndex, cast, final, overload, override
 
 
 class OrderedCollection[T](Reversible[T], Collection[T], metaclass=ABCMeta):
@@ -82,6 +82,7 @@ class OrderedItemsView[K, V](OrderedSet[tuple[K, V]], ItemsView[K, V]):
         return reversed(tuple(self))
 
 
+@final
 class FrozenList[T](tuple[T, ...], OrderedSequence[T]):
     __slots__: tuple[str, ...] = ()
 
@@ -112,6 +113,7 @@ class FrozenList[T](tuple[T, ...], OrderedSequence[T]):
         return f"FrozenList({super().__repr__()})"
 
 
+@final
 class FrozenOrderedSet[T](OrderedSet[T]):
     __slots__: tuple[str, ...] = ("_items",)
 
@@ -145,6 +147,7 @@ class FrozenOrderedSet[T](OrderedSet[T]):
         return f"FrozenOrderedSet({list(self._items)!r})"
 
 
+@final
 class FrozenOrderedDict[K, V](OrderedMapping[K, V]):
     __slots__: tuple[str, ...] = ("_items",)
 
