@@ -11,6 +11,7 @@ from collections.abc import (
     ValuesView,
 )
 from collections.abc import Set as AbstractSet
+from operator import getitem
 from types import MappingProxyType
 from typing import Final, SupportsIndex, final, overload, override
 
@@ -160,7 +161,7 @@ class FrozenOrderedDict[K, V](OrderedMapping[K, V]):
 
     @override
     def __getitem__(self, key: K) -> V:
-        return self._items[key]
+        return getitem(self._items, key)
 
     @override
     def __iter__(self) -> Iterator[K]:
