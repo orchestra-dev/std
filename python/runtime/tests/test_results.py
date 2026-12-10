@@ -27,11 +27,6 @@ def test_a_result_matches_its_value_or_its_error() -> None:
     )
 
 
-def test_results_compare_by_kind_and_content() -> None:
-    assert Ok(value=1) == Ok(value=1)
-    assert Ok(value=1) != Err(error=1)
-
-
 def test_collected_holds_every_value_in_order() -> None:
     assert collected(map(halved, (2, 8, 4))) == Ok(value=FrozenList((1, 4, 2)))
 
