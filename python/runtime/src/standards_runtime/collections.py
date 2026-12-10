@@ -1,3 +1,4 @@
+import collections.abc
 from abc import ABCMeta
 from collections.abc import (
     Collection,
@@ -10,7 +11,6 @@ from collections.abc import (
     Sequence,
     ValuesView,
 )
-from collections.abc import Set as AbstractSet
 from types import MappingProxyType
 from typing import Final, SupportsIndex, final, overload, override
 
@@ -23,26 +23,36 @@ class OrderedSequence[T](Sequence[T], OrderedCollection[T], metaclass=ABCMeta):
     __slots__: Sequence[str] = ()
 
 
-class OrderedSet[T](AbstractSet[T], OrderedCollection[T], metaclass=ABCMeta):
+class OrderedSet[T](
+    collections.abc.Set[T], OrderedCollection[T], metaclass=ABCMeta
+):
     __slots__: Sequence[str] = ()
 
     def unordered_hash(self) -> int:
         return self._hash()
 
     @override
-    def __and__(self, other: AbstractSet[object]) -> FrozenOrderedSet[T]:
+    def __and__(
+        self, other: collections.abc.Set[object]
+    ) -> FrozenOrderedSet[T]:
         return FrozenOrderedSet(item for item in self if item in other)
 
     @override
-    def __or__[S](self, other: AbstractSet[S]) -> FrozenOrderedSet[T | S]:
+    def __or__[S](
+        self, other: collections.abc.Set[S]
+    ) -> FrozenOrderedSet[T | S]:
         return FrozenOrderedSet((*self, *other))
 
     @override
-    def __sub__(self, other: AbstractSet[object]) -> FrozenOrderedSet[T]:
+    def __sub__(
+        self, other: collections.abc.Set[object]
+    ) -> FrozenOrderedSet[T]:
         return FrozenOrderedSet(item for item in self if item not in other)
 
     @override
-    def __xor__[S](self, other: AbstractSet[S]) -> FrozenOrderedSet[T | S]:
+    def __xor__[S](
+        self, other: collections.abc.Set[S]
+    ) -> FrozenOrderedSet[T | S]:
         return FrozenOrderedSet((
             *(item for item in self if item not in other),
             *(item for item in other if item not in self),
