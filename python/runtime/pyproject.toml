@@ -25,10 +25,10 @@ companion = true
 root_package = "standards_runtime"
 
 [[tool.importlinter.contracts]]
-name = "results, records and the collections stand apart"
+name = "results build on records and the collections"
 type = "layers"
 containers = ["standards_runtime"]
-layers = ["collections | records | results"]
+layers = ["results", "collections | records"]
 exhaustive = true
 
 [tool.pytest]

@@ -1,16 +1,18 @@
-from dataclasses import dataclass
-from typing import assert_never, final
-lazy from collections.abc import Callable, Iterable, Iterator
+from typing import final
+lazy from collections.abc import Iterable, Iterator
+
+from standards_runtime.collections import FrozenList
+from standards_runtime.records import record
 
 
 @final
-@dataclass(frozen=True, slots=True, kw_only=True)
+@record
 class Ok[T]:
     value: T
 
 
 @final
-@dataclass(frozen=True, slots=True, kw_only=True)
+@record
 class Err[E]:
     error: E
 
@@ -18,25 +20,7 @@ class Err[E]:
 type Result[T, E] = Ok[T] | Err[E]
 
 
-def bound[T, U, E](
-    result: Result[T, E], *, then: Callable[[T], Result[U, E]]
-) -> Result[U, E]:
-    match result:
-        case Ok(value=value):
-            return then(value)
-        case Err():
-            return result
-        case _:
-            assert_never(result)
-
-
-def mapped[T, U, E](
-    result: Result[T, E], *, change: Callable[[T], U]
-) -> Result[U, E]:
-    return bound(result, then=lambda value: Ok(value=change(value)))
-
-
-def through_failure[T, E](
+def _through_failure[T, E](
     found: Iterable[Result[T, E]],
 ) -> Iterator[Result[T, E]]:
     for item in found:
@@ -45,14 +29,14 @@ def through_failure[T, E](
             return
 
 
-def collected[T, E](found: Iterable[Result[T, E]]) -> Result[tuple[T, ...], E]:
-    items = tuple(through_failure(found))
+def collected[T, E](found: Iterable[Result[T, E]]) -> Result[FrozenList[T], E]:
+    items = FrozenList(_through_failure(found))
     match next(reversed(items), None):
         case Err() as failure:
             return failure
         case _:
             return Ok(
-                value=tuple(
+                value=FrozenList(
                     item.value for item in items if isinstance(item, Ok)
                 )
             )

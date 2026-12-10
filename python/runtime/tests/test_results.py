@@ -1,6 +1,7 @@
 from typing import assert_never
 
-from standards_runtime.results import Err, Ok, Result, bound, collected, mapped
+from standards_runtime.collections import FrozenList
+from standards_runtime.results import Err, Ok, Result, collected
 
 
 def halved(number: int) -> Result[int, str]:
@@ -32,7 +33,7 @@ def test_results_compare_by_kind_and_content() -> None:
 
 
 def test_collected_holds_every_value_in_order() -> None:
-    assert collected(map(halved, (2, 8, 4))) == Ok(value=(1, 4, 2))
+    assert collected(map(halved, (2, 8, 4))) == Ok(value=FrozenList((1, 4, 2)))
 
 
 def test_collected_stops_at_the_first_failure() -> None:
@@ -42,15 +43,4 @@ def test_collected_stops_at_the_first_failure() -> None:
 
 
 def test_collected_of_nothing_is_empty() -> None:
-    assert collected(()) == Ok(value=())
-
-
-def test_bound_feeds_a_value_on_and_keeps_a_failure() -> None:
-    assert bound(halved(8), then=halved) == Ok(value=2)
-    assert bound(halved(6), then=halved) == Err(error="3 is odd")
-    assert bound(halved(5), then=halved) == Err(error="5 is odd")
-
-
-def test_mapped_changes_only_a_value() -> None:
-    assert mapped(halved(8), change=str) == Ok(value="4")
-    assert mapped(halved(5), change=str) == Err(error="5 is odd")
+    assert collected(()) == Ok(value=FrozenList())
