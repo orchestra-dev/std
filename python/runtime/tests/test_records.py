@@ -36,8 +36,7 @@ def test_equal_records_hash_alike() -> None:
 
 
 def test_a_record_keeps_no_attribute_dictionary() -> None:
-    with pytest.raises(TypeError):
-        _ = vars(Point(across=1, down=2))
+    assert not hasattr(Point(across=1, down=2), "__dict__")
 
 
 def test_an_error_takes_its_fields_by_keyword_only() -> None:
