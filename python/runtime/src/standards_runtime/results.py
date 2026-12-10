@@ -2,6 +2,8 @@ from dataclasses import dataclass
 from typing import assert_never, final
 lazy from collections.abc import Callable, Iterable, Iterator
 
+from standards_runtime.collections import FrozenList
+
 
 @final
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -45,14 +47,16 @@ def through_failure[T, E](
             return
 
 
-def collected[T, E](found: Iterable[Result[T, E]]) -> Result[tuple[T, ...], E]:
-    items = tuple(through_failure(found))
+def collected[T, E](
+    found: Iterable[Result[T, E]],
+) -> Result[FrozenList[T], E]:
+    items = FrozenList(through_failure(found))
     match next(reversed(items), None):
         case Err() as failure:
             return failure
         case _:
             return Ok(
-                value=tuple(
+                value=FrozenList(
                     item.value for item in items if isinstance(item, Ok)
                 )
             )
