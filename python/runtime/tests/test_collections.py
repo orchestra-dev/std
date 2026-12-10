@@ -1,9 +1,8 @@
+import collections.abc
 from collections.abc import Mapping, Sequence
-from collections.abc import Set as AbstractSet
 from typing import Final
 
-from hypothesis import given
-from hypothesis import strategies as st
+from hypothesis import given, strategies
 
 from standards_runtime.collections import (
     FrozenList,
@@ -15,8 +14,10 @@ from standards_runtime.collections import (
     OrderedSet,
 )
 
-words: Final = st.lists(st.text(max_size=2), max_size=8)
-tables: Final = st.dictionaries(st.text(max_size=2), st.integers(), max_size=8)
+words: Final = strategies.lists(strategies.text(max_size=2), max_size=8)
+tables: Final = strategies.dictionaries(
+    strategies.text(max_size=2), strategies.integers(), max_size=8
+)
 
 
 def unique(values: Sequence[str]) -> FrozenList[str]:
@@ -138,7 +139,7 @@ def test_list_operations_stay_frozen_lists(
 def test_capabilities() -> None:
     assert isinstance(FrozenList(()), OrderedSequence)
     assert isinstance(FrozenList(()), tuple)
-    assert isinstance(FrozenOrderedSet(()), AbstractSet)
+    assert isinstance(FrozenOrderedSet(()), collections.abc.Set)
     assert isinstance(FrozenOrderedDict(()), OrderedMapping)
     assert isinstance(FrozenOrderedDict(()), Mapping)
     assert not isinstance(frozenset(), OrderedSet)
