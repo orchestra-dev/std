@@ -1,0 +1,4 @@
+[[exception]]
+path = "src/standards_runtime/collections.py"
+rule = "FURB180"
+reason = "third-party-shape: typeshed types ABC.__slots__ as tuple[()], so basedpyright rejects a slotted subclass of ABC such as OrderedSet; the abstract collections take metaclass=ABCMeta instead"
