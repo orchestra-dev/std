@@ -26,6 +26,9 @@ class OrderedSequence[T](Sequence[T], OrderedCollection[T], metaclass=ABCMeta):
 class OrderedSet[T](AbstractSet[T], OrderedCollection[T], metaclass=ABCMeta):
     __slots__: Sequence[str] = ()
 
+    def unordered_hash(self) -> int:
+        return self._hash()
+
     @override
     def __and__(self, other: AbstractSet[object]) -> FrozenOrderedSet[T]:
         return FrozenOrderedSet(item for item in self if item in other)
@@ -176,7 +179,7 @@ class FrozenOrderedDict[K, V](OrderedMapping[K, V]):
 
     @override
     def __hash__(self) -> int:
-        return hash(FrozenOrderedSet(self._items.items()))
+        return self.items().unordered_hash()
 
     def __or__[L, W](
         self, other: Mapping[L, W]
