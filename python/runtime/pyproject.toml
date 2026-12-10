@@ -1,7 +1,7 @@
 [project]
-name = "ordered"
+name = "standards-runtime"
 version = "0.1.0"
-description = "Collections whose iteration order is part of their type"
+description = "The runtime library the standards' rules point to: results, records and ordered collections"
 requires-python = ">=3.15"
 
 [build-system]
@@ -19,13 +19,13 @@ dev = [
 required-version = ">=0.13"
 
 [tool.importlinter]
-root_package = "ordered"
+root_package = "standards_runtime"
 
 [[tool.importlinter.contracts]]
-name = "types is the only layer"
+name = "results build on records and the collections"
 type = "layers"
-containers = ["ordered"]
-layers = ["types"]
+containers = ["standards_runtime"]
+layers = ["results", "collections | records"]
 exhaustive = true
 
 [tool.pytest]
