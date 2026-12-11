@@ -76,25 +76,51 @@ class _Provided[A]:
 
 
 type _Services = FrozenOrderedDict[type, _Provided[object]]
+type _Builds[E] = Sequence[tuple[type, Effect[object, E, object]]]
 
 
 @final
-class Provides[R]:
-    __slots__: Sequence[str] = ("_services",)
+class Provides[R, E = Never, S = Never]:
+    __slots__: Sequence[str] = ("_builds",)
 
-    def __init__(self, services: _Services, /) -> None:
-        self._services: Final[_Services] = services
+    def __init__(self, builds: _Builds[E], /) -> None:
+        self._builds: Final[_Builds[E]] = builds
 
-    def __and__[S](self, other: Provides[S]) -> Provides[R | S]:
-        return Provides(self._services | other._services)
+    @overload
+    def __and__[O, F](
+        self, other: Provides[O, F]
+    ) -> Provides[R | O, E | F, S]: ...
+
+    @overload
+    def __and__[O, F, Rest = Never](
+        self, other: Provides[O, F, R | Rest]
+    ) -> Provides[R | O, E | F, S | Rest]: ...
+
+    def __and__[O, F, Rest](
+        self, other: Provides[O, F, R | Rest]
+    ) -> Provides[R | O, E | F, S | Rest]:
+        return Provides(FrozenList((*self._builds, *other._builds)))
 
     def __contains__(self, tag: type[R]) -> bool:
-        return tag in self._services
+        return any(provided is tag for provided, _ in self._builds)
 
-    def provide[T, E, Rest = Never](
-        self, found: Effect[T, E, R | Rest]
-    ) -> Effect[T, E, Rest]:
-        return Effect(partial(_provided, found, services=self._services))
+    @overload
+    def provide[T, F](self, found: Effect[T, F]) -> Effect[T, E | F, S]: ...
+
+    @overload
+    def provide[T, F, Rest = Never](
+        self, found: Effect[T, F, R | Rest]
+    ) -> Effect[T, E | F, S | Rest]: ...
+
+    def provide[T, F, Rest](
+        self, found: Effect[T, F, R | Rest]
+    ) -> Effect[T, E | F, S | Rest]:
+        return Effect(
+            partial(
+                _released_after,
+                partial(_built, found=found, builds=self._builds),
+            )
+        )
 
 
 @final
@@ -228,21 +254,52 @@ class Service[S](Protocol):
 
     @classmethod
     def provides(cls, implementation: S) -> Provides[Self]:
-        return Provides(
-            FrozenOrderedDict((
-                (cls, _Provided(tag=cls, implementation=implementation)),
-            ))
-        )
+        return Provides(FrozenList(((cls, _ready(implementation)),)))
+
+    @classmethod
+    def built_by[E, Rest = Never](
+        cls, build: Effect[S, E, Scope | Rest]
+    ) -> Provides[Self, E, Rest]:
+        return Provides(FrozenList(((cls, build),)))
+
+
+async def _given[A](implementation: A) -> Result[A, Never]:
+    return await sleep(0, Ok(value=implementation))
+
+
+def _ready[A](implementation: A) -> Effect[A]:
+    return Effect(partial(_given, implementation))
 
 
 async def _provided[T, E](
-    found: Effect[T, E, object], *, services: _Services
+    found: Awaitable[Result[T, E]], *, services: _Services
 ) -> Result[T, E]:
     token = _provided_services.set(_provided_services.get() | services)
     try:
         return await found
     finally:
         _provided_services.reset(token)
+
+
+async def _built[T, E, F](
+    stack: AsyncExitStack[bool | None],
+    *,
+    found: Effect[T, F, object],
+    builds: _Builds[E],
+) -> Result[T, E | F]:
+    match builds:
+        case [(tag, build), *rest]:
+            match await _within(stack, found=build):
+                case Ok(value=implementation):
+                    provided = _Provided(tag=tag, implementation=implementation)
+                    return await _provided(
+                        _built(stack, found=found, builds=rest),
+                        services=FrozenOrderedDict({tag: provided}),
+                    )
+                case failure:
+                    return failure
+        case _:
+            return await found
 
 
 type Steps[T, E, R = Never] = Generator[Effect[object, E, R], None, T]
@@ -556,15 +613,23 @@ class Scope: ...
 _scope: Final[ContextVar[AsyncExitStack[bool | None]]] = ContextVar("_scope")
 
 
-async def _scoped[T, E](found: Effect[T, E, object]) -> Result[T, E]:
+async def _within[T, E](
+    stack: AsyncExitStack[bool | None], *, found: Effect[T, E, object]
+) -> Result[T, E]:
+    token = _scope.set(stack)
+    try:
+        return await found
+    finally:
+        _scope.reset(token)
+
+
+async def _released_after[T, E](
+    work: Callable[[AsyncExitStack[bool | None]], Awaitable[Result[T, E]]],
+) -> Result[T, E]:
     ended: Future[Result[T, E]] = Future()
     with suppress(FailedError):
         async with AsyncExitStack() as stack:
-            token = _scope.set(stack)
-            try:
-                ended.set_result(await found)
-            finally:
-                _scope.reset(token)
+            ended.set_result(await work(stack))
             if isinstance(failure := ended.result(), Err):
                 raise FailedError(error=failure.error)
     return ended.result()
@@ -573,7 +638,7 @@ async def _scoped[T, E](found: Effect[T, E, object]) -> Result[T, E]:
 def scoped[T, E, Rest = Never](
     found: Effect[T, E, Scope | Rest],
 ) -> Effect[T, E, Rest]:
-    return Effect(partial(_scoped, found))
+    return Effect(partial(_released_after, partial(_within, found=found)))
 
 
 def _ending(raised: BaseException | None) -> Ending:

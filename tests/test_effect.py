@@ -661,7 +661,7 @@ def test_an_inner_service_holds_only_until_its_effect_ends() -> None:
 
 
 def test_services_hold_the_tags_they_provide() -> None:
-    unprovided: Provides[Clock] = Provides(FrozenOrderedDict())
+    unprovided: Provides[Clock] = Provides(FrozenList())
     assert (
         Clock in both_services,
         Registry in both_services,
@@ -670,7 +670,7 @@ def test_services_hold_the_tags_they_provide() -> None:
 
 
 def test_a_missing_service_fails_with_a_lookup_error() -> None:
-    unprovided: Provides[Clock] = Provides(FrozenOrderedDict())
+    unprovided: Provides[Clock] = Provides(FrozenList())
     with pytest.raises(LookupError):
         _ = run(unprovided.provide(Clock.need()))
 
@@ -995,3 +995,166 @@ def test_a_transaction_rolls_back_when_the_work_is_cancelled() -> None:
         run(scoped(transacted(journal) >> stalling_in) & small(3)),
         read(journal),
     ) == (Err(error=3), FrozenList(("begin", "roll back")))
+
+
+def sizes_at(time: float) -> RegistryPort:
+    return ToolRegistry(sizes=FrozenOrderedDict({"uv": int(time)}))
+
+
+def tool_registry(_: str) -> RegistryPort:
+    return ToolRegistry(sizes=FrozenOrderedDict({"ruff": 41, "uv": 7}))
+
+
+def opened_registry(journal: Journal) -> Effect[RegistryPort, str, Scope]:
+    return resource(journal, "registry") >> tool_registry
+
+
+def bracket_label(_: str) -> LabelPort:
+    return Brackets(opening="<")
+
+
+def opened_label(journal: Journal) -> Effect[LabelPort, str, Scope]:
+    return resource(journal, "label") >> bracket_label
+
+
+def timed_registry(
+    journal: Journal,
+) -> Effect[RegistryPort, int, Clock | Scope]:
+    small_time = Clock.need() >> now >> int >> small
+    return small_time.released(by=partial(timed_release, journal)) >> sizes_at
+
+
+def both_built(journal: Journal) -> Provides[Registry | Label, str]:
+    return Registry.built_by(opened_registry(journal)) & Label.built_by(
+        opened_label(journal)
+    )
+
+
+def test_a_built_service_is_built_once_however_often_it_is_needed() -> None:
+    journal: Journal = Queue()
+    needing = each(sized)(("ruff", "uv", "ruff")) & sized("uv")
+    built = Registry.built_by(opened_registry(journal))
+    assert (run(built.provide(needing)), read(journal)) == (
+        Ok(value=(FrozenList((41, 7, 41)), 7)),
+        FrozenList(("open registry", "close registry")),
+    )
+
+
+def test_built_services_release_in_reverse_order_once_the_work_succeeds() -> (
+    None
+):
+    journal: Journal = Queue()
+    needing = sized("uv") >> str >> labelled >> partial(used, journal)
+    assert (run(both_built(journal).provide(needing)), read(journal)) == (
+        Ok(value="<7]"),
+        FrozenList((
+            "open registry",
+            "open label",
+            "use <7]",
+            "close label",
+            "close registry",
+        )),
+    )
+
+
+def test_built_services_release_in_reverse_order_when_the_work_fails() -> None:
+    journal: Journal = Queue()
+    needing = labelled("x") >> partial(used, journal) >> sized
+    assert (run(both_built(journal).provide(needing)), read(journal)) == (
+        Err(error="no <x]"),
+        FrozenList((
+            "open registry",
+            "open label",
+            "use <x]",
+            "close label",
+            "close registry",
+        )),
+    )
+
+
+def test_built_services_release_in_reverse_order_when_cancelled() -> None:
+    journal: Journal = Queue()
+    stalling_work = both_built(journal).provide(sized("uv") >> stalling_number)
+    assert (run(stalling_work & small(3)), read(journal)) == (
+        Err(error=3),
+        FrozenList((
+            "open registry",
+            "open label",
+            "close label",
+            "close registry",
+        )),
+    )
+
+
+def test_a_failed_build_fails_and_releases_what_was_built() -> None:
+    journal: Journal = Queue()
+    built = Label.built_by(opened_label(journal)) & Registry.built_by(
+        resource(journal, "broken") >> tool_registry
+    )
+    needing = sized("uv") >> str >> partial(used, journal)
+    assert (run(built.provide(needing)), read(journal)) == (
+        Err(error="broken would not open"),
+        FrozenList(("open label", "close label")),
+    )
+
+
+def test_a_build_and_its_release_see_the_services_outside() -> None:
+    journal: Journal = Queue()
+    built = Registry.built_by(timed_registry(journal))
+    assert (
+        run(at(2).provide(built.provide(sized("uv")))),
+        run(at(3).provide(built.provide(sized("uv")))),
+        read(journal),
+    ) == (Ok(value=2), Err(error=3), FrozenList(("2",)))
+
+
+def test_the_work_acquires_into_its_own_scope_not_the_builds() -> None:
+    journal: Journal = Queue()
+    built = Registry.built_by(opened_registry(journal))
+    holding = built.provide(resource(journal, "file")) >> partial(used, journal)
+    assert (run(scoped(holding)), read(journal)) == (
+        Ok(value="file"),
+        FrozenList((
+            "open registry",
+            "open file",
+            "close registry",
+            "use file",
+            "close file",
+        )),
+    )
+
+
+type BuildingRegistry = Provides[Registry, int, Clock]
+type BuildingBoth = Provides[Registry | Label, int | str, Clock]
+type FedRegistry = Provides[Registry, int]
+type NeedingClockAndLabel = Effect[str, str | int, Clock | Label]
+type NeedingClock = Effect[str, str | int, Clock]
+type NeedingNothingFailingBoth = Effect[str, str | int, Never]
+
+
+def test_providing_a_build_trades_its_tag_for_its_needs_and_failures() -> None:
+    journal: Journal = Queue()
+    building = Registry.built_by(timed_registry(journal))
+    both = building & Label.built_by(opened_label(journal))
+    needing = sized("uv") >> stamped >> labelled
+    without_registry = building.provide(needing)
+    without_both = both.provide(needing)
+    ready = at(2).provide(without_both)
+    _ = assert_type(building, BuildingRegistry)
+    _ = assert_type(both, BuildingBoth)
+    _ = assert_type(without_registry, NeedingClockAndLabel)
+    _ = assert_type(without_both, NeedingClock)
+    _ = assert_type(ready, NeedingNothingFailingBoth)
+    _ = assert_type((both & at(1)).provide(needing), NeedingClock)
+    _ = assert_type((at(1) & both).provide(needing), NeedingNothingFailingBoth)
+    assert (run(ready), run((at(1) & both).provide(needing))) == (
+        Ok(value="<2 at 2]"),
+        Ok(value="<1 at 1]"),
+    )
+
+
+def test_a_build_fed_by_services_needs_nothing() -> None:
+    journal: Journal = Queue()
+    fed = Registry.built_by(at(1).provide(timed_registry(journal)))
+    _ = assert_type(fed, FedRegistry)
+    assert run(fed.provide(sized("uv"))) == Ok(value=1)
