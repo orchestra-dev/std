@@ -222,6 +222,9 @@ class Effect[T, E = Never, R = Never]:
     def on[X](self, kind: type[X]) -> On[T, E, R, X]:
         return On(self, kind=kind)
 
+    def merged(self) -> Effect[T | E, Never, R]:
+        return self | _held
+
     def failing_as[F](self, convert: Callable[[E], F]) -> Effect[T, F, R]:
         return Effect(partial(_failing_as, self, convert=convert))
 
@@ -510,21 +513,7 @@ async def _caught[T, U, X, F, Rest](
 async def _failing_as[T, E, F](
     first: Effect[T, E, object], *, convert: Callable[[E], F]
 ) -> Result[T, F]:
-    match await first:
-        case Err(error=error):
-            return Err(error=convert(error))
-        case success:
-            return success
-
-
-def _unless_failed[T, E, F](
-    seen: Result[object, F], *, result: Result[T, E]
-) -> Result[T, E | F]:
-    match seen:
-        case Err() as failure:
-            return failure
-        case _:
-            return result
+    return (await first).failing_as(convert)
 
 
 async def _on_success[T, E, F](
@@ -534,7 +523,8 @@ async def _on_success[T, E, F](
 ) -> Result[T, E | F]:
     match result := await first:
         case Ok(value=value):
-            return _unless_failed(await _resolved(step(value)), result=result)
+            seen = await _resolved(step(value))
+            return result.on_success(lambda _: seen)
         case failure:
             return failure
 
@@ -546,7 +536,8 @@ async def _on_failure[T, E, F](
 ) -> Result[T, E | F]:
     match result := await first:
         case Err(error=error):
-            return _unless_failed(await _resolved(step(error)), result=result)
+            seen = await _resolved(step(error))
+            return result.on_failure(lambda _: seen)
         case success:
             return success
 

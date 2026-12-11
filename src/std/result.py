@@ -37,7 +37,34 @@ class Ok[T]:
     def __or__(self, _: Callable[[Never], object]) -> Ok[T]:
         return self
 
+    @overload
+    def __and__[U](self, other: Ok[U]) -> Ok[tuple[T, U]]: ...
+
+    @overload
+    def __and__[F](self, other: Err[F]) -> Err[F]: ...
+
+    def __and__[U, F](self, other: Ok[U] | Err[F]) -> Ok[tuple[T, U]] | Err[F]:
+        match other:
+            case Ok(value=value):
+                return Ok(value=(self._value, value))
+            case failure:
+                return failure
+
     def on(self, _: type[object]) -> Self:
+        return self
+
+    def merged(self) -> Ok[T]:
+        return self
+
+    def failing_as(self, _: Callable[[Never], object]) -> Ok[T]:
+        return self
+
+    def on_success[F = Never](
+        self, step: Callable[[T], Ok[object] | Err[F] | object]
+    ) -> Ok[T] | Err[F]:
+        return _unless_failed(outcome(step(self._value)), kept=self)
+
+    def on_failure(self, _: Callable[[Never], object]) -> Ok[T]:
         return self
 
 
@@ -76,8 +103,25 @@ class Err[E]:
     ) -> Ok[U] | Err[F]:
         return outcome(handle(self._error))
 
+    def __and__(self, _: Ok[object] | Err[object]) -> Err[E]:
+        return self
+
     def on[X](self, kind: type[X]) -> OnErr[E, X]:
         return OnErr(self, kind=kind)
+
+    def merged(self) -> Ok[E]:
+        return Ok(value=self._error)
+
+    def failing_as[F](self, convert: Callable[[E], F]) -> Err[F]:
+        return Err(error=convert(self._error))
+
+    def on_success(self, _: Callable[[Never], object]) -> Err[E]:
+        return self
+
+    def on_failure[F = Never](
+        self, step: Callable[[E], Ok[object] | Err[F] | object]
+    ) -> Err[E | F]:
+        return _unless_failed(outcome(step(self._error)), kept=self)
 
 
 def _caught[X, Rest](
@@ -151,6 +195,14 @@ def outcome[T, E](found: Result[T, E] | T) -> Result[T, E]:
     if _settled(found):
         return found
     return Ok(value=found)
+
+
+def _unless_failed[K, F](seen: Result[object, F], *, kept: K) -> K | Err[F]:
+    match seen:
+        case Err() as failure:
+            return failure
+        case _:
+            return kept
 
 
 def _through_failure[T, E](

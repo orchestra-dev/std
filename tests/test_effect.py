@@ -620,6 +620,18 @@ def test_on_failure_runs_a_step_on_a_failure_and_keeps_it() -> None:
     ) == (Err(error=4), Err(error="3 is odd"), Ok(value=2), Err(error=4))
 
 
+type HalfOrReason = Effect[int | str, Never]
+
+
+def test_merged_gives_the_value_or_the_failure_as_the_value() -> None:
+    merged = halved(3).merged()
+    _ = assert_type(merged, HalfOrReason)
+    assert (run(merged), run(halved(8).merged())) == (
+        Ok(value="3 is odd"),
+        Ok(value=4),
+    )
+
+
 class ClockPort(Protocol):
     def now(self) -> float: ...
 
