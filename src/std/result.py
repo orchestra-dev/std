@@ -1,4 +1,5 @@
-from typing import Final, Never, TypeIs, final, override
+from itertools import chain
+from typing import Final, Never, Self, TypeIs, final, overload, override
 lazy from collections.abc import Callable, Iterable, Iterator, Sequence
 
 from std.collections import FrozenList
@@ -36,6 +37,9 @@ class Ok[T]:
     def __or__(self, _: Callable[[Never], object]) -> Ok[T]:
         return self
 
+    def catching(self, _: type[object]) -> Self:
+        return self
+
 
 def _value(found: Ok[object]) -> object:
     return found.value
@@ -71,6 +75,67 @@ class Err[E]:
         self, handle: Callable[[E], Ok[U] | Err[F] | U]
     ) -> Ok[U] | Err[F]:
         return outcome(handle(self._error))
+
+    def catching[X](self, kind: type[X]) -> CatchingErr[E, X]:
+        return CatchingErr(self, kind=kind)
+
+
+def _caught[X, Rest](
+    failure: Err[X | Rest], *, kind: type[X]
+) -> TypeIs[Err[X]]:
+    return isinstance(failure.error, kind)
+
+
+def _uncaught[X, Rest](
+    failure: Err[X | Rest], *, kind: type[X]
+) -> TypeIs[Err[Rest]]:
+    return not isinstance(failure.error, kind)
+
+
+def _split[X, Rest](
+    failure: Err[X | Rest], *, kind: type[X]
+) -> Ok[X] | Err[Rest]:
+    failures = (failure,)
+    return next(
+        chain(
+            (
+                Ok(value=found.error)
+                for found in failures
+                if _caught(found, kind=kind)
+            ),
+            (found for found in failures if _uncaught(found, kind=kind)),
+        )
+    )
+
+
+@final
+class CatchingErr[E, X]:
+    __slots__: Sequence[str] = ("_failure", "_kind")
+
+    def __init__(self, failure: Err[E], /, *, kind: type[X]) -> None:
+        self._failure: Final[Err[E]] = failure
+        self._kind: Final[type[X]] = kind
+
+    @overload
+    def __or__[U, F = Never](
+        self: CatchingErr[X, X], handle: Callable[[X], Ok[U] | Err[F] | U]
+    ) -> Ok[U] | Err[F]: ...
+
+    @overload
+    def __or__[U, F = Never, Rest = Never](
+        self: CatchingErr[X | Rest, X],
+        handle: Callable[[X], Ok[U] | Err[F] | U],
+    ) -> Ok[U] | Err[F | Rest]: ...
+
+    def __or__[U, F, Rest](
+        self: CatchingErr[X | Rest, X],
+        handle: Callable[[X], Ok[U] | Err[F] | U],
+    ) -> Ok[U] | Err[F | Rest]:
+        match _split(self._failure, kind=self._kind):
+            case Ok(value=caught):
+                return outcome(handle(caught))
+            case uncaught:
+                return uncaught
 
 
 def _error(found: Err[object]) -> object:

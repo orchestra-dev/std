@@ -348,6 +348,92 @@ def test_a_handler_must_take_the_failure_it_handles() -> None:
     assert run(fits) == Ok(value=8)
 
 
+type HalfOrText = Effect[int | str, str]
+type HalfOrSize = Effect[int, int]
+
+
+def test_catching_recovers_one_failure_and_keeps_the_others() -> None:
+    caught_size = (halved(8) >> small).catching(int) | str
+    caught_reason = (halved(3) >> small).catching(str) | len
+    _ = assert_type(caught_size, HalfOrText)
+    _ = assert_type(caught_reason, HalfOrSize)
+    assert (
+        run(caught_size),
+        run((halved(3) >> small).catching(int) | str),
+        run(caught_reason),
+        run((halved(8) >> small).catching(str) | len),
+    ) == (Ok(value="4"), Err(error="3 is odd"), Ok(value=8), Err(error=4))
+
+
+def test_catching_recovers_with_an_effect_or_a_result() -> None:
+    assert (
+        run((halved(8) >> small).catching(int) | halved),
+        run((halved(8) >> small).catching(int) | halved_now),
+        run((halved(8) >> small).catching(int) | halved(2)),
+    ) == (Ok(value=2), Ok(value=2), Ok(value=1))
+
+
+type HalfNeverFailing = Effect[int, Never]
+
+
+def test_catching_the_only_failure_leaves_none() -> None:
+    measured = halved(3).catching(str) | len
+    _ = assert_type(measured, HalfNeverFailing)
+    assert run(measured) == Ok(value=8)
+
+
+def test_catching_needs_a_handler_of_the_caught_failure() -> None:
+    _ = assert_type(
+        (halved(8) >> small).catching(int) | TextLength(), TextLength
+    )
+
+
+def test_catching_joins_the_requirements_of_its_handler() -> None:
+    recovered: Effect[int | str, Never, Registry | Clock] = (
+        sized("pip").catching(str) | stamped_empty
+    )
+    assert run(both_services.provide(recovered)) == Ok(value="0 at 1.5")
+
+
+def test_a_fallback_effect_runs_only_on_a_failure() -> None:
+    numbers = iter((7, 9))
+    fallback = attempted(partial(next, numbers), catch=StopIteration)
+    recovered: Effect[int, StopIteration] = halved(3) | fallback
+    assert (run(recovered), run(halved(8) | fallback), FrozenList(numbers)) == (
+        Ok(value=7),
+        Ok(value=4),
+        FrozenList((9,)),
+    )
+
+
+def test_failing_as_converts_the_failure_and_keeps_a_value() -> None:
+    sized_reason: Effect[int, int] = halved(3).failing_as(len)
+    assert (run(sized_reason), run(halved(8).failing_as(len))) == (
+        Err(error=8),
+        Ok(value=4),
+    )
+
+
+def test_tapped_runs_a_step_on_a_value_and_keeps_the_value() -> None:
+    tapped: Effect[int, str | int] = halved(8).tapped(small)
+    assert (
+        run(halved(4).tapped(halved)),
+        run(tapped),
+        run(halved(3).tapped(small)),
+        run(halved(4).tapped(str)),
+    ) == (Ok(value=2), Err(error=4), Err(error="3 is odd"), Ok(value=2))
+
+
+def test_tapped_failure_runs_a_step_on_a_failure_and_keeps_it() -> None:
+    tapped: Effect[int, int | str] = small(4).tapped_failure(halved)
+    assert (
+        run(tapped),
+        run(small(3).tapped_failure(halved)),
+        run(small(2).tapped_failure(halved)),
+        run(small(4).tapped_failure(str)),
+    ) == (Err(error=4), Err(error="3 is odd"), Ok(value=2), Err(error=4))
+
+
 class ClockPort(Protocol):
     def now(self) -> float: ...
 
