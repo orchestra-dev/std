@@ -10,7 +10,7 @@ from asyncio import (
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, suppress
 from contextvars import ContextVar
 from functools import partial, wraps
-from typing import Final, Never, Protocol, Self, TypeIs, final
+from typing import Final, Never, Protocol, Self, TypeIs, final, overload
 lazy from asyncio import Task
 lazy from collections.abc import (
     Awaitable,
@@ -118,7 +118,9 @@ class Effect[T, E = Never, R = Never]:
         return Effect(partial(_next, self, step=step))
 
     def __or__[U, F = Never, S = Never](
-        self, handle: Callable[[E], Effect[U, F, S] | Result[U, F] | U]
+        self,
+        handle: Callable[[E], Effect[U, F, S] | Result[U, F] | U]
+        | Effect[U, F, S],
     ) -> Effect[T | U, F, R | S]:
         return Effect(partial(_recovered, self, handle=handle))
 
@@ -126,6 +128,24 @@ class Effect[T, E = Never, R = Never]:
         self, other: Effect[U, F, S]
     ) -> Effect[tuple[T, U], E | F, R | S]:
         return gathered((self >> _left, other >> _right)) >> _pair
+
+    def on[X](self, kind: type[X]) -> On[T, E, R, X]:
+        return On(self, kind=kind)
+
+    def failing_as[F](self, convert: Callable[[E], F]) -> Effect[T, F, R]:
+        return Effect(partial(_failing_as, self, convert=convert))
+
+    def on_success[F = Never, S = Never](
+        self,
+        step: Callable[[T], Effect[object, F, S] | Result[object, F] | object],
+    ) -> Effect[T, E | F, R | S]:
+        return Effect(partial(_on_success, self, step=step))
+
+    def on_failure[F = Never, S = Never](
+        self,
+        step: Callable[[E], Effect[object, F, S] | Result[object, F] | object],
+    ) -> Effect[T, E | F, R | S]:
+        return Effect(partial(_on_failure, self, step=step))
 
     def retried(self, *, attempts: int) -> Effect[T, E, R]:
         return Effect(partial(_retried, self, attempts=attempts))
@@ -142,6 +162,38 @@ class Effect[T, E = Never, R = Never]:
         self, *, by: Callable[[T, Ending], Effect[object, Never, S]]
     ) -> Effect[T, E, R | S | Scope]:
         return Effect(partial(_acquired, self, release=by))
+
+
+@final
+class On[T, E, R, X]:
+    __slots__: Sequence[str] = ("_found", "_kind")
+
+    def __init__(self, found: Effect[T, E, R], /, *, kind: type[X]) -> None:
+        self._found: Final[Effect[T, E, R]] = found
+        self._kind: Final[type[X]] = kind
+
+    @overload
+    def __or__[U, F = Never, S = Never](
+        self: On[T, X, R, X],
+        handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
+        | Effect[U, F, S],
+    ) -> Effect[T | U, F, R | S]: ...
+
+    @overload
+    def __or__[U, F = Never, S = Never, Rest = Never](
+        self: On[T, X | Rest, R, X],
+        handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
+        | Effect[U, F, S],
+    ) -> Effect[T | U, F | Rest, R | S]: ...
+
+    def __or__[U, F, S, Rest](
+        self: On[T, X | Rest, R, X],
+        handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
+        | Effect[U, F, S],
+    ) -> Effect[T | U, F | Rest, R | S]:
+        return Effect(
+            partial(_caught, self._found, kind=self._kind, handle=handle)
+        )
 
 
 _no_services: Final[_Services] = FrozenOrderedDict()
@@ -236,14 +288,105 @@ async def _next[T, U, E, F](
             return failure
 
 
+async def _handled[U, E, F](
+    error: E,
+    *,
+    handle: Callable[[E], Effect[U, F, object] | Result[U, F] | U]
+    | Effect[U, F, object],
+) -> Result[U, F]:
+    match handle:
+        case Effect() as fallback:
+            return await fallback
+        case _:
+            return await _settled(handle(error))
+
+
 async def _recovered[T, U, E, F](
     first: Effect[T, E, object],
     *,
-    handle: Callable[[E], Effect[U, F, object] | Result[U, F] | U],
+    handle: Callable[[E], Effect[U, F, object] | Result[U, F] | U]
+    | Effect[U, F, object],
 ) -> Result[T | U, F]:
     match await first:
         case Err(error=error):
-            return await _settled(handle(error))
+            return await _handled(error, handle=handle)
+        case success:
+            return success
+
+
+def _held[X](error: X) -> Ok[X]:
+    return Ok(value=error)
+
+
+async def _handled_if_caught[U, X, F, Rest](
+    split: Ok[X] | Err[Rest],
+    *,
+    handle: Callable[[X], Effect[U, F, object] | Result[U, F] | U]
+    | Effect[U, F, object],
+) -> Result[U, F | Rest]:
+    match split:
+        case Ok(value=caught):
+            return await _handled(caught, handle=handle)
+        case uncaught:
+            return uncaught
+
+
+async def _caught[T, U, X, F, Rest](
+    first: Effect[T, X | Rest, object],
+    *,
+    kind: type[X],
+    handle: Callable[[X], Effect[U, F, object] | Result[U, F] | U]
+    | Effect[U, F, object],
+) -> Result[T | U, F | Rest]:
+    match await first:
+        case Err() as failure:
+            return await _handled_if_caught(
+                failure.on(kind) | _held, handle=handle
+            )
+        case success:
+            return success
+
+
+async def _failing_as[T, E, F](
+    first: Effect[T, E, object], *, convert: Callable[[E], F]
+) -> Result[T, F]:
+    match await first:
+        case Err(error=error):
+            return Err(error=convert(error))
+        case success:
+            return success
+
+
+def _unless_failed[T, E, F](
+    seen: Result[object, F], *, result: Result[T, E]
+) -> Result[T, E | F]:
+    match seen:
+        case Err() as failure:
+            return failure
+        case _:
+            return result
+
+
+async def _on_success[T, E, F](
+    first: Effect[T, E, object],
+    *,
+    step: Callable[[T], Effect[object, F, object] | Result[object, F] | object],
+) -> Result[T, E | F]:
+    match result := await first:
+        case Ok(value=value):
+            return _unless_failed(await _settled(step(value)), result=result)
+        case failure:
+            return failure
+
+
+async def _on_failure[T, E, F](
+    first: Effect[T, E, object],
+    *,
+    step: Callable[[E], Effect[object, F, object] | Result[object, F] | object],
+) -> Result[T, E | F]:
+    match result := await first:
+        case Err(error=error):
+            return _unless_failed(await _settled(step(error)), result=result)
         case success:
             return success
 

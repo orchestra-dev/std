@@ -162,3 +162,45 @@ def test_a_result_shows_what_it_holds() -> None:
         "Ok(value='a')",
         "Err(error=2)",
     )
+
+
+def checked(number: int) -> Result[int, str | int]:
+    return halved(number) >> small
+
+
+type CheckedOrText = Ok[int] | Ok[str] | Err[str]
+type CheckedOrSize = Ok[int] | Err[int]
+
+
+def test_on_recovers_one_failure_and_keeps_the_others() -> None:
+    caught_size = checked(8).on(int) | str
+    caught_reason = checked(3).on(str) | len
+    _ = assert_type(caught_size, CheckedOrText)
+    _ = assert_type(caught_reason, CheckedOrSize)
+    assert (
+        caught_size,
+        checked(3).on(int) | str,
+        caught_reason,
+        checked(8).on(str) | len,
+        checked(4).on(int) | str,
+    ) == (
+        Ok(value="4"),
+        Err(error="3 is odd"),
+        Ok(value=8),
+        Err(error=4),
+        Ok(value=2),
+    )
+
+
+type NeverFailing = Ok[int] | Err[Never]
+
+
+def test_on_the_only_failure_leaves_none() -> None:
+    measured = halved(3).on(str) | len
+    _ = assert_type(measured, NeverFailing)
+    assert (measured, halved(8).on(str) | len) == (Ok(value=8), Ok(value=4))
+
+
+def test_on_needs_a_handler_of_the_caught_failure() -> None:
+    with pytest.raises(TypeError, match="len"):
+        _ = assert_type(Err(error=3).on(int) | TextLength(), TextLength)
