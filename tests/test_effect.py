@@ -1,13 +1,14 @@
 from asyncio import Barrier, BrokenBarrierError, sleep
 from functools import partial
-from typing import Never, assert_type, final
+from typing import Final, Never, Protocol, assert_type, final
 lazy from collections.abc import Iterator
 
 import pytest
 
-from std.collections import FrozenList
+from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import (
     Effect,
+    Provides,
     Steps,
     TimedOut,
     attempted,
@@ -16,9 +17,11 @@ from std.effect import (
     each,
     effect,
     gathered,
+    need,
+    provides,
     run,
 )
-from std.record import error
+from std.record import error, record
 from std.result import Err, Ok, Result
 
 
@@ -344,3 +347,169 @@ def test_a_handler_must_take_the_failure_it_handles() -> None:
     fits: Effect[int, Never] = halved(3) | TextLength()
     _ = assert_type(small(4) | TextLength(), TextLength)
     assert run(fits) == Ok(value=8)
+
+
+class Clock(Protocol):
+    def now(self) -> float: ...
+
+
+class Registry(Protocol):
+    def size(self, name: str) -> int | None: ...
+
+
+@final
+@record
+class FixedClock:
+    time: float
+
+    def now(self) -> float:
+        return self.time
+
+
+@final
+@record
+class ToolRegistry:
+    sizes: FrozenOrderedDict[str, int]
+
+    def size(self, name: str) -> int | None:
+        return self.sizes.get(name)
+
+
+@effect
+async def size_of(registry: Registry, *, name: str) -> Result[int, str]:
+    found = registry.size(name)
+    if found is None:
+        return await sleep(0, Err(error=f"no {name}"))
+    return await sleep(0, Ok(value=found))
+
+
+def sized(name: str) -> Effect[int, str, Registry]:
+    return need(Registry) >> partial(size_of, name=name)
+
+
+def now(clock: Clock) -> float:
+    return clock.now()
+
+
+def stamp(time: float, *, size: int) -> str:
+    return f"{size} at {time}"
+
+
+def stamped(size: int) -> Effect[str, Never, Clock]:
+    return need(Clock) >> now >> partial(stamp, size=size)
+
+
+def stamped_empty(reason: str) -> Effect[str, Never, Clock]:
+    return stamped(len(reason) - 6)
+
+
+def at(time: float) -> Provides[Clock]:
+    return provides(Clock)(FixedClock(time=time))
+
+
+both_services: Final = provides(Registry)(
+    ToolRegistry(sizes=FrozenOrderedDict({"ruff": 41, "uv": 7}))
+) & at(1.5)
+
+
+def test_need_gives_the_provided_service() -> None:
+    assert run(need(Clock) >> now, services=at(2.5)) == Ok(value=2.5)
+
+
+def test_a_step_joins_the_requirements_of_both_effects() -> None:
+    joined: Effect[str, str, Registry | Clock] = sized("ruff") >> stamped
+    assert (
+        run(joined, services=both_services),
+        run(sized("pip") >> stamped, services=both_services),
+    ) == (Ok(value="41 at 1.5"), Err(error="no pip"))
+
+
+def test_services_that_cover_more_fit_a_requirement_of_less() -> None:
+    covered: Provides[Clock] = both_services
+    assert run(need(Clock) >> now, services=covered) == Ok(value=1.5)
+
+
+def test_an_effect_that_needs_less_fits_a_requirement_of_more() -> None:
+    needing: Effect[Clock, Never, Clock | Registry] = need(Clock)
+    assert run(needing >> now, services=both_services) == Ok(value=1.5)
+
+
+def test_a_handler_joins_its_requirements() -> None:
+    recovered: Effect[int | str, Never, Registry | Clock] = (
+        sized("pip") | stamped_empty
+    )
+    assert run(recovered, services=both_services) == Ok(value="0 at 1.5")
+
+
+def test_both_join_their_requirements_and_see_the_services() -> None:
+    joined: Effect[tuple[int, float], str, Registry | Clock] = sized("uv") & (
+        need(Clock) >> now
+    )
+    assert run(joined, services=both_services) == Ok(value=(7, 1.5))
+
+
+def test_each_and_gathered_see_the_services_in_their_tasks() -> None:
+    each_sized: Effect[FrozenList[int], str, Registry] = each(sized)((
+        "ruff",
+        "uv",
+    ))
+    gathered_times: Effect[FrozenList[float], Never, Clock] = gathered((
+        need(Clock) >> now,
+        need(Clock) >> now,
+    ))
+    assert (
+        run(each_sized, services=both_services),
+        run(gathered_times, services=at(3)),
+    ) == (Ok(value=FrozenList((41, 7))), Ok(value=FrozenList((3, 3))))
+
+
+def test_retried_and_limited_keep_the_requirements() -> None:
+    retried: Effect[int, str, Registry] = sized("uv").retried(attempts=2)
+    limited: Effect[int, str | TimedOut, Registry] = sized("uv").limited(
+        seconds=60
+    )
+    assert (
+        run(retried, services=both_services),
+        run(limited, services=both_services),
+    ) == (Ok(value=7), Ok(value=7))
+
+
+@do
+def stamped_size(name: str) -> Steps[str, str, Registry | Clock]:
+    size = yield from sized(name)
+    clock = yield from need(Clock)
+    return f"{size} at {clock.now()}"
+
+
+def test_do_joins_the_requirements_of_its_steps() -> None:
+    made: Effect[str, str, Registry | Clock] = stamped_size("ruff")
+    assert run(made, services=both_services) == Ok(value="41 at 1.5")
+
+
+def test_provided_leaves_an_effect_that_needs_nothing() -> None:
+    bounded: Effect[float, Never] = (need(Clock) >> now).provided(at(4))
+    assert run(bounded) == Ok(value=4)
+
+
+@do
+def inner_clock_then_outer() -> Steps[FrozenList[float], Never, Clock]:
+    before = yield from need(Clock) >> now
+    within = yield from (need(Clock) >> now).provided(at(9))
+    after = yield from need(Clock) >> now
+    return FrozenList((before, within, after))
+
+
+def test_provided_layers_over_the_outer_services_until_it_ends() -> None:
+    assert run(inner_clock_then_outer(), services=at(1)) == Ok(
+        value=FrozenList((1, 9, 1))
+    )
+
+
+def test_services_hold_the_types_they_were_provided_as() -> None:
+    provided = provides(FixedClock)(FixedClock(time=1))
+    assert (FixedClock in provided, FixedClock in at(1)) == (True, False)
+
+
+def test_a_service_is_found_by_the_type_it_was_provided_as() -> None:
+    with pytest.raises(LookupError):
+        _ = run(need(FixedClock), services=at(1))
