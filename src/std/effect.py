@@ -254,7 +254,7 @@ class Service[S](Protocol):
 
     @classmethod
     def provides(cls, implementation: S) -> Provides[Self]:
-        return Provides(FrozenList(((cls, _ready(implementation)),)))
+        return Provides(FrozenList(((cls, settled(Ok(value=implementation))),)))
 
     @classmethod
     def built_by[E, Rest = Never](
@@ -263,12 +263,12 @@ class Service[S](Protocol):
         return Provides(FrozenList(((cls, build),)))
 
 
-async def _given[A](implementation: A) -> Result[A, Never]:
-    return await sleep(0, Ok(value=implementation))
+async def _given[T, E](result: Result[T, E]) -> Result[T, E]:
+    return await sleep(0, result)
 
 
-def _ready[A](implementation: A) -> Effect[A]:
-    return Effect(partial(_given, implementation))
+def settled[T = Never, E = Never](result: Result[T, E]) -> Effect[T, E]:
+    return Effect(partial(_given, result))
 
 
 async def _provided[T, E](
@@ -325,7 +325,7 @@ def _running[T, E](
     return isinstance(found, Effect)
 
 
-async def _settled[T, E](
+async def _resolved[T, E](
     found: Effect[T, E, object] | Result[T, E] | T,
 ) -> Result[T, E]:
     if _running(found):
@@ -340,7 +340,7 @@ async def _next[T, U, E, F](
 ) -> Result[U, E | F]:
     match await first:
         case Ok(value=value):
-            return await _settled(step(value))
+            return await _resolved(step(value))
         case failure:
             return failure
 
@@ -355,7 +355,7 @@ async def _handled[U, E, F](
         case Effect() as fallback:
             return await fallback
         case _:
-            return await _settled(handle(error))
+            return await _resolved(handle(error))
 
 
 async def _recovered[T, U, E, F](
@@ -431,7 +431,7 @@ async def _on_success[T, E, F](
 ) -> Result[T, E | F]:
     match result := await first:
         case Ok(value=value):
-            return _unless_failed(await _settled(step(value)), result=result)
+            return _unless_failed(await _resolved(step(value)), result=result)
         case failure:
             return failure
 
@@ -443,7 +443,7 @@ async def _on_failure[T, E, F](
 ) -> Result[T, E | F]:
     match result := await first:
         case Err(error=error):
-            return _unless_failed(await _settled(step(error)), result=result)
+            return _unless_failed(await _resolved(step(error)), result=result)
         case success:
             return success
 

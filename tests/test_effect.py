@@ -30,6 +30,7 @@ from std.effect import (
     entered,
     gathered,
     scoped,
+    settled,
 )
 from std.record import error, record
 from std.result import Err, Ok, Result
@@ -333,6 +334,43 @@ def test_do_runs_again_from_its_first_step() -> None:
         Ok(value="2 then 3"),
         Err(error="3 is odd"),
         FrozenList((8,)),
+    )
+
+
+def test_settled_gives_the_result_it_was_made_from() -> None:
+    found: Effect[int] = settled(Ok(value=4))
+    missing: Effect[Never, str] = settled(Err(error="missing"))
+    assert (run(found), run(missing)) == (Ok(value=4), Err(error="missing"))
+
+
+def test_settled_steps_like_any_effect() -> None:
+    assert run(settled(Ok(value=4)) >> halved >> small) == Ok(value=2)
+
+
+def kept_below_three(number: int) -> Result[int, RefusedError]:
+    if number < 3:
+        return Ok(value=number)
+    return Err(error=RefusedError(reason=f"{number} is too big"))
+
+
+@do
+def checked_then_halved(
+    numbers: Iterator[int],
+) -> Steps[int, str | RefusedError]:
+    kept = yield from settled(kept_below_three(next(numbers)))
+    half = yield from halved(next(numbers))
+    return kept + half
+
+
+def test_do_takes_the_value_of_a_settled_ok() -> None:
+    assert run(checked_then_halved(iter((2, 6)))) == Ok(value=5)
+
+
+def test_do_stops_at_a_settled_err() -> None:
+    numbers = iter((8, 6))
+    assert (run(checked_then_halved(numbers)), FrozenList(numbers)) == (
+        Err(error=RefusedError(reason="8 is too big")),
+        FrozenList((6,)),
     )
 
 
