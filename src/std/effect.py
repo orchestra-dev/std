@@ -1,9 +1,15 @@
 import asyncio
-from asyncio import TaskGroup, as_completed, sleep, timeout, to_thread
+from asyncio import Future, TaskGroup, as_completed, sleep, timeout, to_thread
 from functools import partial
 from typing import Never, final
 lazy from asyncio import Task
-lazy from collections.abc import Awaitable, Callable, Iterable, Sequence
+lazy from collections.abc import (
+    Awaitable,
+    Callable,
+    Generator,
+    Iterable,
+    Sequence,
+)
 
 import std.result
 from std.collections import FrozenList
@@ -167,6 +173,46 @@ def paired[T, U, E, F](
     left, right = effects
     sides = (mapped(left, change=_left), mapped(right, change=_right))
     return mapped(gathered(sides), change=_pair)
+
+
+async def _kept[T, E](
+    effect: Effect[T, E], *, value: Future[T]
+) -> Result[T, E]:
+    result = await effect()
+    if isinstance(result, Ok):
+        value.set_result(result.value)
+    return result
+
+
+def value_of[T, E](effect: Effect[T, E]) -> Generator[Effect[T, E], None, T]:
+    value: Future[T] = Future()
+    yield partial(_kept, effect, value=value)
+    return value.result()
+
+
+def _finishing[T, E](
+    steps: Generator[Effect[object, E], None, T], *, value: Future[T]
+) -> Generator[Effect[object, E]]:
+    value.set_result((yield from steps))
+
+
+async def _sequenced[T, E](
+    steps: Callable[[], Generator[Effect[object, E], None, T]],
+) -> Result[T, E]:
+    value: Future[T] = Future()
+    running = _finishing(steps(), value=value)
+    for effect in running:
+        result = await effect()
+        if isinstance(result, Err):
+            running.close()
+            return result
+    return Ok(value=value.result())
+
+
+def sequenced[T, E](
+    steps: Callable[[], Generator[Effect[object, E], None, T]],
+) -> Effect[T, E]:
+    return partial(_sequenced, steps)
 
 
 async def _retried[T, E](

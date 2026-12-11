@@ -1,7 +1,7 @@
 from asyncio import Barrier, BrokenBarrierError, sleep
 from functools import partial
 from typing import final
-lazy from collections.abc import Iterator
+lazy from collections.abc import Generator, Iterator
 
 import pytest
 
@@ -20,7 +20,9 @@ from std.effect import (
     recovered,
     retried,
     run,
+    sequenced,
     succeeded,
+    value_of,
 )
 from std.record import error
 from std.result import Err, Ok, Result
@@ -247,4 +249,36 @@ def halved_and_named(number: int) -> Effect[tuple[int, str], str | int]:
 def test_paired_nests_to_hold_more_than_two() -> None:
     assert run(paired((halved_and_named(2), halved(8)))) == Ok(
         value=((1, "2"), 4)
+    )
+
+
+def halved_then_small(
+    numbers: Iterator[int],
+) -> Generator[Effect[object, str | int], None, str]:
+    half = yield from value_of(halved(next(numbers)))
+    kept = yield from value_of(small(half))
+    last = yield from value_of(halved(next(numbers)))
+    return f"{kept} then {last}"
+
+
+def test_sequenced_gives_each_step_the_values_before_it() -> None:
+    steps = sequenced(partial(halved_then_small, iter((4, 6))))
+    assert run(steps) == Ok(value="2 then 3")
+
+
+def test_sequenced_stops_at_the_first_failure() -> None:
+    numbers = iter((8, 6))
+    assert (
+        run(sequenced(partial(halved_then_small, numbers))),
+        FrozenList(numbers),
+    ) == (Err(error=4), FrozenList((6,)))
+
+
+def test_sequenced_runs_again_from_its_first_step() -> None:
+    numbers = iter((4, 6, 3, 8))
+    steps = sequenced(partial(halved_then_small, numbers))
+    assert (run(steps), run(steps), FrozenList(numbers)) == (
+        Ok(value="2 then 3"),
+        Err(error="3 is odd"),
+        FrozenList((8,)),
     )
