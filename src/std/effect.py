@@ -226,9 +226,7 @@ async def _done[T, E](steps: Callable[[], Steps[T, E]]) -> Result[T, E]:
     return Ok(value=value.result())
 
 
-def do[**P, T, E](
-    steps: Callable[P, Steps[T, E]],
-) -> Callable[P, Effect[T, E]]:
+def do[**P, T, E](steps: Callable[P, Steps[T, E]]) -> Callable[P, Effect[T, E]]:
     @wraps(steps)
     def made(*args: P.args, **kwargs: P.kwargs) -> Effect[T, E]:
         return Effect(partial(_done, partial(steps, *args, **kwargs)))
