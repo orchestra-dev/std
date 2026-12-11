@@ -10,6 +10,7 @@ from asyncio import (
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, suppress
 from contextvars import ContextVar
 from functools import partial, wraps
+from itertools import chain
 from typing import Final, Never, Protocol, Self, TypeIs, final, overload
 lazy from asyncio import Task
 lazy from collections.abc import (
@@ -17,6 +18,7 @@ lazy from collections.abc import (
     Callable,
     Generator,
     Iterable,
+    Iterator,
     Sequence,
 )
 lazy from contextlib import AbstractContextManager
@@ -76,33 +78,92 @@ class _Provided[A]:
 
 
 type _Services = FrozenOrderedDict[type, _Provided[object]]
-type _Builds[E] = Sequence[tuple[type, Effect[object, E, object]]]
+
+
+@final
+class _Build[E]:
+    __slots__: Sequence[str] = ("_build", "_tag")
+
+    def __init__(self, *, tag: type, build: Effect[object, E, object]) -> None:
+        self._tag: Final[type] = tag
+        self._build: Final[Effect[object, E, object]] = build
+
+    def tags(self) -> Iterator[type]:
+        yield self._tag
+
+    async def services(
+        self, stack: AsyncExitStack[bool | None]
+    ) -> Result[_Services, E]:
+        return await _within(stack, found=self._build) >> partial(
+            _serving, tag=self._tag
+        )
+
+
+@final
+class _Fed[E]:
+    __slots__: Sequence[str] = ("_parts",)
+
+    def __init__(self, parts: Sequence[_Builds[E]], /) -> None:
+        self._parts: Final[Sequence[_Builds[E]]] = parts
+
+    def tags(self) -> Iterator[type]:
+        return chain.from_iterable(part.tags() for part in self._parts)
+
+    async def services(
+        self, stack: AsyncExitStack[bool | None]
+    ) -> Result[_Services, E]:
+        return await _fed(stack, parts=self._parts, earlier=_no_services)
+
+
+@final
+class _Joined[E]:
+    __slots__: Sequence[str] = ("_parts",)
+
+    def __init__(self, parts: Sequence[_Builds[E]], /) -> None:
+        self._parts: Final[Sequence[_Builds[E]]] = parts
+
+    def tags(self) -> Iterator[type]:
+        return chain.from_iterable(part.tags() for part in self._parts)
+
+    async def services(
+        self, stack: AsyncExitStack[bool | None]
+    ) -> Result[_Services, E]:
+        return await _joined(stack, parts=self._parts, earlier=_no_services)
+
+
+type _Builds[E] = _Build[E] | _Fed[E] | _Joined[E]
+_nothing: Final[_Joined[Never]] = _Joined(())
 
 
 @final
 class Provides[R, E = Never, S = Never]:
     __slots__: Sequence[str] = ("_builds",)
 
-    def __init__(self, builds: _Builds[E], /) -> None:
+    def __init__(self, builds: _Builds[E] = _nothing, /) -> None:
         self._builds: Final[_Builds[E]] = builds
 
+    def __and__[O, F, Q](
+        self, other: Provides[O, F, Q]
+    ) -> Provides[R | O, E | F, S | Q]:
+        return Provides(_Joined((self._builds, other._builds)))
+
     @overload
-    def __and__[O, F](
+    def __rshift__[O, F](
         self, other: Provides[O, F]
     ) -> Provides[R | O, E | F, S]: ...
 
     @overload
-    def __and__[O, F, Rest = Never](
+    def __rshift__[O, F, Rest = Never](
         self, other: Provides[O, F, R | Rest]
     ) -> Provides[R | O, E | F, S | Rest]: ...
 
-    def __and__[O, F, Rest](
+    def __rshift__[O, F, Rest](
         self, other: Provides[O, F, R | Rest]
     ) -> Provides[R | O, E | F, S | Rest]:
-        return Provides(FrozenList((*self._builds, *other._builds)))
+        return Provides(_Fed((self._builds, other._builds)))
 
     def __contains__(self, tag: type[R]) -> bool:
-        return any(provided is tag for provided, _ in self._builds)
+        return any(provided is tag for provided in self._builds.tags())
 
     @overload
     def provide[T, F](self, found: Effect[T, F]) -> Effect[T, E | F, S]: ...
@@ -139,7 +200,9 @@ class Effect[T, E = Never, R = Never]:
         return value.result()
 
     def __rshift__[U, F = Never, S = Never](
-        self, step: Callable[[T], Effect[U, F, S] | Result[U, F] | U]
+        self,
+        step: Callable[[T], Effect[U, F, S] | Result[U, F] | U]
+        | Effect[U, F, S],
     ) -> Effect[U, E | F, R | S]:
         return Effect(partial(_next, self, step=step))
 
@@ -254,13 +317,15 @@ class Service[S](Protocol):
 
     @classmethod
     def provides(cls, implementation: S) -> Provides[Self]:
-        return Provides(FrozenList(((cls, settled(Ok(value=implementation))),)))
+        return Provides(
+            _Build(tag=cls, build=settled(Ok(value=implementation)))
+        )
 
     @classmethod
     def built_by[E, Rest = Never](
         cls, build: Effect[S, E, Scope | Rest]
     ) -> Provides[Self, E, Rest]:
-        return Provides(FrozenList(((cls, build),)))
+        return Provides(_Build(tag=cls, build=build))
 
 
 async def _given[T, E](result: Result[T, E]) -> Result[T, E]:
@@ -281,25 +346,61 @@ async def _provided[T, E](
         _provided_services.reset(token)
 
 
+def _serving(implementation: object, *, tag: type) -> _Services:
+    return FrozenOrderedDict({
+        tag: _Provided(tag=tag, implementation=implementation)
+    })
+
+
+async def _fed[E](
+    stack: AsyncExitStack[bool | None],
+    *,
+    parts: Sequence[_Builds[E]],
+    earlier: _Services,
+) -> Result[_Services, E]:
+    match parts:
+        case [first, *rest]:
+            match await _provided(first.services(stack), services=earlier):
+                case Ok(value=later):
+                    return await _fed(
+                        stack, parts=rest, earlier=earlier | later
+                    )
+                case failure:
+                    return failure
+        case _:
+            return Ok(value=earlier)
+
+
+async def _joined[E](
+    stack: AsyncExitStack[bool | None],
+    *,
+    parts: Sequence[_Builds[E]],
+    earlier: _Services,
+) -> Result[_Services, E]:
+    match parts:
+        case [first, *rest]:
+            match await first.services(stack):
+                case Ok(value=later):
+                    return await _joined(
+                        stack, parts=rest, earlier=earlier | later
+                    )
+                case failure:
+                    return failure
+        case _:
+            return Ok(value=earlier)
+
+
 async def _built[T, E, F](
     stack: AsyncExitStack[bool | None],
     *,
     found: Effect[T, F, object],
     builds: _Builds[E],
 ) -> Result[T, E | F]:
-    match builds:
-        case [(tag, build), *rest]:
-            match await _within(stack, found=build):
-                case Ok(value=implementation):
-                    provided = _Provided(tag=tag, implementation=implementation)
-                    return await _provided(
-                        _built(stack, found=found, builds=rest),
-                        services=FrozenOrderedDict({tag: provided}),
-                    )
-                case failure:
-                    return failure
-        case _:
-            return await found
+    match await builds.services(stack):
+        case Ok(value=services):
+            return await _provided(found, services=services)
+        case failure:
+            return failure
 
 
 type Steps[T, E, R = Never] = Generator[Effect[object, E, R], None, T]
@@ -333,29 +434,30 @@ async def _resolved[T, E](
     return outcome(found)
 
 
+async def _continued[A, U, F](
+    given: A,
+    *,
+    step: Callable[[A], Effect[U, F, object] | Result[U, F] | U]
+    | Effect[U, F, object],
+) -> Result[U, F]:
+    match step:
+        case Effect() as following:
+            return await following
+        case _:
+            return await _resolved(step(given))
+
+
 async def _next[T, U, E, F](
     first: Effect[T, E, object],
     *,
-    step: Callable[[T], Effect[U, F, object] | Result[U, F] | U],
+    step: Callable[[T], Effect[U, F, object] | Result[U, F] | U]
+    | Effect[U, F, object],
 ) -> Result[U, E | F]:
     match await first:
         case Ok(value=value):
-            return await _resolved(step(value))
+            return await _continued(value, step=step)
         case failure:
             return failure
-
-
-async def _handled[U, E, F](
-    error: E,
-    *,
-    handle: Callable[[E], Effect[U, F, object] | Result[U, F] | U]
-    | Effect[U, F, object],
-) -> Result[U, F]:
-    match handle:
-        case Effect() as fallback:
-            return await fallback
-        case _:
-            return await _resolved(handle(error))
 
 
 async def _recovered[T, U, E, F](
@@ -366,7 +468,7 @@ async def _recovered[T, U, E, F](
 ) -> Result[T | U, F]:
     match await first:
         case Err(error=error):
-            return await _handled(error, handle=handle)
+            return await _continued(error, step=handle)
         case success:
             return success
 
@@ -383,7 +485,7 @@ async def _handled_if_caught[U, X, F, Rest](
 ) -> Result[U, F | Rest]:
     match split:
         case Ok(value=caught):
-            return await _handled(caught, handle=handle)
+            return await _continued(caught, step=handle)
         case uncaught:
             return uncaught
 

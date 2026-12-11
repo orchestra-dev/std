@@ -386,6 +386,22 @@ class TextLength:
         return self
 
 
+def test_a_step_may_be_an_effect_that_runs_next() -> None:
+    joined: Effect[int, str | int] = halved(4) >> small(1)
+    assert (
+        run(joined),
+        run(halved(3) >> small(1)),
+        run(halved(4) >> small(3)),
+    ) == (Ok(value=1), Err(error="3 is odd"), Err(error=3))
+
+
+def test_an_effect_step_joins_its_requirements() -> None:
+    joined: Effect[float, str, Registry | Clock] = sized("uv") >> (
+        Clock.need() >> now
+    )
+    assert run(both_services.provide(joined)) == Ok(value=1.5)
+
+
 def test_a_step_must_take_the_value_before_it() -> None:
     fits: Effect[int, str] = halved(4) >> str >> TextLength()
     _ = assert_type(halved(4) >> TextLength(), TextLength)
@@ -699,7 +715,7 @@ def test_an_inner_service_holds_only_until_its_effect_ends() -> None:
 
 
 def test_services_hold_the_tags_they_provide() -> None:
-    unprovided: Provides[Clock] = Provides(FrozenList())
+    unprovided: Provides[Clock] = Provides()
     assert (
         Clock in both_services,
         Registry in both_services,
@@ -708,7 +724,7 @@ def test_services_hold_the_tags_they_provide() -> None:
 
 
 def test_a_missing_service_fails_with_a_lookup_error() -> None:
-    unprovided: Provides[Clock] = Provides(FrozenList())
+    unprovided: Provides[Clock] = Provides()
     with pytest.raises(LookupError):
         _ = run(unprovided.provide(Clock.need()))
 
@@ -1183,12 +1199,23 @@ def test_providing_a_build_trades_its_tag_for_its_needs_and_failures() -> None:
     _ = assert_type(without_registry, NeedingClockAndLabel)
     _ = assert_type(without_both, NeedingClock)
     _ = assert_type(ready, NeedingNothingFailingBoth)
-    _ = assert_type((both & at(1)).provide(needing), NeedingClock)
-    _ = assert_type((at(1) & both).provide(needing), NeedingNothingFailingBoth)
-    assert (run(ready), run((at(1) & both).provide(needing))) == (
+    _ = assert_type((both >> at(1)).provide(needing), NeedingClock)
+    _ = assert_type((at(1) >> both).provide(needing), NeedingNothingFailingBoth)
+    _ = assert_type((at(1) & both).provide(needing), NeedingClock)
+    assert (run(ready), run((at(1) >> both).provide(needing))) == (
         Ok(value="<2 at 2]"),
         Ok(value="<1 at 1]"),
     )
+
+
+def test_joined_builds_see_only_the_services_outside() -> None:
+    journal: Journal = Queue()
+    building = Registry.built_by(timed_registry(journal))
+    assert (
+        run(at(2).provide((at(1) & building).provide(sized("uv")))),
+        run(at(2).provide((building & at(1)).provide(sized("uv")))),
+        run(at(2).provide((at(1) >> building).provide(sized("uv")))),
+    ) == (Ok(value=2), Ok(value=2), Ok(value=1))
 
 
 def test_a_build_fed_by_services_needs_nothing() -> None:
