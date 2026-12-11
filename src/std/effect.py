@@ -1,7 +1,7 @@
 from asyncio import Future, TaskGroup, as_completed, sleep, timeout, to_thread
 from contextvars import ContextVar
 from functools import partial, wraps
-from typing import Final, Never, TypeIs, final
+from typing import Final, Never, Self, TypeIs, final
 lazy from asyncio import Task
 lazy from collections.abc import (
     Awaitable,
@@ -23,23 +23,23 @@ class TimedOut:
 
 
 @final
-class _Service[A]:
-    __slots__: Sequence[str] = ("_implementation", "_kind")
+class _Provided[A]:
+    __slots__: Sequence[str] = ("_implementation", "_tag")
 
-    def __init__(self, *, kind: type[A], implementation: A) -> None:
-        self._kind: Final[type[A]] = kind
+    def __init__(self, *, tag: type, implementation: A) -> None:
+        self._tag: Final[type] = tag
         self._implementation: Final[A] = implementation
 
     @property
-    def kind(self) -> type[A]:
-        return self._kind
+    def tag(self) -> type:
+        return self._tag
 
     @property
     def implementation(self) -> A:
         return self._implementation
 
 
-type _Services = FrozenOrderedDict[type, _Service[object]]
+type _Services = FrozenOrderedDict[type, _Provided[object]]
 
 
 @final
@@ -52,10 +52,12 @@ class Provides[R]:
     def __and__[S](self, other: Provides[S]) -> Provides[R | S]:
         return Provides(self._services | other._services)
 
-    def __contains__(self, service: type[R]) -> bool:
-        return service in self._services
+    def __contains__(self, tag: type[R]) -> bool:
+        return tag in self._services
 
-    def __call__[T, E](self, found: Effect[T, E, R]) -> Effect[T, E]:
+    def provide[T, E, Rest = Never](
+        self, found: Effect[T, E, R | Rest]
+    ) -> Effect[T, E, Rest]:
         return Effect(partial(_provided, found, services=self._services))
 
 
@@ -95,21 +97,6 @@ class Effect[T, E = Never, R = Never]:
     def limited(self, *, seconds: float) -> Effect[T, E | TimedOut, R]:
         return Effect(partial(_limited, self, seconds=seconds))
 
-    def provided(self, services: Provides[R]) -> Effect[T, E]:
-        return services(self)
-
-
-def _provision[A](implementation: A, *, service: type[A]) -> Provides[A]:
-    return Provides(
-        FrozenOrderedDict((
-            (service, _Service(kind=service, implementation=implementation)),
-        ))
-    )
-
-
-def provides[A](service: type[A]) -> Callable[[A], Provides[A]]:
-    return partial(_provision, service=service)
-
 
 _no_services: Final[_Services] = FrozenOrderedDict()
 _provided_services: Final[ContextVar[_Services]] = ContextVar(
@@ -118,26 +105,38 @@ _provided_services: Final[ContextVar[_Services]] = ContextVar(
 
 
 def _serves[A](
-    found: _Service[object], *, service: type[A]
-) -> TypeIs[_Service[A]]:
-    return found.kind is service
+    found: _Provided[object], *, tag: type[Service[A]]
+) -> TypeIs[_Provided[A]]:
+    return found.tag is tag
 
 
-def _found[A](service: type[A]) -> A:
+def _found[A](tag: type[Service[A]]) -> A:
     services = _provided_services.get()
-    match services.get(service):
-        case _Service() as found if _serves(found, service=service):
+    match services.get(tag):
+        case _Provided() as found if _serves(found, tag=tag):
             return found.implementation
         case _:
-            raise LookupError(service)
+            raise LookupError(tag)
 
 
-async def _needed[A](service: type[A]) -> Result[A, Never]:
-    return await sleep(0, Ok(value=_found(service)))
+async def _needed[A](tag: type[Service[A]]) -> Result[A, Never]:
+    return await sleep(0, Ok(value=_found(tag)))
 
 
-def need[A](service: type[A]) -> Effect[A, Never, A]:
-    return Effect(partial(_needed, service))
+class Service[S]:
+    __slots__: Sequence[str] = ()
+
+    @classmethod
+    def need(cls) -> Effect[S, Never, Self]:
+        return Effect(partial(_needed, cls))
+
+    @classmethod
+    def provides(cls, implementation: S) -> Provides[Self]:
+        return Provides(
+            FrozenOrderedDict((
+                (cls, _Provided(tag=cls, implementation=implementation)),
+            ))
+        )
 
 
 async def _provided[T, E](
