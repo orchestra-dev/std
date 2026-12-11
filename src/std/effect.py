@@ -1,7 +1,7 @@
 import asyncio
 from asyncio import TaskGroup, as_completed, sleep, timeout, to_thread
 from functools import partial
-from typing import final
+from typing import Never, final
 lazy from asyncio import Task
 lazy from collections.abc import Awaitable, Callable, Iterable, Sequence
 
@@ -11,8 +11,6 @@ from std.record import record
 from std.result import Err, Ok, Result, collected
 
 type Effect[T, E] = Callable[[], Awaitable[Result[T, E]]]
-type Success[T] = Callable[[], Awaitable[Ok[T]]]
-type Failure[E] = Callable[[], Awaitable[Err[E]]]
 
 
 @final
@@ -25,11 +23,11 @@ async def _settled[R](result: R) -> R:
     return await sleep(0, result)
 
 
-def succeeded[T](value: T) -> Success[T]:
+def succeeded[T](value: T) -> Effect[T, Never]:
     return partial(_settled, Ok(value=value))
 
 
-def failed[E](error: E) -> Failure[E]:
+def failed[E](error: E) -> Effect[Never, E]:
     return partial(_settled, Err(error=error))
 
 
@@ -75,9 +73,9 @@ def mapped[T, U, E](
     return partial(_mapped, effect, change=change)
 
 
-async def _chained[T, U, E](
-    effect: Effect[T, E], *, step: Callable[[T], Effect[U, E]]
-) -> Result[U, E]:
+async def _chained[T, U, E, F](
+    effect: Effect[T, E], *, step: Callable[[T], Effect[U, F]]
+) -> Result[U, E | F]:
     match await effect():
         case Ok(value=value):
             return await step(value)()
@@ -85,15 +83,15 @@ async def _chained[T, U, E](
             return failure
 
 
-def chained[T, U, E](
-    effect: Effect[T, E], *, step: Callable[[T], Effect[U, E]]
-) -> Effect[U, E]:
+def chained[T, U, E, F](
+    effect: Effect[T, E], *, step: Callable[[T], Effect[U, F]]
+) -> Effect[U, E | F]:
     return partial(_chained, effect, step=step)
 
 
-async def _recovered[T, E, F](
-    effect: Effect[T, E], *, handle: Callable[[E], Effect[T, F]]
-) -> Result[T, F]:
+async def _recovered[T, U, E, F](
+    effect: Effect[T, E], *, handle: Callable[[E], Effect[U, F]]
+) -> Result[T | U, F]:
     match await effect():
         case Err(error=error):
             return await handle(error)()
@@ -101,9 +99,9 @@ async def _recovered[T, E, F](
             return success
 
 
-def recovered[T, E, F](
-    effect: Effect[T, E], *, handle: Callable[[E], Effect[T, F]]
-) -> Effect[T, F]:
+def recovered[T, U, E, F](
+    effect: Effect[T, E], *, handle: Callable[[E], Effect[U, F]]
+) -> Effect[T | U, F]:
     return partial(_recovered, effect, handle=handle)
 
 
@@ -149,20 +147,12 @@ def retried[T, E](effect: Effect[T, E], *, attempts: int) -> Effect[T, E]:
     return partial(_retried, effect, attempts=attempts)
 
 
-def _widened[T, E](result: Result[T, E]) -> Result[T, E | TimedOut]:
-    match result:
-        case Err(error=error):
-            return Err(error=error)
-        case success:
-            return success
-
-
 async def _limited[T, E](
     effect: Effect[T, E], *, seconds: float
 ) -> Result[T, E | TimedOut]:
     try:
         async with timeout(seconds):
-            return _widened(await effect())
+            return await effect()
     except TimeoutError:
         return Err(error=TimedOut(seconds=seconds))
 

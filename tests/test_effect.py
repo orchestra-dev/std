@@ -200,3 +200,27 @@ def test_limited_keeps_the_outcome_of_an_effect_that_finishes() -> None:
         run(limited(halved(8), seconds=60)),
         run(limited(halved(3), seconds=60)),
     ) == (Ok(value=4), Err(error="3 is odd"))
+
+
+def small(number: int) -> Effect[int, int]:
+    if number > 2:
+        return failed(number)
+    return succeeded(number)
+
+
+def halved_small(number: int) -> Effect[int, str | int]:
+    return chained(halved(number), step=small)
+
+
+def test_chained_joins_the_failures_of_both_steps() -> None:
+    assert run(gathered(map(halved_small, (4, 2)))) == Ok(
+        value=FrozenList((2, 1))
+    )
+    assert (run(halved_small(8)), run(halved_small(3))) == (
+        Err(error=4),
+        Err(error="3 is odd"),
+    )
+
+
+def test_gathered_joins_the_failures_of_its_effects() -> None:
+    assert run(gathered((halved(4), small(2), small(3)))) == Err(error=3)
