@@ -8,6 +8,7 @@ import pytest
 from std.collections import FrozenList
 from std.effect import (
     Effect,
+    Steps,
     TimedOut,
     attempted,
     awaited,
@@ -15,7 +16,6 @@ from std.effect import (
     effect,
     gathered,
     run,
-    Steps,
     sequenced,
 )
 from std.record import error
