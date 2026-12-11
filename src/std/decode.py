@@ -1,7 +1,7 @@
 import re
 from functools import cache
 from tomllib import TOMLDecodeError, loads
-from typing import Annotated, Final, Protocol, TypeIs, final
+from typing import Annotated, Final, TypeIs, final
 lazy from collections.abc import Mapping, Sequence
 
 from pydantic import (
@@ -13,6 +13,7 @@ from pydantic import (
     ValidationError,
     with_config,
 )
+from pydantic_core import PydanticSerializationError, to_json
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
@@ -37,18 +38,16 @@ type Recoverable[T] = Annotated[
 ]
 
 
-class _Decode(Protocol):
-    def __call__[T](
-        self, text: str, *, schema: type[T]
-    ) -> Result[T, Malformed]: ...
-
-
 def _is_mapping(value: object) -> TypeIs[Mapping[object, object]]:
     return isinstance(value, Mapping)
 
 
 def _is_sequence(value: object) -> TypeIs[Sequence[object]]:
     return isinstance(value, list | tuple)
+
+
+def _plain(value: object) -> object:
+    return dict(value) if _is_mapping(value) else value
 
 
 def _allows_untyped(value: object) -> bool:
@@ -153,7 +152,15 @@ def validate[T](value: object, *, schema: type[T]) -> Result[T, Malformed]:
     if isinstance(adapter, Err):
         return adapter
     try:
-        return Ok(value=adapter.value.validate_python(value, strict=True))
+        _ = adapter.value.validate_json(
+            to_json(value, inf_nan_mode="constants", fallback=_plain),
+            strict=True,
+        )
+        return Ok(value=adapter.value.validate_python(value))
+    except PydanticSerializationError:
+        return Err(
+            error=Malformed(message=f"Invalid data for {schema.__name__}")
+        )
     except ValidationError as error:
         return Err(
             error=Malformed(
@@ -172,9 +179,3 @@ def decode_toml[T](text: str, *, schema: type[T]) -> Result[T, Malformed]:
             )
         )
     return validate(contents, schema=schema)
-
-
-def optional[T](
-    decode: _Decode, *, text: str | None, schema: type[T]
-) -> Result[T, Malformed] | None:
-    return decode(text, schema=schema) if text is not None else None
