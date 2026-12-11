@@ -93,23 +93,23 @@ class Effect[T, E = Never, R = Never]:
     ) -> Effect[tuple[T, U], E | F, R | S]:
         return gathered((self >> _left, other >> _right)) >> _pair
 
-    def catching[X](self, kind: type[X]) -> Catching[T, E, R, X]:
-        return Catching(self, kind=kind)
+    def on[X](self, kind: type[X]) -> On[T, E, R, X]:
+        return On(self, kind=kind)
 
     def failing_as[F](self, convert: Callable[[E], F]) -> Effect[T, F, R]:
         return Effect(partial(_failing_as, self, convert=convert))
 
-    def tapped[F = Never, S = Never](
+    def on_success[F = Never, S = Never](
         self,
         step: Callable[[T], Effect[object, F, S] | Result[object, F] | object],
     ) -> Effect[T, E | F, R | S]:
-        return Effect(partial(_tapped, self, step=step))
+        return Effect(partial(_on_success, self, step=step))
 
-    def tapped_failure[F = Never, S = Never](
+    def on_failure[F = Never, S = Never](
         self,
         step: Callable[[E], Effect[object, F, S] | Result[object, F] | object],
     ) -> Effect[T, E | F, R | S]:
-        return Effect(partial(_tapped_failure, self, step=step))
+        return Effect(partial(_on_failure, self, step=step))
 
     def retried(self, *, attempts: int) -> Effect[T, E, R]:
         return Effect(partial(_retried, self, attempts=attempts))
@@ -119,7 +119,7 @@ class Effect[T, E = Never, R = Never]:
 
 
 @final
-class Catching[T, E, R, X]:
+class On[T, E, R, X]:
     __slots__: Sequence[str] = ("_found", "_kind")
 
     def __init__(self, found: Effect[T, E, R], /, *, kind: type[X]) -> None:
@@ -128,20 +128,20 @@ class Catching[T, E, R, X]:
 
     @overload
     def __or__[U, F = Never, S = Never](
-        self: Catching[T, X, R, X],
+        self: On[T, X, R, X],
         handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
         | Effect[U, F, S],
     ) -> Effect[T | U, F, R | S]: ...
 
     @overload
     def __or__[U, F = Never, S = Never, Rest = Never](
-        self: Catching[T, X | Rest, R, X],
+        self: On[T, X | Rest, R, X],
         handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
         | Effect[U, F, S],
     ) -> Effect[T | U, F | Rest, R | S]: ...
 
     def __or__[U, F, S, Rest](
-        self: Catching[T, X | Rest, R, X],
+        self: On[T, X | Rest, R, X],
         handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
         | Effect[U, F, S],
     ) -> Effect[T | U, F | Rest, R | S]:
@@ -295,7 +295,7 @@ async def _caught[T, U, X, F, Rest](
     match await first:
         case Err() as failure:
             return await _handled_if_caught(
-                failure.catching(kind) | _held, handle=handle
+                failure.on(kind) | _held, handle=handle
             )
         case success:
             return success
@@ -321,7 +321,7 @@ def _unless_failed[T, E, F](
             return result
 
 
-async def _tapped[T, E, F](
+async def _on_success[T, E, F](
     first: Effect[T, E, object],
     *,
     step: Callable[[T], Effect[object, F, object] | Result[object, F] | object],
@@ -333,7 +333,7 @@ async def _tapped[T, E, F](
             return failure
 
 
-async def _tapped_failure[T, E, F](
+async def _on_failure[T, E, F](
     first: Effect[T, E, object],
     *,
     step: Callable[[E], Effect[object, F, object] | Result[object, F] | object],

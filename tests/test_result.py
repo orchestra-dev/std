@@ -172,17 +172,17 @@ type CheckedOrText = Ok[int] | Ok[str] | Err[str]
 type CheckedOrSize = Ok[int] | Err[int]
 
 
-def test_catching_recovers_one_failure_and_keeps_the_others() -> None:
-    caught_size = checked(8).catching(int) | str
-    caught_reason = checked(3).catching(str) | len
+def test_on_recovers_one_failure_and_keeps_the_others() -> None:
+    caught_size = checked(8).on(int) | str
+    caught_reason = checked(3).on(str) | len
     _ = assert_type(caught_size, CheckedOrText)
     _ = assert_type(caught_reason, CheckedOrSize)
     assert (
         caught_size,
-        checked(3).catching(int) | str,
+        checked(3).on(int) | str,
         caught_reason,
-        checked(8).catching(str) | len,
-        checked(4).catching(int) | str,
+        checked(8).on(str) | len,
+        checked(4).on(int) | str,
     ) == (
         Ok(value="4"),
         Err(error="3 is odd"),
@@ -195,15 +195,12 @@ def test_catching_recovers_one_failure_and_keeps_the_others() -> None:
 type NeverFailing = Ok[int] | Err[Never]
 
 
-def test_catching_the_only_failure_leaves_none() -> None:
-    measured = halved(3).catching(str) | len
+def test_on_the_only_failure_leaves_none() -> None:
+    measured = halved(3).on(str) | len
     _ = assert_type(measured, NeverFailing)
-    assert (measured, halved(8).catching(str) | len) == (
-        Ok(value=8),
-        Ok(value=4),
-    )
+    assert (measured, halved(8).on(str) | len) == (Ok(value=8), Ok(value=4))
 
 
-def test_catching_needs_a_handler_of_the_caught_failure() -> None:
+def test_on_needs_a_handler_of_the_caught_failure() -> None:
     with pytest.raises(TypeError, match="len"):
-        _ = assert_type(Err(error=3).catching(int) | TextLength(), TextLength)
+        _ = assert_type(Err(error=3).on(int) | TextLength(), TextLength)

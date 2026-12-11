@@ -37,7 +37,7 @@ class Ok[T]:
     def __or__(self, _: Callable[[Never], object]) -> Ok[T]:
         return self
 
-    def catching(self, _: type[object]) -> Self:
+    def on(self, _: type[object]) -> Self:
         return self
 
 
@@ -76,8 +76,8 @@ class Err[E]:
     ) -> Ok[U] | Err[F]:
         return outcome(handle(self._error))
 
-    def catching[X](self, kind: type[X]) -> CatchingErr[E, X]:
-        return CatchingErr(self, kind=kind)
+    def on[X](self, kind: type[X]) -> OnErr[E, X]:
+        return OnErr(self, kind=kind)
 
 
 def _caught[X, Rest](
@@ -109,7 +109,7 @@ def _split[X, Rest](
 
 
 @final
-class CatchingErr[E, X]:
+class OnErr[E, X]:
     __slots__: Sequence[str] = ("_failure", "_kind")
 
     def __init__(self, failure: Err[E], /, *, kind: type[X]) -> None:
@@ -118,18 +118,16 @@ class CatchingErr[E, X]:
 
     @overload
     def __or__[U, F = Never](
-        self: CatchingErr[X, X], handle: Callable[[X], Ok[U] | Err[F] | U]
+        self: OnErr[X, X], handle: Callable[[X], Ok[U] | Err[F] | U]
     ) -> Ok[U] | Err[F]: ...
 
     @overload
     def __or__[U, F = Never, Rest = Never](
-        self: CatchingErr[X | Rest, X],
-        handle: Callable[[X], Ok[U] | Err[F] | U],
+        self: OnErr[X | Rest, X], handle: Callable[[X], Ok[U] | Err[F] | U]
     ) -> Ok[U] | Err[F | Rest]: ...
 
     def __or__[U, F, Rest](
-        self: CatchingErr[X | Rest, X],
-        handle: Callable[[X], Ok[U] | Err[F] | U],
+        self: OnErr[X | Rest, X], handle: Callable[[X], Ok[U] | Err[F] | U]
     ) -> Ok[U] | Err[F | Rest]:
         match _split(self._failure, kind=self._kind):
             case Ok(value=caught):
