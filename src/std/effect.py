@@ -223,7 +223,7 @@ class Effect[T, E = Never, R = Never]:
         return On(self, kind=kind)
 
     def merged(self) -> Effect[T | E, Never, R]:
-        return self | _held
+        return Effect(partial(_merged, self))
 
     def failing_as[F](self, convert: Callable[[E], F]) -> Effect[T, F, R]:
         return Effect(partial(_failing_as, self, convert=convert))
@@ -311,7 +311,7 @@ def _found[A](tag: type[Service[A]]) -> A:
 
 
 async def _needed[A](tag: type[Service[A]]) -> Result[A, Never]:
-    return await sleep(0, Ok(value=_found(tag)))
+    return await sleep(0, Ok(_found(tag)))
 
 
 class Service[S](Protocol):
@@ -321,9 +321,7 @@ class Service[S](Protocol):
 
     @classmethod
     def provides(cls, implementation: S) -> Provides[Self]:
-        return Provides(
-            _Build(tag=cls, build=settled(Ok(value=implementation)))
-        )
+        return Provides(_Build(tag=cls, build=settled(Ok(implementation))))
 
     @classmethod
     def built_by[E, Rest = Never](
@@ -365,14 +363,14 @@ async def _fed[E](
     match parts:
         case [first, *rest]:
             match await _provided(first.services(stack), services=earlier):
-                case Ok(value=later):
+                case Ok(later):
                     return await _fed(
                         stack, parts=rest, earlier=earlier | later
                     )
                 case failure:
                     return failure
         case _:
-            return Ok(value=earlier)
+            return Ok(earlier)
 
 
 async def _joined[E](
@@ -384,14 +382,14 @@ async def _joined[E](
     match parts:
         case [first, *rest]:
             match await first.services(stack):
-                case Ok(value=later):
+                case Ok(later):
                     return await _joined(
                         stack, parts=rest, earlier=earlier | later
                     )
                 case failure:
                     return failure
         case _:
-            return Ok(value=earlier)
+            return Ok(earlier)
 
 
 async def _built[T, E, F](
@@ -401,7 +399,7 @@ async def _built[T, E, F](
     builds: _Builds[E],
 ) -> Result[T, E | F]:
     match await builds.services(stack):
-        case Ok(value=services):
+        case Ok(services):
             return await _provided(found, services=services)
         case failure:
             return failure
@@ -458,7 +456,7 @@ async def _next[T, U, E, F](
     | Effect[U, F, object],
 ) -> Result[U, E | F]:
     match await first:
-        case Ok(value=value):
+        case Ok(value):
             return await _continued(value, step=step)
         case failure:
             return failure
@@ -471,14 +469,14 @@ async def _recovered[T, U, E, F](
     | Effect[U, F, object],
 ) -> Result[T | U, F]:
     match await first:
-        case Err(error=error):
+        case Err(error):
             return await _continued(error, step=handle)
         case success:
             return success
 
 
-def _held[X](error: X) -> Ok[X]:
-    return Ok(value=error)
+async def _merged[T, E](found: Effect[T, E, object]) -> Ok[T | E]:
+    return (await found).merged()
 
 
 async def _handled_if_caught[U, X, F, Rest](
@@ -488,7 +486,7 @@ async def _handled_if_caught[U, X, F, Rest](
     | Effect[U, F, object],
 ) -> Result[U, F | Rest]:
     match split:
-        case Ok(value=caught):
+        case Ok(caught):
             return await _continued(caught, step=handle)
         case uncaught:
             return uncaught
@@ -504,7 +502,7 @@ async def _caught[T, U, X, F, Rest](
     match await first:
         case Err() as failure:
             return await _handled_if_caught(
-                failure.on(kind) | _held, handle=handle
+                failure.on(kind) | Ok, handle=handle
             )
         case success:
             return success
@@ -522,7 +520,7 @@ async def _on_success[T, E, F](
     step: Callable[[T], Effect[object, F, object] | Result[object, F] | object],
 ) -> Result[T, E | F]:
     match result := await first:
-        case Ok(value=value):
+        case Ok(value):
             seen = await _resolved(step(value))
             return result.on_success(lambda _: seen)
         case failure:
@@ -535,7 +533,7 @@ async def _on_failure[T, E, F](
     step: Callable[[E], Effect[object, F, object] | Result[object, F] | object],
 ) -> Result[T, E | F]:
     match result := await first:
-        case Err(error=error):
+        case Err(error):
             seen = await _resolved(step(error))
             return result.on_failure(lambda _: seen)
         case success:
@@ -548,7 +546,7 @@ async def _attempted[T, E, X: Exception](
     try:
         return outcome(await to_thread(work))
     except catch as error:
-        return Err(error=error)
+        return Err(error)
 
 
 @overload
@@ -573,9 +571,9 @@ async def _awaited[T, X: Exception](
     work: Callable[[], Awaitable[T]], *, catch: type[X]
 ) -> Result[T, X]:
     try:
-        return Ok(value=await work())
+        return Ok(await work())
     except catch as error:
-        return Err(error=error)
+        return Err(error)
 
 
 def awaited[T, X: Exception](
@@ -708,7 +706,7 @@ async def _done[T, E](steps: Callable[[], Steps[T, E, object]]) -> Result[T, E]:
         if isinstance(result, Err):
             running.close()
             return result
-    return Ok(value=value.result())
+    return Ok(value.result())
 
 
 def do[**P, T, E, R](
@@ -737,7 +735,7 @@ async def _limited[T, E](
         async with timeout(seconds):
             return await found
     except TimeoutError:
-        return Err(error=TimedOut(seconds=seconds))
+        return Err(TimedOut(seconds=seconds))
 
 
 async def _ensured[T, E](
@@ -843,11 +841,11 @@ async def _entered[A, X: Exception](
     try:
         match manager():
             case AbstractAsyncContextManager() as opened:
-                return Ok(value=await stack.enter_async_context(opened))
+                return Ok(await stack.enter_async_context(opened))
             case opened:
-                return Ok(value=stack.enter_context(opened))
+                return Ok(stack.enter_context(opened))
     except catch as error:
-        return Err(error=error)
+        return Err(error)
 
 
 def entered[A, X: Exception](

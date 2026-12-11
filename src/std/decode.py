@@ -101,17 +101,17 @@ def _adapter[T](schema: type[T]) -> Result[TypeAdapter[T], Malformed]:
         compiled = TypeAdapter(schema)
     except PydanticUserError as error:
         return Err(
-            error=Malformed(
+            Malformed(
                 message=f"The schema for {schema.__name__} doesn't compile: {error}"
             )
         )
     if _allows_untyped(compiled.core_schema):
         return Err(
-            error=Malformed(
+            Malformed(
                 message=f"The schema for {schema.__name__} allows untyped values"
             )
         )
-    return Ok(value=compiled)
+    return Ok(compiled)
 
 
 def _validation_message[T](
@@ -133,15 +133,15 @@ def decode_json[T](text: str, *, schema: type[T]) -> Result[T, Malformed]:
     if any(
         match.lastgroup == "number" for match in _NON_JSON_NUMBER.finditer(text)
     ):
-        return Err(error=Malformed(message="Invalid JSON number literal"))
+        return Err(Malformed(message="Invalid JSON number literal"))
     adapter: Result[TypeAdapter[T], Malformed] = _adapter(schema)
     if isinstance(adapter, Err):
         return adapter
     try:
-        return Ok(value=adapter.value.validate_json(text, strict=True))
+        return Ok(adapter.value.validate_json(text, strict=True))
     except ValidationError as error:
         return Err(
-            error=Malformed(
+            Malformed(
                 message=_validation_message("JSON", schema=schema, error=error)
             )
         )
@@ -156,14 +156,12 @@ def validate[T](value: object, *, schema: type[T]) -> Result[T, Malformed]:
             to_json(value, inf_nan_mode="constants", fallback=_plain),
             strict=True,
         )
-        return Ok(value=adapter.value.validate_python(value))
+        return Ok(adapter.value.validate_python(value))
     except PydanticSerializationError:
-        return Err(
-            error=Malformed(message=f"Invalid data for {schema.__name__}")
-        )
+        return Err(Malformed(message=f"Invalid data for {schema.__name__}"))
     except ValidationError as error:
         return Err(
-            error=Malformed(
+            Malformed(
                 message=_validation_message("data", schema=schema, error=error)
             )
         )
@@ -174,7 +172,7 @@ def decode_toml[T](text: str, *, schema: type[T]) -> Result[T, Malformed]:
         contents: object = loads(text)
     except TOMLDecodeError as error:
         return Err(
-            error=Malformed(
+            Malformed(
                 message=f"Invalid TOML at line {error.lineno}, column {error.colno}"
             )
         )

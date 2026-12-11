@@ -11,14 +11,14 @@ type Parsed = Result[int, str]
 
 @effect
 async def counted(text: str) -> Result[int, Never]:
-    return await sleep(0, Ok(value=len(text)))
+    return await sleep(0, Ok(len(text)))
 
 
 @effect
 async def parsed(text: str) -> Result[int, str]:
     if text.isdigit():
-        return await sleep(0, Ok(value=int(text)))
-    return await sleep(0, Err(error=f"{text} is no number"))
+        return await sleep(0, Ok(int(text)))
+    return await sleep(0, Err(f"{text} is no number"))
 
 
 def test_an_effect_that_cannot_fail_gives_its_value() -> None:
@@ -30,7 +30,4 @@ def test_an_effect_that_cannot_fail_gives_its_value() -> None:
 def test_an_effect_that_can_fail_gives_a_result() -> None:
     found = run(parsed("x"))
     _ = assert_type(found, Parsed)
-    assert (found, run(parsed("12"))) == (
-        Err(error="x is no number"),
-        Ok(value=12),
-    )
+    assert (found, run(parsed("12"))) == (Err("x is no number"), Ok(12))

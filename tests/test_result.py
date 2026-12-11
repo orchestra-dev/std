@@ -3,20 +3,29 @@ from typing import Never, assert_never, assert_type, final
 import pytest
 
 from std.collections import FrozenList, FrozenOrderedSet
-from std.result import Err, Ok, Partition, Result, collected, partitioned
+from std.record import record
+from std.result import (
+    Err,
+    Ok,
+    Partition,
+    Result,
+    collected,
+    failing,
+    partitioned,
+)
 
 
 def halved(number: int) -> Result[int, str]:
     if number % 2:
-        return Err(error=f"{number} is odd")
-    return Ok(value=number // 2)
+        return Err(f"{number} is odd")
+    return Ok(number // 2)
 
 
 def described(result: Result[int, str]) -> str:
     match result:
-        case Ok(value=value):
+        case Ok(value):
             return f"half is {value}"
-        case Err(error=reason):
+        case Err(reason):
             return reason
         case _:
             assert_never(result)
@@ -30,35 +39,32 @@ def test_a_result_matches_its_value_or_its_error() -> None:
 
 
 def test_collected_holds_every_value_in_order() -> None:
-    assert collected(map(halved, (2, 8, 4))) == Ok(value=FrozenList((1, 4, 2)))
+    assert collected(map(halved, (2, 8, 4))) == Ok(FrozenList((1, 4, 2)))
 
 
 def test_collected_stops_at_the_first_failure() -> None:
     numbers = iter((2, 3, 5, 4))
-    assert collected(map(halved, numbers)) == Err(error="3 is odd")
+    assert collected(map(halved, numbers)) == Err("3 is odd")
     assert FrozenList(numbers) == (5, 4)
 
 
 def test_collected_of_nothing_is_empty() -> None:
-    assert collected(()) == Ok(value=FrozenList())
+    assert collected(()) == Ok(FrozenList())
 
 
 def test_a_step_changes_a_value_and_keeps_a_failure() -> None:
-    assert (halved(8) >> str, halved(3) >> str) == (
-        Ok(value="4"),
-        Err(error="3 is odd"),
-    )
+    assert (halved(8) >> str, halved(3) >> str) == (Ok("4"), Err("3 is odd"))
 
 
 def test_a_step_takes_the_next_result_from_a_value() -> None:
     assert (halved(8) >> halved, halved(6) >> halved) == (
-        Ok(value=2),
-        Err(error="3 is odd"),
+        Ok(2),
+        Err("3 is odd"),
     )
 
 
 def test_a_step_keeps_the_first_failure() -> None:
-    assert halved(5) >> halved >> str == Err(error="5 is odd")
+    assert halved(5) >> halved >> str == Err("5 is odd")
 
 
 def length(reason: str) -> Result[int, str]:
@@ -67,15 +73,15 @@ def length(reason: str) -> Result[int, str]:
 
 def test_a_handler_recovers_a_failure_and_keeps_a_value() -> None:
     assert (halved(3) | length, halved(11) | length, halved(8) | length) == (
-        Ok(value=4),
-        Err(error="9 is odd"),
-        Ok(value=4),
+        Ok(4),
+        Err("9 is odd"),
+        Ok(4),
     )
 
 
 def test_a_handler_may_return_a_plain_value() -> None:
     measured: Result[int, Never] = halved(3) | len
-    assert measured == Ok(value=8)
+    assert measured == Ok(8)
 
 
 def test_partitioned_splits_values_from_errors_in_order() -> None:
@@ -86,22 +92,22 @@ def test_partitioned_splits_values_from_errors_in_order() -> None:
 
 def small(number: int) -> Result[int, int]:
     if number > 2:
-        return Err(error=number)
-    return Ok(value=number)
+        return Err(number)
+    return Ok(number)
 
 
 def test_a_step_joins_the_failures_of_both_results() -> None:
     joined: Result[int, int] | Err[str] = halved(8) >> small
     assert (joined, halved(4) >> small, halved(3) >> small) == (
-        Err(error=4),
-        Ok(value=2),
-        Err(error="3 is odd"),
+        Err(4),
+        Ok(2),
+        Err("3 is odd"),
     )
 
 
 def test_a_trailing_handler_recovers_the_whole_chain() -> None:
     whole: Result[int, Never] = halved(12) >> halved >> halved | len
-    assert whole == Ok(value=8)
+    assert whole == Ok(8)
 
 
 @final
@@ -119,49 +125,33 @@ class TextLength:
 def test_a_step_must_take_the_value_before_it() -> None:
     fits: Result[int, str] = halved(4) >> str >> TextLength()
     with pytest.raises(TypeError, match="len"):
-        _ = assert_type(Ok(value=4) >> TextLength(), TextLength)
-    assert fits == Ok(value=1)
+        _ = assert_type(Ok(4) >> TextLength(), TextLength)
+    assert fits == Ok(1)
 
 
 def test_a_handler_must_take_the_failure_it_handles() -> None:
     fits: Result[int, Never] = halved(3) | TextLength()
     with pytest.raises(TypeError, match="len"):
-        _ = assert_type(Err(error=3) | TextLength(), TextLength)
-    assert fits == Ok(value=8)
+        _ = assert_type(Err(3) | TextLength(), TextLength)
+    assert fits == Ok(8)
 
 
 def test_a_result_fits_where_a_wider_one_is_expected() -> None:
     wider: Result[int | None, str | int] = halved(4)
-    assert wider == Ok(value=2)
+    assert wider == Ok(2)
 
 
 def test_equal_results_are_equal_and_hash_alike() -> None:
-    found = FrozenOrderedSet((
-        Ok(value=1),
-        Ok(value=1),
-        Err(error=1),
-        Err(error=1),
-        Ok(value=2),
-    ))
-    assert FrozenList(found) == FrozenList((
-        Ok(value=1),
-        Err(error=1),
-        Ok(value=2),
-    ))
+    found = FrozenOrderedSet((Ok(1), Ok(1), Err(1), Err(1), Ok(2)))
+    assert FrozenList(found) == FrozenList((Ok(1), Err(1), Ok(2)))
 
 
 def test_a_value_differs_from_an_error_that_holds_the_same() -> None:
-    assert (Ok(value=1) != Err(error=1), Err(error=1) != Ok(value=1)) == (
-        True,
-        True,
-    )
+    assert (Ok(1) != Err(1), Err(1) != Ok(1)) == (True, True)
 
 
 def test_a_result_shows_what_it_holds() -> None:
-    assert (repr(Ok(value="a")), repr(Err(error=2))) == (
-        "Ok(value='a')",
-        "Err(error=2)",
-    )
+    assert (repr(Ok("a")), repr(Err(2))) == ("Ok('a')", "Err(2)")
 
 
 def checked(number: int) -> Result[int, str | int]:
@@ -183,13 +173,7 @@ def test_on_recovers_one_failure_and_keeps_the_others() -> None:
         caught_reason,
         checked(8).on(str) | len,
         checked(4).on(int) | str,
-    ) == (
-        Ok(value="4"),
-        Err(error="3 is odd"),
-        Ok(value=8),
-        Err(error=4),
-        Ok(value=2),
-    )
+    ) == (Ok("4"), Err("3 is odd"), Ok(8), Err(4), Ok(2))
 
 
 type NeverFailing = Ok[int] | Err[Never]
@@ -198,12 +182,12 @@ type NeverFailing = Ok[int] | Err[Never]
 def test_on_the_only_failure_leaves_none() -> None:
     measured = halved(3).on(str) | len
     _ = assert_type(measured, NeverFailing)
-    assert (measured, halved(8).on(str) | len) == (Ok(value=8), Ok(value=4))
+    assert (measured, halved(8).on(str) | len) == (Ok(8), Ok(4))
 
 
 def test_on_needs_a_handler_of_the_caught_failure() -> None:
     with pytest.raises(TypeError, match="len"):
-        _ = assert_type(Err(error=3).on(int) | TextLength(), TextLength)
+        _ = assert_type(Err(3).on(int) | TextLength(), TextLength)
 
 
 type HalfOrReason = Ok[int] | Ok[str]
@@ -213,7 +197,7 @@ def test_merged_gives_the_value_or_the_error_as_a_value() -> None:
     merged = halved(3).merged()
     _ = assert_type(merged, HalfOrReason)
     wider: Ok[int | str] = merged
-    assert (wider, halved(8).merged()) == (Ok(value="3 is odd"), Ok(value=4))
+    assert (wider, halved(8).merged()) == (Ok("3 is odd"), Ok(4))
 
 
 type BothHalved = Ok[tuple[int, int]] | Err[str] | Err[int]
@@ -222,7 +206,7 @@ type BothHalved = Ok[tuple[int, int]] | Err[str] | Err[int]
 def test_and_pairs_two_values() -> None:
     both = halved(8) & small(2)
     _ = assert_type(both, BothHalved)
-    assert both == Ok(value=(4, 2))
+    assert both == Ok((4, 2))
 
 
 def test_and_gives_the_first_failure_left_first() -> None:
@@ -230,7 +214,7 @@ def test_and_gives_the_first_failure_left_first() -> None:
         halved(3) & small(4),
         halved(8) & small(4),
         halved(5) & small(1),
-    ) == (Err(error="3 is odd"), Err(error=4), Err(error="5 is odd"))
+    ) == (Err("3 is odd"), Err(4), Err("5 is odd"))
 
 
 type Paired = Ok[tuple[int, str]]
@@ -238,19 +222,16 @@ type FailedPair = Err[str]
 
 
 def test_and_of_known_outcomes_keeps_their_kinds() -> None:
-    paired = Ok(value=1) & Ok(value="a")
-    failed = Ok(value=1) & Err(error="b")
+    paired = Ok(1) & Ok("a")
+    failed = Ok(1) & Err("b")
     _ = assert_type(paired, Paired)
     _ = assert_type(failed, FailedPair)
-    assert (paired, failed) == (Ok(value=(1, "a")), Err(error="b"))
+    assert (paired, failed) == (Ok((1, "a")), Err("b"))
 
 
 def test_failing_as_converts_the_error_and_keeps_a_value() -> None:
     sized_reason: Result[int, int] = halved(3).failing_as(len)
-    assert (sized_reason, halved(8).failing_as(len)) == (
-        Err(error=8),
-        Ok(value=4),
-    )
+    assert (sized_reason, halved(8).failing_as(len)) == (Err(8), Ok(4))
 
 
 def test_on_success_runs_a_step_on_a_value_and_keeps_the_value() -> None:
@@ -260,7 +241,7 @@ def test_on_success_runs_a_step_on_a_value_and_keeps_the_value() -> None:
         watched,
         halved(3).on_success(small),
         halved(4).on_success(str),
-    ) == (Ok(value=2), Err(error=4), Err(error="3 is odd"), Ok(value=2))
+    ) == (Ok(2), Err(4), Err("3 is odd"), Ok(2))
 
 
 def test_on_failure_runs_a_step_on_an_error_and_keeps_it() -> None:
@@ -270,4 +251,46 @@ def test_on_failure_runs_a_step_on_an_error_and_keeps_it() -> None:
         small(3).on_failure(halved),
         small(2).on_failure(halved),
         small(4).on_failure(str),
-    ) == (Err(error=4), Err(error="3 is odd"), Ok(value=2), Err(error=4))
+    ) == (Err(4), Err("3 is odd"), Ok(2), Err(4))
+
+
+@final
+@record
+class Odd:
+    number: int
+
+
+@failing(Odd)
+def halving(number: int) -> int | Odd:
+    if number % 2:
+        return Odd(number=number)
+    return number // 2
+
+
+@failing(Odd)
+def digits(number: int) -> list[str] | Odd:
+    if number % 2:
+        return Odd(number=number)
+    return list(str(number))
+
+
+type HalvingOrOdd = Ok[int] | Err[Odd]
+type DigitsOrOdd = Ok[list[str]] | Err[Odd]
+
+
+def test_failing_makes_a_failure_an_err_and_anything_else_ok() -> None:
+    halved_even = halving(8)
+    halved_odd = halving(3)
+    _ = assert_type(halved_even, HalvingOrOdd)
+    _ = assert_type(halved_odd, HalvingOrOdd)
+    assert (halved_even, halved_odd) == (Ok(4), Err(Odd(number=3)))
+
+
+def test_failing_takes_its_value_type_from_the_rest_of_the_return() -> None:
+    split = digits(12)
+    _ = assert_type(split, DigitsOrOdd)
+    assert split == Ok(["1", "2"])
+
+
+def test_failing_keeps_the_name_of_the_function() -> None:
+    assert halving.__name__ == "halving"
