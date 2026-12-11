@@ -588,15 +588,24 @@ def _ending(raised: BaseException | None) -> Ending:
             return Failed(error=raised)
 
 
-async def _released(
-    _kind: type[BaseException] | None,
-    raised: BaseException | None,
-    _trace: TracebackType | None,
-    *,
-    release: Callable[[Ending], Effect[object, Never, object]],
-    services: _Services,
-) -> None:
-    _ = await _provided(release(_ending(raised)), services=services)
+@final
+@record
+class _Release:
+    release: Callable[[Ending], Effect[object, Never, object]]
+    services: _Services
+
+    async def __aenter__(self) -> None:
+        return None
+
+    async def __aexit__(
+        self,
+        _kind: type[BaseException] | None,
+        raised: BaseException | None,
+        _trace: TracebackType | None,
+    ) -> None:
+        _ = await _provided(
+            self.release(_ending(raised)), services=self.services
+        )
 
 
 async def _acquired[T, E](
@@ -606,9 +615,8 @@ async def _acquired[T, E](
 ) -> Result[T, E]:
     result = await found
     if isinstance(result, Ok):
-        _ = _scope.get().push_async_exit(
-            partial(
-                _released,
+        await _scope.get().enter_async_context(
+            _Release(
                 release=partial(release, result.value),
                 services=_provided_services.get(),
             )
