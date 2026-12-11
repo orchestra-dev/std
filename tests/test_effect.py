@@ -1,7 +1,12 @@
-from asyncio import Barrier, BrokenBarrierError, sleep
+from asyncio import Barrier, BrokenBarrierError, Queue, sleep
+from contextlib import (
+    AbstractContextManager,
+    asynccontextmanager,
+    contextmanager,
+)
 from functools import partial
 from typing import Final, Never, Protocol, assert_type, final
-lazy from collections.abc import Iterator
+lazy from collections.abc import AsyncGenerator, Callable, Generator, Iterator
 
 import pytest
 
@@ -9,6 +14,7 @@ from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import (
     Effect,
     Provides,
+    Scope,
     Service,
     Steps,
     TimedOut,
@@ -17,7 +23,9 @@ from std.effect import (
     do,
     each,
     effect,
+    entered,
     gathered,
+    scoped,
 )
 from std.record import error, record
 from std.result import Err, Ok, Result
@@ -577,3 +585,245 @@ def test_a_missing_service_fails_with_a_lookup_error() -> None:
     unprovided: Provides[Clock] = Provides(FrozenOrderedDict())
     with pytest.raises(LookupError):
         _ = run(unprovided.provide(Clock.need()))
+
+
+type Journal = Queue[str]
+
+
+def read(journal: Journal) -> FrozenList[str]:
+    return FrozenList(journal.get_nowait() for _ in range(journal.qsize()))
+
+
+@effect
+async def noted(journal: Journal, entry: str) -> Result[None, Never]:
+    return await sleep(0, Ok(value=journal.put_nowait(entry)))
+
+
+@effect
+async def opened(journal: Journal, *, name: str) -> Result[str, str]:
+    if name.startswith("broken"):
+        return await sleep(0, Err(error=f"{name} would not open"))
+    journal.put_nowait(f"open {name}")
+    return await sleep(0, Ok(value=name))
+
+
+def closing(journal: Journal) -> Callable[[str], Effect[None, Never]]:
+    return partial(closed, journal)
+
+
+def closed(journal: Journal, name: str) -> Effect[None, Never]:
+    return noted(journal, f"close {name}")
+
+
+def resource(journal: Journal, name: str) -> Effect[str, str, Scope]:
+    return opened(journal, name=name).released(by=closing(journal))
+
+
+@effect
+async def used(journal: Journal, name: str) -> Result[str, Never]:
+    journal.put_nowait(f"use {name}")
+    return await sleep(0, Ok(value=name))
+
+
+def broken(journal: Journal, _: str) -> Effect[str, str, Scope]:
+    return resource(journal, "broken")
+
+
+def test_ensuring_runs_the_cleanup_after_a_success_or_a_failure() -> None:
+    journal: Journal = Queue()
+    cleanup = noted(journal, "cleaned")
+    assert (
+        run(halved(4).ensuring(cleanup)),
+        run(halved(3).ensuring(cleanup)),
+        read(journal),
+    ) == (
+        Ok(value=2),
+        Err(error="3 is odd"),
+        FrozenList(("cleaned", "cleaned")),
+    )
+
+
+def test_ensuring_runs_the_cleanup_when_a_sibling_cancels_it() -> None:
+    journal: Journal = Queue()
+    cleanup = noted(journal, "cleaned")
+    assert (run(stalled().ensuring(cleanup) & small(3)), read(journal)) == (
+        Err(error=3),
+        FrozenList(("cleaned",)),
+    )
+
+
+def test_ensuring_runs_the_cleanup_when_a_limit_cancels_it() -> None:
+    journal: Journal = Queue()
+    limited = stalled().ensuring(noted(journal, "cleaned"))
+    assert (run(limited.limited(seconds=0.01)), read(journal)) == (
+        Err(error=TimedOut(seconds=0.01)),
+        FrozenList(("cleaned",)),
+    )
+
+
+def test_ensuring_joins_the_requirements_of_the_cleanup() -> None:
+    journal: Journal = Queue()
+    cleanup = Clock.need() >> now >> str >> partial(noted, journal)
+    joined: Effect[int, str, Registry | Clock] = sized("uv").ensuring(cleanup)
+    assert (run(both_services.provide(joined)), read(journal)) == (
+        Ok(value=7),
+        FrozenList(("1.5",)),
+    )
+
+
+def stalling(_: str) -> Effect[int, str]:
+    return stalled()
+
+
+def timed_release(journal: Journal, _: int) -> Effect[None, Never, Clock]:
+    return Clock.need() >> now >> str >> partial(noted, journal)
+
+
+@do
+def two_resources(journal: Journal) -> Steps[str, str, Scope]:
+    first = yield from resource(journal, "first")
+    second = yield from resource(journal, "second")
+    return (yield from used(journal, f"{first} and {second}"))
+
+
+def test_scoped_releases_in_reverse_order_once_the_work_succeeds() -> None:
+    journal: Journal = Queue()
+    assert (run(scoped(two_resources(journal))), read(journal)) == (
+        Ok(value="first and second"),
+        FrozenList((
+            "open first",
+            "open second",
+            "use first and second",
+            "close second",
+            "close first",
+        )),
+    )
+
+
+def test_scoped_releases_what_it_acquired_when_a_step_fails() -> None:
+    journal: Journal = Queue()
+    failing = resource(journal, "first") >> partial(broken, journal)
+    assert (run(scoped(failing)), read(journal)) == (
+        Err(error="broken would not open"),
+        FrozenList(("open first", "close first")),
+    )
+
+
+def test_scoped_releases_when_a_sibling_cancels_the_work() -> None:
+    journal: Journal = Queue()
+    holding = resource(journal, "first") >> stalling
+    assert (run(scoped(holding & small(3))), read(journal)) == (
+        Err(error=3),
+        FrozenList(("open first", "close first")),
+    )
+
+
+def test_scoped_releases_when_a_limit_cancels_the_work() -> None:
+    journal: Journal = Queue()
+    holding = resource(journal, "first") >> stalling
+    assert (run(scoped(holding).limited(seconds=0.01)), read(journal)) == (
+        Err(error=TimedOut(seconds=0.01)),
+        FrozenList(("open first", "close first")),
+    )
+
+
+@do
+def inner_then_outer(journal: Journal) -> Steps[str, str, Scope]:
+    outer = yield from resource(journal, "outer")
+    inner = yield from scoped(
+        resource(journal, "inner") >> partial(used, journal)
+    )
+    return f"{outer} after {inner}"
+
+
+def test_a_nested_scope_releases_when_it_ends() -> None:
+    journal: Journal = Queue()
+    assert (run(scoped(inner_then_outer(journal))), read(journal)) == (
+        Ok(value="outer after inner"),
+        FrozenList((
+            "open outer",
+            "open inner",
+            "use inner",
+            "close inner",
+            "close outer",
+        )),
+    )
+
+
+def test_scoped_takes_the_scope_out_of_the_requirements() -> None:
+    journal: Journal = Queue()
+    needing = resource(journal, "first") >> sized
+    _ = assert_type(scoped(needing), SizeNeedingRegistry)
+    assert run(tools.provide(scoped(needing))) == Err(error="no first")
+
+
+def test_a_release_sees_the_services_of_its_acquire() -> None:
+    journal: Journal = Queue()
+    acquired = at(4).provide(
+        halved(8).released(by=partial(timed_release, journal))
+    )
+    assert (run(scoped(acquired)), read(journal)) == (
+        Ok(value=4),
+        FrozenList(("4",)),
+    )
+
+
+@asynccontextmanager
+async def connection(journal: Journal, name: str) -> AsyncGenerator[str]:
+    journal.put_nowait(f"connect {name}")
+    try:
+        yield name
+    finally:
+        journal.put_nowait(f"disconnect {name}")
+
+
+@contextmanager
+def lock(journal: Journal, name: str) -> Generator[str]:
+    journal.put_nowait(f"lock {name}")
+    try:
+        yield name
+    finally:
+        journal.put_nowait(f"unlock {name}")
+
+
+def refused(name: str) -> AbstractContextManager[str]:
+    raise RefusedError(reason=name)
+
+
+@do
+def connected(journal: Journal) -> Steps[str, OSError, Scope]:
+    held = yield from entered(partial(lock, journal, "table"), catch=OSError)
+    talking = yield from entered(
+        partial(connection, journal, "db"), catch=OSError
+    )
+    return f"{talking} with {held}"
+
+
+def test_entered_exits_context_managers_in_reverse_order() -> None:
+    journal: Journal = Queue()
+    assert (run(scoped(connected(journal))), read(journal)) == (
+        Ok(value="db with table"),
+        FrozenList((
+            "lock table",
+            "connect db",
+            "disconnect db",
+            "unlock table",
+        )),
+    )
+
+
+def test_entered_returns_the_exception_it_declares() -> None:
+    assert run(
+        scoped(entered(partial(refused, "busy"), catch=RefusedError))
+    ) == Err(error=RefusedError(reason="busy"))
+
+
+def test_entered_exits_when_a_sibling_cancels_the_work() -> None:
+    journal: Journal = Queue()
+    holding = (
+        entered(partial(connection, journal, "db"), catch=OSError) >> stalling
+    )
+    assert (run(scoped(holding & small(3))), read(journal)) == (
+        Err(error=3),
+        FrozenList(("connect db", "disconnect db")),
+    )

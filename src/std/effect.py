@@ -1,4 +1,5 @@
 from asyncio import Future, TaskGroup, as_completed, sleep, timeout, to_thread
+from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from contextvars import ContextVar
 from functools import partial, wraps
 from typing import Final, Never, Protocol, Self, TypeIs, final
@@ -10,6 +11,7 @@ lazy from collections.abc import (
     Iterable,
     Sequence,
 )
+lazy from contextlib import AbstractContextManager
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
@@ -96,6 +98,16 @@ class Effect[T, E = Never, R = Never]:
 
     def limited(self, *, seconds: float) -> Effect[T, E | TimedOut, R]:
         return Effect(partial(_limited, self, seconds=seconds))
+
+    def ensuring[S = Never](
+        self, cleanup: Effect[object, Never, S]
+    ) -> Effect[T, E, R | S]:
+        return Effect(partial(_ensured, self, cleanup=cleanup))
+
+    def released[S = Never](
+        self, *, by: Callable[[T], Effect[object, Never, S]]
+    ) -> Effect[T, E, R | S | Scope]:
+        return Effect(partial(_acquired, self, release=by))
 
 
 _no_services: Final[_Services] = FrozenOrderedDict()
@@ -349,3 +361,75 @@ async def _limited[T, E](
             return await found
     except TimeoutError:
         return Err(error=TimedOut(seconds=seconds))
+
+
+async def _ensured[T, E](
+    found: Effect[T, E, object], *, cleanup: Effect[object, Never, object]
+) -> Result[T, E]:
+    try:
+        return await found
+    finally:
+        _ = await cleanup
+
+
+@final
+class Scope: ...
+
+
+_scope: Final[ContextVar[AsyncExitStack[bool | None]]] = ContextVar("_scope")
+
+
+async def _scoped[T, E](found: Effect[T, E, object]) -> Result[T, E]:
+    async with AsyncExitStack() as stack:
+        token = _scope.set(stack)
+        try:
+            return await found
+        finally:
+            _scope.reset(token)
+
+
+def scoped[T, E, Rest = Never](
+    found: Effect[T, E, Scope | Rest],
+) -> Effect[T, E, Rest]:
+    return Effect(partial(_scoped, found))
+
+
+async def _acquired[T, E](
+    found: Effect[T, E, object],
+    *,
+    release: Callable[[T], Effect[object, Never, object]],
+) -> Result[T, E]:
+    result = await found
+    if isinstance(result, Ok):
+        _ = _scope.get().push_async_callback(
+            _provided, release(result.value), services=_provided_services.get()
+        )
+    return result
+
+
+async def _entered[A, X: Exception](
+    manager: Callable[
+        [], AbstractAsyncContextManager[A] | AbstractContextManager[A]
+    ],
+    *,
+    catch: type[X],
+) -> Result[A, X]:
+    stack = _scope.get()
+    try:
+        match manager():
+            case AbstractAsyncContextManager() as opened:
+                return Ok(value=await stack.enter_async_context(opened))
+            case opened:
+                return Ok(value=stack.enter_context(opened))
+    except catch as error:
+        return Err(error=error)
+
+
+def entered[A, X: Exception](
+    manager: Callable[
+        [], AbstractAsyncContextManager[A] | AbstractContextManager[A]
+    ],
+    *,
+    catch: type[X],
+) -> Effect[A, X, Scope]:
+    return Effect(partial(_entered, manager, catch=catch))
