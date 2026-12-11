@@ -19,7 +19,7 @@ from std.result import Err, Ok, Result
 from std.schema import JsonValue, Malformed, TomlValue
 
 TABLE: Final = '{"a": 1}'
-A_IS_ONE: Final = Ok(value=FrozenOrderedDict({"a": 1}))
+A_IS_ONE: Final = Ok(FrozenOrderedDict({"a": 1}))
 
 
 class Pair(TypedDict, closed=True):
@@ -71,7 +71,7 @@ def value[T](decoded: Result[T, Malformed]) -> T:
 
 def test_toml_requires_the_declared_field_type() -> None:
     assert decode_toml("enabled = true", schema=dict[str, bool]) == Ok(
-        value=FrozenOrderedDict({"enabled": True})
+        FrozenOrderedDict({"enabled": True})
     )
     assert message(decode_toml('enabled = "true"', schema=dict[str, bool])) == (
         "Invalid data for dict (1 validation error)"
@@ -89,10 +89,10 @@ def test_toml_syntax_error_reports_location_without_content() -> None:
 
 def test_toml_keeps_infinity_and_dates() -> None:
     assert decode_toml("limit = inf", schema=dict[str, float]) == Ok(
-        value=FrozenOrderedDict({"limit": inf})
+        FrozenOrderedDict({"limit": inf})
     )
     assert decode_toml("on = 2026-12-11", schema=dict[str, TomlValue]) == Ok(
-        value=FrozenOrderedDict({"on": date(2026, 12, 11)})
+        FrozenOrderedDict({"on": date(2026, 12, 11)})
     )
 
 
@@ -113,7 +113,7 @@ def test_a_schema_that_allows_untyped_values_is_refused(
 
 def test_a_schema_typing_its_added_fields_is_accepted() -> None:
     assert decode_json('{"a": 1, "b": 2}', schema=Counted) == Ok(
-        value=FrozenOrderedDict({"a": 1, "b": 2})
+        FrozenOrderedDict({"a": 1, "b": 2})
     )
 
 
@@ -164,9 +164,9 @@ def test_a_refusal_names_the_declared_fields_it_failed_and_counts_errors() -> (
 def test_a_recoverable_field_reads_as_none_when_invalid() -> None:
     assert decode_toml(
         'path = 1\nnames = ["a"]\nother = 2', schema=Entry
-    ) == Ok(value=FrozenOrderedDict({"path": None, "names": ["a"], "other": 2}))
+    ) == Ok(FrozenOrderedDict({"path": None, "names": ["a"], "other": 2}))
     assert decode_toml('path = "a.py"', schema=Entry) == Ok(
-        value=FrozenOrderedDict({"path": "a.py"})
+        FrozenOrderedDict({"path": "a.py"})
     )
 
 
@@ -183,16 +183,14 @@ def test_a_closed_record_rejects_an_undeclared_key() -> None:
 
 
 def test_a_closed_record_accepts_its_declared_keys() -> None:
-    assert decode_json('{"name": "a"}', schema=Closed) == Ok(
-        value=Closed(name="a")
-    )
+    assert decode_json('{"name": "a"}', schema=Closed) == Ok(Closed(name="a"))
 
 
 BUILT: Final = datetime(2026, 12, 11, 9, 30, tzinfo=UTC)
 
 
 def test_json_toml_and_a_mapping_decode_the_same_record() -> None:
-    expected = Ok(value=Tool(version=1, owner=Closed(name="a"), built=BUILT))
+    expected = Ok(Tool(version=1, owner=Closed(name="a"), built=BUILT))
     assert (
         decode_json(
             '{"version": 1, "owner": {"name": "a"}, "built": "2026-12-11T09:30Z"}',
@@ -212,7 +210,7 @@ def test_json_toml_and_a_mapping_decode_the_same_record() -> None:
             {"version": 1, "owner": {"name": "a"}, "built": BUILT}, schema=Tool
         )
     )
-    assert Ok(value=tool) == expected
+    assert Ok(tool) == expected
     assert (tool.version, tool.owner.name, tool.built) == (1, "a", BUILT)
 
 
