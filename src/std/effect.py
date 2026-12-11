@@ -1,5 +1,13 @@
-from asyncio import Future, TaskGroup, as_completed, sleep, timeout, to_thread
-from contextlib import AbstractAsyncContextManager, AsyncExitStack
+from asyncio import (
+    CancelledError,
+    Future,
+    TaskGroup,
+    as_completed,
+    sleep,
+    timeout,
+    to_thread,
+)
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, suppress
 from contextvars import ContextVar
 from functools import partial, wraps
 from typing import Final, Never, Protocol, Self, TypeIs, final
@@ -12,9 +20,10 @@ lazy from collections.abc import (
     Sequence,
 )
 lazy from contextlib import AbstractContextManager
+lazy from types import TracebackType
 
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import record
+from std.record import error, record
 from std.result import Err, Ok, Result, collected, outcome
 
 
@@ -22,6 +31,31 @@ from std.result import Err, Ok, Result, collected, outcome
 @record
 class TimedOut:
     seconds: float
+
+
+@final
+@record
+class Succeeded: ...
+
+
+@final
+@record
+class Failed:
+    error: object
+
+
+@final
+@record
+class Cancelled: ...
+
+
+type Ending = Succeeded | Failed | Cancelled
+
+
+@final
+@error
+class FailedError(Exception):
+    error: object
 
 
 @final
@@ -105,7 +139,7 @@ class Effect[T, E = Never, R = Never]:
         return Effect(partial(_ensured, self, cleanup=cleanup))
 
     def released[S = Never](
-        self, *, by: Callable[[T], Effect[object, Never, S]]
+        self, *, by: Callable[[T, Ending], Effect[object, Never, S]]
     ) -> Effect[T, E, R | S | Scope]:
         return Effect(partial(_acquired, self, release=by))
 
@@ -380,12 +414,17 @@ _scope: Final[ContextVar[AsyncExitStack[bool | None]]] = ContextVar("_scope")
 
 
 async def _scoped[T, E](found: Effect[T, E, object]) -> Result[T, E]:
-    async with AsyncExitStack() as stack:
-        token = _scope.set(stack)
-        try:
-            return await found
-        finally:
-            _scope.reset(token)
+    ended: Future[Result[T, E]] = Future()
+    with suppress(FailedError):
+        async with AsyncExitStack() as stack:
+            token = _scope.set(stack)
+            try:
+                ended.set_result(await found)
+            finally:
+                _scope.reset(token)
+            if isinstance(failure := ended.result(), Err):
+                raise FailedError(error=failure.error)
+    return ended.result()
 
 
 def scoped[T, E, Rest = Never](
@@ -394,15 +433,42 @@ def scoped[T, E, Rest = Never](
     return Effect(partial(_scoped, found))
 
 
+def _ending(raised: BaseException | None) -> Ending:
+    match raised:
+        case None:
+            return Succeeded()
+        case CancelledError():
+            return Cancelled()
+        case FailedError(error=error):
+            return Failed(error=error)
+        case _:
+            return Failed(error=raised)
+
+
+async def _released(
+    _kind: type[BaseException] | None,
+    raised: BaseException | None,
+    _trace: TracebackType | None,
+    *,
+    release: Callable[[Ending], Effect[object, Never, object]],
+    services: _Services,
+) -> None:
+    _ = await _provided(release(_ending(raised)), services=services)
+
+
 async def _acquired[T, E](
     found: Effect[T, E, object],
     *,
-    release: Callable[[T], Effect[object, Never, object]],
+    release: Callable[[T, Ending], Effect[object, Never, object]],
 ) -> Result[T, E]:
     result = await found
     if isinstance(result, Ok):
-        _ = _scope.get().push_async_callback(
-            _provided, release(result.value), services=_provided_services.get()
+        _ = _scope.get().push_async_exit(
+            partial(
+                _released,
+                release=partial(release, result.value),
+                services=_provided_services.get(),
+            )
         )
     return result
 

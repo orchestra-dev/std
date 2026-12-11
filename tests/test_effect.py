@@ -12,11 +12,15 @@ import pytest
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import (
+    Cancelled,
     Effect,
+    Ending,
+    Failed,
     Provides,
     Scope,
     Service,
     Steps,
+    Succeeded,
     TimedOut,
     attempted,
     awaited,
@@ -590,7 +594,7 @@ def test_a_missing_service_fails_with_a_lookup_error() -> None:
 type Journal = Queue[str]
 
 
-def read(journal: Journal) -> FrozenList[str]:
+def read[T](journal: Queue[T]) -> FrozenList[T]:
     return FrozenList(journal.get_nowait() for _ in range(journal.qsize()))
 
 
@@ -607,11 +611,11 @@ async def opened(journal: Journal, *, name: str) -> Result[str, str]:
     return await sleep(0, Ok(value=name))
 
 
-def closing(journal: Journal) -> Callable[[str], Effect[None, Never]]:
+def closing(journal: Journal) -> Callable[[str, Ending], Effect[None, Never]]:
     return partial(closed, journal)
 
 
-def closed(journal: Journal, name: str) -> Effect[None, Never]:
+def closed(journal: Journal, name: str, _: Ending) -> Effect[None, Never]:
     return noted(journal, f"close {name}")
 
 
@@ -675,7 +679,9 @@ def stalling(_: str) -> Effect[int, str]:
     return stalled()
 
 
-def timed_release(journal: Journal, _: int) -> Effect[None, Never, Clock]:
+def timed_release(
+    journal: Journal, _value: int, _ending: Ending
+) -> Effect[None, Never, Clock]:
     return Clock.need() >> now >> str >> partial(noted, journal)
 
 
@@ -827,3 +833,81 @@ def test_entered_exits_when_a_sibling_cancels_the_work() -> None:
         Err(error=3),
         FrozenList(("connect db", "disconnect db")),
     )
+
+
+type Endings = Queue[Ending]
+
+
+@effect
+async def ending_noted(
+    endings: Endings, _: int, ending: Ending
+) -> Result[None, Never]:
+    return await sleep(0, Ok(value=endings.put_nowait(ending)))
+
+
+def watched(endings: Endings) -> Effect[int, str, Scope]:
+    return halved(8).released(by=partial(ending_noted, endings))
+
+
+def test_a_release_sees_how_the_work_ended() -> None:
+    endings: Endings = Queue()
+    results = (
+        run(scoped(watched(endings))),
+        run(scoped(watched(endings) >> small)),
+        run(scoped(watched(endings) >> stalling_number) & small(3)),
+    )
+    assert (results, read(endings)) == (
+        (Ok(value=4), Err(error=4), Err(error=3)),
+        FrozenList((Succeeded(), Failed(error=4), Cancelled())),
+    )
+
+
+def stalling_number(_: int) -> Effect[int, str]:
+    return stalled()
+
+
+@asynccontextmanager
+async def transaction(journal: Journal) -> AsyncGenerator[str]:
+    journal.put_nowait("begin")
+    try:
+        yield "transaction"
+    except BaseException:
+        journal.put_nowait("roll back")
+        raise
+    journal.put_nowait("commit")
+
+
+def transacted(journal: Journal) -> Effect[str, OSError, Scope]:
+    return entered(partial(transaction, journal), catch=OSError)
+
+
+def failing_in(_: str) -> Effect[int, int]:
+    return small(3)
+
+
+def stalling_in(_: str) -> Effect[int, str]:
+    return stalled()
+
+
+def test_a_transaction_commits_when_the_work_succeeds() -> None:
+    journal: Journal = Queue()
+    assert (run(scoped(transacted(journal))), read(journal)) == (
+        Ok(value="transaction"),
+        FrozenList(("begin", "commit")),
+    )
+
+
+def test_a_transaction_rolls_back_when_the_work_fails() -> None:
+    journal: Journal = Queue()
+    assert (run(scoped(transacted(journal) >> failing_in)), read(journal)) == (
+        Err(error=3),
+        FrozenList(("begin", "roll back")),
+    )
+
+
+def test_a_transaction_rolls_back_when_the_work_is_cancelled() -> None:
+    journal: Journal = Queue()
+    assert (
+        run(scoped(transacted(journal) >> stalling_in) & small(3)),
+        read(journal),
+    ) == (Err(error=3), FrozenList(("begin", "roll back")))
