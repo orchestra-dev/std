@@ -134,6 +134,41 @@ def gathered[T, E](effects: Iterable[Effect[T, E]]) -> Effect[FrozenList[T], E]:
     return partial(_gathered, FrozenList(effects))
 
 
+@final
+@record
+class _Left[T]:
+    value: T
+
+
+@final
+@record
+class _Right[U]:
+    value: U
+
+
+def _left[T](value: T) -> _Left[T]:
+    return _Left(value=value)
+
+
+def _right[U](value: U) -> _Right[U]:
+    return _Right(value=value)
+
+
+def _pair[T, U](values: Sequence[_Left[T] | _Right[U]]) -> tuple[T, U]:
+    return (
+        next(found.value for found in values if isinstance(found, _Left)),
+        next(found.value for found in values if isinstance(found, _Right)),
+    )
+
+
+def paired[T, U, E, F](
+    effects: tuple[Effect[T, E], Effect[U, F]],
+) -> Effect[tuple[T, U], E | F]:
+    left, right = effects
+    sides = (mapped(left, change=_left), mapped(right, change=_right))
+    return mapped(gathered(sides), change=_pair)
+
+
 async def _retried[T, E](
     effect: Effect[T, E], *, attempts: int
 ) -> Result[T, E]:

@@ -16,6 +16,7 @@ from std.effect import (
     gathered,
     limited,
     mapped,
+    paired,
     recovered,
     retried,
     run,
@@ -224,3 +225,26 @@ def test_chained_joins_the_failures_of_both_steps() -> None:
 
 def test_gathered_joins_the_failures_of_its_effects() -> None:
     assert run(gathered((halved(4), small(2), small(3)))) == Err(error=3)
+
+
+def test_paired_holds_the_values_of_two_different_effects() -> None:
+    assert run(paired((halved(4), mapped(halved(8), change=str)))) == Ok(
+        value=(2, "4")
+    )
+
+
+def test_paired_cancels_the_other_effect_at_a_failure() -> None:
+    assert (
+        run(paired((stalled(), small(3)))),
+        run(paired((mapped(small(4), change=str), stalled()))),
+    ) == (Err(error=3), Err(error=4))
+
+
+def halved_and_named(number: int) -> Effect[tuple[int, str], str | int]:
+    return paired((halved(number), mapped(small(number), change=str)))
+
+
+def test_paired_nests_to_hold_more_than_two() -> None:
+    assert run(paired((halved_and_named(2), halved(8)))) == Ok(
+        value=((1, "2"), 4)
+    )

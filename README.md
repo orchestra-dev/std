@@ -7,7 +7,7 @@ Our curated Python standard library, modelled on [Effect](https://effect.website
 - `std.collections`: `FrozenList`, `FrozenOrderedSet`, `FrozenOrderedDict` and their ordered abstract types.
 - `std.schema`: `Malformed`, `JsonValue`, `TomlValue` and `Recoverable`, for declaring the types that data decodes into.
 - `std.decode`: `decode_json`, `decode_toml`, `validate` and `optional`, which decode text or data into a declared type and return `Result[T, Malformed]`.
-- `std.effect`: `Effect`, work that does nothing until it runs and then gives a `Result`; any `async` function of no arguments that returns a `Result` is one. `succeeded`, `failed`, `attempted` (blocking work, on a thread) and `awaited` (a coroutine) make an effect, `mapped`, `chained` and `recovered` take its next step, `gathered` runs effects together and cancels the rest at the first failure, `retried` runs one again, `limited` fails one that outlasts its seconds, and `run` runs one from synchronous code.
+- `std.effect`: `Effect`, work that does nothing until it runs and then gives a `Result`; any `async` function of no arguments that returns a `Result` is one. `succeeded`, `failed`, `attempted` (blocking work, on a thread) and `awaited` (a coroutine) make an effect, `mapped`, `chained` and `recovered` take its next step, `gathered` runs effects together and cancels the rest at the first failure, `paired` does so for two effects of different types, `retried` runs one again, `limited` fails one that outlasts its seconds, and `run` runs one from synchronous code.
 
 There is no PyPI release. Depend on std as a uv git dependency pinned to a commit:
 
