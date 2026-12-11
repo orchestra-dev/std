@@ -404,7 +404,7 @@ wheels = [
 ]
 
 [[package]]
-name = "standards-runtime"
+name = "std"
 version = "0.1.0"
 source = { editable = "." }
 

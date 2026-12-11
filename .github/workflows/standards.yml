@@ -1,0 +1,43 @@
+name: Standards
+
+on:
+  merge_group:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  verify:
+    name: gate / verdict
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      GIT_TERMINAL_PROMPT: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: orchestra-dev/standards
+          ref: b80b92359f52d086ca0b9e5e42eae46fdd336b5d
+          path: .standards
+          persist-credentials: false
+
+      - id: pins
+        run: grep -E '^[A-Z_]+=' .standards/tools.env >> "$GITHUB_OUTPUT"
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version: ${{ steps.pins.outputs.UV }}
+          python-version: ${{ steps.pins.outputs.PYTHON }}
+
+      - env:
+          PYTHON: ${{ steps.pins.outputs.PYTHON }}
+        run: uv python install "$PYTHON"
+
+      - run: uv run --frozen -q --all-packages --project .standards/checks python -I -m checks verify

@@ -4,7 +4,7 @@ from typing import Final
 
 from hypothesis import given, strategies
 
-from standards_runtime.collections import (
+from std.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,

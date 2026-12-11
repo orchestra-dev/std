@@ -4,8 +4,8 @@ from typing import final
 
 import pytest
 
-from standards_runtime.collections import FrozenList, FrozenOrderedSet
-from standards_runtime.records import error, record
+from std.collections import FrozenList, FrozenOrderedSet
+from std.record import error, record
 
 
 @final

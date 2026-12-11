@@ -1,7 +1,7 @@
 from typing import assert_never
 
-from standards_runtime.collections import FrozenList
-from standards_runtime.results import Err, Ok, Result, collected
+from std.collections import FrozenList
+from std.result import Err, Ok, Result, collected
 
 
 def halved(number: int) -> Result[int, str]:
@@ -34,7 +34,7 @@ def test_collected_holds_every_value_in_order() -> None:
 def test_collected_stops_at_the_first_failure() -> None:
     numbers = iter((2, 3, 5, 4))
     assert collected(map(halved, numbers)) == Err(error="3 is odd")
-    assert tuple(numbers) == (5, 4)
+    assert FrozenList(numbers) == (5, 4)
 
 
 def test_collected_of_nothing_is_empty() -> None:

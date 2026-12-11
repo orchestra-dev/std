@@ -1,8 +1,8 @@
 from typing import final
 lazy from collections.abc import Iterable, Iterator
 
-from standards_runtime.collections import FrozenList
-from standards_runtime.records import record
+from std.collections import FrozenList
+from std.record import record
 
 
 @final

@@ -1,7 +1,8 @@
 [project]
-name = "standards-runtime"
+name = "std"
 version = "0.1.0"
-description = "The runtime library the standards' rules point to: results, records and ordered collections"
+description = "Our curated Python standard library, modelled on Effect"
+readme = "README.md"
 requires-python = ">=3.15"
 
 [build-system]
@@ -19,13 +20,13 @@ dev = [
 required-version = ">=0.13"
 
 [tool.importlinter]
-root_package = "standards_runtime"
+root_package = "std"
 
 [[tool.importlinter.contracts]]
-name = "results build on records and the collections"
+name = "result builds on record and the collections"
 type = "layers"
-containers = ["standards_runtime"]
-layers = ["results", "collections | records"]
+containers = ["std"]
+layers = ["result", "collections | record"]
 exhaustive = true
 
 [tool.pytest]
