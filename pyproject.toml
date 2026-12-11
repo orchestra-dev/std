@@ -42,3 +42,6 @@ pytest_add_cli_args = ["--hypothesis-profile=mutation"]
 [tool.coverage.run]
 branch = true
 source = ["src"]
+
+[tool.standards]
+interfaces = ["std.result", "std.record", "std.collections"]
