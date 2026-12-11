@@ -1,17 +1,9 @@
-from typing import assert_never
+from typing import Never, assert_never, assert_type, final
+
+import pytest
 
 from std.collections import FrozenList, FrozenOrderedSet
-from std.result import (
-    Err,
-    Ok,
-    Partition,
-    Result,
-    chained,
-    collected,
-    mapped,
-    partitioned,
-    recovered,
-)
+from std.result import Err, Ok, Partition, Result, collected, partitioned
 
 
 def halved(number: int) -> Result[int, str]:
@@ -51,34 +43,39 @@ def test_collected_of_nothing_is_empty() -> None:
     assert collected(()) == Ok(value=FrozenList())
 
 
-def test_mapped_changes_a_value_and_keeps_a_failure() -> None:
-    assert (mapped(halved(8), change=str), mapped(halved(3), change=str)) == (
+def test_a_step_changes_a_value_and_keeps_a_failure() -> None:
+    assert (halved(8) >> str, halved(3) >> str) == (
         Ok(value="4"),
         Err(error="3 is odd"),
     )
 
 
-def test_chained_takes_the_next_step_from_a_value() -> None:
-    assert (
-        chained(halved(8), step=halved),
-        chained(halved(6), step=halved),
-    ) == (Ok(value=2), Err(error="3 is odd"))
+def test_a_step_takes_the_next_result_from_a_value() -> None:
+    assert (halved(8) >> halved, halved(6) >> halved) == (
+        Ok(value=2),
+        Err(error="3 is odd"),
+    )
 
 
-def test_chained_keeps_the_first_failure() -> None:
-    assert chained(halved(5), step=halved) == Err(error="5 is odd")
+def test_a_step_keeps_the_first_failure() -> None:
+    assert halved(5) >> halved >> str == Err(error="5 is odd")
 
 
 def length(reason: str) -> Result[int, str]:
     return halved(len(reason))
 
 
-def test_recovered_handles_a_failure_and_keeps_a_value() -> None:
-    assert (
-        recovered(halved(3), handle=length),
-        recovered(halved(11), handle=length),
-        recovered(halved(8), handle=length),
-    ) == (Ok(value=4), Err(error="9 is odd"), Ok(value=4))
+def test_a_handler_recovers_a_failure_and_keeps_a_value() -> None:
+    assert (halved(3) | length, halved(11) | length, halved(8) | length) == (
+        Ok(value=4),
+        Err(error="9 is odd"),
+        Ok(value=4),
+    )
+
+
+def test_a_handler_may_return_a_plain_value() -> None:
+    measured: Result[int, Never] = halved(3) | len
+    assert measured == Ok(value=8)
 
 
 def test_partitioned_splits_values_from_errors_in_order() -> None:
@@ -93,16 +90,44 @@ def small(number: int) -> Result[int, int]:
     return Ok(value=number)
 
 
-def halved_small(number: int) -> Result[int, str | int]:
-    return chained(halved(number), step=small)
-
-
-def test_chained_joins_the_failures_of_both_steps() -> None:
-    assert FrozenList(map(halved_small, (4, 8, 3))) == FrozenList((
-        Ok(value=2),
+def test_a_step_joins_the_failures_of_both_results() -> None:
+    joined: Result[int, int] | Err[str] = halved(8) >> small
+    assert (joined, halved(4) >> small, halved(3) >> small) == (
         Err(error=4),
+        Ok(value=2),
         Err(error="3 is odd"),
-    ))
+    )
+
+
+def test_a_trailing_handler_recovers_the_whole_chain() -> None:
+    whole: Result[int, Never] = halved(12) >> halved >> halved | len
+    assert whole == Ok(value=8)
+
+
+@final
+class TextLength:
+    def __call__(self, text: str) -> int:
+        return len(text)
+
+    def __rrshift__(self, _: object) -> TextLength:
+        return self
+
+    def __ror__(self, _: object) -> TextLength:
+        return self
+
+
+def test_a_step_must_take_the_value_before_it() -> None:
+    fits: Result[int, str] = halved(4) >> str >> TextLength()
+    with pytest.raises(TypeError, match="len"):
+        _ = assert_type(Ok(value=4) >> TextLength(), TextLength)
+    assert fits == Ok(value=1)
+
+
+def test_a_handler_must_take_the_failure_it_handles() -> None:
+    fits: Result[int, Never] = halved(3) | TextLength()
+    with pytest.raises(TypeError, match="len"):
+        _ = assert_type(Err(error=3) | TextLength(), TextLength)
+    assert fits == Ok(value=8)
 
 
 def test_a_result_fits_where_a_wider_one_is_expected() -> None:
