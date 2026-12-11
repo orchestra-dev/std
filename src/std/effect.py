@@ -1,6 +1,7 @@
 from asyncio import (
     CancelledError,
     Future,
+    Semaphore,
     TaskGroup,
     as_completed,
     sleep,
@@ -593,40 +594,77 @@ def awaited[T, X: Exception](
 
 
 async def _stopped_at_failure[T, E](
-    tasks: Sequence[Task[Result[T, E]]],
+    tasks: Sequence[Task[Result[T, E]]], *, slots: Semaphore
 ) -> None:
     async for done in as_completed(tasks):
         if isinstance(done.result(), Err):
             for task in tasks:
                 _ = task.cancel()
             return
+        slots.release()
+
+
+async def _slotted[T, E](
+    found: Effect[T, E, object], *, slots: Semaphore
+) -> Result[T, E]:
+    _ = await slots.acquire()
+    return await _ran(found)
+
+
+async def _together[T, E](
+    effects: Sequence[Effect[T, E, object]], *, slots: Semaphore
+) -> Sequence[Task[Result[T, E]]] | BaseException:
+    try:
+        async with TaskGroup() as group:
+            tasks = FrozenList(
+                group.create_task(_slotted(found, slots=slots))
+                for found in effects
+            )
+            await _stopped_at_failure(tasks, slots=slots)
+    except BaseExceptionGroup as crashed:
+        return _first_crash(crashed)
+    return tasks
+
+
+def _first_crash(crashed: BaseExceptionGroup[BaseException]) -> BaseException:
+    first, *others = crashed.exceptions
+    for other in others:
+        first.add_note(f"raised alongside {other!r}")
+    return first
 
 
 async def _gathered[T, E](
-    effects: Sequence[Effect[T, E, object]],
+    effects: Sequence[Effect[T, E, object]], *, at_once: int | None
 ) -> Result[FrozenList[T], E]:
-    async with TaskGroup() as group:
-        tasks = FrozenList(group.create_task(_ran(found)) for found in effects)
-        await _stopped_at_failure(tasks)
-    return collected(task.result() for task in tasks if not task.cancelled())
+    slots = Semaphore(at_once if at_once is not None else len(effects))
+    match await _together(effects, slots=slots):
+        case BaseException() as crash:
+            raise crash
+        case tasks:
+            return collected(
+                task.result() for task in tasks if not task.cancelled()
+            )
 
 
 def gathered[T, E, R](
-    effects: Iterable[Effect[T, E, R]],
+    effects: Iterable[Effect[T, E, R]], *, at_once: int | None = None
 ) -> Effect[FrozenList[T], E, R]:
-    return Effect(partial(_gathered, FrozenList(effects)))
+    return Effect(partial(_gathered, FrozenList(effects), at_once=at_once))
 
 
 def _each[T, U, F, S](
-    values: Iterable[T], *, step: Callable[[T], Effect[U, F, S]]
+    values: Iterable[T],
+    *,
+    step: Callable[[T], Effect[U, F, S]],
+    at_once: int | None,
 ) -> Effect[FrozenList[U], F, S]:
-    return gathered(map(step, values))
+    return gathered(map(step, values), at_once=at_once)
 
 
 def each[T, U, F, S](
-    step: Callable[[T], Effect[U, F, S]],
+    step: Callable[[T], Effect[U, F, S]], *, at_once: int | None = None
 ) -> Callable[[Iterable[T]], Effect[FrozenList[U], F, S]]:
-    return partial(_each, step=step)
+    return partial(_each, step=step, at_once=at_once)
 
 
 @final
