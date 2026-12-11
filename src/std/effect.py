@@ -516,10 +516,6 @@ async def _failing_as[T, E, F](
     return (await first).failing_as(convert)
 
 
-def _seen[F](_: object, *, seen: Result[object, F]) -> Result[object, F]:
-    return seen
-
-
 async def _on_success[T, E, F](
     first: Effect[T, E, object],
     *,
@@ -527,9 +523,8 @@ async def _on_success[T, E, F](
 ) -> Result[T, E | F]:
     match result := await first:
         case Ok(value=value):
-            return result.on_success(
-                partial(_seen, seen=await _resolved(step(value)))
-            )
+            seen = await _resolved(step(value))
+            return result.on_success(lambda _: seen)
         case failure:
             return failure
 
@@ -541,9 +536,8 @@ async def _on_failure[T, E, F](
 ) -> Result[T, E | F]:
     match result := await first:
         case Err(error=error):
-            return result.on_failure(
-                partial(_seen, seen=await _resolved(step(error)))
-            )
+            seen = await _resolved(step(error))
+            return result.on_failure(lambda _: seen)
         case success:
             return success
 
