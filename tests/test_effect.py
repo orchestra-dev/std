@@ -5,6 +5,7 @@ from contextlib import (
     contextmanager,
 )
 from functools import partial
+from itertools import accumulate
 from re import escape
 from typing import Final, Never, Protocol, assert_type, final
 lazy from collections.abc import AsyncGenerator, Callable, Generator, Iterator
@@ -237,6 +238,66 @@ def test_each_takes_the_values_of_a_step() -> None:
 
 def test_each_cancels_the_rest_at_the_first_failure() -> None:
     assert run(each(small)((1, 3, 2))) == Err(error=3)
+
+
+type Event = tuple[str, int]
+
+
+@effect
+async def logged(number: int, *, log: Queue[Event]) -> Result[int, int]:
+    log.put_nowait(("started", number))
+    await sleep(0)
+    log.put_nowait(("ended", number))
+    return await small(number)
+
+
+def events(log: Queue[Event]) -> tuple[Event, ...]:
+    return tuple(log.get_nowait() for _ in range(log.qsize()))
+
+
+def most_at_once(log: Queue[Event]) -> int:
+    return max(
+        accumulate(1 if kind == "started" else -1 for kind, _ in events(log))
+    )
+
+
+def test_each_at_once_one_runs_its_steps_one_after_another_in_order() -> None:
+    log: Queue[Event] = Queue()
+    assert run(each(partial(logged, log=log), at_once=1)((2, 0))) == Ok(
+        value=FrozenList((2, 0))
+    )
+    assert events(log) == (
+        ("started", 2),
+        ("ended", 2),
+        ("started", 0),
+        ("ended", 0),
+    )
+
+
+def test_each_runs_no_more_steps_at_once_than_its_bound() -> None:
+    log: Queue[Event] = Queue()
+    assert run(
+        each(partial(logged, log=log), at_once=2)((1, 2, 0, 1, 2))
+    ) == Ok(value=FrozenList((1, 2, 0, 1, 2)))
+    assert most_at_once(log) == 2
+
+
+def test_each_starts_no_step_after_the_first_failure() -> None:
+    log: Queue[Event] = Queue()
+    assert run(each(partial(logged, log=log), at_once=1)((1, 3, 2))) == Err(
+        error=3
+    )
+    assert tuple(
+        number for kind, number in events(log) if kind == "started"
+    ) == (1, 3)
+
+
+def test_gathered_runs_no_more_effects_at_once_than_its_bound() -> None:
+    log: Queue[Event] = Queue()
+    assert run(
+        gathered(map(partial(logged, log=log), (2, 0, 1)), at_once=1)
+    ) == Ok(value=FrozenList((2, 0, 1)))
+    assert most_at_once(log) == 1
 
 
 def test_gathered_holds_every_value_in_order() -> None:
