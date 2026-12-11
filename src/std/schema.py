@@ -1,8 +1,8 @@
 from datetime import date, datetime, time
-from typing import Annotated, final
+from typing import Annotated, Final, final
 lazy from collections.abc import Mapping, Sequence
 
-from pydantic import BeforeValidator, Field
+from pydantic import BeforeValidator, ConfigDict, Field, with_config
 
 from std.record import record
 
@@ -26,6 +26,8 @@ type TomlValue = (
     | Sequence[TomlValue]
     | Mapping[str, TomlValue]
 )
+
+closed_record: Final = with_config(ConfigDict(extra="forbid"))
 
 
 def _invalid_value(_: object) -> None:
