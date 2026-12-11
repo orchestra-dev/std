@@ -12,11 +12,11 @@ from std.effect import (
     TimedOut,
     attempted,
     awaited,
+    do,
     each,
     effect,
     gathered,
     run,
-    sequenced,
 )
 from std.record import error
 from std.result import Err, Ok, Result
@@ -292,7 +292,7 @@ def test_limited_keeps_the_outcome_of_an_effect_that_finishes() -> None:
     ) == (Ok(value=4), Err(error="3 is odd"))
 
 
-@sequenced
+@do
 def halved_then_small(numbers: Iterator[int]) -> Steps[str, str | int]:
     half = yield from halved(next(numbers))
     kept = yield from small(half)
@@ -300,11 +300,11 @@ def halved_then_small(numbers: Iterator[int]) -> Steps[str, str | int]:
     return f"{kept} then {last}"
 
 
-def test_sequenced_gives_each_step_the_values_before_it() -> None:
+def test_do_gives_each_step_the_values_before_it() -> None:
     assert run(halved_then_small(iter((4, 6)))) == Ok(value="2 then 3")
 
 
-def test_sequenced_stops_at_the_first_failure() -> None:
+def test_do_stops_at_the_first_failure() -> None:
     numbers = iter((8, 6))
     assert (run(halved_then_small(numbers)), FrozenList(numbers)) == (
         Err(error=4),
@@ -312,7 +312,7 @@ def test_sequenced_stops_at_the_first_failure() -> None:
     )
 
 
-def test_sequenced_runs_again_from_its_first_step() -> None:
+def test_do_runs_again_from_its_first_step() -> None:
     numbers = iter((4, 6, 3, 8))
     steps = halved_then_small(numbers)
     assert (run(steps), run(steps), FrozenList(numbers)) == (

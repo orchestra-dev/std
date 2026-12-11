@@ -215,7 +215,7 @@ def _finishing[T, E](
     value.set_result((yield from steps))
 
 
-async def _sequenced[T, E](steps: Callable[[], Steps[T, E]]) -> Result[T, E]:
+async def _done[T, E](steps: Callable[[], Steps[T, E]]) -> Result[T, E]:
     value: Future[T] = Future()
     running = _finishing(steps(), value=value)
     for step in running:
@@ -226,12 +226,10 @@ async def _sequenced[T, E](steps: Callable[[], Steps[T, E]]) -> Result[T, E]:
     return Ok(value=value.result())
 
 
-def sequenced[**P, T, E](
-    steps: Callable[P, Steps[T, E]],
-) -> Callable[P, Effect[T, E]]:
+def do[**P, T, E](steps: Callable[P, Steps[T, E]]) -> Callable[P, Effect[T, E]]:
     @wraps(steps)
     def made(*args: P.args, **kwargs: P.kwargs) -> Effect[T, E]:
-        return Effect(partial(_sequenced, partial(steps, *args, **kwargs)))
+        return Effect(partial(_done, partial(steps, *args, **kwargs)))
 
     return made
 
