@@ -1,3 +1,4 @@
+from abc import ABC
 from asyncio import Future, TaskGroup, as_completed, sleep, timeout, to_thread
 from contextvars import ContextVar
 from functools import partial, wraps
@@ -123,7 +124,7 @@ async def _needed[A](tag: type[Service[A]]) -> Result[A, Never]:
     return await sleep(0, Ok(value=_found(tag)))
 
 
-class Service[S]:
+class Service[S](ABC):
     __slots__: Sequence[str] = ()
 
     @classmethod
