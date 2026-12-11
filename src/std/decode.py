@@ -1,7 +1,7 @@
 import re
 from functools import cache
 from tomllib import TOMLDecodeError, loads
-from typing import Annotated, Final, Protocol, TypeIs, final
+from typing import Annotated, Final, TypeIs, final
 lazy from collections.abc import Mapping, Sequence
 
 from pydantic import (
@@ -35,12 +35,6 @@ type Recoverable[T] = Annotated[
     T | Annotated[None, BeforeValidator(_invalid_value)],
     Field(union_mode="left_to_right"),
 ]
-
-
-class _Decode(Protocol):
-    def __call__[T](
-        self, text: str, *, schema: type[T]
-    ) -> Result[T, Malformed]: ...
 
 
 def _is_mapping(value: object) -> TypeIs[Mapping[object, object]]:
@@ -172,9 +166,3 @@ def decode_toml[T](text: str, *, schema: type[T]) -> Result[T, Malformed]:
             )
         )
     return validate(contents, schema=schema)
-
-
-def optional[T](
-    decode: _Decode, *, text: str | None, schema: type[T]
-) -> Result[T, Malformed] | None:
-    return decode(text, schema=schema) if text is not None else None

@@ -12,7 +12,6 @@ from std.decode import (
     closed_record,
     decode_json,
     decode_toml,
-    optional,
     validate,
 )
 from std.record import record
@@ -161,11 +160,6 @@ def test_a_recoverable_field_reads_as_none_when_invalid() -> None:
     assert decode_toml('path = "a.py"', schema=Entry) == Ok(
         value=FrozenOrderedDict({"path": "a.py"})
     )
-
-
-def test_a_text_that_was_not_read_is_not_decoded() -> None:
-    assert optional(decode_json, text=None, schema=dict[str, int]) is None
-    assert optional(decode_json, text=TABLE, schema=dict[str, int]) == A_IS_ONE
 
 
 def test_a_malformed_value_names_its_origin() -> None:
