@@ -1,8 +1,7 @@
-from abc import ABC
 from asyncio import Future, TaskGroup, as_completed, sleep, timeout, to_thread
 from contextvars import ContextVar
 from functools import partial, wraps
-from typing import Final, Never, Self, TypeIs, final
+from typing import Final, Never, Protocol, Self, TypeIs, final
 lazy from asyncio import Task
 lazy from collections.abc import (
     Awaitable,
@@ -124,9 +123,7 @@ async def _needed[A](tag: type[Service[A]]) -> Result[A, Never]:
     return await sleep(0, Ok(value=_found(tag)))
 
 
-class Service[S](ABC):
-    __slots__: Sequence[str] = ()
-
+class Service[S](Protocol):
     @classmethod
     def need(cls) -> Effect[S, Never, Self]:
         return Effect(partial(_needed, cls))
