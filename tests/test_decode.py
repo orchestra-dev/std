@@ -1,7 +1,7 @@
-from datetime import date
+from datetime import UTC, date, datetime
 from math import inf
 from typing import Annotated, Final, TypedDict, final
-lazy from collections.abc import Sequence
+lazy from collections.abc import Mapping, Sequence
 
 import pytest
 from pydantic import Field
@@ -44,6 +44,7 @@ class Closed:
 class Tool:
     version: int
     owner: Closed
+    built: datetime
 
 
 class Counted(TypedDict, extra_items=int):
@@ -187,22 +188,51 @@ def test_a_closed_record_accepts_its_declared_keys() -> None:
     )
 
 
+BUILT: Final = datetime(2026, 12, 11, 9, 30, tzinfo=UTC)
+
+
 def test_json_toml_and_a_mapping_decode_the_same_record() -> None:
-    expected = Ok(value=Tool(version=1, owner=Closed(name="a")))
+    expected = Ok(value=Tool(version=1, owner=Closed(name="a"), built=BUILT))
     assert (
-        decode_json('{"version": 1, "owner": {"name": "a"}}', schema=Tool)
+        decode_json(
+            '{"version": 1, "owner": {"name": "a"}, "built": "2026-12-11T09:30Z"}',
+            schema=Tool,
+        )
         == expected
     )
     assert (
-        decode_toml('version = 1\nowner = { name = "a" }', schema=Tool)
+        decode_toml(
+            'version = 1\nowner = { name = "a" }\nbuilt = 2026-12-11T09:30:00Z',
+            schema=Tool,
+        )
         == expected
     )
-    assert validate({"version": 1, "owner": {"name": "a"}}, schema=Tool) == (
-        expected
+    tool = value(
+        validate(
+            {"version": 1, "owner": {"name": "a"}, "built": BUILT}, schema=Tool
+        )
     )
+    assert Ok(value=tool) == expected
+    assert (tool.version, tool.owner.name, tool.built) == (1, "a", BUILT)
 
 
 def test_a_mapping_decodes_into_a_record_strictly() -> None:
     assert message(
-        validate({"version": "1", "owner": {"name": "a"}}, schema=Tool)
+        validate(
+            {"version": "1", "owner": {"name": "a"}, "built": BUILT},
+            schema=Tool,
+        )
     ) == ("Invalid data for Tool in version (1 validation error)")
+
+
+def test_data_that_does_not_serialise_is_malformed() -> None:
+    assert message(validate({"a": object()}, schema=dict[str, int])) == (
+        "Invalid data for dict"
+    )
+
+
+def test_a_frozen_mapping_validates_as_a_mapping() -> None:
+    assert (
+        validate(FrozenOrderedDict({"a": 1}), schema=Mapping[str, int])
+        == A_IS_ONE
+    )

@@ -1,9 +1,8 @@
 import re
-from copy import deepcopy
 from functools import cache
 from tomllib import TOMLDecodeError, loads
 from typing import Annotated, Final, TypeIs, final
-lazy from collections.abc import Mapping, MutableMapping, Sequence
+lazy from collections.abc import Mapping, Sequence
 
 from pydantic import (
     BeforeValidator,
@@ -14,7 +13,7 @@ from pydantic import (
     ValidationError,
     with_config,
 )
-from pydantic_core import CoreConfig, SchemaValidator
+from pydantic_core import PydanticSerializationError, to_json
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
@@ -47,23 +46,8 @@ def _is_sequence(value: object) -> TypeIs[Sequence[object]]:
     return isinstance(value, list | tuple)
 
 
-def _is_table(value: object) -> TypeIs[MutableMapping[object, object]]:
-    return isinstance(value, MutableMapping)
-
-
-def _accept_mappings_as_records(node: object) -> None:
-    if _is_table(node):
-        if node.get("type") == "dataclass":
-            node["strict"] = False
-        elif "strict" in node:
-            node["strict"] = True
-        if _is_table(config := node.get("config")):
-            config["strict"] = True
-        for child in node.values():
-            _accept_mappings_as_records(child)
-    elif _is_sequence(node):
-        for child in node:
-            _accept_mappings_as_records(child)
+def _plain(value: object) -> object:
+    return dict(value) if _is_mapping(value) else value
 
 
 def _allows_untyped(value: object) -> bool:
@@ -130,13 +114,6 @@ def _adapter[T](schema: type[T]) -> Result[TypeAdapter[T], Malformed]:
     return Ok(value=compiled)
 
 
-@cache
-def _mapping_validator[T](compiled: TypeAdapter[T]) -> SchemaValidator:
-    schema = deepcopy(compiled.core_schema)
-    _accept_mappings_as_records(schema)
-    return SchemaValidator(schema, CoreConfig(strict=True))
-
-
 def _validation_message[T](
     origin: str, *, schema: type[T], error: ValidationError
 ) -> str:
@@ -175,11 +152,14 @@ def validate[T](value: object, *, schema: type[T]) -> Result[T, Malformed]:
     if isinstance(adapter, Err):
         return adapter
     try:
-        records = _mapping_validator(adapter.value)
-        return Ok(
-            value=adapter.value.validate_python(
-                records.validate_python(value), strict=True
-            )
+        _ = adapter.value.validate_json(
+            to_json(value, inf_nan_mode="constants", fallback=_plain),
+            strict=True,
+        )
+        return Ok(value=adapter.value.validate_python(value))
+    except PydanticSerializationError:
+        return Err(
+            error=Malformed(message=f"Invalid data for {schema.__name__}")
         )
     except ValidationError as error:
         return Err(
