@@ -57,6 +57,9 @@ class Effect[T, E]:
         return Effect(partial(_limited, self, seconds=seconds))
 
 
+type Steps[T, E] = Generator[Effect[object, E], None, T]
+
+
 def effect[**P, T, E](
     work: Callable[P, Awaitable[Result[T, E]]],
 ) -> Callable[P, Effect[T, E]]:
@@ -207,14 +210,12 @@ async def _kept[T, E](found: Effect[T, E], *, value: Future[T]) -> Result[T, E]:
 
 
 def _finishing[T, E](
-    steps: Generator[Effect[object, E], None, T], *, value: Future[T]
+    steps: Steps[T, E], *, value: Future[T]
 ) -> Generator[Effect[object, E]]:
     value.set_result((yield from steps))
 
 
-async def _sequenced[T, E](
-    steps: Callable[[], Generator[Effect[object, E], None, T]],
-) -> Result[T, E]:
+async def _sequenced[T, E](steps: Callable[[], Steps[T, E]]) -> Result[T, E]:
     value: Future[T] = Future()
     running = _finishing(steps(), value=value)
     for step in running:
@@ -225,10 +226,14 @@ async def _sequenced[T, E](
     return Ok(value=value.result())
 
 
-def sequenced[T, E](
-    steps: Callable[[], Generator[Effect[object, E], None, T]],
-) -> Effect[T, E]:
-    return Effect(partial(_sequenced, steps))
+def sequenced[**P, T, E](
+    steps: Callable[P, Steps[T, E]],
+) -> Callable[P, Effect[T, E]]:
+    @wraps(steps)
+    def made(*args: P.args, **kwargs: P.kwargs) -> Effect[T, E]:
+        return Effect(partial(_sequenced, partial(steps, *args, **kwargs)))
+
+    return made
 
 
 async def _retried[T, E](found: Effect[T, E], *, attempts: int) -> Result[T, E]:
