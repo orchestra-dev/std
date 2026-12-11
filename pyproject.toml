@@ -27,7 +27,7 @@ root_package = "std"
 name = "decoding builds on results and schemas, which build on records and the collections"
 type = "layers"
 containers = ["std"]
-layers = ["decode | effect", "result | schema", "collections | record"]
+layers = ["runtime", "decode | effect", "result | schema", "collections | record"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]
@@ -51,4 +51,4 @@ branch = true
 source = ["src"]
 
 [tool.standards]
-interfaces = ["std.result", "std.record", "std.collections", "std.schema", "std.decode", "std.effect"]
+interfaces = ["std.result", "std.record", "std.collections", "std.schema", "std.decode", "std.effect", "std.runtime"]

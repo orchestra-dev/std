@@ -1,8 +1,7 @@
-import asyncio
 from asyncio import Future, TaskGroup, as_completed, sleep, timeout, to_thread
 from contextvars import ContextVar
 from functools import partial, wraps
-from typing import Final, Never, TypeIs, final, overload
+from typing import Final, Never, TypeIs, final
 lazy from asyncio import Task
 lazy from collections.abc import (
     Awaitable,
@@ -353,19 +352,3 @@ async def _limited[T, E](
             return await found
     except TimeoutError:
         return Err(error=TimedOut(seconds=seconds))
-
-
-@overload
-def run[T, E](found: Effect[T, E]) -> Result[T, E]: ...
-
-
-@overload
-def run[T, E, R](
-    found: Effect[T, E, R], *, services: Provides[R]
-) -> Result[T, E]: ...
-
-
-def run[T, E, R](
-    found: Effect[T, E, R], *, services: Provides[R] | None = None
-) -> Result[T, E]:
-    return asyncio.run(_ran(services(found) if services is not None else found))

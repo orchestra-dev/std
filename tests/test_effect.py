@@ -19,10 +19,10 @@ from std.effect import (
     gathered,
     need,
     provides,
-    run,
 )
 from std.record import error, record
 from std.result import Err, Ok, Result
+from std.runtime import run
 
 
 @final
