@@ -1,4 +1,4 @@
-from asyncio import Barrier, BrokenBarrierError, Queue, sleep
+from asyncio import Barrier, BrokenBarrierError, Queue, get_running_loop, sleep
 from contextlib import (
     AbstractContextManager,
     asynccontextmanager,
@@ -117,6 +117,30 @@ def test_attempted_raises_an_exception_it_does_not_declare() -> None:
     parsed = attempted(partial(int, "seven"), catch=KeyError)
     with pytest.raises(ValueError, match="seven"):
         _ = run(parsed)
+
+
+def checked_half(number: int) -> Result[int, str]:
+    if number % 2:
+        return Err(error=f"{number} is odd")
+    return Ok(value=number // 2)
+
+
+def test_attempted_without_a_catch_gives_the_result_the_work_returns() -> None:
+    halved_on_a_thread: Effect[int, str] = attempted(partial(checked_half, 4))
+    assert (
+        run(halved_on_a_thread),
+        run(attempted(partial(checked_half, 3))),
+    ) == (Ok(value=2), Err(error="3 is odd"))
+
+
+def test_attempted_without_a_catch_succeeds_with_a_plain_value() -> None:
+    counted: Effect[int, Never] = attempted(partial(len, "seven"))
+    assert run(counted) == Ok(value=5)
+
+
+def test_attempted_raises_what_the_work_raises_off_the_event_loop() -> None:
+    with pytest.raises(RuntimeError, match="no running event loop"):
+        _ = run(attempted(get_running_loop))
 
 
 def test_awaited_returns_what_the_coroutine_gives() -> None:

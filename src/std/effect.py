@@ -551,18 +551,30 @@ async def _on_failure[T, E, F](
             return success
 
 
-async def _attempted[T, X: Exception](
-    work: Callable[[], T], *, catch: type[X]
-) -> Result[T, X]:
+async def _attempted[T, E, X: Exception](
+    work: Callable[[], Result[T, E] | T], *, catch: type[X] | tuple[()]
+) -> Result[T, E | X]:
     try:
-        return Ok(value=await to_thread(work))
+        return outcome(await to_thread(work))
     except catch as error:
         return Err(error=error)
 
 
-def attempted[T, X: Exception](
-    work: Callable[[], T], *, catch: type[X]
-) -> Effect[T, X]:
+@overload
+def attempted[T, E = Never](
+    work: Callable[[], Result[T, E] | T],
+) -> Effect[T, E]: ...
+
+
+@overload
+def attempted[T, X: Exception, E = Never](
+    work: Callable[[], Result[T, E] | T], *, catch: type[X]
+) -> Effect[T, E | X]: ...
+
+
+def attempted[T, E, X: Exception](
+    work: Callable[[], Result[T, E] | T], *, catch: type[X] | tuple[()] = ()
+) -> Effect[T, E | X]:
     return Effect(partial(_attempted, work, catch=catch))
 
 
