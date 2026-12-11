@@ -40,6 +40,13 @@ class Closed:
     name: str
 
 
+@final
+@record
+class Tool:
+    version: int
+    owner: Closed
+
+
 class Counted(TypedDict, extra_items=int):
     a: int
 
@@ -184,3 +191,24 @@ def test_a_closed_record_accepts_its_declared_keys() -> None:
     assert decode_json('{"name": "a"}', schema=Closed) == Ok(
         value=Closed(name="a")
     )
+
+
+def test_json_toml_and_a_mapping_decode_the_same_record() -> None:
+    expected = Ok(value=Tool(version=1, owner=Closed(name="a")))
+    assert (
+        decode_json('{"version": 1, "owner": {"name": "a"}}', schema=Tool)
+        == expected
+    )
+    assert (
+        decode_toml('version = 1\nowner = { name = "a" }', schema=Tool)
+        == expected
+    )
+    assert validate({"version": 1, "owner": {"name": "a"}}, schema=Tool) == (
+        expected
+    )
+
+
+def test_a_mapping_decodes_into_a_record_strictly() -> None:
+    assert message(
+        validate({"version": "1", "owner": {"name": "a"}}, schema=Tool)
+    ) == ("Invalid data for Tool in version (1 validation error)")
