@@ -204,3 +204,70 @@ def test_on_the_only_failure_leaves_none() -> None:
 def test_on_needs_a_handler_of_the_caught_failure() -> None:
     with pytest.raises(TypeError, match="len"):
         _ = assert_type(Err(error=3).on(int) | TextLength(), TextLength)
+
+
+type HalfOrReason = Ok[int] | Ok[str]
+
+
+def test_merged_gives_the_value_or_the_error_as_a_value() -> None:
+    merged = halved(3).merged()
+    _ = assert_type(merged, HalfOrReason)
+    wider: Ok[int | str] = merged
+    assert (wider, halved(8).merged()) == (Ok(value="3 is odd"), Ok(value=4))
+
+
+type BothHalved = Ok[tuple[int, int]] | Err[str] | Err[int]
+
+
+def test_and_pairs_two_values() -> None:
+    both = halved(8) & small(2)
+    _ = assert_type(both, BothHalved)
+    assert both == Ok(value=(4, 2))
+
+
+def test_and_gives_the_first_failure_left_first() -> None:
+    assert (
+        halved(3) & small(4),
+        halved(8) & small(4),
+        halved(5) & small(1),
+    ) == (Err(error="3 is odd"), Err(error=4), Err(error="5 is odd"))
+
+
+type Paired = Ok[tuple[int, str]]
+type FailedPair = Err[str]
+
+
+def test_and_of_known_outcomes_keeps_their_kinds() -> None:
+    paired = Ok(value=1) & Ok(value="a")
+    failed = Ok(value=1) & Err(error="b")
+    _ = assert_type(paired, Paired)
+    _ = assert_type(failed, FailedPair)
+    assert (paired, failed) == (Ok(value=(1, "a")), Err(error="b"))
+
+
+def test_failing_as_converts_the_error_and_keeps_a_value() -> None:
+    sized_reason: Result[int, int] = halved(3).failing_as(len)
+    assert (sized_reason, halved(8).failing_as(len)) == (
+        Err(error=8),
+        Ok(value=4),
+    )
+
+
+def test_on_success_runs_a_step_on_a_value_and_keeps_the_value() -> None:
+    watched: Result[int, str | int] = halved(8).on_success(small)
+    assert (
+        halved(4).on_success(halved),
+        watched,
+        halved(3).on_success(small),
+        halved(4).on_success(str),
+    ) == (Ok(value=2), Err(error=4), Err(error="3 is odd"), Ok(value=2))
+
+
+def test_on_failure_runs_a_step_on_an_error_and_keeps_it() -> None:
+    watched: Result[int, int | str] = small(4).on_failure(halved)
+    assert (
+        watched,
+        small(3).on_failure(halved),
+        small(2).on_failure(halved),
+        small(4).on_failure(str),
+    ) == (Err(error=4), Err(error="3 is odd"), Ok(value=2), Err(error=4))
