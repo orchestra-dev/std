@@ -1,4 +1,4 @@
-from typing import Final, final, override
+from typing import Final, Never, TypeIs, final, override
 lazy from collections.abc import Callable, Iterable, Iterator, Sequence
 
 from std.collections import FrozenList
@@ -28,6 +28,14 @@ class Ok[T]:
     def __repr__(self) -> str:
         return f"Ok(value={self._value!r})"
 
+    def __rshift__[U, F = Never](
+        self, step: Callable[[T], Ok[U] | Err[F] | U]
+    ) -> Ok[U] | Err[F]:
+        return outcome(step(self._value))
+
+    def __or__(self, _: Callable[[Never], object]) -> Ok[T]:
+        return self
+
 
 def _value(found: Ok[object]) -> object:
     return found.value
@@ -56,12 +64,30 @@ class Err[E]:
     def __repr__(self) -> str:
         return f"Err(error={self._error!r})"
 
+    def __rshift__(self, _: Callable[[Never], object]) -> Err[E]:
+        return self
+
+    def __or__[U, F = Never](
+        self, handle: Callable[[E], Ok[U] | Err[F] | U]
+    ) -> Ok[U] | Err[F]:
+        return outcome(handle(self._error))
+
 
 def _error(found: Err[object]) -> object:
     return found.error
 
 
 type Result[T, E] = Ok[T] | Err[E]
+
+
+def _settled[T, E](found: Result[T, E] | T) -> TypeIs[Result[T, E]]:
+    return isinstance(found, Ok | Err)
+
+
+def outcome[T, E](found: Result[T, E] | T) -> Result[T, E]:
+    if _settled(found):
+        return found
+    return Ok(value=found)
 
 
 def _through_failure[T, E](
@@ -84,36 +110,6 @@ def collected[T, E](found: Iterable[Result[T, E]]) -> Result[FrozenList[T], E]:
                     item.value for item in items if isinstance(item, Ok)
                 )
             )
-
-
-def mapped[T, U, E](
-    result: Result[T, E], *, change: Callable[[T], U]
-) -> Result[U, E]:
-    match result:
-        case Ok(value=value):
-            return Ok(value=change(value))
-        case failure:
-            return failure
-
-
-def chained[T, U, E, F](
-    result: Result[T, E], *, step: Callable[[T], Result[U, F]]
-) -> Result[U, E | F]:
-    match result:
-        case Ok(value=value):
-            return step(value)
-        case failure:
-            return failure
-
-
-def recovered[T, U, E, F](
-    result: Result[T, E], *, handle: Callable[[E], Result[U, F]]
-) -> Result[T | U, F]:
-    match result:
-        case Err(error=error):
-            return handle(error)
-        case success:
-            return success
 
 
 @final

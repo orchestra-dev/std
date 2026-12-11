@@ -1,7 +1,7 @@
 import asyncio
-from asyncio import Future, TaskGroup, as_completed, sleep, timeout, to_thread
-from functools import partial
-from typing import Never, final
+from asyncio import Future, TaskGroup, as_completed, timeout, to_thread
+from functools import partial, wraps
+from typing import Final, Never, TypeIs, final
 lazy from asyncio import Task
 lazy from collections.abc import (
     Awaitable,
@@ -11,12 +11,9 @@ lazy from collections.abc import (
     Sequence,
 )
 
-import std.result
 from std.collections import FrozenList
 from std.record import record
-from std.result import Err, Ok, Result, collected
-
-type Effect[T, E] = Callable[[], Awaitable[Result[T, E]]]
+from std.result import Err, Ok, Result, collected, outcome
 
 
 @final
@@ -25,16 +22,89 @@ class TimedOut:
     seconds: float
 
 
-async def _settled[R](result: R) -> R:
-    return await sleep(0, result)
+@final
+class Effect[T, E]:
+    __slots__: Sequence[str] = ("_work",)
+
+    def __init__(self, work: Callable[[], Awaitable[Result[T, E]]], /) -> None:
+        self._work: Final[Callable[[], Awaitable[Result[T, E]]]] = work
+
+    def __await__(self) -> Generator[object, None, Result[T, E]]:
+        return self._work().__await__()
+
+    def __iter__(self) -> Generator[Effect[T, E], None, T]:
+        value: Future[T] = Future()
+        yield Effect(partial(_kept, self, value=value))
+        return value.result()
+
+    def __rshift__[U, F = Never](
+        self, step: Callable[[T], Effect[U, F] | Result[U, F] | U]
+    ) -> Effect[U, E | F]:
+        return Effect(partial(_next, self, step=step))
+
+    def __or__[U, F = Never](
+        self, handle: Callable[[E], Effect[U, F] | Result[U, F] | U]
+    ) -> Effect[T | U, F]:
+        return Effect(partial(_recovered, self, handle=handle))
+
+    def __and__[U, F](self, other: Effect[U, F]) -> Effect[tuple[T, U], E | F]:
+        return gathered((self >> _left, other >> _right)) >> _pair
+
+    def retried(self, *, attempts: int) -> Effect[T, E]:
+        return Effect(partial(_retried, self, attempts=attempts))
+
+    def limited(self, *, seconds: float) -> Effect[T, E | TimedOut]:
+        return Effect(partial(_limited, self, seconds=seconds))
 
 
-def succeeded[T](value: T) -> Effect[T, Never]:
-    return partial(_settled, Ok(value=value))
+def effect[**P, T, E](
+    work: Callable[P, Awaitable[Result[T, E]]],
+) -> Callable[P, Effect[T, E]]:
+    @wraps(work)
+    def made(*args: P.args, **kwargs: P.kwargs) -> Effect[T, E]:
+        return Effect(partial(work, *args, **kwargs))
+
+    return made
 
 
-def failed[E](error: E) -> Effect[Never, E]:
-    return partial(_settled, Err(error=error))
+async def _ran[T, E](found: Effect[T, E]) -> Result[T, E]:
+    return await found
+
+
+def _running[T, E](
+    found: Effect[T, E] | Result[T, E] | T,
+) -> TypeIs[Effect[T, E]]:
+    return isinstance(found, Effect)
+
+
+async def _settled[T, E](
+    found: Effect[T, E] | Result[T, E] | T,
+) -> Result[T, E]:
+    if _running(found):
+        return await found
+    return outcome(found)
+
+
+async def _next[T, U, E, F](
+    first: Effect[T, E], *, step: Callable[[T], Effect[U, F] | Result[U, F] | U]
+) -> Result[U, E | F]:
+    match await first:
+        case Ok(value=value):
+            return await _settled(step(value))
+        case failure:
+            return failure
+
+
+async def _recovered[T, U, E, F](
+    first: Effect[T, E],
+    *,
+    handle: Callable[[E], Effect[U, F] | Result[U, F] | U],
+) -> Result[T | U, F]:
+    match await first:
+        case Err(error=error):
+            return await _settled(handle(error))
+        case success:
+            return success
 
 
 async def _attempted[T, X: Exception](
@@ -49,7 +119,7 @@ async def _attempted[T, X: Exception](
 def attempted[T, X: Exception](
     work: Callable[[], T], *, catch: type[X]
 ) -> Effect[T, X]:
-    return partial(_attempted, work, catch=catch)
+    return Effect(partial(_attempted, work, catch=catch))
 
 
 async def _awaited[T, X: Exception](
@@ -64,55 +134,7 @@ async def _awaited[T, X: Exception](
 def awaited[T, X: Exception](
     work: Callable[[], Awaitable[T]], *, catch: type[X]
 ) -> Effect[T, X]:
-    return partial(_awaited, work, catch=catch)
-
-
-async def _mapped[T, U, E](
-    effect: Effect[T, E], *, change: Callable[[T], U]
-) -> Result[U, E]:
-    return std.result.mapped(await effect(), change=change)
-
-
-def mapped[T, U, E](
-    effect: Effect[T, E], *, change: Callable[[T], U]
-) -> Effect[U, E]:
-    return partial(_mapped, effect, change=change)
-
-
-async def _chained[T, U, E, F](
-    effect: Effect[T, E], *, step: Callable[[T], Effect[U, F]]
-) -> Result[U, E | F]:
-    match await effect():
-        case Ok(value=value):
-            return await step(value)()
-        case failure:
-            return failure
-
-
-def chained[T, U, E, F](
-    effect: Effect[T, E], *, step: Callable[[T], Effect[U, F]]
-) -> Effect[U, E | F]:
-    return partial(_chained, effect, step=step)
-
-
-async def _recovered[T, U, E, F](
-    effect: Effect[T, E], *, handle: Callable[[E], Effect[U, F]]
-) -> Result[T | U, F]:
-    match await effect():
-        case Err(error=error):
-            return await handle(error)()
-        case success:
-            return success
-
-
-def recovered[T, U, E, F](
-    effect: Effect[T, E], *, handle: Callable[[E], Effect[U, F]]
-) -> Effect[T | U, F]:
-    return partial(_recovered, effect, handle=handle)
-
-
-async def _ran[T, E](effect: Effect[T, E]) -> Result[T, E]:
-    return await effect()
+    return Effect(partial(_awaited, work, catch=catch))
 
 
 async def _stopped_at_failure[T, E](
@@ -129,15 +151,25 @@ async def _gathered[T, E](
     effects: Sequence[Effect[T, E]],
 ) -> Result[FrozenList[T], E]:
     async with TaskGroup() as group:
-        tasks = FrozenList(
-            group.create_task(_ran(effect)) for effect in effects
-        )
+        tasks = FrozenList(group.create_task(_ran(found)) for found in effects)
         await _stopped_at_failure(tasks)
     return collected(task.result() for task in tasks if not task.cancelled())
 
 
 def gathered[T, E](effects: Iterable[Effect[T, E]]) -> Effect[FrozenList[T], E]:
-    return partial(_gathered, FrozenList(effects))
+    return Effect(partial(_gathered, FrozenList(effects)))
+
+
+def _each[T, U, F](
+    values: Iterable[T], *, step: Callable[[T], Effect[U, F]]
+) -> Effect[FrozenList[U], F]:
+    return gathered(map(step, values))
+
+
+def each[T, U, F](
+    step: Callable[[T], Effect[U, F]],
+) -> Callable[[Iterable[T]], Effect[FrozenList[U], F]]:
+    return partial(_each, step=step)
 
 
 @final
@@ -167,27 +199,11 @@ def _pair[T, U](values: Sequence[_Left[T] | _Right[U]]) -> tuple[T, U]:
     )
 
 
-def paired[T, U, E, F](
-    effects: tuple[Effect[T, E], Effect[U, F]],
-) -> Effect[tuple[T, U], E | F]:
-    left, right = effects
-    sides = (mapped(left, change=_left), mapped(right, change=_right))
-    return mapped(gathered(sides), change=_pair)
-
-
-async def _kept[T, E](
-    effect: Effect[T, E], *, value: Future[T]
-) -> Result[T, E]:
-    result = await effect()
+async def _kept[T, E](found: Effect[T, E], *, value: Future[T]) -> Result[T, E]:
+    result = await found
     if isinstance(result, Ok):
         value.set_result(result.value)
     return result
-
-
-def value_of[T, E](effect: Effect[T, E]) -> Generator[Effect[T, E], None, T]:
-    value: Future[T] = Future()
-    yield partial(_kept, effect, value=value)
-    return value.result()
 
 
 def _finishing[T, E](
@@ -201,8 +217,8 @@ async def _sequenced[T, E](
 ) -> Result[T, E]:
     value: Future[T] = Future()
     running = _finishing(steps(), value=value)
-    for effect in running:
-        result = await effect()
+    for step in running:
+        result = await step
         if isinstance(result, Err):
             running.close()
             return result
@@ -212,37 +228,25 @@ async def _sequenced[T, E](
 def sequenced[T, E](
     steps: Callable[[], Generator[Effect[object, E], None, T]],
 ) -> Effect[T, E]:
-    return partial(_sequenced, steps)
+    return Effect(partial(_sequenced, steps))
 
 
-async def _retried[T, E](
-    effect: Effect[T, E], *, attempts: int
-) -> Result[T, E]:
-    result = await effect()
+async def _retried[T, E](found: Effect[T, E], *, attempts: int) -> Result[T, E]:
+    result = await found
     if isinstance(result, Ok) or attempts <= 1:
         return result
-    return await _retried(effect, attempts=attempts - 1)
-
-
-def retried[T, E](effect: Effect[T, E], *, attempts: int) -> Effect[T, E]:
-    return partial(_retried, effect, attempts=attempts)
+    return await _retried(found, attempts=attempts - 1)
 
 
 async def _limited[T, E](
-    effect: Effect[T, E], *, seconds: float
+    found: Effect[T, E], *, seconds: float
 ) -> Result[T, E | TimedOut]:
     try:
         async with timeout(seconds):
-            return await effect()
+            return await found
     except TimeoutError:
         return Err(error=TimedOut(seconds=seconds))
 
 
-def limited[T, E](
-    effect: Effect[T, E], *, seconds: float
-) -> Effect[T, E | TimedOut]:
-    return partial(_limited, effect, seconds=seconds)
-
-
-def run[T, E](effect: Effect[T, E]) -> Result[T, E]:
-    return asyncio.run(_ran(effect))
+def run[T, E](found: Effect[T, E]) -> Result[T, E]:
+    return asyncio.run(_ran(found))
