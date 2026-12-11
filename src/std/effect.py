@@ -590,13 +590,37 @@ async def _stopped_at_failure[T, E](
             return
 
 
+async def _together[T, E](
+    effects: Sequence[Effect[T, E, object]],
+) -> Sequence[Task[Result[T, E]]] | BaseException:
+    try:
+        async with TaskGroup() as group:
+            tasks = FrozenList(
+                group.create_task(_ran(found)) for found in effects
+            )
+            await _stopped_at_failure(tasks)
+    except BaseExceptionGroup as crashed:
+        return _first_crash(crashed)
+    return tasks
+
+
+def _first_crash(crashed: BaseExceptionGroup[BaseException]) -> BaseException:
+    first, *others = crashed.exceptions
+    for other in others:
+        first.add_note(f"raised alongside {other!r}")
+    return first
+
+
 async def _gathered[T, E](
     effects: Sequence[Effect[T, E, object]],
 ) -> Result[FrozenList[T], E]:
-    async with TaskGroup() as group:
-        tasks = FrozenList(group.create_task(_ran(found)) for found in effects)
-        await _stopped_at_failure(tasks)
-    return collected(task.result() for task in tasks if not task.cancelled())
+    match await _together(effects):
+        case BaseException() as crash:
+            raise crash
+        case tasks:
+            return collected(
+                task.result() for task in tasks if not task.cancelled()
+            )
 
 
 def gathered[T, E, R](
