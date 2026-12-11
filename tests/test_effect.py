@@ -6,6 +6,7 @@ from contextlib import (
 )
 from functools import partial
 from itertools import accumulate
+from re import escape
 from typing import Final, Never, Protocol, assert_type, final
 lazy from collections.abc import AsyncGenerator, Callable, Generator, Iterator
 
@@ -324,6 +325,42 @@ def test_gathered_cancels_the_rest_at_the_first_failure() -> None:
 
 def test_gathered_joins_the_failures_of_its_effects() -> None:
     assert run(gathered((halved(4), small(2), small(3)))) == Err(error=3)
+
+
+async def refuse_with(reason: str) -> int:
+    await sleep(0)
+    raise RefusedError(reason=reason)
+
+
+def crashed(reason: str) -> Effect[int, OSError]:
+    return awaited(partial(refuse_with, reason), catch=OSError)
+
+
+def test_both_raise_an_undeclared_exception_as_itself() -> None:
+    with pytest.raises(RefusedError) as raised:
+        _ = run(halved(2) & crashed("closed"))
+    assert raised.value == RefusedError(reason="closed")
+
+
+def test_each_raises_an_undeclared_exception_as_itself() -> None:
+    with pytest.raises(RefusedError) as raised:
+        _ = run(each(crashed)(("closed",)))
+    assert raised.value == RefusedError(reason="closed")
+
+
+def test_gathered_cancels_the_rest_at_an_undeclared_exception() -> None:
+    journal: Journal = Queue()
+    cleanup = noted(journal, "cleaned")
+    with pytest.raises(RefusedError):
+        _ = run(gathered((stalled().ensuring(cleanup), crashed("closed"))))
+    assert read(journal) == FrozenList(("cleaned",))
+
+
+def test_gathered_raises_the_first_crash_and_notes_the_others() -> None:
+    noted_second = f"raised alongside {RefusedError(reason='second')!r}"
+    with pytest.raises(RefusedError, match=escape(noted_second)) as raised:
+        _ = run(gathered((crashed("first"), crashed("second"))))
+    assert raised.value == RefusedError(reason="first")
 
 
 def test_retried_runs_again_until_it_succeeds() -> None:
