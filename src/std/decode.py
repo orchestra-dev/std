@@ -1,10 +1,18 @@
 import re
 from functools import cache
 from tomllib import TOMLDecodeError, loads
-from typing import Final, Protocol, TypeIs, final
+from typing import Annotated, Final, Protocol, TypeIs, final
 lazy from collections.abc import Mapping, Sequence
 
-from pydantic import PydanticUserError, TypeAdapter, ValidationError
+from pydantic import (
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    PydanticUserError,
+    TypeAdapter,
+    ValidationError,
+    with_config,
+)
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
@@ -15,6 +23,18 @@ _JSON_STRING: Final = r'"(?:\\.|[^"\\])*"'
 _NON_JSON_NUMBER: Final = re.compile(
     rf"{_JSON_STRING}|(?P<number>NaN|-?Infinity)"
 )
+
+closed_record: Final = with_config(ConfigDict(extra="forbid"))
+
+
+def _invalid_value(_: object) -> None:
+    return None
+
+
+type Recoverable[T] = Annotated[
+    T | Annotated[None, BeforeValidator(_invalid_value)],
+    Field(union_mode="left_to_right"),
+]
 
 
 class _Decode(Protocol):

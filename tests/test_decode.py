@@ -1,15 +1,23 @@
 from datetime import date
 from math import inf
-from typing import Annotated, Final, TypedDict
+from typing import Annotated, Final, TypedDict, final
 lazy from collections.abc import Sequence
 
 import pytest
 from pydantic import Field
 
 from std.collections import FrozenList, FrozenOrderedDict
-from std.decode import decode_json, decode_toml, optional, validate
+from std.decode import (
+    Recoverable,
+    closed_record,
+    decode_json,
+    decode_toml,
+    optional,
+    validate,
+)
+from std.record import record
 from std.result import Err, Ok, Result
-from std.schema import JsonValue, Malformed, Recoverable, TomlValue
+from std.schema import JsonValue, Malformed, TomlValue
 
 TABLE: Final = '{"a": 1}'
 A_IS_ONE: Final = Ok(value=FrozenOrderedDict({"a": 1}))
@@ -23,6 +31,13 @@ class Pair(TypedDict, closed=True):
 class Entry(TypedDict, total=False, extra_items=TomlValue):
     path: Recoverable[str]
     names: Recoverable[Sequence[str]]
+
+
+@final
+@closed_record
+@record
+class Closed:
+    name: str
 
 
 class Counted(TypedDict, extra_items=int):
@@ -156,4 +171,16 @@ def test_a_text_that_was_not_read_is_not_decoded() -> None:
 def test_a_malformed_value_names_its_origin() -> None:
     assert Malformed(message="Invalid JSON").at("a.json") == Malformed(
         message="a.json: Invalid JSON"
+    )
+
+
+def test_a_closed_record_rejects_an_undeclared_key() -> None:
+    assert message(decode_json('{"name": "a", "extra": 1}', schema=Closed)) == (
+        "Invalid JSON for Closed (1 validation error)"
+    )
+
+
+def test_a_closed_record_accepts_its_declared_keys() -> None:
+    assert decode_json('{"name": "a"}', schema=Closed) == Ok(
+        value=Closed(name="a")
     )
