@@ -275,6 +275,10 @@ def outcome(
     return Ok(found)
 
 
+def refused[E](found: E | None, /) -> Result[None, E]:
+    return Err(found) if found is not None else Ok(None)
+
+
 def caught[T, X: Exception, E = Never](
     work: Callable[[], Result[T, E] | T],
     /,

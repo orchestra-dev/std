@@ -12,6 +12,7 @@ from asyncio import (
     to_thread,
     wait,
 )
+from collections.abc import Mapping
 from contextlib import AbstractAsyncContextManager
 from contextvars import ContextVar
 from functools import partial, wraps
@@ -26,7 +27,6 @@ lazy from collections.abc import (
     Generator,
     Iterable,
     Iterator,
-    Mapping,
     Sequence,
 )
 lazy from contextlib import AbstractContextManager
@@ -390,6 +390,24 @@ class Clock(Service[ClockPort]): ...
 
 @final
 class Random(Service[RandomPort]): ...
+
+
+@final
+class Environment(Service[Mapping[str, str]]): ...
+
+
+@final
+@record
+class Unset:
+    name: str
+
+
+def _read(found: Mapping[str, str], *, name: str) -> Result[str, Unset]:
+    return outcome(found.get(name), otherwise=Unset(name=name))
+
+
+def variable(name: str, /) -> Effect[str, Unset, Environment]:
+    return Environment.need() >> partial(_read, name=name)
 
 
 type Attribute = str | bool | int | float

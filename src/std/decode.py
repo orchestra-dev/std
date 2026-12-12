@@ -1,5 +1,7 @@
 import re
 from functools import cache, partial
+from os import PathLike
+from pathlib import Path
 from tomllib import TOMLDecodeError, loads
 from typing import Annotated, Final, TypeIs, final, get_args, get_origin
 lazy from collections.abc import Mapping, Sequence
@@ -248,7 +250,22 @@ def _validated_by[T](
         )
 
 
-def decoded_toml[T](text: str, *, schema: type[T]) -> Result[T, Malformed]:
+def decoded_toml[T](
+    text: str | bytes, *, schema: type[T]
+) -> Result[T, Malformed]:
+    return _utf8(text) >> partial(_toml_decoded, schema=schema)
+
+
+def _utf8(text: str | bytes) -> Result[str, Malformed]:
+    if isinstance(text, str):
+        return Ok(text)
+    try:
+        return Ok(text.decode())
+    except UnicodeDecodeError as error:
+        return Err(Malformed(message=f"Invalid UTF-8 at byte {error.start}"))
+
+
+def _toml_decoded[T](text: str, *, schema: type[T]) -> Result[T, Malformed]:
     try:
         contents: object = loads(text)
     except TOMLDecodeError as error:
@@ -258,3 +275,15 @@ def decoded_toml[T](text: str, *, schema: type[T]) -> Result[T, Malformed]:
             )
         )
     return _validated(contents, schema=schema, origin="TOML")
+
+
+def read_toml[T](
+    path: str | PathLike[str], /, *, schema: type[T]
+) -> Result[T, Malformed | OSError]:
+    try:
+        contents = Path(path).read_bytes()
+    except OSError as error:
+        return Err(error)
+    return decoded_toml(contents, schema=schema).failing_as(
+        partial(Malformed.at, origin=str(path))
+    )

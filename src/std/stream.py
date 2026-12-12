@@ -1,6 +1,6 @@
 from asyncio import Queue, get_running_loop, sleep, timeout_at
 from contextlib import AsyncExitStack, aclosing
-from functools import partial, reduce, wraps
+from functools import partial, wraps
 from operator import not_
 from typing import Final, Never, TypeIs, final, overload
 lazy from collections.abc import (
@@ -262,7 +262,9 @@ class Stream[T, E = Never, R = Never]:
     def folded[A](
         self, start: A, /, *, step: Callable[[A, T], A]
     ) -> Effect[A, E, R]:
-        return self.collected() >> partial(_reduced, start=start, step=step)
+        return _scoped_effect(
+            Effect(partial(_folded, self, start=start, step=step))
+        )
 
     def drained(self) -> Effect[None, E, R]:
         return _scoped_effect(Effect(partial(_drained, self)))
@@ -975,10 +977,27 @@ async def _collected[T, E](
         return std.result.collected([item async for item in pulled])
 
 
-def _reduced[A, T](
-    values: Iterable[T], *, start: A, step: Callable[[A, T], A]
-) -> A:
-    return reduce(step, values, start)
+async def _folded[A, T, E](
+    found: Stream[T, E, object], *, start: A, step: Callable[[A, T], A]
+) -> Result[A, E]:
+    held: Queue[Result[A, E]] = Queue(maxsize=1)
+    held.put_nowait(Ok(start))
+    async with aclosing(_pulled(found)) as pulled:
+        async for item in pulled:
+            held.put_nowait(_stepped(held.get_nowait(), item=item, step=step))
+    return held.get_nowait()
+
+
+def _stepped[A, T, E](
+    folded: Result[A, E], *, item: Result[T, E], step: Callable[[A, T], A]
+) -> Result[A, E]:
+    match folded, item:
+        case Ok(total), Ok(value):
+            return Ok(step(total, value))
+        case Ok(), Err(error):
+            return Err(error)
+        case _:
+            return folded
 
 
 def _nothing(_: object) -> None:

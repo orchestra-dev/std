@@ -8,12 +8,13 @@ from asyncio import (
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from functools import partial
+from os import environ
 from random import SystemRandom
 from selectors import DefaultSelector, SelectorKey
 from typing import Final, Never, Protocol, final, overload, override
-lazy from collections.abc import Callable, Sequence
+lazy from collections.abc import Callable, Mapping, Sequence
 
-from std.effect import Clock, Effect, Random
+from std.effect import Clock, Effect, Environment, Random
 from std.record import error
 from std.result import Ok, Result
 from std.schedule import RandomPort
@@ -202,33 +203,40 @@ async def _ran[T, E](found: Effect[T, E]) -> Result[T, E]:
 
 @overload
 def run[T](
-    found: Effect[T, Never, Clock | Random],
+    found: Effect[T, Never, Clock | Random | Environment],
     *,
     clock: Timekeeper = _system_clock,
     random: RandomPort = _system_random,
     threads: int | None = None,
+    environment: Mapping[str, str] = environ,
 ) -> Ok[T]: ...
 
 
 @overload
 def run[T, E](
-    found: Effect[T, E, Clock | Random],
+    found: Effect[T, E, Clock | Random | Environment],
     *,
     clock: Timekeeper = _system_clock,
     random: RandomPort = _system_random,
     threads: int | None = None,
+    environment: Mapping[str, str] = environ,
 ) -> Result[T, E]: ...
 
 
 def run[T, E](
-    found: Effect[T, E, Clock | Random],
+    found: Effect[T, E, Clock | Random | Environment],
     *,
     clock: Timekeeper = _system_clock,
     random: RandomPort = _system_random,
     threads: int | None = None,
+    environment: Mapping[str, str] = environ,
 ) -> Result[T, E]:
     _refuse_nested_run()
-    services = Clock.provides(clock) & Random.provides(random)
+    services = (
+        Clock.provides(clock)
+        & Random.provides(random)
+        & Environment.provides(environment)
+    )
     return asyncio.run(
         _ran(services.provide(found)),
         loop_factory=partial(clock.loop, threads=threads),

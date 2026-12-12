@@ -1,6 +1,10 @@
+from asyncio import create_subprocess_exec
 from datetime import UTC, date, datetime
+from functools import partial
 from math import inf
-from typing import Annotated, Final, Literal, TypedDict, final
+from pathlib import Path
+from sys import executable
+from typing import Annotated, Final, Literal, Never, TypedDict, final
 lazy from collections.abc import Mapping, Sequence
 
 import pytest
@@ -13,10 +17,13 @@ from std.decode import (
     closed_record,
     decoded_json,
     decoded_toml,
+    read_toml,
     validated,
 )
+from std.effect import effect, threaded
 from std.record import record
 from std.result import Err, Ok, Result
+from std.runtime import run
 from std.schema import JsonValue, Malformed, TomlValue
 
 TABLE: Final = '{"a": 1}'
@@ -413,3 +420,74 @@ def test_a_frozen_list_field_decodes_from_toml_and_json() -> None:
     json = decoded_json('{"points": [1, 2]}', schema=Scores)
     assert (toml, json) == (expected, expected)
     assert type(value(toml).points) is type(value(json).points) is FrozenList
+
+
+FAULTS_WITH_A_WRONG_TYPE: Final = '[[fault]]\ncase = "a"\n[[fault]]\ncase = 3'
+
+
+def test_a_toml_file_refusal_starts_with_its_path(tmp_path: Path) -> None:
+    path = tmp_path / "faults.toml"
+    _ = path.write_text(FAULTS_WITH_A_WRONG_TYPE)
+    refused = "Invalid TOML for Faults: fault[1].case: expected a valid string"
+    assert read_toml(path, schema=Faults) == Err(
+        Malformed(message=f"{path}: {refused}")
+    )
+
+
+def test_a_missing_toml_file_is_not_found(tmp_path: Path) -> None:
+    read = read_toml(tmp_path / "absent.toml", schema=Faults)
+    assert isinstance(read, Err)
+    assert isinstance(read.error, FileNotFoundError)
+
+
+def test_toml_bytes_decode_as_their_text() -> None:
+    text = '[[fault]]\ncase = "\u00e5"'
+    assert decoded_toml(text.encode(), schema=Faults) == decoded_toml(
+        text, schema=Faults
+    )
+
+
+def test_toml_bytes_that_are_not_utf8_name_the_byte_only() -> None:
+    assert message(decoded_toml(b'case = "\xff\xfe"', schema=Fault)) == (
+        "Invalid UTF-8 at byte 8"
+    )
+
+
+def test_a_toml_file_read_on_a_thread_gives_the_same_result(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "faults.toml"
+    _ = path.write_text(FAULTS_WITH_A_WRONG_TYPE)
+    assert run(threaded(partial(read_toml, path, schema=Faults))) == (
+        read_toml(path, schema=Faults)
+    )
+
+
+BLOCKED: Final = (
+    "import sys\n"
+    "sys.modules['pydantic'] = None\n"
+    "sys.modules['pydantic_core'] = None\n"
+)
+CORE: Final = (
+    "collections result record schema schedule effect stream runtime"
+    " telemetry files command"
+)
+DECODING: Final = (
+    "try:\n"
+    "    import std.decode\n"
+    "except ImportError:\n"
+    "    sys.exit(0)\n"
+    "sys.exit(1)\n"
+)
+
+
+@effect
+async def exit_code(script: str) -> Result[int, Never]:
+    process = await create_subprocess_exec(executable, "-c", script)
+    return Ok(await process.wait())
+
+
+def test_only_decoding_needs_pydantic() -> None:
+    core = "".join(f"import std.{name}\n" for name in CORE.split())
+    assert run(exit_code(BLOCKED + core)) == Ok(0)
+    assert run(exit_code(BLOCKED + DECODING)) == Ok(0)
