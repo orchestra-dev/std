@@ -816,7 +816,7 @@ def awaited[T, X: Exception](
     return Effect(partial(_awaited, work, catch=catch))
 
 
-def _failed(found: Result[object, object]) -> bool:
+def _failed[T, E](found: Result[T, E]) -> TypeIs[Err[E, T]]:
     return isinstance(found, Err)
 
 
