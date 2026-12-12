@@ -18,8 +18,10 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
     OrderedSet,
+    duplicates,
     grouped,
     tally,
+    totals,
 )
 from std.record import record
 
@@ -70,6 +72,8 @@ type PairKeyed = FrozenOrderedDict[tuple[str, int], bytes]
 type Paired = FrozenOrderedDict[str, int]
 type Tallied = FrozenOrderedDict[str, int]
 type GroupedByLength = FrozenOrderedDict[int, FrozenList[str]]
+type Summed = FrozenOrderedDict[str, int]
+type Measured = FrozenOrderedDict[str, float]
 
 
 def unique(values: Sequence[str]) -> FrozenList[str]:
@@ -251,6 +255,52 @@ def test_tally_and_grouped_scale_to_a_million_items() -> None:
 def test_tally_and_grouped_infer_their_types(values: Sequence[str]) -> None:
     _ = assert_type(tally(values), Tallied)
     _ = assert_type(grouped(values, by=len), GroupedByLength)
+
+
+def first(pair: tuple[str, int]) -> str:
+    key, _ = pair
+    return key
+
+
+def second(pair: tuple[str, int]) -> int:
+    _, amount = pair
+    return amount
+
+
+def test_totals_sums_each_key_in_first_seen_order() -> None:
+    sums = totals(iter((("a", 1), ("b", 2), ("a", 3))), by=first, of=second)
+    assert FrozenList(sums.items()) == FrozenList((("a", 4), ("b", 2)))
+
+
+@given(words)
+def test_totals_of_ones_is_tally(values: Sequence[str]) -> None:
+    sums = totals(iter(values), by=str, of=lambda _: 1)
+    assert FrozenList(sums.items()) == FrozenList(tally(values).items())
+
+
+@given(words)
+def test_totals_infers_int_or_float_totals(values: Sequence[str]) -> None:
+    _ = assert_type(totals(values, by=str, of=len), Summed)
+    _ = assert_type(totals(values, by=str, of=lambda _: 0.5), Measured)
+
+
+@pytest.mark.parametrize(
+    ("items", "repeated"),
+    [("abba", ("b", "a")), ("abab", ("a", "b")), ("aaab", ("a",)), ("abc", ())],
+)
+def test_duplicates_reports_each_repeat_once_at_its_second_sight(
+    items: str, repeated: Sequence[str]
+) -> None:
+    assert duplicates(iter(items)) == FrozenList(repeated)
+
+
+@given(words)
+def test_duplicates_are_the_items_tallied_more_than_once(
+    values: Sequence[str],
+) -> None:
+    assert set(duplicates(values)) == {
+        value for value, count in tally(values).items() if count > 1
+    }
 
 
 def shelved(shelf: Shelf) -> ShelfRecord:

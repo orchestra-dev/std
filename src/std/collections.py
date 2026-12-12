@@ -288,3 +288,23 @@ def grouped[T, K](
     return FrozenOrderedDict(
         (key, FrozenList(members)) for key, members in groups.items()
     )
+
+
+def totals[T, K, N: (int, float)](
+    items: Iterable[T], /, *, by: Callable[[T], K], of: Callable[[T], N]
+) -> FrozenOrderedDict[K, N]:
+    sums = dict[K, N]()
+    for item in items:
+        key = by(item)
+        sums.update(((key, sums.get(key, 0) + of(item)),))
+    return FrozenOrderedDict.of(sums)
+
+
+def duplicates[T](items: Iterable[T], /) -> FrozenList[T]:
+    seen = set[T]()
+    repeated = dict[T, None]()
+    for item in items:
+        if item in seen:
+            repeated.setdefault(item)
+        seen.add(item)
+    return FrozenList(repeated)
