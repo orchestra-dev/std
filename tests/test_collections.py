@@ -1,6 +1,7 @@
 import collections.abc
 from collections.abc import Mapping, Sequence
 from importlib.resources import files
+from operator import add
 from pathlib import Path
 from sys import executable
 from typing import Final, TypedDict, assert_type, final
@@ -20,6 +21,7 @@ from std.collections import (
     OrderedSet,
     duplicates,
     grouped,
+    scanned,
     tally,
     totals,
 )
@@ -391,3 +393,10 @@ def test_nested_pair_generators_type_check_within_budget(
         capture_output=True,
     )
     assert checked.returncode == 0, checked.stdout
+
+
+def test_scanned_gives_every_running_value_from_the_start() -> None:
+    assert (
+        scanned([1, 2, 3], start=0, step=add),
+        scanned([], start=0, step=add),
+    ) == (FrozenList((0, 1, 3, 6)), FrozenList((0,)))

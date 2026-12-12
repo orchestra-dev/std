@@ -13,6 +13,7 @@ from collections.abc import (
     Sequence,
     ValuesView,
 )
+from itertools import accumulate
 from types import GenericAlias, MappingProxyType
 from typing import (
     Final,
@@ -308,3 +309,9 @@ def duplicates[T](items: Iterable[T], /) -> FrozenList[T]:
             repeated.setdefault(item)
         seen.add(item)
     return FrozenList(repeated)
+
+
+def scanned[T, A](
+    items: Iterable[T], /, *, start: A, step: Callable[[A, T], A]
+) -> FrozenList[A]:
+    return FrozenList(accumulate(items, step, initial=start))
