@@ -1,3 +1,4 @@
+from concurrent.futures import Future
 from functools import partial, wraps
 from itertools import chain
 from typing import Final, Never, Protocol, TypeIs, final, overload, override
@@ -306,6 +307,30 @@ def failing[X: DataclassInstance](kind: type[X], /) -> _Failing[X]:
         return made
 
     return decorate
+
+
+type Steps[T, E] = Generator[Err[E, object], None, T]
+
+
+def _finishing[T, E](
+    steps: Steps[T, E], *, value: Future[T]
+) -> Generator[Err[E, object]]:
+    value.set_result((yield from steps))
+
+
+def do[**P, T, E](steps: Callable[P, Steps[T, E]]) -> Callable[P, Result[T, E]]:
+    @wraps(steps)
+    def made(*args: P.args, **kwargs: P.kwargs) -> Result[T, E]:
+        value: Future[T] = Future()
+        running = _finishing(steps(*args, **kwargs), value=value)
+        match next(running, None):
+            case Err(error):
+                running.close()
+                return Err(error)
+            case _:
+                return Ok(value.result())
+
+    return made
 
 
 def _unless_failed[T, E, F](
