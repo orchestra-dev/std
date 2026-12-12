@@ -1,10 +1,10 @@
-from asyncio import Queue, sleep
+from asyncio import Queue, get_running_loop, sleep
 from collections.abc import AsyncGenerator, Callable, Sequence
 from functools import partial
 from itertools import accumulate
 from operator import add
 from pathlib import Path
-from typing import Never, assert_type, final
+from typing import Final, Never, assert_type, final
 
 import pytest
 
@@ -546,6 +546,39 @@ def test_folded_and_drained_end_a_stream_in_an_effect() -> None:
     ) == (Ok(10), Err("five"), Ok(None))
 
 
+@stream
+async def produced(journal: Journal) -> AsyncGenerator[Result[int, Never]]:
+    for number in range(3):
+        journal.put_nowait(f"produced {number}")
+        yield await sleep(0, Ok(number))
+
+
+def logged_sum(total: int, number: int, *, journal: Journal) -> int:
+    journal.put_nowait(f"folded {number}")
+    return total + number
+
+
+def test_folded_steps_each_value_as_it_is_produced() -> None:
+    journal: Journal = Queue()
+    step = partial(logged_sum, journal=journal)
+    assert run(produced(journal).folded(0, step=step)) == Ok(3)
+    assert read(journal) == FrozenList((
+        "produced 0",
+        "folded 0",
+        "produced 1",
+        "folded 1",
+        "produced 2",
+        "folded 2",
+    ))
+
+
+def test_folded_is_the_failure_that_ends_the_stream_midway() -> None:
+    journal: Journal = Queue()
+    numbers = lines(journal, 10) >> parsed
+    assert run(numbers.folded(0, step=add)) == Err("five")
+    assert read(journal)[-2:] == FrozenList(("read 5", "closed"))
+
+
 type Event = tuple[str, int]
 
 
@@ -572,6 +605,60 @@ def test_each_keeps_input_order_and_runs_no_more_than_its_bound() -> None:
         FrozenList((3, 1, 2, 1, 1))
     )
     assert most_at_once(events(log)) == 2
+
+
+slow_first: Final[FrozenList[int]] = FrozenList((100, *(1 for _ in range(11))))
+
+
+def started_within(seconds: float, flow: Stream[int], log: Queue[Event]) -> int:
+    assert run(flow.drained().limited(seconds=seconds), clock=TestClock()) == (
+        Err(TimedOut(seconds=seconds))
+    )
+    return sum(kind == "started" for kind, _ in events(log))
+
+
+def test_each_ahead_starts_jobs_past_a_slow_one_and_keeps_input_order() -> None:
+    log: Queue[Event] = Queue()
+    flow = streamed(slow_first).each(
+        partial(waited, log=log), at_once=2, ahead=64
+    )
+    assert started_within(50, flow, log) == len(slow_first)
+    assert run(flow.collected(), clock=TestClock()) == Ok(slow_first)
+
+
+def test_each_without_ahead_looks_ahead_only_as_far_as_its_bound() -> None:
+    log: Queue[Event] = Queue()
+    flow = streamed(slow_first).each(partial(waited, log=log), at_once=2)
+    assert started_within(50, flow, log) <= 3
+
+
+@effect
+async def started_then_slept(
+    seconds: int, *, starts: Queue[float]
+) -> Result[int, Never]:
+    starts.put_nowait(get_running_loop().time())
+    return await sleep(seconds, Ok(seconds))
+
+
+def test_each_spaced_starts_its_jobs_that_far_apart() -> None:
+    starts: Queue[float] = Queue()
+    flow = streamed((1, 1, 1, 1)).each(
+        partial(started_then_slept, starts=starts), at_once=4, spaced=5
+    )
+    assert run(flow.collected(), clock=TestClock()) == Ok(
+        FrozenList((1, 1, 1, 1))
+    )
+    assert FrozenList(starts.get_nowait() for _ in range(4)) == FrozenList((
+        0,
+        5,
+        10,
+        15,
+    ))
+
+
+def test_each_rejects_looking_ahead_less_than_one() -> None:
+    with pytest.raises(ValueError, match="0"):
+        _ = streamed((1,)).each(twice, at_once=1, ahead=0)
 
 
 def test_each_unordered_gives_values_as_they_finish() -> None:

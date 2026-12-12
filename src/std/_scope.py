@@ -1,4 +1,4 @@
-from asyncio import Future, TaskGroup
+from asyncio import Future, Queue, TaskGroup, get_running_loop, sleep
 from contextlib import AsyncExitStack
 from contextvars import ContextVar
 from typing import Final, final
@@ -19,6 +19,25 @@ class FailedError(Exception):
 class Opened:
     releases: AsyncExitStack[bool | None]
     forks: TaskGroup
+
+
+@final
+@record
+class StartGate:
+    seconds: float
+    earliest: Queue[float]
+
+    async def passed(self) -> None:
+        now = get_running_loop().time()
+        start = max(now, self.earliest.get_nowait())
+        self.earliest.put_nowait(start + self.seconds)
+        await sleep(start - now)
+
+
+def start_gate(seconds: float) -> StartGate:
+    earliest: Queue[float] = Queue(maxsize=1)
+    earliest.put_nowait(get_running_loop().time())
+    return StartGate(seconds=seconds, earliest=earliest)
 
 
 current_scope: Final[ContextVar[Opened]] = ContextVar("current_scope")
