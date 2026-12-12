@@ -546,6 +546,39 @@ def test_folded_and_drained_end_a_stream_in_an_effect() -> None:
     ) == (Ok(10), Err("five"), Ok(None))
 
 
+@stream
+async def produced(journal: Journal) -> AsyncGenerator[Result[int, Never]]:
+    for number in range(3):
+        journal.put_nowait(f"produced {number}")
+        yield await sleep(0, Ok(number))
+
+
+def logged_sum(total: int, number: int, *, journal: Journal) -> int:
+    journal.put_nowait(f"folded {number}")
+    return total + number
+
+
+def test_folded_steps_each_value_as_it_is_produced() -> None:
+    journal: Journal = Queue()
+    step = partial(logged_sum, journal=journal)
+    assert run(produced(journal).folded(0, step=step)) == Ok(3)
+    assert read(journal) == FrozenList((
+        "produced 0",
+        "folded 0",
+        "produced 1",
+        "folded 1",
+        "produced 2",
+        "folded 2",
+    ))
+
+
+def test_folded_is_the_failure_that_ends_the_stream_midway() -> None:
+    journal: Journal = Queue()
+    numbers = lines(journal, 10) >> parsed
+    assert run(numbers.folded(0, step=add)) == Err("five")
+    assert read(journal)[-2:] == FrozenList(("read 5", "closed"))
+
+
 type Event = tuple[str, int]
 
 

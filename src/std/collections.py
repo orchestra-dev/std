@@ -12,6 +12,7 @@ from collections.abc import (
     Sequence,
     ValuesView,
 )
+from itertools import accumulate
 from types import GenericAlias, MappingProxyType
 from typing import (
     Final,
@@ -289,3 +290,9 @@ def grouped[T, K](
         (key, FrozenList(item for other, item in keyed if other == key))
         for key in FrozenOrderedSet(key for key, _ in keyed)
     )
+
+
+def scanned[T, A](
+    items: Iterable[T], /, *, start: A, step: Callable[[A, T], A]
+) -> FrozenList[A]:
+    return FrozenList(accumulate(items, step, initial=start))
