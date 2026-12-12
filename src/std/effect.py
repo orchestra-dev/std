@@ -29,9 +29,11 @@ lazy from collections.abc import (
     Sequence,
 )
 lazy from contextlib import AbstractContextManager
+lazy from datetime import datetime
 lazy from types import TracebackType
 
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
+from std.random import RandomPort
 from std.record import error, record
 from std.result import Err, Ok, Result, collected, outcome
 
@@ -368,6 +370,18 @@ class Service[S](Protocol):
         cls, build: Effect[S, E, Scope | Rest]
     ) -> Provides[Self, E, Rest]:
         return Provides(_Build(tag=cls, build=build))
+
+
+class ClockPort(Protocol):
+    def now(self) -> datetime: ...
+
+
+@final
+class Clock(Service[ClockPort]): ...
+
+
+@final
+class Random(Service[RandomPort]): ...
 
 
 type Attribute = str | bool | int | float
