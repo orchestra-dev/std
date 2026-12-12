@@ -12,6 +12,7 @@ lazy from collections.abc import (
     Mapping,
     Sequence,
 )
+lazy from os import PathLike
 
 import std.result
 from std._scope import released_after, within
@@ -26,6 +27,7 @@ from std.effect import (
     awaited,
     collected,
     settled,
+    threaded,
 )
 from std.record import record
 from std.result import Err, Ok, Result
@@ -39,6 +41,7 @@ type _Around = Callable[
 ]
 
 _no_attributes: Final[FrozenOrderedDict[str, Attribute]] = FrozenOrderedDict()
+_block_size: Final = 1 << 16
 
 
 @final
@@ -975,3 +978,38 @@ async def _drained[E](found: Stream[object, E, object]) -> Result[None, E]:
     async with aclosing(found.pulled()) as pulled:
         failures = [item async for item in pulled if isinstance(item, Err)]
     return std.result.collected(failures) >> _nothing
+
+
+async def _split_lines(
+    read: Callable[[], str],
+) -> AsyncGenerator[Result[str, OSError]]:
+    pending = ""
+    while True:
+        match await threaded(read, catch=OSError):
+            case Ok(""):
+                break
+            case Ok(block):
+                *complete, pending = (pending + block).split("\n")
+                for line in complete:
+                    yield Ok(line)
+            case failed:
+                yield failed
+                return
+    if pending:
+        yield Ok(pending)
+
+
+@stream
+async def file_lines(
+    path: str | PathLike[str], /, *, block_size: int = _block_size
+) -> AsyncGenerator[Result[str, OSError]]:
+    match await threaded(partial(open, path, encoding="utf-8"), catch=OSError):
+        case Ok(file):
+            with file:
+                async with aclosing(
+                    _split_lines(partial(file.read, block_size))
+                ) as split:
+                    async for line in split:
+                        yield line
+        case failed:
+            yield Err(failed.error)
