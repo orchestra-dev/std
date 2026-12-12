@@ -32,7 +32,6 @@ class SchemaHandler(Protocol):
 
 
 type Shape = type[tuple[object, ...] | dict[object, object]]
-type Hooked = tuple[object, SchemaHandler]
 
 
 def _parameterized(shape: Shape, *, arguments: Sequence[object]) -> object:
@@ -45,22 +44,26 @@ def _parameterized(shape: Shape, *, arguments: Sequence[object]) -> object:
             return GenericAlias(shape, tuple(arguments))
 
 
-def _list_schema(*hooked: *Hooked) -> CoreSchema:
-    return _schema(hooked, read=FrozenList, shape=tuple)
+def _list_schema(source: object, handler: SchemaHandler, /) -> CoreSchema:
+    return _schema(source, handler=handler, read=FrozenList, shape=tuple)
 
 
-def _set_schema(*hooked: *Hooked) -> CoreSchema:
-    return _schema(hooked, read=FrozenOrderedSet, shape=tuple)
+def _set_schema(source: object, handler: SchemaHandler, /) -> CoreSchema:
+    return _schema(source, handler=handler, read=FrozenOrderedSet, shape=tuple)
 
 
-def _dict_schema(*hooked: *Hooked) -> CoreSchema:
-    return _schema(hooked, read=FrozenOrderedDict, shape=dict)
+def _dict_schema(source: object, handler: SchemaHandler, /) -> CoreSchema:
+    return _schema(source, handler=handler, read=FrozenOrderedDict, shape=dict)
 
 
 def _schema(
-    hooked: Hooked, *, read: Callable[[Never], object], shape: Shape
+    source: object,
+    /,
+    *,
+    handler: SchemaHandler,
+    read: Callable[[Never], object],
+    shape: Shape,
 ) -> CoreSchema:
-    source, handler = hooked
     inner = handler(_parameterized(shape, arguments=get_args(source)))
     return {
         "type": "function-after",
