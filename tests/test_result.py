@@ -20,6 +20,7 @@ from std.result import (
     failing,
     outcome,
     partitioned,
+    refused,
 )
 
 
@@ -513,3 +514,19 @@ def test_do_closes_the_steps_at_a_failure() -> None:
         Err(Bad(text="x")),
         FrozenList(("closed",)),
     )
+
+
+type Refusal = Result[None, str]
+
+
+def test_refused_makes_a_found_refusal_the_failure_and_none_ok() -> None:
+    bad = refused("bad")
+    _ = assert_type(bad, Refusal)
+    assert (refused(None), bad) == (Ok(None), Err("bad"))
+
+
+def test_collected_refusals_give_the_first_or_ok() -> None:
+    assert (
+        collected(map(refused, [None, "bad", "worse"])),
+        collected(map(refused, [None, None])),
+    ) == (Err("bad"), Ok(FrozenList((None, None))))
