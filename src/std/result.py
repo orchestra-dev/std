@@ -198,7 +198,10 @@ def _split[X, Rest](
 
 
 def _handled[U, X, F, Rest](
-    error: X | Rest, *, kind: type[X], handle: Callable[[X], Result[U, F] | U] | Result[U, F]
+    error: X | Rest,
+    *,
+    kind: type[X],
+    handle: Callable[[X], Result[U, F] | U] | Result[U, F],
 ) -> Result[U, F | Rest]:
     match _split(Err(error), kind=kind):
         case Ok(caught):
