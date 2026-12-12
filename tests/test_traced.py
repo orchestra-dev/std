@@ -10,6 +10,7 @@ from std.effect import (
     Defect,
     Effect,
     Failed,
+    Random,
     Span,
     Steps,
     Succeeded,
@@ -47,7 +48,7 @@ def read(spans: Spans) -> FrozenList[Span]:
     return FrozenList(spans.get_nowait() for _ in range(spans.qsize()))
 
 
-def recorded[T, E](found: Effect[T, E, Tracer]) -> tuple[Result[T, E], Spans]:
+def recorded[T, E](found: Effect[T, E, Tracer | Random]) -> tuple[Result[T, E], Spans]:
     spans: Spans = Queue()
     return run(Tracer.provides(Recording(spans=spans)).provide(found)), spans
 
