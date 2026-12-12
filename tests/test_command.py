@@ -5,7 +5,7 @@ from sys import executable
 import pytest
 
 from std.collections import FrozenList
-from std.command import CommandFailed, Finished, command
+from std.command import CommandFailed, Finished, command, command_lines
 from std.effect import TimedOut
 from std.result import Err, Ok
 from std.runtime import run
@@ -52,3 +52,49 @@ def test_a_limited_command_ends_its_child(tmp_path: Path) -> None:
     pid = int(pid_file.read_text())
     with pytest.raises(ProcessLookupError):
         kill(pid, 0)
+
+
+def test_command_lines_gives_the_lines_in_order() -> None:
+    argv = [executable, "-c", "print('one'); print('two'); print('three')"]
+    assert run(command_lines(argv).collected()) == Ok(
+        FrozenList(("one", "two", "three"))
+    )
+
+
+def test_command_lines_taken_ends_a_child_that_prints_forever() -> None:
+    script = (
+        "import os, time\n"
+        "while True:\n"
+        "    print(os.getpid(), flush=True)\n"
+        "    time.sleep(0.01)"
+    )
+    match run(command_lines([executable, "-c", script]).taken(1).collected()):
+        case Ok(FrozenList([line])):
+            pass
+        case other:
+            pytest.fail(f"expected one line, got {other!r}")
+    with pytest.raises(ProcessLookupError):
+        kill(int(line), 0)
+
+
+def test_command_lines_ends_with_the_failure_of_a_non_zero_exit() -> None:
+    argv = ["sh", "-c", "echo out; echo no >&2; exit 3"]
+    failed = CommandFailed(argv=FrozenList(argv), status=3, stderr="no\n")
+    assert run(command_lines(argv).merged().collected()) == Ok(
+        FrozenList(("out", failed))
+    )
+
+
+def test_command_lines_of_a_missing_program_is_not_found() -> None:
+    match run(command_lines(["std-no-such-program"]).collected()):
+        case Err(FileNotFoundError()):
+            pass
+        case other:
+            pytest.fail(f"expected FileNotFoundError, got {other!r}")
+
+
+def test_command_lines_reads_a_line_longer_than_asyncio_default() -> None:
+    argv = [executable, "-c", "print('x' * 100_000)"]
+    assert run(command_lines(argv).collected()) == Ok(
+        FrozenList(("x" * 100_000,))
+    )
