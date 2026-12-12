@@ -10,6 +10,7 @@ from std.result import (
     Ok,
     Partition,
     Result,
+    ResumedError,
     collected,
     failing,
     outcome,
@@ -150,6 +151,14 @@ def test_equal_results_are_equal_and_hash_alike() -> None:
 
 def test_a_value_differs_from_an_error_that_holds_the_same() -> None:
     assert (Ok(1) != Err(1), Err(1) != Ok(1)) == (True, True)
+
+
+def test_an_err_resumed_by_hand_raises_resumed_error() -> None:
+    taken = iter(Err("lost"))
+    assert next(taken) == Err("lost")
+    with pytest.raises(ResumedError) as raised:
+        _ = next(taken)
+    assert raised.value.error == "lost"
 
 
 def test_a_result_shows_what_it_holds() -> None:
