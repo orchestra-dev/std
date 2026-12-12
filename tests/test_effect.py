@@ -25,7 +25,6 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import (
     Cancelled,
-    Defect,
     Effect,
     Ending,
     Environment,
@@ -45,15 +44,15 @@ from std.effect import (
     effect,
     entered,
     partitioned,
+    scoped,
     settled,
     threaded,
     variable,
 )
 from std.record import error, record
-from std.result import Err, Ok, Partition, Result, outcome
+from std.result import Defect, Err, Ok, Partition, Result, outcome
 from std.runtime import TestClock, run
 from std.schedule import Spaced, Times
-from std.stream import scoped
 
 
 @final
@@ -146,6 +145,15 @@ def test_threaded_raises_an_exception_it_does_not_declare() -> None:
         _ = run(parsed)
 
 
+type ParsedOrMissing = Effect[int, KeyError | ValueError]
+
+
+def test_threaded_with_several_kinds_fails_as_their_union() -> None:
+    parsed = threaded(partial(int, "seven"), catch=(KeyError, ValueError))
+    _ = assert_type(parsed, ParsedOrMissing)
+    assert run(parsed).failing_as(type) == Err(ValueError)
+
+
 def checked_half(number: int) -> Result[int, str]:
     if number % 2:
         return Err(f"{number} is odd")
@@ -179,6 +187,15 @@ def test_awaited_returns_the_exception_it_declares() -> None:
     assert run(awaited(refuse, catch=RefusedError)) == Err(
         RefusedError(reason="closed")
     )
+
+
+type RefusedOrBroken = Effect[int, OSError | RefusedError]
+
+
+def test_awaited_with_several_kinds_fails_as_their_union() -> None:
+    refused_twice = awaited(refuse, catch=[OSError, RefusedError])
+    _ = assert_type(refused_twice, RefusedOrBroken)
+    assert run(refused_twice) == Err(RefusedError(reason="closed"))
 
 
 def test_awaited_raises_an_exception_it_does_not_declare() -> None:
@@ -1482,6 +1499,15 @@ def test_entered_returns_the_exception_it_declares() -> None:
     assert run(
         scoped(entered(partial(refused, "busy"), catch=RefusedError))
     ) == Err(RefusedError(reason="busy"))
+
+
+type HeldOrRefused = Effect[str, OSError | RefusedError, Scope]
+
+
+def test_entered_with_several_kinds_fails_as_their_union() -> None:
+    held = entered(partial(refused, "busy"), catch=(OSError, RefusedError))
+    _ = assert_type(held, HeldOrRefused)
+    assert run(scoped(held)) == Err(RefusedError(reason="busy"))
 
 
 def test_entered_exits_when_a_sibling_cancels_the_work() -> None:

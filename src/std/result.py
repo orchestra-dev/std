@@ -280,6 +280,48 @@ def refused[E](found: E | None, /) -> Result[None, E]:
 
 
 @final
+@record
+class Defect:
+    exception: BaseException
+
+
+class Release[A, T, F](Protocol):
+    def __call__(
+        self, resource: A, /, *, ending: Result[T, F] | Defect
+    ) -> object: ...
+
+
+def _used[A, T, F](
+    resource: A,
+    /,
+    *,
+    body: Callable[[A], Result[T, F]],
+    release: Release[A, T, F],
+) -> Result[T, F]:
+    try:
+        ended = body(resource)
+    except BaseException as raised:
+        _ = release(resource, ending=Defect(exception=raised))
+        raise
+    _ = release(resource, ending=ended)
+    return ended
+
+
+def scoped[A, T, E, F](
+    acquired: Result[A, E],
+    /,
+    *,
+    body: Callable[[A], Result[T, F]],
+    release: Release[A, T, F],
+) -> Result[T, E | F]:
+    match acquired:
+        case Ok(resource):
+            return _used(resource, body=body, release=release)
+        case failure:
+            return Err(failure.error)
+
+
+@final
 @error
 class FailureError(Exception):
     error: object
@@ -295,16 +337,20 @@ def raised[T, E](found: Result[T, E], /) -> T:
             raise FailureError(error=found.error)
 
 
+type Catch[X] = type[X] | Sequence[type[X]]
+
+
+def kinds[X](catch: Catch[X]) -> tuple[type[X], ...]:
+    return tuple(catch) if isinstance(catch, Sequence) else (catch,)
+
+
 def caught[T, X: Exception, E = Never](
-    work: Callable[[], Result[T, E] | T],
-    /,
-    *,
-    catch: type[X] | Sequence[type[X]],
+    work: Callable[[], Result[T, E] | T], /, *, catch: Catch[X]
 ) -> Result[T, E | X]:
-    kinds = tuple(catch) if isinstance(catch, Sequence) else (catch,)
+    listed = kinds(catch)
     try:
         return outcome(work())
-    except kinds as error:
+    except listed as error:
         return Err(error)
 
 

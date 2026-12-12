@@ -1,9 +1,10 @@
 from asyncio import Future, Queue, TaskGroup, get_running_loop, sleep
 from contextlib import AsyncExitStack
 from contextvars import ContextVar
-from typing import Final, final
+from typing import Final, Never, final
 lazy from collections.abc import Awaitable, Callable
 
+from std.collections import FrozenOrderedDict
 from std.record import error, record
 from std.result import Err, Result
 
@@ -40,6 +41,7 @@ def start_gate(seconds: float) -> StartGate:
     return StartGate(seconds=seconds, earliest=earliest)
 
 
+no_attributes: Final[FrozenOrderedDict[str, Never]] = FrozenOrderedDict()
 current_scope: Final[ContextVar[Opened]] = ContextVar("current_scope")
 
 
@@ -58,6 +60,10 @@ async def within[T, E](
         return await found
     finally:
         current_scope.reset(token)
+
+
+async def ran[T, E](found: Awaitable[Result[T, E]]) -> Result[T, E]:
+    return await found
 
 
 async def _opened_and_released[T, E](

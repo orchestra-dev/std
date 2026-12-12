@@ -16,8 +16,9 @@ lazy from collections.abc import (
 lazy from io import TextIOWrapper
 lazy from os import PathLike
 
+import std.effect
 import std.result
-from std._scope import StartGate, released_after, start_gate, within
+from std._scope import StartGate, no_attributes, start_gate
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 from std.effect import (
     Attribute,
@@ -43,7 +44,6 @@ type _Around = Callable[
     [Effect[None, object, object]], Effect[object, object, object]
 ]
 
-_no_attributes: Final[FrozenOrderedDict[str, Attribute]] = FrozenOrderedDict()
 _block_size: Final = 1 << 16
 
 
@@ -184,7 +184,7 @@ class Stream[T, E = Never, R = Never]:
         name: str,
         /,
         *,
-        attributes: Mapping[str, Attribute] = _no_attributes,
+        attributes: Mapping[str, Attribute] = no_attributes,
     ) -> Stream[T, E, R | Tracer]:
         return Stream(
             partial(
@@ -261,17 +261,17 @@ class Stream[T, E = Never, R = Never]:
         )
 
     def collected(self) -> Effect[FrozenList[T], E, R]:
-        return _scoped_effect(Effect(partial(_collected, self)))
+        return std.effect.scoped(Effect(partial(_collected, self)))
 
     def folded[A](
         self, start: A, /, *, step: Callable[[A, T], A]
     ) -> Effect[A, E, R]:
-        return _scoped_effect(
+        return std.effect.scoped(
             Effect(partial(_folded, self, start=start, step=step))
         )
 
     def drained(self) -> Effect[None, E, R]:
-        return _scoped_effect(Effect(partial(_drained, self)))
+        return std.effect.scoped(Effect(partial(_drained, self)))
 
 
 @final
@@ -641,12 +641,6 @@ def _traced(
     return found.traced(name, attributes=attributes)
 
 
-def _scoped_effect[T, E, Rest](
-    found: Effect[T, E, Scope | Rest],
-) -> Effect[T, E, Rest]:
-    return Effect(partial(released_after, partial(within, found=found)))
-
-
 async def _started[T, E](found: Effect[T, E, object]) -> Fork[T, E]:
     return (await found.forked()).merged().value
 
@@ -756,9 +750,9 @@ def scoped[T, E, Rest](
 ) -> Stream[T, E, Rest] | Effect[T, E, Rest]:
     match found:
         case Stream():
-            return Stream(partial(_around, found, around=_scoped_effect))
+            return Stream(partial(_around, found, around=std.effect.scoped))
         case _:
-            return _scoped_effect(found)
+            return std.effect.scoped(found)
 
 
 @final
