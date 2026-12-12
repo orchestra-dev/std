@@ -8,7 +8,7 @@ Typed failures and effects for Python, in the spirit of [Effect](https://effect.
 | [`std.effect`](tests/test_effect.py) | Lazy async work typed `Effect[value, failure, services]` | `fetched(url).retried(backoff).limited(seconds=5)` |
 | operators | `>>` then, `\|` or else, `&` both, `^` race | `fetched(a) ^ fetched(b) \| cached` |
 | collections | `collected`, `partitioned` and `each` in `std.result`, and in `std.effect` over effects and results mixed, bounded by `at_once` | `each(fetched, at_once=4)(urls)` |
-| `@do` | One `yield from` per step, typed `Steps[T, E, R]` | `page = yield from fetched(url)` |
+| `@do` | One `yield from` per step, typed `Steps[T, E, R]`; results are iterable for `@do` only, and awaitable as finished effects | `page = yield from fetched(url)` |
 | services | Tags the work needs, provided by the shell | `Clock.provides(SystemClock()).provide(flow)` |
 | resources | Released when their scope ends, forks included | `scoped(entered(partial(open, path), catch=OSError))` |
 | [`std.schedule`](tests/test_schedule.py) | Delays for `.retried` and `.repeated` | `Exponential(seconds=1) & Times(count=3)` |
