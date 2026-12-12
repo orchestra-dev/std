@@ -7,12 +7,14 @@ from typing import Final, Never, Protocol, final, overload, override
 lazy from collections.abc import Callable, Sequence
 lazy from concurrent.futures import Executor
 
-from std.effect import Clock, ClockPort, Effect, Random
+from std.effect import Clock, Effect, Random
 from std.random import RandomPort
 from std.result import Ok, Result
 
 
-class Timekeeper(ClockPort, Protocol):
+class Timekeeper(Protocol):
+    def now(self) -> datetime: ...
+
     def loop(self) -> AbstractEventLoop: ...
 
 
@@ -37,7 +39,13 @@ class _VirtualTime:
         self.seconds: float = 0
         self.working: int = 0
 
-    def finished[T](self, _work: Future[T]) -> None:
+    def advance(self, seconds: float) -> None:
+        self.seconds += seconds
+
+    def started(self) -> None:
+        self.working += 1
+
+    def finished(self, _work: object = None) -> None:
         self.working -= 1
 
 
@@ -55,7 +63,7 @@ class _AdvancingSelector(DefaultSelector):
             return super().select(timeout)
         ready = super().select(0)
         if not ready:
-            self._time.seconds += timeout
+            self._time.advance(timeout)
         return ready
 
 
@@ -74,7 +82,7 @@ class _VirtualLoop(SelectorEventLoop):
         self, executor: Executor | None, func: Callable[[*Ts], T], *args: *Ts
     ) -> Future[T]:
         running = super().run_in_executor(executor, func, *args)
-        self._virtual_time.working += 1
+        self._virtual_time.started()
         running.add_done_callback(self._virtual_time.finished)
         return running
 
@@ -82,11 +90,11 @@ class _VirtualLoop(SelectorEventLoop):
     async def shutdown_default_executor(
         self, timeout: float | None = None
     ) -> None:
-        self._virtual_time.working += 1
+        self._virtual_time.started()
         try:
             await super().shutdown_default_executor(timeout)
         finally:
-            self._virtual_time.working -= 1
+            self._virtual_time.finished()
 
 
 _first_of_2026: Final = datetime(2026, 1, 1, tzinfo=UTC)
