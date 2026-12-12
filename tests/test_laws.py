@@ -372,10 +372,8 @@ def small(number: int) -> Result[int, int]:
     return Ok(number)
 
 
-type ChainedEffect = Callable[[Iterator[int]], Effect[str, str | int]]
-
 chained_result: Final = std.result.do(three_steps)
-chained_effect: Final[ChainedEffect] = std.effect.do(three_steps)
+chained_effect: Final = std.effect.do(three_steps)
 
 
 @pytest.mark.parametrize("numbers", [(4, 6), (3, 6), (8, 6), (4, 5)])

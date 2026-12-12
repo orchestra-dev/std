@@ -1106,7 +1106,7 @@ async def _done[T, E](steps: Callable[[], Steps[T, E, object]]) -> Result[T, E]:
     return Ok(value.result())
 
 
-def do[**P, T, E, R](
+def do[**P, T, E, R = Never](
     steps: Callable[P, Steps[T, E, R]],
 ) -> Callable[P, Effect[T, E, R]]:
     @wraps(steps)
