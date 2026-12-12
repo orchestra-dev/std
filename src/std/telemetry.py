@@ -62,7 +62,9 @@ def _code(ending: Ending) -> int:
 
 
 def _parent(span: Span) -> Mapping[str, JsonValue]:
-    return {} if span.parent_id is None else {"parentSpanId": span.parent_id}
+    return (
+        {"parentSpanId": span.parent_id} if span.parent_id is not None else {}
+    )
 
 
 def _span(span: Span) -> JsonValue:
