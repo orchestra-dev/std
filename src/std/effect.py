@@ -6,6 +6,7 @@ from asyncio import (
     Semaphore,
     TaskGroup,
     as_completed,
+    current_task,
     sleep,
     timeout,
     to_thread,
@@ -15,6 +16,8 @@ from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from contextvars import ContextVar
 from functools import partial, wraps
 from itertools import chain
+from secrets import token_hex
+from time import time_ns
 from typing import Final, Never, Protocol, Self, TypeIs, final, overload
 lazy from asyncio import Task
 lazy from collections.abc import (
@@ -23,12 +26,15 @@ lazy from collections.abc import (
     Generator,
     Iterable,
     Iterator,
+    Mapping,
     Sequence,
 )
 lazy from contextlib import AbstractContextManager
+lazy from datetime import datetime
 lazy from types import TracebackType
 
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
+from std.random import RandomPort
 from std.record import error, record
 from std.result import Err, Ok, Result, collected, outcome
 
@@ -55,7 +61,14 @@ class Failed:
 class Cancelled: ...
 
 
-type Ending = Succeeded | Failed | Cancelled
+@final
+@record
+class Defect:
+    exception: BaseException
+
+
+type Exit[T, E] = Ok[T] | Err[E] | Defect | Cancelled
+type Ending = Succeeded | Failed | Defect | Cancelled
 
 
 @final
@@ -182,6 +195,9 @@ class Provides[R, E = Never, S = Never]:
         )
 
 
+_no_attributes: Final[FrozenOrderedDict[str, Attribute]] = FrozenOrderedDict()
+
+
 @final
 class Effect[T, E = Never, R = Never]:
     __slots__: Sequence[str] = ("_work",)
@@ -242,6 +258,9 @@ class Effect[T, E = Never, R = Never]:
     ) -> Effect[T, E | F, R | S]:
         return Effect(partial(_on_failure, self, step=step))
 
+    def exited(self) -> Effect[Exit[T, E], Never, R]:
+        return Effect(partial(_exited, self))
+
     def retried(self, *, attempts: int) -> Effect[T, E, R]:
         return Effect(partial(_retried, self, attempts=attempts))
 
@@ -260,6 +279,22 @@ class Effect[T, E = Never, R = Never]:
 
     def forked(self) -> Effect[Fork[T, E], Never, R | Scope]:
         return Effect(partial(_forked, self))
+
+    def traced(
+        self,
+        name: str,
+        /,
+        *,
+        attributes: Mapping[str, Attribute] = _no_attributes,
+    ) -> Effect[T, E, R | Tracer]:
+        return Effect(
+            partial(
+                _traced,
+                self,
+                name=name,
+                attributes=FrozenOrderedDict(attributes),
+            )
+        )
 
 
 @final
@@ -333,6 +368,156 @@ class Service[S](Protocol):
         cls, build: Effect[S, E, Scope | Rest]
     ) -> Provides[Self, E, Rest]:
         return Provides(_Build(tag=cls, build=build))
+
+
+class ClockPort(Protocol):
+    def now(self) -> datetime: ...
+
+
+@final
+class Clock(Service[ClockPort]): ...
+
+
+@final
+class Random(Service[RandomPort]): ...
+
+
+type Attribute = str | bool | int | float
+
+
+@final
+@record
+class Span:
+    trace_id: str
+    span_id: str
+    parent_id: str | None
+    name: str
+    started_ns: int
+    ended_ns: int
+    ending: Ending
+    attributes: FrozenOrderedDict[str, Attribute]
+
+
+class Exporter(Protocol):
+    def export(self, _span: Span, /) -> None: ...
+
+
+@final
+class Tracer(Service[Exporter]): ...
+
+
+@final
+class _Open:
+    __slots__: Sequence[str] = (
+        "_attributes",
+        "_name",
+        "_parent_id",
+        "_span_id",
+        "_started_ns",
+        "_trace_id",
+    )
+
+    def __init__(
+        self,
+        *,
+        name: str,
+        parent: _Open | None,
+        attributes: OrderedMapping[str, Attribute],
+    ) -> None:
+        self._trace_id: Final[str] = (
+            parent.trace_id if parent is not None else token_hex(16)
+        )
+        self._span_id: Final[str] = token_hex(8)
+        self._parent_id: Final[str | None] = (
+            parent.span_id if parent is not None else None
+        )
+        self._name: Final[str] = name
+        self._started_ns: Final[int] = time_ns()
+        self._attributes: FrozenOrderedDict[str, Attribute] = FrozenOrderedDict(
+            attributes
+        )
+
+    @property
+    def trace_id(self) -> str:
+        return self._trace_id
+
+    @property
+    def span_id(self) -> str:
+        return self._span_id
+
+    def annotate(self, attributes: OrderedMapping[str, Attribute]) -> None:
+        self._attributes |= attributes
+
+    def ended(self, ending: Ending) -> Span:
+        return Span(
+            trace_id=self._trace_id,
+            span_id=self._span_id,
+            parent_id=self._parent_id,
+            name=self._name,
+            started_ns=self._started_ns,
+            ended_ns=time_ns(),
+            ending=ending,
+            attributes=self._attributes | _ending_attributes(ending),
+        )
+
+
+_open_span: Final[ContextVar[_Open | None]] = ContextVar(
+    "_open_span", default=None
+)
+
+
+def _ending_attributes(ending: Ending) -> FrozenOrderedDict[str, Attribute]:
+    match ending:
+        case Succeeded():
+            return FrozenOrderedDict()
+        case Failed(error=error):
+            return FrozenOrderedDict({"error.type": type(error).__name__})
+        case Defect(exception=exception):
+            return FrozenOrderedDict({"error.type": type(exception).__name__})
+        case _:
+            return FrozenOrderedDict({"std.cancelled": True})
+
+
+def _result_ending[T, E](result: Result[T, E]) -> Ending:
+    match result:
+        case Err(error):
+            return Failed(error=error)
+        case _:
+            return Succeeded()
+
+
+async def _traced[T, E](
+    found: Effect[T, E, object],
+    *,
+    name: str,
+    attributes: OrderedMapping[str, Attribute],
+) -> Result[T, E]:
+    exporter = _found(Tracer)
+    opened = _Open(name=name, parent=_open_span.get(), attributes=attributes)
+    token = _open_span.set(opened)
+    try:
+        result = await found
+    except BaseException as raised:
+        exporter.export(opened.ended(_ending(raised)))
+        raise
+    finally:
+        _open_span.reset(token)
+    exporter.export(opened.ended(_result_ending(result)))
+    return result
+
+
+async def _annotated(
+    attributes: OrderedMapping[str, Attribute],
+) -> Result[None, Never]:
+    if opened := _open_span.get():
+        opened.annotate(attributes)
+    return await sleep(0, Ok(None))
+
+
+def annotated(
+    attributes: Mapping[str, Attribute], /
+) -> Effect[None, Never, Tracer]:
+    return Effect(partial(_annotated, FrozenOrderedDict(attributes)))
 
 
 async def _given[T, E](result: Result[T, E]) -> Result[T, E]:
@@ -502,6 +687,46 @@ async def _caught[T, U, X, F, Rest](
             )
         case success:
             return success
+
+
+def _cancelled_from_outside() -> bool:
+    match current_task():
+        case None:
+            return True
+        case task:
+            return task.cancelling() == 0
+
+
+@final
+@record
+class _Exiting[T, E]:
+    ended: Future[Exit[T, E]]
+
+    async def __aenter__(self) -> None:
+        return None
+
+    async def __aexit__(
+        self,
+        _kind: type[BaseException] | None,
+        raised: BaseException | None,
+        _trace: TracebackType | None,
+    ) -> bool:
+        match raised:
+            case CancelledError() if _cancelled_from_outside():
+                self.ended.set_result(Cancelled())
+                return True
+            case Exception():
+                self.ended.set_result(Defect(exception=raised))
+                return True
+            case _:
+                return False
+
+
+async def _exited[T, E](found: Effect[T, E, object]) -> Ok[Exit[T, E]]:
+    ended: Future[Exit[T, E]] = Future()
+    async with _Exiting(ended=ended):
+        ended.set_result(await found)
+    return Ok(ended.result())
 
 
 async def _failing_as[T, E, F](
@@ -841,7 +1066,7 @@ def _ending(raised: BaseException | None) -> Ending:
         case FailedError(error=error):
             return Failed(error=error)
         case _:
-            return Failed(error=raised)
+            return Defect(exception=raised)
 
 
 @final

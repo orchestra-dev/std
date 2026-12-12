@@ -1,0 +1,244 @@
+from asyncio import Queue, sleep
+from string import hexdigits
+from typing import Never, assert_type, final
+
+import pytest
+
+from std.collections import FrozenList, FrozenOrderedDict
+from std.effect import (
+    Cancelled,
+    Defect,
+    Effect,
+    Failed,
+    Scope,
+    Span,
+    Steps,
+    Succeeded,
+    TimedOut,
+    Tracer,
+    annotated,
+    do,
+    effect,
+    gathered,
+    scoped,
+)
+from std.record import error, record
+from std.result import Err, Ok, Result
+from std.runtime import run
+
+type Spans = Queue[Span]
+
+
+@final
+@record
+class Recording:
+    spans: Spans
+
+    def export(self, span: Span, /) -> None:
+        self.spans.put_nowait(span)
+
+
+@final
+@error
+class BrokenError(Exception):
+    reason: str
+
+
+def read(spans: Spans) -> FrozenList[Span]:
+    return FrozenList(spans.get_nowait() for _ in range(spans.qsize()))
+
+
+def recorded[T, E](found: Effect[T, E, Tracer]) -> tuple[Result[T, E], Spans]:
+    spans: Spans = Queue()
+    return run(Tracer.provides(Recording(spans=spans)).provide(found)), spans
+
+
+@effect
+async def halved(number: int) -> Result[int, str]:
+    if number % 2:
+        return await sleep(0, Err(f"{number} is odd"))
+    return await sleep(0, Ok(number // 2))
+
+
+@effect
+async def broken() -> Result[int, str]:
+    await sleep(0)
+    raise BrokenError(reason="closed")
+
+
+@effect
+async def stalled() -> Result[int, str]:
+    return await sleep(3600, Ok(0))
+
+
+def is_hex(text: str, *, length: int) -> bool:
+    return len(text) == length and all(digit in hexdigits for digit in text)
+
+
+def test_traced_exports_one_span_ending_in_success() -> None:
+    result, spans = recorded(
+        halved(4).traced("halve", attributes={"number": 4, "exact": True})
+    )
+    [span] = read(spans)
+    assert (result, span.name, span.ending, span.parent_id) == (
+        Ok(2),
+        "halve",
+        Succeeded(),
+        None,
+    )
+    assert span.attributes == FrozenOrderedDict({"number": 4, "exact": True})
+    assert is_hex(span.trace_id, length=32)
+    assert is_hex(span.span_id, length=16)
+    assert 0 < span.started_ns <= span.ended_ns
+
+
+def test_a_failure_ends_its_span_failed_with_its_type() -> None:
+    result, spans = recorded(halved(3).traced("halve"))
+    [span] = read(spans)
+    assert (result, span.ending, span.attributes) == (
+        Err("3 is odd"),
+        Failed(error="3 is odd"),
+        FrozenOrderedDict({"error.type": "str"}),
+    )
+
+
+def test_an_exception_ends_its_span_as_a_defect_and_raises() -> None:
+    spans: Spans = Queue()
+    traced = Tracer.provides(Recording(spans=spans)).provide(
+        broken().traced("break")
+    )
+    with pytest.raises(BrokenError):
+        _ = run(traced)
+    [span] = read(spans)
+    assert (span.ending, span.attributes) == (
+        Defect(exception=BrokenError(reason="closed")),
+        FrozenOrderedDict({"error.type": "BrokenError"}),
+    )
+
+
+def test_a_span_cancelled_by_limited_ends_cancelled() -> None:
+    result, spans = recorded(stalled().traced("stall").limited(seconds=0.01))
+    [span] = read(spans)
+    assert (result, span.ending, span.attributes) == (
+        Err(TimedOut(seconds=0.01)),
+        Cancelled(),
+        FrozenOrderedDict({"std.cancelled": True}),
+    )
+
+
+@do
+def quartered(number: int) -> Steps[int, str, Tracer]:
+    half = yield from halved(number).traced("first")
+    yield from annotated({"half": half})
+    return (yield from halved(half).traced("second"))
+
+
+def test_spans_in_a_do_block_nest_under_the_enclosing_span() -> None:
+    result, spans = recorded(quartered(8).traced("quarter"))
+    first, second, outer = read(spans)
+    assert (result, first.name, second.name, outer.name) == (
+        Ok(2),
+        "first",
+        "second",
+        "quarter",
+    )
+    assert (first.parent_id, second.parent_id, outer.parent_id) == (
+        outer.span_id,
+        outer.span_id,
+        None,
+    )
+    assert {first.trace_id, second.trace_id} == {outer.trace_id}
+    assert first.span_id not in {second.span_id, outer.span_id}
+    assert second.span_id != outer.span_id
+
+
+def test_annotated_adds_to_the_enclosing_span() -> None:
+    _, spans = recorded(
+        quartered(8).traced("quarter", attributes={"number": 8})
+    )
+    *_, outer = read(spans)
+    assert outer.attributes == FrozenOrderedDict({"number": 8, "half": 4})
+
+
+def test_spans_on_both_sides_of_and_nest_under_the_enclosing_span() -> None:
+    both = halved(4).traced("left") & (
+        annotated({"side": "right"}) >> halved(6).traced("right")
+    )
+    result, spans = recorded(both.traced("both"))
+    *children, outer = read(spans)
+    assert (result, outer.attributes) == (
+        Ok((2, 3)),
+        FrozenOrderedDict({"side": "right"}),
+    )
+    assert {child.name for child in children} == {"left", "right"}
+    assert {child.parent_id for child in children} == {outer.span_id}
+    assert {child.trace_id for child in children} == {outer.trace_id}
+
+
+def test_gathered_spans_nest_under_the_enclosing_span() -> None:
+    together = gathered(halved(number).traced("halve") for number in (2, 4))
+    _, spans = recorded(together.traced("all"))
+    *children, outer = read(spans)
+    assert FrozenList(child.parent_id for child in children) == FrozenList((
+        outer.span_id,
+        outer.span_id,
+    ))
+
+
+@do
+def forked_halving(number: int) -> Steps[int, str, Tracer | Scope]:
+    fork = yield from halved(number).traced("forked").forked()
+    return (yield from fork.joined())
+
+
+def test_a_forked_span_nests_under_the_span_that_forked_it() -> None:
+    result, spans = recorded(scoped(forked_halving(4).traced("forking")))
+    forked, forking = read(spans)
+    assert (result, forked.name, forking.name) == (Ok(2), "forked", "forking")
+    assert (forked.parent_id, forked.trace_id) == (
+        forking.span_id,
+        forking.trace_id,
+    )
+
+
+@effect
+async def replayed(outcomes: Queue[Result[int, str]]) -> Result[int, str]:
+    return await sleep(0, outcomes.get_nowait())
+
+
+def test_retried_exports_one_span_per_attempt() -> None:
+    outcomes: Queue[Result[int, str]] = Queue()
+    for outcome in (Err("busy"), Err("busy"), Ok(1)):
+        outcomes.put_nowait(outcome)
+    result, spans = recorded(
+        replayed(outcomes).traced("try").retried(attempts=3)
+    )
+    assert (result, FrozenList(span.ending for span in read(spans))) == (
+        Ok(1),
+        FrozenList((Failed(error="busy"), Failed(error="busy"), Succeeded())),
+    )
+
+
+def test_annotated_outside_a_span_exports_nothing() -> None:
+    result, spans = recorded(annotated({"lost": True}))
+    assert (result, read(spans)) == (Ok(None), FrozenList[Span]())
+
+
+def test_a_later_span_beside_an_ended_one_is_not_its_child() -> None:
+    _, spans = recorded(halved(4).traced("first") >> halved(2).traced("second"))
+    first, second = read(spans)
+    assert (first.parent_id, second.parent_id) == (None, None)
+    assert first.trace_id != second.trace_id
+
+
+type HalfNeedingTracer = Effect[int, str, Tracer]
+type HalfNeedingNothing = Effect[int, str, Never]
+type AnnotationNeedingTracer = Effect[None, Never, Tracer]
+
+
+def test_traced_requires_a_tracer_until_one_is_provided() -> None:
+    traced = halved(4).traced("halve")
+    provided = Tracer.provides(Recording(spans=Queue())).provide(traced)
+    _ = assert_type(traced, HalfNeedingTracer)
+    _ = assert_type(provided, HalfNeedingNothing)
+    _ = assert_type(annotated({"lost": True}), AnnotationNeedingTracer)

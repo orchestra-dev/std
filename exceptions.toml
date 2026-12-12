@@ -2,3 +2,23 @@
 path = "src/std/collections.py"
 rule = "FURB180"
 reason = "third-party-shape: typeshed types ABC.__slots__ as tuple[()], so basedpyright rejects a slotted subclass of ABC such as OrderedSet; the abstract collections take metaclass=ABCMeta instead"
+
+[[exception]]
+path = "src/std/runtime.py"
+rule = "structural-inheritance"
+reason = "third-party-shape: asyncio reads a loop's time only through its time() method and waits only through its selector's select(), so TestClock's virtual time needs a SelectorEventLoop and a DefaultSelector subclass that both hold the clock's shared state"
+
+[[exception]]
+path = "src/std/runtime.py"
+rule = "too-few-public-methods"
+reason = "third-party-shape: the virtual selector overrides DefaultSelector's one waiting hook, select(), and takes the clock's shared state in its constructor"
+
+[[exception]]
+path = "src/std/runtime.py"
+rule = "structured-tasks"
+reason = "third-party-shape: the virtual loop overrides asyncio's run_in_executor to count work in flight, and hands the future it starts back to asyncio, which owns it"
+
+[[exception]]
+path = "src/std/effect.py"
+rule = "structured-tasks"
+reason = "third-party-shape: a fork outlives the call that starts it, so each scope opens a TaskGroup around its exit stack and hands it down; the scope owns the group and waits for every fork before it ends, so the fork task is structured even though create_task runs outside the async with"
