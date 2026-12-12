@@ -81,6 +81,19 @@ async def stalled() -> Result[int, str]:
     return await sleep(3600, Ok(0))
 
 
+@final
+@record
+class Odd:
+    number: int
+
+
+@effect(failing=Odd)
+async def halving(number: int) -> int | Odd:
+    if number % 2:
+        return await sleep(0, Odd(number=number))
+    return await sleep(0, number // 2)
+
+
 async def refuse() -> int:
     await sleep(0)
     raise RefusedError(reason="closed")
@@ -1657,3 +1670,16 @@ def test_a_scope_raises_an_undeclared_exception_as_itself() -> None:
     with pytest.raises(RefusedError) as raised:
         _ = run(scoped(crashed("closed")))
     assert raised.value == RefusedError(reason="closed")
+
+
+type HalvingOrOdd = Effect[int, Odd]
+
+
+def test_effect_failing_makes_a_failure_an_err_and_anything_else_ok() -> None:
+    halved_even = halving(8)
+    _ = assert_type(halved_even, HalvingOrOdd)
+    assert (run(halved_even), run(halving(3))) == (Ok(4), Err(Odd(number=3)))
+
+
+def test_effect_failing_keeps_the_name_of_the_function() -> None:
+    assert halving.__name__ == "halving"

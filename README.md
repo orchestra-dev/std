@@ -5,8 +5,8 @@ Typed failures and effects for Python, in the spirit of [Effect](https://effect.
 | Module | Gives | Example |
 |---|---|---|
 | [`std.result`](tests/test_result.py) | Failures as values: `Ok`, `Err`, `@failing`, `outcome` | `parsed(text) >> doubled \| zero` |
-| [`std.effect`](tests/test_effect.py) | Lazy async work typed `Effect[value, failure, services]` | `fetched(url).retried(backoff).limited(seconds=5)` |
-| operators | `>>` then, `\|` or else, `&` both, `^` race | `fetched(a) ^ fetched(b) \| cached` |
+| [`std.effect`](tests/test_effect.py) | Lazy async work typed `Effect[value, failure, services]`; `@effect(failing=Kind)` for helpers that return a record on failure | `fetched(url).retried(backoff).limited(seconds=5)` |
+| operators | `>>` then, `\|` or else, `&` both, `^` race (on results, the first success) | `fetched(a) ^ fetched(b) \| cached` |
 | `@do` | One `yield from` per step, typed `Steps[T, E, R]` | `page = yield from fetched(url)` |
 | services | Tags the work needs, provided by the shell | `Clock.provides(SystemClock()).provide(flow)` |
 | resources | Released when their scope ends, forks included | `scoped(entered(partial(open, path), catch=OSError))` |

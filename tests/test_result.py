@@ -321,3 +321,16 @@ def test_outcome_with_a_failure_steps_after_a_result() -> None:
         Ok(3),
         Err(Unknown(name="pip")),
     )
+
+
+type HalvedOrSmall = Result[int, int]
+
+
+def test_xor_gives_the_first_success() -> None:
+    raced = halved(3) ^ small(2)
+    _ = assert_type(raced, HalvedOrSmall)
+    assert (raced, halved(8) ^ small(2), halved(3) ^ small(4)) == (
+        Ok(2),
+        Ok(4),
+        Err(4),
+    )
