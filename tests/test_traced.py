@@ -7,7 +7,6 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import (
     Cancelled,
-    Defect,
     Effect,
     Random,
     Scope,
@@ -21,7 +20,7 @@ from std.effect import (
     effect,
 )
 from std.record import error, record
-from std.result import Err, Ok, Result
+from std.result import Defect, Err, Ok, Result
 from std.runtime import run
 from std.schedule import Times
 from std.stream import scoped

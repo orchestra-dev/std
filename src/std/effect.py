@@ -48,7 +48,7 @@ from std._scope import (
 )
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 from std.record import record
-from std.result import Err, Ok, Partition, Result, failing, outcome
+from std.result import Defect, Err, Ok, Partition, Result, failing, outcome
 from std.schedule import RandomPort, Schedule
 
 
@@ -61,12 +61,6 @@ class TimedOut:
 @final
 @record
 class Cancelled: ...
-
-
-@final
-@record
-class Defect:
-    exception: BaseException
 
 
 type Exit[T, E] = Result[T, E] | Defect | Cancelled

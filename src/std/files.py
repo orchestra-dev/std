@@ -3,13 +3,16 @@ from asyncio import sleep
 from functools import partial
 from os import O_CREAT, O_RDWR, close
 from pathlib import Path
+from shutil import rmtree
+from tempfile import mkdtemp
 from typing import Final, final
+lazy from collections.abc import Sequence
 lazy from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, flock
 lazy from os import PathLike
 
 from std.effect import Effect, Scope, effect, threaded
 from std.record import record
-from std.result import Err, Ok, Result
+from std.result import Defect, Err, Ok, Result, caught
 
 _poll_seconds: Final = 0.05
 
@@ -57,3 +60,29 @@ def locked(
         by=lambda descriptor, _: threaded(partial(close, descriptor))
     )
     return held >> taken
+
+
+def _made(prefix: str) -> Path:
+    return Path(mkdtemp(prefix=prefix))
+
+
+def temp_directory(*, prefix: str = "std-") -> Result[Path, OSError]:
+    return caught(partial(_made, prefix), catch=OSError)
+
+
+def _removed_unless(
+    path: Path, /, *, ending: object, kept: Sequence[type]
+) -> None:
+    if isinstance(ending, tuple(kept)):
+        return
+    rmtree(path, ignore_errors=True)
+
+
+def removed(path: Path, /, *, ending: object) -> None:
+    _removed_unless(path, ending=ending, kept=())
+
+
+def removed_on_failure(
+    path: Path, /, *, ending: Result[object, object] | Defect
+) -> None:
+    _removed_unless(path, ending=ending, kept=(Ok,))

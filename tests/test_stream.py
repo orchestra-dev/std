@@ -11,7 +11,6 @@ import pytest
 from std.collections import FrozenList
 from std.effect import (
     Clock,
-    Defect,
     Effect,
     Fork,
     Scope,
@@ -26,7 +25,7 @@ from std.effect import (
     threaded,
 )
 from std.record import error, record
-from std.result import Err, Ok, Result
+from std.result import Defect, Err, Ok, Result
 from std.runtime import TestClock, run
 from std.stream import Stream, file_lines, scoped, stream, streamed
 
