@@ -164,6 +164,10 @@ class FrozenOrderedSet[T](OrderedSet[T]):
 class FrozenOrderedDict[K, V](OrderedMapping[K, V]):
     __slots__: Sequence[str] = ("_items",)
 
+    @overload
+    def __init__(self, items: Mapping[K, V]) -> None: ...
+    @overload
+    def __init__(self, items: Iterable[tuple[K, V]] = ()) -> None: ...
     def __init__(
         self, items: Mapping[K, V] | Iterable[tuple[K, V]] = ()
     ) -> None:
