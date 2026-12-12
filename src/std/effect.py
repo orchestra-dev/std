@@ -1,6 +1,7 @@
 from asyncio import (
     FIRST_COMPLETED,
     CancelledError,
+    Event,
     Future,
     Semaphore,
     TaskGroup,
@@ -11,7 +12,7 @@ from asyncio import (
     to_thread,
     wait,
 )
-from contextlib import AbstractAsyncContextManager, AsyncExitStack, suppress
+from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from contextvars import ContextVar
 from functools import partial, wraps
 from itertools import chain
@@ -36,6 +37,7 @@ from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 from std.random import RandomPort
 from std.record import error, record
 from std.result import Err, Ok, Result, collected, outcome
+from std.schedule import Schedule
 
 
 @final
@@ -107,10 +109,8 @@ class _Build[E]:
     def tags(self) -> Iterator[type]:
         yield self._tag
 
-    async def services(
-        self, stack: AsyncExitStack[bool | None]
-    ) -> Result[_Services, E]:
-        return await _within(stack, found=self._build) >> partial(
+    async def services(self, scope: _Opened) -> Result[_Services, E]:
+        return await _within(scope, found=self._build) >> partial(
             _serving, tag=self._tag
         )
 
@@ -125,10 +125,8 @@ class _Fed[E]:
     def tags(self) -> Iterator[type]:
         return chain.from_iterable(part.tags() for part in self._parts)
 
-    async def services(
-        self, stack: AsyncExitStack[bool | None]
-    ) -> Result[_Services, E]:
-        return await _fed(stack, parts=self._parts, earlier=_no_services)
+    async def services(self, scope: _Opened) -> Result[_Services, E]:
+        return await _fed(scope, parts=self._parts, earlier=_no_services)
 
 
 @final
@@ -141,10 +139,8 @@ class _Joined[E]:
     def tags(self) -> Iterator[type]:
         return chain.from_iterable(part.tags() for part in self._parts)
 
-    async def services(
-        self, stack: AsyncExitStack[bool | None]
-    ) -> Result[_Services, E]:
-        return await _joined(stack, parts=self._parts, earlier=_no_services)
+    async def services(self, scope: _Opened) -> Result[_Services, E]:
+        return await _joined(scope, parts=self._parts, earlier=_no_services)
 
 
 type _Builds[E] = _Build[E] | _Fed[E] | _Joined[E]
@@ -266,8 +262,11 @@ class Effect[T, E = Never, R = Never]:
     def exited(self) -> Effect[Exit[T, E], Never, R]:
         return Effect(partial(_exited, self))
 
-    def retried(self, *, attempts: int) -> Effect[T, E, R]:
-        return Effect(partial(_retried, self, attempts=attempts))
+    def retried(self, schedule: Schedule, /) -> Effect[T, E, R | Random]:
+        return Effect(partial(_rerun, self, schedule=schedule, again=Err))
+
+    def repeated(self, schedule: Schedule, /) -> Effect[T, E, R | Random]:
+        return Effect(partial(_rerun, self, schedule=schedule, again=Ok))
 
     def limited(self, *, seconds: float) -> Effect[T, E | TimedOut, R]:
         return Effect(partial(_limited, self, seconds=seconds))
@@ -281,6 +280,9 @@ class Effect[T, E = Never, R = Never]:
         self, *, by: Callable[[T, Ending], Effect[object, Never, S]]
     ) -> Effect[T, E, R | S | Scope]:
         return Effect(partial(_acquired, self, release=by))
+
+    def forked(self) -> Effect[Fork[T, E], Never, R | Scope]:
+        return Effect(partial(_forked, self))
 
     def traced(
         self,
@@ -547,17 +549,14 @@ def _serving(implementation: object, *, tag: type) -> _Services:
 
 
 async def _fed[E](
-    stack: AsyncExitStack[bool | None],
-    *,
-    parts: Sequence[_Builds[E]],
-    earlier: _Services,
+    scope: _Opened, *, parts: Sequence[_Builds[E]], earlier: _Services
 ) -> Result[_Services, E]:
     match parts:
         case [first, *rest]:
-            match await _provided(first.services(stack), services=earlier):
+            match await _provided(first.services(scope), services=earlier):
                 case Ok(later):
                     return await _fed(
-                        stack, parts=rest, earlier=earlier | later
+                        scope, parts=rest, earlier=earlier | later
                     )
                 case failure:
                     return failure
@@ -566,17 +565,14 @@ async def _fed[E](
 
 
 async def _joined[E](
-    stack: AsyncExitStack[bool | None],
-    *,
-    parts: Sequence[_Builds[E]],
-    earlier: _Services,
+    scope: _Opened, *, parts: Sequence[_Builds[E]], earlier: _Services
 ) -> Result[_Services, E]:
     match parts:
         case [first, *rest]:
-            match await first.services(stack):
+            match await first.services(scope):
                 case Ok(later):
                     return await _joined(
-                        stack, parts=rest, earlier=earlier | later
+                        scope, parts=rest, earlier=earlier | later
                     )
                 case failure:
                     return failure
@@ -585,12 +581,9 @@ async def _joined[E](
 
 
 async def _built[T, E, F](
-    stack: AsyncExitStack[bool | None],
-    *,
-    found: Effect[T, F, object],
-    builds: _Builds[E],
+    scope: _Opened, *, found: Effect[T, F, object], builds: _Builds[E]
 ) -> Result[T, E | F]:
-    match await builds.services(stack):
+    match await builds.services(scope):
         case Ok(services):
             return await _provided(found, services=services)
         case failure:
@@ -981,13 +974,19 @@ def do[**P, T, E, R](
     return made
 
 
-async def _retried[T, E](
-    found: Effect[T, E, object], *, attempts: int
+async def _rerun[T, E](
+    found: Effect[T, E, object],
+    *,
+    schedule: Schedule,
+    again: type[Ok[object] | Err[object]],
 ) -> Result[T, E]:
-    result = await found
-    if isinstance(result, Ok) or attempts <= 1:
-        return result
-    return await _retried(found, attempts=attempts - 1)
+    for delay in schedule.delays(random=_found(Random)):
+        match await found:
+            case ran if isinstance(ran, again):
+                await sleep(delay)
+            case ended:
+                return ended
+    return await found
 
 
 async def _limited[T, E](
@@ -1013,28 +1012,52 @@ async def _ensured[T, E](
 class Scope: ...
 
 
-_scope: Final[ContextVar[AsyncExitStack[bool | None]]] = ContextVar("_scope")
+@final
+@record
+class _Opened:
+    releases: AsyncExitStack[bool | None]
+    forks: TaskGroup
+
+
+_scope: Final[ContextVar[_Opened]] = ContextVar("_scope")
 
 
 async def _within[T, E](
-    stack: AsyncExitStack[bool | None], *, found: Effect[T, E, object]
+    scope: _Opened, *, found: Effect[T, E, object]
 ) -> Result[T, E]:
-    token = _scope.set(stack)
+    token = _scope.set(scope)
     try:
         return await found
     finally:
         _scope.reset(token)
 
 
-async def _released_after[T, E](
-    work: Callable[[AsyncExitStack[bool | None]], Awaitable[Result[T, E]]],
-) -> Result[T, E]:
-    ended: Future[Result[T, E]] = Future()
-    with suppress(FailedError):
-        async with AsyncExitStack() as stack:
-            ended.set_result(await work(stack))
+async def _opened_and_released[T, E](
+    work: Callable[[_Opened], Awaitable[Result[T, E]]],
+    *,
+    ended: Future[Result[T, E]],
+) -> BaseException | None:
+    try:
+        async with TaskGroup() as forks, AsyncExitStack() as releases:
+            ended.set_result(
+                await work(_Opened(releases=releases, forks=forks))
+            )
             if isinstance(failure := ended.result(), Err):
                 raise FailedError(error=failure.error)
+    except BaseExceptionGroup as crashed:
+        return _first_crash(crashed)
+    return None
+
+
+async def _released_after[T, E](
+    work: Callable[[_Opened], Awaitable[Result[T, E]]],
+) -> Result[T, E]:
+    ended: Future[Result[T, E]] = Future()
+    if not isinstance(
+        crash := await _opened_and_released(work, ended=ended),
+        FailedError | None,
+    ):
+        raise crash
     return ended.result()
 
 
@@ -1083,7 +1106,7 @@ async def _acquired[T, E](
 ) -> Result[T, E]:
     result = await found
     if isinstance(result, Ok):
-        await _scope.get().enter_async_context(
+        await _scope.get().releases.enter_async_context(
             _Release(
                 release=partial(release, result.value),
                 services=_provided_services.get(),
@@ -1099,13 +1122,13 @@ async def _entered[A, X: Exception](
     *,
     catch: type[X],
 ) -> Result[A, X]:
-    stack = _scope.get()
+    releases = _scope.get().releases
     try:
         match manager():
             case AbstractAsyncContextManager() as opened:
-                return Ok(await stack.enter_async_context(opened))
+                return Ok(await releases.enter_async_context(opened))
             case opened:
-                return Ok(stack.enter_context(opened))
+                return Ok(releases.enter_context(opened))
     except catch as error:
         return Err(error)
 
@@ -1118,3 +1141,64 @@ def entered[A, X: Exception](
     catch: type[X],
 ) -> Effect[A, X, Scope]:
     return Effect(partial(_entered, manager, catch=catch))
+
+
+@final
+class Fork[T, E]:
+    __slots__: Sequence[str] = ("_joined", "_task")
+
+    def __init__(
+        self, task: Task[Result[Result[T, E], Exception]], /, *, joined: Event
+    ) -> None:
+        self._task: Final[Task[Result[Result[T, E], Exception]]] = task
+        self._joined: Final[Event] = joined
+
+    def joined(self) -> Effect[T, E]:
+        return Effect(partial(_joined_fork, self._task, joined=self._joined))
+
+    def interrupted(self) -> Effect[None]:
+        return Effect(partial(_interrupted, self._task))
+
+
+async def _joined_fork[T, E](
+    task: Task[Result[Result[T, E], Exception]], *, joined: Event
+) -> Result[T, E]:
+    joined.set()
+    match await task:
+        case Err(raised):
+            raise raised
+        case ended:
+            return ended.value
+
+
+async def _interrupted[T](task: Task[T]) -> Result[None, Never]:
+    _ = task.cancel()
+    _ = await wait((task,))
+    return Ok(None)
+
+
+async def _fork_ended[T](
+    task: Task[Result[T, Exception]], *, joined: Event
+) -> None:
+    _ = await _interrupted(task)
+    if task.cancelled() or joined.is_set():
+        return
+    if isinstance(ended := task.result(), Err):
+        raise ended.error
+
+
+async def _forked[T, E](
+    found: Effect[T, E, object],
+) -> Result[Fork[T, E], Never]:
+    scope = _scope.get()
+    task = scope.forks.create_task(
+        _awaited(
+            partial(_released_after, partial(_within, found=found)),
+            catch=Exception,
+        )
+    )
+    joined = Event()
+    _ = scope.releases.push_async_callback(
+        partial(_fork_ended, task, joined=joined)
+    )
+    return await sleep(0, Ok(Fork(task, joined=joined)))
