@@ -220,16 +220,19 @@ class _On[T, E, X]:
 
     @overload
     def __or__[U, F = Never](
-        self: _On[T, X, X], handle: Callable[[X], Result[U, F] | U] | Result[U, F]
+        self: _On[T, X, X],
+        handle: Callable[[X], Result[U, F] | U] | Result[U, F],
     ) -> Result[T | U, F]: ...
 
     @overload
     def __or__[U, F = Never, Rest = Never](
-        self: _On[T, X | Rest, X], handle: Callable[[X], Result[U, F] | U] | Result[U, F]
+        self: _On[T, X | Rest, X],
+        handle: Callable[[X], Result[U, F] | U] | Result[U, F],
     ) -> Result[T | U, F | Rest]: ...
 
     def __or__[U, F, Rest](
-        self: _On[T, X | Rest, X], handle: Callable[[X], Result[U, F] | U] | Result[U, F]
+        self: _On[T, X | Rest, X],
+        handle: Callable[[X], Result[U, F] | U] | Result[U, F],
     ) -> Result[T | U, F | Rest]:
         return self._found | partial(_handled, kind=self._kind, handle=handle)
 
