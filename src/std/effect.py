@@ -257,11 +257,17 @@ class Effect[T, E = Never, R = Never]:
     def exited(self) -> Effect[Exit[T, E], Never, R]:
         return Effect(partial(_exited, self))
 
-    def retried(self, schedule: Schedule, /) -> Effect[T, E, R | Random]:
-        return Effect(partial(_rerun, self, schedule=schedule, again=Err))
+    def retried(
+        self, schedule: Schedule, /, *, on: type[object] = object
+    ) -> Effect[T, E, R | Random]:
+        again = partial(_failed_with, kind=on)
+        return Effect(partial(_rerun, self, schedule=schedule, again=again))
 
-    def repeated(self, schedule: Schedule, /) -> Effect[T, E, R | Random]:
-        return Effect(partial(_rerun, self, schedule=schedule, again=Ok))
+    def repeated(
+        self, schedule: Schedule, /, *, until: Callable[[T], bool] | None = None
+    ) -> Effect[T, E, R | Random]:
+        again = partial(_unmet, until=until)
+        return Effect(partial(_rerun, self, schedule=schedule, again=again))
 
     def limited(self, *, seconds: float) -> Effect[T, E | TimedOut, R]:
         return Effect(partial(_limited, self, seconds=seconds))
@@ -1095,15 +1101,29 @@ async def _rerun[T, E](
     found: Effect[T, E, object],
     *,
     schedule: Schedule,
-    again: type[Ok[object] | Err[object]],
+    again: Callable[[Result[T, E]], bool],
 ) -> Result[T, E]:
     for delay in schedule.delays(random=_found(Random)):
         match await found:
-            case ran if isinstance(ran, again):
+            case ran if again(ran):
                 await sleep(delay)
             case ended:
                 return ended
     return await found
+
+
+def _failed_with(ran: Result[object, object], *, kind: type[object]) -> bool:
+    return isinstance(ran, Err) and isinstance(ran.error, kind)
+
+
+def _unmet[T](
+    ran: Result[T, object], *, until: Callable[[T], bool] | None
+) -> bool:
+    match ran:
+        case Ok(value):
+            return until is None or not until(value)
+        case _:
+            return False
 
 
 async def _limited[T, E](

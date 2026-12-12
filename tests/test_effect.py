@@ -12,8 +12,9 @@ from contextlib import (
     asynccontextmanager,
     contextmanager,
 )
+from datetime import UTC, datetime, timedelta
 from functools import partial
-from itertools import accumulate
+from itertools import accumulate, count
 from re import escape
 from traceback import format_exception
 from typing import Final, Never, Protocol, assert_type, final
@@ -47,8 +48,8 @@ from std.effect import (
 )
 from std.record import error, record
 from std.result import Err, Ok, Partition, Result, outcome
-from std.runtime import run
-from std.schedule import Times
+from std.runtime import TestClock, run
+from std.schedule import Spaced, Times
 from std.stream import scoped
 
 
@@ -617,6 +618,98 @@ def test_retried_stops_at_the_first_success() -> None:
         run(replayed(outcomes).retried(Times(count=2))),
         FrozenList(outcomes),
     ) == (Ok(1), FrozenList((Ok(2),)))
+
+
+@final
+@record
+class NotReady: ...
+
+
+@final
+@record
+class Broken: ...
+
+
+type Polled = Result[int, NotReady | Broken]
+
+
+@effect
+async def polled(outcomes: Iterator[Polled]) -> Polled:
+    return await sleep(0, next(outcomes))
+
+
+@effect
+async def counted(numbers: Iterator[int]) -> Result[int, str]:
+    return await sleep(0, Ok(next(numbers)))
+
+
+def at_least_three(number: int) -> bool:
+    return number >= 3
+
+
+start: Final = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+def test_retried_on_a_kind_retries_that_failure() -> None:
+    clock = TestClock(start=start)
+    outcomes = iter((Err(NotReady()), Err(NotReady()), Ok(3)))
+    retried = polled(outcomes).retried(Spaced(seconds=1), on=NotReady)
+    assert (run(retried, clock=clock), clock.now() - start) == (
+        Ok(3),
+        timedelta(seconds=2),
+    )
+
+
+def test_retried_on_a_kind_ends_at_another_failure() -> None:
+    clock = TestClock(start=start)
+    outcomes = iter((Err(Broken()), Ok(2)))
+    retried = polled(outcomes).retried(Spaced(seconds=1), on=NotReady)
+    assert (
+        run(retried, clock=clock),
+        clock.now() - start,
+        FrozenList(outcomes),
+    ) == (Err(Broken()), timedelta(0), FrozenList((Ok(2),)))
+
+
+def test_repeated_until_ends_at_the_first_value_that_meets_it() -> None:
+    clock = TestClock(start=start)
+    numbers = count(1)
+    repeated = counted(numbers).repeated(
+        Spaced(seconds=1), until=at_least_three
+    )
+    assert (run(repeated, clock=clock), clock.now() - start, next(numbers)) == (
+        Ok(3),
+        timedelta(seconds=2),
+        4,
+    )
+
+
+def test_repeated_until_gives_the_last_value_when_its_schedule_runs_out() -> (
+    None
+):
+    repeated = counted(count(1)).repeated(Times(count=1), until=at_least_three)
+    assert run(repeated, clock=TestClock()) == Ok(2)
+
+
+def test_repeated_until_ends_at_a_failure() -> None:
+    clock = TestClock(start=start)
+    outcomes = iter((Err("first"), Ok(2)))
+    repeated = replayed(outcomes).repeated(
+        Spaced(seconds=1), until=at_least_three
+    )
+    assert (
+        run(repeated, clock=clock),
+        clock.now() - start,
+        FrozenList(outcomes),
+    ) == (Err("first"), timedelta(0), FrozenList((Ok(2),)))
+
+
+def test_repeated_runs_again_while_it_succeeds() -> None:
+    numbers = count(1)
+    assert (
+        run(counted(numbers).repeated(Times(count=2)), clock=TestClock()),
+        next(numbers),
+    ) == (Ok(3), 4)
 
 
 type Retried = Effect[int, str, Random]
