@@ -1,11 +1,11 @@
 from datetime import UTC, date, datetime
 from math import inf
-from typing import Annotated, Final, TypedDict, final
+from typing import Annotated, Final, Literal, TypedDict, final
 lazy from collections.abc import Mapping, Sequence
 
 import pytest
 from hypothesis import given, strategies
-from pydantic import Field
+from pydantic import Field, Strict
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.decode import (
@@ -86,6 +86,18 @@ class Renamed:
     wire: Annotated[int, Field(alias="wire-key")]
 
 
+@final
+@record
+class Twos:
+    twos: FrozenList[Literal[2]]
+
+
+@final
+@record
+class Two:
+    two: Literal[2]
+
+
 def message(decoded: Result[object, Malformed]) -> str:
     assert isinstance(decoded, Err)
     return decoded.error.message
@@ -150,6 +162,83 @@ def test_a_schema_that_does_not_compile_is_malformed() -> None:
             1, schema=list[Annotated[Left | Right, Field(discriminator="kind")]]
         )
     ).startswith("The schema for list doesn't compile: ")
+
+
+@pytest.mark.parametrize(
+    "schema",
+    FrozenList((
+        Annotated[str, Field(pattern=r"abc\Z")],
+        Annotated[Literal[2], Strict()],
+    )),
+    ids=FrozenList(("regex", "strict literal")),
+)
+def test_a_schema_that_fails_to_build_is_malformed(
+    schema: type[object],
+) -> None:
+    assert message(validated("abc", schema=schema)).startswith(
+        "The schema for "
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "schema", "expected"),
+    FrozenList((
+        ("2", Literal[2], 2),
+        ("true", Literal[True], True),
+        ('"a"', Literal[2, "a"], "a"),
+    )),
+    ids=FrozenList(("int", "bool", "mixed")),
+)
+def test_a_literal_accepts_its_exact_value(
+    text: str, schema: type[object], expected: object
+) -> None:
+    assert decoded_json(text, schema=schema) == Ok(expected)
+    assert validated(expected, schema=schema) == Ok(expected)
+
+
+@pytest.mark.parametrize(
+    ("text", "data", "schema"),
+    FrozenList((
+        ("2.0", 2.0, Literal[2]),
+        ("true", True, Literal[1]),
+        ("1", 1, Literal[True]),
+        ("1.0", 1.0, Literal[1]),
+        ("2.0", 2.0, Literal[2, "a"]),
+    )),
+    ids=FrozenList(("float", "bool", "int for bool", "float one", "mixed")),
+)
+def test_a_literal_refuses_an_equal_value_of_another_type(
+    text: str, data: object, schema: type[object]
+) -> None:
+    assert message(decoded_json(text, schema=schema)).startswith(
+        "Invalid JSON for "
+    )
+    assert message(validated(data, schema=schema)).startswith(
+        "Invalid data for "
+    )
+
+
+@pytest.mark.parametrize("schema", FrozenList((Literal[1, 2, "a"],)))
+def test_a_literal_refusal_lists_every_member(schema: type[object]) -> None:
+    assert message(decoded_json("2.0", schema=schema)) == (
+        "Invalid JSON for Literal: expected 1, 2 or 'a'"
+    )
+
+
+def test_a_literal_field_refuses_a_float_from_toml() -> None:
+    assert message(decoded_toml("two = 2.0", schema=Two)) == (
+        "Invalid TOML for Two: two: expected 2"
+    )
+    assert value(decoded_toml("two = 2", schema=Two)).two == 2
+
+
+def test_a_list_of_literals_refuses_a_float_member() -> None:
+    assert message(decoded_json('{"twos": [2.0]}', schema=Twos)) == (
+        "Invalid JSON for Twos: twos[0]: expected 2"
+    )
+    assert value(decoded_json('{"twos": [2]}', schema=Twos)).twos == (
+        FrozenList((2,))
+    )
 
 
 @pytest.mark.parametrize("token", FrozenList(("NaN", "Infinity", "-Infinity")))

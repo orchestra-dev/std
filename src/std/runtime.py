@@ -34,7 +34,7 @@ class NestedRunError(Exception):
 class Timekeeper(Protocol):
     def now(self) -> datetime: ...
 
-    def loop(self) -> AbstractEventLoop: ...
+    def loop(self, *, threads: int | None) -> AbstractEventLoop: ...
 
 
 @final
@@ -46,8 +46,15 @@ class SystemClock(Timekeeper):
         return datetime.now(UTC)
 
     @override
-    def loop(self) -> AbstractEventLoop:
-        return EventLoop()
+    def loop(self, *, threads: int | None) -> AbstractEventLoop:
+        made = EventLoop()
+        if threads is not None:
+            made.set_default_executor(
+                ThreadPoolExecutor(
+                    max_workers=threads, thread_name_prefix="asyncio"
+                )
+            )
+        return made
 
 
 @final
@@ -88,8 +95,15 @@ class _AdvancingSelector(DefaultSelector):
 
 @final
 class _CountingExecutor(ThreadPoolExecutor):
-    def __init__(self, time: _VirtualTime, loop: AbstractEventLoop, /) -> None:
-        super().__init__(thread_name_prefix="asyncio")
+    def __init__(
+        self,
+        time: _VirtualTime,
+        loop: AbstractEventLoop,
+        /,
+        *,
+        threads: int | None,
+    ) -> None:
+        super().__init__(max_workers=threads, thread_name_prefix="asyncio")
         self._time: Final[_VirtualTime] = time
         self._loop: Final[AbstractEventLoop] = loop
 
@@ -127,10 +141,12 @@ def _cancel_unstarted[T](relayed: Future[T], *, running: Future[T]) -> None:
 
 @final
 class _VirtualLoop(SelectorEventLoop):
-    def __init__(self, time: _VirtualTime, /) -> None:
+    def __init__(self, time: _VirtualTime, /, *, threads: int | None) -> None:
         super().__init__(_AdvancingSelector(time))
         self._virtual_time: Final[_VirtualTime] = time
-        self.set_default_executor(_CountingExecutor(time, self))
+        self.set_default_executor(
+            _CountingExecutor(time, self, threads=threads)
+        )
 
     @override
     def time(self) -> float:
@@ -164,8 +180,8 @@ class TestClock(Timekeeper):
         return self._start + timedelta(seconds=self._time.seconds)
 
     @override
-    def loop(self) -> AbstractEventLoop:
-        return _VirtualLoop(self._time)
+    def loop(self, *, threads: int | None) -> AbstractEventLoop:
+        return _VirtualLoop(self._time, threads=threads)
 
 
 _system_clock: Final = SystemClock()
@@ -190,6 +206,7 @@ def run[T](
     *,
     clock: Timekeeper = _system_clock,
     random: RandomPort = _system_random,
+    threads: int | None = None,
 ) -> Ok[T]: ...
 
 
@@ -199,6 +216,7 @@ def run[T, E](
     *,
     clock: Timekeeper = _system_clock,
     random: RandomPort = _system_random,
+    threads: int | None = None,
 ) -> Result[T, E]: ...
 
 
@@ -207,7 +225,11 @@ def run[T, E](
     *,
     clock: Timekeeper = _system_clock,
     random: RandomPort = _system_random,
+    threads: int | None = None,
 ) -> Result[T, E]:
     _refuse_nested_run()
     services = Clock.provides(clock) & Random.provides(random)
-    return asyncio.run(_ran(services.provide(found)), loop_factory=clock.loop)
+    return asyncio.run(
+        _ran(services.provide(found)),
+        loop_factory=partial(clock.loop, threads=threads),
+    )

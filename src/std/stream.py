@@ -116,6 +116,7 @@ class Stream[T, E = Never, R = Never]:
                 step=streamed,
                 at_once=2,
                 ordered=False,
+                ahead=2,
             )
         )
 
@@ -219,6 +220,7 @@ class Stream[T, E = Never, R = Never]:
         *,
         at_once: int,
         ordered: bool = True,
+        ahead: int | None = None,
     ) -> Stream[U, E | F, R | S]: ...
 
     @overload
@@ -229,6 +231,7 @@ class Stream[T, E = Never, R = Never]:
         *,
         at_once: int,
         ordered: bool = True,
+        ahead: int | None = None,
     ) -> Stream[U, E | F, R | S]: ...
 
     def each[U, F, S](
@@ -238,7 +241,10 @@ class Stream[T, E = Never, R = Never]:
         *,
         at_once: int,
         ordered: bool = True,
+        ahead: int | None = None,
     ) -> Stream[U, E | F, R | S]:
+        if ahead is not None and ahead < 1:
+            raise ValueError(ahead)
         return Stream(
             partial(
                 _each_at_once,
@@ -246,6 +252,7 @@ class Stream[T, E = Never, R = Never]:
                 step=partial(_following, step=step),
                 at_once=at_once,
                 ordered=ordered,
+                ahead=ahead if ahead is not None else at_once,
             )
         )
 
@@ -937,10 +944,11 @@ async def _each_at_once[A, X, U, F](
     step: Callable[[A], Stream[U, F, object]],
     at_once: int,
     ordered: bool,
+    ahead: int,
 ) -> AsyncGenerator[Result[U, X | F]]:
     lanes: _Lanes[A, U, X | F] = _Lanes(
         outputs=Queue(maxsize=1),
-        order=Queue(maxsize=at_once),
+        order=Queue(maxsize=ahead),
         work=Queue(maxsize=1),
     )
     forks = await _staffed(

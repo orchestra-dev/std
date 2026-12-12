@@ -1,7 +1,7 @@
 import re
 from functools import cache, partial
 from tomllib import TOMLDecodeError, loads
-from typing import Annotated, Final, TypeIs, get_args, get_origin
+from typing import Annotated, Final, TypeIs, final, get_args, get_origin
 lazy from collections.abc import Mapping, Sequence
 
 from pydantic import (
@@ -13,9 +13,17 @@ from pydantic import (
     ValidationError,
     with_config,
 )
-from pydantic_core import ErrorDetails, PydanticSerializationError, to_json
+from pydantic_core import (
+    ErrorDetails,
+    PydanticSerializationError,
+    SchemaError,
+    SchemaValidator,
+    to_json,
+)
+from pydantic_core.core_schema import CoreSchema
 
 from std.collections import FrozenOrderedDict
+from std.record import record
 from std.result import Err, Ok, Result
 from std.schema import Malformed
 
@@ -116,23 +124,73 @@ def _validation_message(
     return f"Invalid {origin} for {_schema_name(schema)}: {listed}{more}"
 
 
+_NUMBERS: Final = (int, bool, float)
+_UNEQUAL: Final = object()
+
+
+def _exact(value: object, *, expected: Sequence[object]) -> object:
+    numeric = type(value) in _NUMBERS
+    unmatched = not any(
+        type(member) is type(value) and member == value for member in expected
+    )
+    return _UNEQUAL if numeric and unmatched else value
+
+
+def _exact_literals(value: object) -> object:
+    if _is_mapping(value):
+        rebuilt = {key: _exact_literals(item) for key, item in value.items()}
+        expected = value.get("expected")
+        if value.get("type") == "literal" and _is_sequence(expected):
+            return {
+                "type": "function-before",
+                "function": {
+                    "type": "no-info",
+                    "function": partial(_exact, expected=expected),
+                },
+                "schema": rebuilt,
+            }
+        return rebuilt
+    if _is_sequence(value):
+        members = map(_exact_literals, value)
+        return list(members) if isinstance(value, list) else tuple(members)
+    return value
+
+
+def _is_core_schema(value: object) -> TypeIs[CoreSchema]:
+    return _is_mapping(value) and "type" in value
+
+
+@final
+@record
+class _Decoder[T]:
+    exact: SchemaValidator
+    typed: TypeAdapter[T]
+
+
 @cache
-def _adapter[T](schema: type[T]) -> Result[TypeAdapter[T], Malformed]:
+def _adapter[T](schema: type[T]) -> Result[_Decoder[T], Malformed]:
     try:
-        compiled = TypeAdapter(schema)
-    except PydanticUserError as error:
+        typed = TypeAdapter(schema)
+        exact = _exact_literals(typed.core_schema)
+        decoder = _Decoder(
+            exact=SchemaValidator(
+                exact if _is_core_schema(exact) else typed.core_schema
+            ),
+            typed=typed,
+        )
+    except (PydanticUserError, SchemaError, RuntimeError) as error:
         return Err(
             Malformed(
                 message=f"The schema for {_schema_name(schema)} doesn't compile: {error}"
             )
         )
-    if _allows_untyped(compiled.core_schema):
+    if _allows_untyped(typed.core_schema):
         return Err(
             Malformed(
                 message=f"The schema for {_schema_name(schema)} allows untyped values"
             )
         )
-    return Ok(compiled)
+    return Ok(decoder)
 
 
 def decoded_json[T](text: str, *, schema: type[T]) -> Result[T, Malformed]:
@@ -144,10 +202,11 @@ def decoded_json[T](text: str, *, schema: type[T]) -> Result[T, Malformed]:
 
 
 def _json_decoded[T](
-    adapter: TypeAdapter[T], *, text: str, schema: type[T]
+    decoder: _Decoder[T], *, text: str, schema: type[T]
 ) -> Result[T, Malformed]:
     try:
-        return Ok(adapter.validate_json(text, strict=True))
+        decoder.exact.validate_json(text, strict=True)
+        return Ok(decoder.typed.validate_json(text, strict=True))
     except ValidationError as error:
         return Err(
             Malformed(
@@ -169,14 +228,14 @@ def _validated[T](
 
 
 def _validated_by[T](
-    adapter: TypeAdapter[T], *, value: object, schema: type[T], origin: str
+    decoder: _Decoder[T], *, value: object, schema: type[T], origin: str
 ) -> Result[T, Malformed]:
     try:
-        _ = adapter.validate_json(
+        decoder.exact.validate_json(
             to_json(value, inf_nan_mode="constants", fallback=_plain),
             strict=True,
         )
-        return Ok(adapter.validate_python(value))
+        return Ok(decoder.typed.validate_python(value))
     except PydanticSerializationError:
         return Err(
             Malformed(message=f"Invalid {origin} for {_schema_name(schema)}")
