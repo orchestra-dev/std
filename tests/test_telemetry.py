@@ -13,7 +13,6 @@ from std.decode import decoded_json
 from std.effect import (
     Attribute,
     Cancelled,
-    Defect,
     Ending,
     Span,
     Tracer,
@@ -21,7 +20,7 @@ from std.effect import (
     settled,
 )
 from std.record import record
-from std.result import Err, Ok
+from std.result import Defect, Err, Ok
 from std.runtime import run
 from std.schema import JsonValue
 from std.stream import scoped

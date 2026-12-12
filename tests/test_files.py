@@ -2,13 +2,15 @@ from asyncio import sleep
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Never
+from typing import Final, Never, final
 
 import pytest
 
+import std.result
 from std.effect import Clock, ClockPort, Effect, Scope, effect
-from std.files import Held, locked
-from std.result import Err, Ok, Result
+from std.files import Held, locked, removed, removed_on_failure, temp_directory
+from std.record import error
+from std.result import Err, Ok, Release, Result
 from std.runtime import TestClock, run
 from std.stream import scoped
 
@@ -116,3 +118,72 @@ def test_a_lock_in_a_missing_directory_is_not_found(tmp_path: Path) -> None:
             pass
         case other:
             pytest.fail(f"expected FileNotFoundError, got {other!r}")
+
+
+type Released = Release[Path, Path, Path]
+
+
+def kept(directory: Path) -> Result[Path, Path]:
+    (directory / "made").touch()
+    return Ok(directory)
+
+
+def dropped(directory: Path) -> Result[Path, Path]:
+    (directory / "made").touch()
+    return Err(directory)
+
+
+def directory_of(found: Result[Path, OSError | Path]) -> Path:
+    match found.merged():
+        case Ok(Path() as directory):
+            return directory
+        case other:
+            pytest.fail(f"expected a directory, got {other!r}")
+
+
+ENDINGS: Final = [
+    (removed, kept, False),
+    (removed, dropped, False),
+    (removed_on_failure, kept, True),
+    (removed_on_failure, dropped, False),
+]
+
+
+@pytest.mark.parametrize(("release", "body", "remains"), ENDINGS)
+def test_a_temp_directory_remains_only_as_its_release_decides(
+    release: Released,
+    body: Callable[[Path], Result[Path, Path]],
+    *,
+    remains: bool,
+) -> None:
+    found = std.result.scoped(temp_directory(), body=body, release=release)
+    directory = directory_of(found)
+    remained = directory.exists()
+    removed(directory, ending=found)
+    assert remained == remains
+
+
+@final
+@error
+class CrashedError(Exception):
+    directory: Path
+
+
+def crashed(directory: Path) -> Result[Path, Path]:
+    raise CrashedError(directory=directory)
+
+
+@pytest.mark.parametrize("release", [removed, removed_on_failure])
+def test_a_temp_directory_is_removed_when_its_body_raises(
+    release: Released,
+) -> None:
+    with pytest.raises(CrashedError) as raised_by:
+        _ = std.result.scoped(temp_directory(), body=crashed, release=release)
+    assert not raised_by.value.directory.exists()
+
+
+def test_a_temp_directory_is_named_with_its_prefix() -> None:
+    found = std.result.scoped(
+        temp_directory(prefix="lane-"), body=kept, release=removed
+    )
+    assert directory_of(found).name.startswith("lane-")

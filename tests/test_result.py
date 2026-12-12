@@ -5,8 +5,9 @@ from typing import Final, Never, assert_never, assert_type, final
 import pytest
 
 from std.collections import FrozenList, FrozenOrderedSet
-from std.record import record
+from std.record import error, record
 from std.result import (
+    Defect,
     Err,
     FailureError,
     Ok,
@@ -23,6 +24,7 @@ from std.result import (
     partitioned,
     raised,
     refused,
+    scoped,
 )
 
 
@@ -390,16 +392,16 @@ def test_outcome_with_a_failure_steps_after_a_result() -> None:
     )
 
 
-type HalvedOrSmall = Result[int, int]
+type HalvedOrSmall = Result[int, str | int]
 
 
-def test_xor_gives_the_first_success() -> None:
+def test_xor_gives_the_first_success_else_the_left_failure() -> None:
     raced = halved(3) ^ small(2)
     _ = assert_type(raced, HalvedOrSmall)
     assert (raced, halved(8) ^ small(2), halved(3) ^ small(4)) == (
         Ok(2),
         Ok(4),
-        Err(4),
+        Err("3 is odd"),
     )
 
 
@@ -549,3 +551,66 @@ def test_raised_raises_failure_error_holding_any_other_failure() -> None:
     with pytest.raises(FailureError) as found:
         _ = raised(Err(Bad(text="x")))
     assert found.value.error == Bad(text="x")
+
+
+type Endings = Queue[tuple[int, Result[int, str] | Defect]]
+
+
+def ended(
+    endings: Endings, resource: int, /, *, ending: Result[int, str] | Defect
+) -> None:
+    endings.put_nowait((resource, ending))
+
+
+def seen(endings: Endings) -> FrozenList[tuple[int, Result[int, str] | Defect]]:
+    return FrozenList(endings.get_nowait() for _ in range(endings.qsize()))
+
+
+@pytest.mark.parametrize(
+    ("resource", "body"), [(4, Ok(2)), (3, Err("3 is odd"))]
+)
+def test_scoped_releases_the_resource_with_how_the_body_ended(
+    resource: int, body: Result[int, str]
+) -> None:
+    endings: Endings = Queue()
+    release = partial(ended, endings)
+    found = scoped(Ok(resource), body=halved, release=release)
+    assert (found, seen(endings)) == (body, FrozenList(((resource, body),)))
+
+
+def test_scoped_returns_a_failed_acquire_without_body_or_release() -> None:
+    endings: Endings = Queue()
+    bodies: Endings = Queue()
+    body = partial(_noted_halved, bodies)
+    found = scoped(Err("none left"), body=body, release=partial(ended, endings))
+    assert (found, seen(bodies), seen(endings)) == (
+        Err("none left"),
+        FrozenList(),
+        FrozenList(),
+    )
+
+
+def _noted_halved(bodies: Endings, number: int) -> Result[int, str]:
+    bodies.put_nowait((number, Ok(number)))
+    return halved(number)
+
+
+@final
+@error
+class CrashedError(Exception):
+    number: int
+
+
+def crashed(number: int) -> Result[int, str]:
+    raise CrashedError(number=number)
+
+
+def test_scoped_releases_with_a_defect_and_reraises_when_the_body_raises() -> (
+    None
+):
+    endings: Endings = Queue()
+    with pytest.raises(CrashedError) as raised_by:
+        _ = scoped(Ok(4), body=crashed, release=partial(ended, endings))
+    assert seen(endings) == FrozenList((
+        (4, Defect(exception=raised_by.value)),
+    ))
