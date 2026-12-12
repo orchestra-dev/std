@@ -65,7 +65,7 @@ class Ok[T, E = Never]:
             case failure:
                 return Err(failure.error)
 
-    def __xor__[F](self, _: Result[object, F]) -> Ok[T, F]:
+    def __xor__[F](self, _: Result[object, F]) -> Ok[T, E | F]:
         return Ok(self._value)
 
     def on[X](self, kind: type[X]) -> _On[T, E, X]:
@@ -143,8 +143,12 @@ class Err[E, T = Never]:
     def __and__[U, F](self, _: Result[U, F]) -> Result[tuple[T, U], E | F]:
         return Err(self._error)
 
-    def __xor__[U, F](self, other: Result[U, F]) -> Result[U, F]:
-        return other
+    def __xor__[U, F](self, other: Result[U, F]) -> Result[U, E | F]:
+        match other:
+            case Ok(value):
+                return Ok(value)
+            case _:
+                return Err(self._error)
 
     def on[X](self, kind: type[X]) -> _On[T, E, X]:
         return _On(self, kind=kind)
