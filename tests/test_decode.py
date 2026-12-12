@@ -16,6 +16,8 @@ from std.decode import (
     Recoverable,
     decoded_json,
     decoded_toml,
+    encoded_json,
+    encoded_toml,
     read_toml,
     validated,
 )
@@ -115,6 +117,52 @@ class Twos:
 @record
 class Two:
     two: Literal[2]
+
+
+@final
+@record
+class Leaf:
+    name: str
+    count: int
+
+
+@final
+@record
+class Tree:
+    name: str
+    level: float
+    leaves: FrozenList[Leaf]
+    counts: FrozenOrderedDict[str, int]
+    owner: str | None = None
+    child: Leaf | None = None
+
+
+@final
+@record
+class Measured:
+    level: float
+
+
+@final
+@keyed(kebab)
+@record
+class Wired:
+    kind_name: str
+
+
+INT64: Final = 2**63
+NAMES: Final = strategies.text()
+COUNTS: Final = strategies.integers(min_value=-INT64, max_value=INT64 - 1)
+LEAVES: Final = strategies.builds(Leaf, name=NAMES, count=COUNTS)
+TREES: Final = strategies.builds(
+    Tree,
+    name=NAMES,
+    level=strategies.floats(allow_nan=False, allow_infinity=False),
+    leaves=strategies.lists(LEAVES).map(FrozenList),
+    counts=strategies.dictionaries(NAMES, COUNTS).map(FrozenOrderedDict.of),
+    owner=strategies.none() | NAMES,
+    child=strategies.none() | LEAVES,
+)
 
 
 def message(decoded: Result[object, Malformed]) -> str:
@@ -671,3 +719,106 @@ def test_only_decoding_needs_pydantic() -> None:
     core = "".join(f"import std.{name}\n" for name in CORE.split())
     assert run(exit_code(BLOCKED + core)) == Ok(0)
     assert run(exit_code(BLOCKED + DECODING)) == Ok(0)
+
+
+@given(TREES)
+def test_a_record_encoded_as_toml_decodes_back_equal(tree: Tree) -> None:
+    text = value(encoded_toml(tree))
+    assert decoded_toml(text, schema=Tree) == Ok(tree)
+    assert encoded_toml(tree) == Ok(text)
+
+
+@given(TREES)
+def test_a_record_encoded_as_json_decodes_back_equal(tree: Tree) -> None:
+    text = value(encoded_json(tree))
+    assert decoded_json(text, schema=Tree) == Ok(tree)
+    assert encoded_json(tree) == Ok(text)
+
+
+ORDERED: Final = FrozenOrderedDict.of({"b": 1, "a": 2})
+
+
+def test_a_mapping_is_encoded_in_insertion_order() -> None:
+    assert encoded_toml(ORDERED, schema=FrozenOrderedDict[str, int]) == Ok(
+        "b = 1\na = 2\n"
+    )
+    assert encoded_json(ORDERED, schema=FrozenOrderedDict[str, int]) == Ok(
+        '{"b":1,"a":2}'
+    )
+
+
+def test_a_none_field_is_left_out_of_toml_and_null_in_json() -> None:
+    leaf = Tree(name="t", level=1.5, leaves=FrozenList(), counts=ORDERED)
+    assert encoded_toml(leaf) == Ok(
+        'name = "t"\nlevel = 1.5\nleaves = []\n\n[counts]\nb = 1\na = 2\n'
+    )
+    assert encoded_json(leaf) == Ok(
+        '{"name":"t","level":1.5,"leaves":[],"counts":{"b":1,"a":2},"owner":null,"child":null}'
+    )
+
+
+def test_a_renamed_field_is_encoded_under_its_wire_key() -> None:
+    assert encoded_toml(Wired(kind_name="a")) == Ok('kind-name = "a"\n')
+    assert encoded_json(Wired(kind_name="a")) == Ok('{"kind-name":"a"}')
+
+
+def test_a_bare_collection_is_encoded_by_its_given_schema() -> None:
+    leaves = FrozenList((Leaf(name="a", count=1),))
+    assert encoded_json(leaves, schema=FrozenList[Leaf]) == Ok(
+        '[{"name":"a","count":1}]'
+    )
+
+
+@pytest.mark.parametrize("number", FrozenList((float("nan"), inf, -inf)))
+def test_json_refuses_to_encode_a_non_json_number(number: float) -> None:
+    assert message(encoded_json(Measured(level=number))) == (
+        "Invalid JSON number in Measured"
+    )
+
+
+def test_toml_encodes_infinity() -> None:
+    assert encoded_toml(Measured(level=inf)) == Ok("level = inf\n")
+
+
+def test_toml_refuses_a_list_at_the_top_level() -> None:
+    assert message(encoded_toml(FrozenList((1,)), schema=FrozenList[int])) == (
+        "Invalid TOML value in FrozenList"
+    )
+
+
+@pytest.mark.parametrize(
+    ("contents", "schema"),
+    FrozenList((
+        (
+            FrozenOrderedDict.of({"a": FrozenList((None,))}),
+            FrozenOrderedDict[str, FrozenList[None]],
+        ),
+        (FrozenOrderedDict.of({1: 2}), FrozenOrderedDict[int, int]),
+    )),
+)
+def test_toml_refuses_what_it_cannot_write(
+    contents: object, schema: type[object]
+) -> None:
+    assert message(encoded_toml(contents, schema=schema)) == (
+        "Invalid TOML value in FrozenOrderedDict"
+    )
+
+
+def test_a_value_unlike_its_schema_is_not_encoded() -> None:
+    wrong = FrozenOrderedDict.of({"a": 1})
+    assert message(
+        encoded_json(wrong, schema=FrozenOrderedDict[str, Leaf])
+    ) == ("Invalid data for FrozenOrderedDict")
+    assert message(
+        encoded_toml(wrong, schema=FrozenOrderedDict[str, Leaf])
+    ) == ("Invalid data for FrozenOrderedDict")
+
+
+def test_a_value_of_an_untyped_schema_is_not_encoded() -> None:
+    untyped = FrozenOrderedDict.of({"a": 1})
+    assert message(encoded_json(untyped, schema=dict[str, object])) == (
+        "The schema for dict allows untyped values"
+    )
+    assert message(encoded_toml(untyped, schema=dict[str, object])) == (
+        "The schema for dict allows untyped values"
+    )

@@ -3,8 +3,8 @@ from functools import cache, partial
 from os import PathLike
 from pathlib import Path
 from tomllib import TOMLDecodeError, loads
-from typing import Annotated, Final, TypeIs, final, get_args, get_origin
-lazy from collections.abc import Mapping, Sequence
+from typing import Annotated, Final, Never, TypeIs, final, get_args, get_origin
+lazy from collections.abc import Callable, Mapping, Sequence
 
 from pydantic import (
     BeforeValidator,
@@ -21,6 +21,7 @@ from pydantic_core import (
     to_json,
 )
 from pydantic_core.core_schema import CoreSchema
+from tomli_w import dumps
 
 from std.collections import FrozenOrderedDict
 from std.record import record
@@ -163,6 +164,8 @@ def _is_core_schema(value: object) -> TypeIs[CoreSchema]:
 class _Decoder[T]:
     exact: SchemaValidator
     typed: TypeAdapter[T]
+    serialized: Callable[[T], object]
+    serialized_without_none: Callable[[T], object]
 
 
 @cache
@@ -175,6 +178,15 @@ def _adapter[T](schema: type[T]) -> Result[_Decoder[T], Malformed]:
                 exact if _is_core_schema(exact) else typed.core_schema
             ),
             typed=typed,
+            serialized=partial(
+                typed.serializer.to_python, by_alias=True, warnings="error"
+            ),
+            serialized_without_none=partial(
+                typed.serializer.to_python,
+                by_alias=True,
+                exclude_none=True,
+                warnings="error",
+            ),
         )
     except (PydanticUserError, SchemaError, RuntimeError) as error:
         return Err(
@@ -191,10 +203,14 @@ def _adapter[T](schema: type[T]) -> Result[_Decoder[T], Malformed]:
     return Ok(decoder)
 
 
-def decoded_json[T](text: str, *, schema: type[T]) -> Result[T, Malformed]:
-    if any(
+def _has_non_json_number(text: str) -> bool:
+    return any(
         match.lastgroup == "number" for match in _NON_JSON_NUMBER.finditer(text)
-    ):
+    )
+
+
+def decoded_json[T](text: str, *, schema: type[T]) -> Result[T, Malformed]:
+    if _has_non_json_number(text):
         return Err(Malformed(message="Invalid JSON number literal"))
     return _adapter(schema) >> partial(_json_decoded, text=text, schema=schema)
 
@@ -283,3 +299,66 @@ def read_toml[T](
     return decoded_toml(contents, schema=schema).failing_as(
         partial(Malformed.at, origin=str(path))
     )
+
+
+def _is_table(value: object) -> TypeIs[Mapping[str, object]]:
+    return _is_mapping(value) and all(isinstance(key, str) for key in value)
+
+
+def _unlike(schema: object) -> Err[Malformed, Never]:
+    return Err(Malformed(message=f"Invalid data for {_schema_name(schema)}"))
+
+
+def encoded_json[T](
+    value: T, /, *, schema: type[T] | None = None
+) -> Result[str, Malformed]:
+    declared = schema if schema is not None else type(value)
+    return _adapter(declared) >> partial(
+        _json_encoded, value=value, schema=declared
+    )
+
+
+def _json_encoded[T](
+    decoder: _Decoder[T], *, value: T, schema: type[T]
+) -> Result[str, Malformed]:
+    try:
+        text = to_json(
+            decoder.serialized(value), inf_nan_mode="constants"
+        ).decode()
+    except PydanticSerializationError:
+        return _unlike(schema)
+    if _has_non_json_number(text):
+        return Err(
+            Malformed(message=f"Invalid JSON number in {_schema_name(schema)}")
+        )
+    return Ok(text)
+
+
+def encoded_toml[T](
+    value: T, /, *, schema: type[T] | None = None
+) -> Result[str, Malformed]:
+    declared = schema if schema is not None else type(value)
+    return _adapter(declared) >> partial(
+        _toml_encoded, value=value, schema=declared
+    )
+
+
+def _toml_encoded[T](
+    decoder: _Decoder[T], *, value: T, schema: type[T]
+) -> Result[str, Malformed]:
+    try:
+        return _toml_text(decoder.serialized_without_none(value), schema=schema)
+    except PydanticSerializationError:
+        return _unlike(schema)
+
+
+def _toml_text(contents: object, *, schema: object) -> Result[str, Malformed]:
+    refused = Err(
+        Malformed(message=f"Invalid TOML value in {_schema_name(schema)}")
+    )
+    if not _is_table(contents):
+        return refused
+    try:
+        return Ok(dumps(contents))
+    except TypeError, ValueError:
+        return refused
