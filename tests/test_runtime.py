@@ -28,7 +28,7 @@ from std.effect import (
 )
 from std.record import record
 from std.result import Err, Ok, Result
-from std.runtime import NestedRunError, SystemClock, TestClock, run
+from std.runtime import NestedRunError, SystemClock, TestClock, exit_status, run
 from std.schedule import RandomPort
 
 type Counted = Ok[int]
@@ -178,3 +178,30 @@ def test_run_reads_the_process_environment_by_default() -> None:
 def test_an_inner_environment_wins_over_the_one_run_provides() -> None:
     inner = Environment.provides({"X": "inner"}).provide(variable("X"))
     assert run(inner, environment={"X": "outer"}) == Ok("inner")
+
+
+@final
+@record
+class Refused:
+    reason: str
+
+
+def test_exit_status_of_a_success_is_zero() -> None:
+    assert exit_status(Ok(1), codes={Refused: 2}) == 0
+
+
+def test_exit_status_of_a_failure_is_the_code_of_its_kind() -> None:
+    assert exit_status(Err(Refused(reason="no")), codes={Refused: 2}) == 2
+
+
+def test_exit_status_of_an_unlisted_failure_is_one() -> None:
+    assert exit_status(Err("lost"), codes={Refused: 2}) == 1
+
+
+def test_exit_status_of_an_unlisted_failure_is_otherwise_when_given() -> None:
+    assert exit_status(Err("lost"), otherwise=70) == 70
+
+
+def test_exit_status_takes_the_first_kind_in_order_that_matches() -> None:
+    codes = {OSError: 3, FileNotFoundError: 4}
+    assert exit_status(Err(FileNotFoundError("x")), codes=codes) == 3

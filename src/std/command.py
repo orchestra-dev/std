@@ -1,8 +1,9 @@
 from asyncio import create_subprocess_exec
-from asyncio.subprocess import DEVNULL, PIPE
+from asyncio.subprocess import DEVNULL, PIPE, STDOUT
 from functools import partial
 from tempfile import TemporaryFile
 from typing import Final, final
+lazy from asyncio.subprocess import Process
 lazy from collections.abc import AsyncGenerator, Mapping, Sequence
 lazy from pathlib import Path
 lazy from typing import IO
@@ -36,6 +37,13 @@ def _text(output: bytes) -> str:
     return output.decode(errors="replace")
 
 
+async def _ended(process: Process) -> None:
+    if process.returncode is not None:
+        return
+    process.kill()
+    _ = await process.wait()
+
+
 @effect
 async def command(
     argv: Sequence[str],
@@ -61,9 +69,7 @@ async def command(
         stdout, stderr = await process.communicate(given)
         status = await process.wait()
     finally:
-        if process.returncode is None:
-            process.kill()
-            _ = await process.wait()
+        await _ended(process)
     ran = FrozenList(argv)
     if status != 0:
         return Err(CommandFailed(argv=ran, status=status, stderr=_text(stderr)))
@@ -99,9 +105,7 @@ async def _lines(
                 yield Ok(_text(line).removesuffix("\n"))
         status = await process.wait()
     finally:
-        if process.returncode is None:
-            process.kill()
-            _ = await process.wait()
+        await _ended(process)
     if status == 0:
         return
     _ = errors.seek(0)
@@ -121,3 +125,39 @@ def command_lines(
     errors = entered(TemporaryFile, catch=OSError)
     lines = partial(_lines, argv=argv, cwd=cwd, env=env)
     return scoped(streamed(errors) >> lines)
+
+
+@effect
+async def command_logged(
+    argv: Sequence[str],
+    /,
+    *,
+    log: Path,
+    cwd: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> Result[None, CommandFailed | OSError]:
+    try:
+        output = log.open("ab")
+    except OSError as error:
+        return Err(error)
+    with output:
+        try:
+            process = await create_subprocess_exec(
+                *argv,
+                cwd=cwd,
+                env=env,
+                stdin=DEVNULL,
+                stdout=output,
+                stderr=STDOUT,
+            )
+        except OSError as error:
+            return Err(error)
+        try:
+            status = await process.wait()
+        finally:
+            await _ended(process)
+    if status != 0:
+        return Err(
+            CommandFailed(argv=FrozenList(argv), status=status, stderr="")
+        )
+    return Ok(None)

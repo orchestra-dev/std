@@ -5,16 +5,15 @@ from math import inf
 from pathlib import Path
 from sys import executable
 from typing import Annotated, Final, Literal, Never, TypedDict, final
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Callable, Mapping, Sequence
 
 import pytest
 from hypothesis import given, strategies
-from pydantic import Field, Strict
+from pydantic import Field, Strict, TypeAdapter
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.decode import (
     Recoverable,
-    closed_record,
     decoded_json,
     decoded_toml,
     read_toml,
@@ -24,7 +23,20 @@ from std.effect import effect, threaded
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import run
-from std.schema import JsonValue, Malformed, TomlValue
+from std.schema import (
+    JsonValue,
+    Length,
+    Malformed,
+    Pattern,
+    Range,
+    TomlValue,
+    camel,
+    closed_record,
+    kebab,
+    keyed,
+    pascal,
+)
+from tests.core_records import Case
 
 TABLE: Final = '{"a": 1}'
 A_IS_ONE: Final = Ok(FrozenOrderedDict.of({"a": 1}))
@@ -460,6 +472,174 @@ def test_a_toml_file_read_on_a_thread_gives_the_same_result(
     _ = path.write_text(FAULTS_WITH_A_WRONG_TYPE)
     assert run(threaded(partial(read_toml, path, schema=Faults))) == (
         read_toml(path, schema=Faults)
+    )
+
+
+def test_a_constrained_core_record_decodes_by_its_wire_keys() -> None:
+    assert decoded_toml('kind-name = "ab"', schema=Case) == Ok(
+        Case(kind_name="ab")
+    )
+
+
+def test_a_constraint_accepts_the_values_at_its_bounds() -> None:
+    decoded = value(
+        decoded_toml('kind-name = "abc"\nhits = [1, 2]\nlevel = 9', schema=Case)
+    )
+    assert (decoded.kind_name, decoded.hits, decoded.level) == (
+        "abc",
+        FrozenList((1, 2)),
+        9,
+    )
+
+
+def test_a_renamed_record_refuses_its_python_names() -> None:
+    assert message(decoded_toml('kind_name = "ab"', schema=Case)) == (
+        "Invalid TOML for Case: kind-name: missing; kind_name: unknown field"
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "refused"),
+    [
+        (
+            'kind-name = "abcd"',
+            "kind-name: string should have at most 3 characters",
+        ),
+        (
+            'kind-name = ""',
+            "kind-name: string should have at least 1 character",
+        ),
+        (
+            'kind-name = "A"',
+            "kind-name: string should match pattern '^[a-z]+$'",
+        ),
+        (
+            'kind-name = "a"\nhits = [1, 2, 3]',
+            "hits: tuple should have at most 2 items after validation, not 3",
+        ),
+        (
+            'kind-name = "a"\nlevel = 10',
+            "level: expected less than or equal to 9",
+        ),
+        (
+            'kind-name = "a"\nlevel = -1',
+            "level: expected greater than or equal to 0",
+        ),
+    ],
+)
+def test_a_constraint_refuses_a_value_outside_it(
+    text: str, refused: str
+) -> None:
+    assert message(decoded_toml(text, schema=Case)) == (
+        f"Invalid TOML for Case: {refused}"
+    )
+
+
+def test_a_length_and_a_pattern_bound_a_string() -> None:
+    bounded = TypeAdapter(
+        Annotated[str, Length(least=1, most=3), Pattern(regex="^a")]
+    )
+    assert bounded.core_schema == {
+        "type": "str",
+        "min_length": 1,
+        "max_length": 3,
+        "pattern": "^a",
+    }
+
+
+def test_a_range_leaves_out_the_bound_it_does_not_set() -> None:
+    assert TypeAdapter(Annotated[int, Range(least=0)]).core_schema == {
+        "type": "int",
+        "ge": 0,
+    }
+    assert TypeAdapter(Annotated[float, Range(most=1.5)]).core_schema == {
+        "type": "float",
+        "le": 1.5,
+    }
+
+
+def test_a_length_bounds_the_items_inside_a_frozen_list() -> None:
+    items = {
+        "type": "tuple",
+        "items_schema": [{"type": "int"}],
+        "variadic_item_index": 0,
+    }
+    assert TypeAdapter(
+        Annotated[FrozenList[int], Length(most=2)]
+    ).core_schema == {
+        "type": "function-after",
+        "function": {"type": "no-info", "function": FrozenList},
+        "schema": {**items, "min_length": 0, "max_length": 2},
+        "serialization": {
+            "type": "function-plain",
+            "function": tuple,
+            "info_arg": False,
+            "return_schema": items,
+        },
+    }
+
+
+def test_a_constraint_on_a_type_it_cannot_bound_is_malformed() -> None:
+    @final
+    @record
+    class Miscounted:
+        count: Annotated[int, Length(most=1)]
+
+    assert message(decoded_json('{"count": 1}', schema=Miscounted)).startswith(
+        "The schema for Miscounted doesn't compile: "
+    )
+
+
+def test_a_closed_record_keeps_its_wire_keys_in_either_order() -> None:
+    @final
+    @closed_record
+    @keyed(kebab)
+    @record
+    class ClosedLast:
+        kind_name: str
+
+    @final
+    @keyed(kebab)
+    @closed_record
+    @record
+    class ClosedFirst:
+        kind_name: str
+
+    assert decoded_json('{"kind-name": "a"}', schema=ClosedLast) == Ok(
+        ClosedLast(kind_name="a")
+    )
+    assert decoded_json('{"kind-name": "a"}', schema=ClosedFirst) == Ok(
+        ClosedFirst(kind_name="a")
+    )
+    extra = '{"kind-name": "a", "extra": 1}'
+    assert message(decoded_json(extra, schema=ClosedLast)) == (
+        "Invalid JSON for ClosedLast: extra: unknown field"
+    )
+    assert message(decoded_json(extra, schema=ClosedFirst)) == (
+        "Invalid JSON for ClosedFirst: extra: unknown field"
+    )
+
+
+@pytest.mark.parametrize(
+    ("convert", "wire"),
+    [(kebab, "kind-name"), (camel, "kindName"), (pascal, "KindName")],
+)
+def test_a_case_converter_renames_a_python_name(
+    convert: Callable[[str], str], wire: str
+) -> None:
+    assert convert("kind_name") == wire
+
+
+def test_a_renaming_map_renames_only_the_fields_it_lists() -> None:
+    @final
+    @keyed({"kind_name": "kind"})
+    @record
+    class Listed:
+        kind_name: str
+        level: int
+
+    assert decoded_json('{"kind": "a", "level": 1}', schema=Listed) == Ok(
+        Listed(kind_name="a", level=1)
     )
 
 

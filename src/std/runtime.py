@@ -14,6 +14,7 @@ from selectors import DefaultSelector, SelectorKey
 from typing import Final, Never, Protocol, final, overload, override
 lazy from collections.abc import Callable, Mapping, Sequence
 
+from std.collections import FrozenOrderedDict
 from std.effect import Clock, Effect, Environment, Random
 from std.record import error
 from std.result import Ok, Result
@@ -241,3 +242,27 @@ def run[T, E](
         _ran(services.provide(found)),
         loop_factory=partial(clock.loop, threads=threads),
     )
+
+
+_no_codes: Final[FrozenOrderedDict[type, int]] = FrozenOrderedDict()
+
+
+def exit_status(
+    found: Result[object, object],
+    /,
+    *,
+    codes: Mapping[type, int] = _no_codes,
+    otherwise: int = 1,
+) -> int:
+    match found:
+        case Ok():
+            return 0
+        case _:
+            return next(
+                (
+                    code
+                    for kind, code in codes.items()
+                    if isinstance(found.error, kind)
+                ),
+                otherwise,
+            )

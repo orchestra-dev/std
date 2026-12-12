@@ -17,7 +17,7 @@ lazy from io import TextIOWrapper
 lazy from os import PathLike
 
 import std.result
-from std._scope import released_after, within
+from std._scope import StartGate, released_after, start_gate, within
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 from std.effect import (
     Attribute,
@@ -114,9 +114,7 @@ class Stream[T, E = Never, R = Never]:
                 _each_at_once,
                 streamed((self, streamed(other))),
                 step=streamed,
-                at_once=2,
-                ordered=False,
-                ahead=2,
+                staffing=_Staffing(at_once=2, ordered=False, ahead=2, spaced=0),
             )
         )
 
@@ -221,6 +219,7 @@ class Stream[T, E = Never, R = Never]:
         at_once: int,
         ordered: bool = True,
         ahead: int | None = None,
+        spaced: float = 0,
     ) -> Stream[U, E | F, R | S]: ...
 
     @overload
@@ -232,6 +231,7 @@ class Stream[T, E = Never, R = Never]:
         at_once: int,
         ordered: bool = True,
         ahead: int | None = None,
+        spaced: float = 0,
     ) -> Stream[U, E | F, R | S]: ...
 
     def each[U, F, S](
@@ -242,6 +242,7 @@ class Stream[T, E = Never, R = Never]:
         at_once: int,
         ordered: bool = True,
         ahead: int | None = None,
+        spaced: float = 0,
     ) -> Stream[U, E | F, R | S]:
         if ahead is not None and ahead < 1:
             raise ValueError(ahead)
@@ -250,9 +251,12 @@ class Stream[T, E = Never, R = Never]:
                 _each_at_once,
                 self,
                 step=partial(_following, step=step),
-                at_once=at_once,
-                ordered=ordered,
-                ahead=ahead if ahead is not None else at_once,
+                staffing=_Staffing(
+                    at_once=at_once,
+                    ordered=ordered,
+                    ahead=ahead if ahead is not None else at_once,
+                    spaced=spaced,
+                ),
             )
         )
 
@@ -858,8 +862,10 @@ async def _worked[A, U, F](
     step: Callable[[A], Stream[U, F, object]],
     *,
     work: Queue[_Job[A, U, F] | _Ended],
+    gate: StartGate,
 ) -> Result[None, Never]:
     while isinstance(job := await work.get(), _Job):
+        await gate.passed()
         ran = await awaited(partial(_ran_job, job, step=step), catch=Exception)
         await job.into.put(_reported(ran))
     return Ok(None)
@@ -889,6 +895,16 @@ class _Lanes[A, U, F]:
     outputs: _Lane[U, F]
     order: Queue[_Lane[U, F] | _Ended]
     work: Queue[_Job[A, U, F] | _Ended]
+    gate: StartGate
+
+
+@final
+@record
+class _Staffing:
+    at_once: int
+    ordered: bool
+    ahead: int
+    spaced: float
 
 
 async def _staffed[A, X, U, F](
@@ -908,7 +924,9 @@ async def _staffed[A, X, U, F](
             )
         ),
         *[
-            await _started(Effect(partial(_worked, step, work=lanes.work)))
+            await _started(
+                Effect(partial(_worked, step, work=lanes.work, gate=lanes.gate))
+            )
             for _ in range(at_once)
         ],
     ))
@@ -944,22 +962,21 @@ async def _each_at_once[A, X, U, F](
     found: Stream[A, X, object],
     *,
     step: Callable[[A], Stream[U, F, object]],
-    at_once: int,
-    ordered: bool,
-    ahead: int,
+    staffing: _Staffing,
 ) -> AsyncGenerator[Result[U, X | F]]:
     lanes: _Lanes[A, U, X | F] = _Lanes(
         outputs=Queue(maxsize=1),
-        order=Queue(maxsize=ahead),
+        order=Queue(maxsize=staffing.ahead),
         work=Queue(maxsize=1),
+        gate=start_gate(staffing.spaced),
     )
     forks = await _staffed(
         found,
         step=step,
-        at_once=at_once,
+        at_once=staffing.at_once,
         lanes=lanes,
         opened=partial(_opened_in_order, order=lanes.order)
-        if ordered
+        if staffing.ordered
         else partial(_shared, lanes.outputs),
     )
     try:
