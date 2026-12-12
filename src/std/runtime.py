@@ -82,27 +82,27 @@ class _CountingExecutor(ThreadPoolExecutor):
         relayed: Future[T] = Future()
         running = super().submit(fn, *args, **kwargs)
         self._time.started()
-        running.add_done_callback(partial(self._relay, relayed))
-        relayed.add_done_callback(partial(_cancel_unstarted, running))
+        running.add_done_callback(partial(self._relay, relayed=relayed))
+        relayed.add_done_callback(partial(_cancel_unstarted, running=running))
         return relayed
 
-    def _relay[T](self, relayed: Future[T], ran: Future[T]) -> None:
+    def _relay[T](self, ran: Future[T], *, relayed: Future[T]) -> None:
         if ran.cancelled():
             _ = relayed.cancel()
         elif relayed.set_running_or_notify_cancel():
-            _copy_outcome(ran, relayed)
+            _copy_outcome(ran, into=relayed)
         _ = self._loop.call_soon_threadsafe(self._time.finished)
 
 
-def _copy_outcome[T](ran: Future[T], relayed: Future[T]) -> None:
+def _copy_outcome[T](ran: Future[T], *, into: Future[T]) -> None:
     error = ran.exception()
     if error is None:
-        relayed.set_result(ran.result())
+        into.set_result(ran.result())
     else:
-        relayed.set_exception(error)
+        into.set_exception(error)
 
 
-def _cancel_unstarted[T](running: Future[T], relayed: Future[T]) -> None:
+def _cancel_unstarted[T](relayed: Future[T], *, running: Future[T]) -> None:
     if relayed.cancelled():
         _ = running.cancel()
 
