@@ -137,6 +137,7 @@ type Paired = Stream[tuple[int, str], Unreadable | str]
 type Merged = Stream[int | str, Unreadable | str]
 type PairedHalves = Stream[tuple[int, int], Unreadable | str]
 type Shown = Stream[int | str, Never]
+type Settled = Stream[int | Unreadable | str, Never]
 type Refused = Stream[int, Unreadable | str | int]
 type Limited = Stream[int, Unreadable | str | TimedOut]
 type TracedNumbers = Stream[int, Unreadable | str, Tracer]
@@ -165,12 +166,14 @@ def test_steps_join_the_failures_and_services_of_each_part() -> None:
     _ = assert_type(flow & halved(2), PairedHalves)
     _ = assert_type(flow ^ parsed("1"), Numbers)
     _ = assert_type(flow | repr, Shown)
+    _ = assert_type(flow + lines(journal, 3), Merged)
 
 
 def test_shared_methods_join_failures_and_services_as_effects_do() -> None:
     journal: Journal = Queue()
     flow = lines(journal, 10) >> parsed >> doubled
     _ = assert_type(flow.failing_as(str), TextFailing)
+    _ = assert_type(flow.merged(), Settled)
     _ = assert_type(flow.on_success(clocked), Clocked)
     _ = assert_type(flow.on_failure(refused), Refused)
     _ = assert_type(flow.limited(seconds=1), Limited)
@@ -281,6 +284,27 @@ def test_or_takes_a_value_as_the_rest_of_the_stream() -> None:
     assert run((lines(journal, 10) | repr).collected()) == Ok(
         FrozenList((*(f"{n}" for n in range(7)), "Unreadable(line=7)"))
     )
+
+
+def test_merged_ends_with_the_failure_as_a_value() -> None:
+    journal: Journal = Queue()
+    assert run((lines(journal, 10) >> parsed).merged().collected()) == Ok(
+        FrozenList((0, 1, 2, 3, 4, "five"))
+    )
+
+
+def test_plus_gives_all_of_the_first_stream_then_the_second() -> None:
+    journal: Journal = Queue()
+    joined = (lines(journal, 3) >> parsed) + streamed(("x",))
+    assert run(joined.collected()) == Ok(FrozenList((0, 1, 2, "x")))
+
+
+def test_plus_never_starts_the_second_after_the_first_fails() -> None:
+    journal: Journal = Queue()
+    second: Journal = Queue()
+    joined = (lines(journal, 10) >> parsed) + lines(second, 3)
+    assert run(joined.collected()) == Err("five")
+    assert read(second) == FrozenList[str]()
 
 
 def test_failing_as_converts_the_failure() -> None:
