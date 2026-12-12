@@ -36,6 +36,7 @@ from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 from std.random import RandomPort
 from std.record import error, record
 from std.result import Err, Ok, Result, collected, outcome
+from std.schedule import Schedule
 
 
 @final
@@ -266,8 +267,11 @@ class Effect[T, E = Never, R = Never]:
     def exited(self) -> Effect[Exit[T, E], Never, R]:
         return Effect(partial(_exited, self))
 
-    def retried(self, *, attempts: int) -> Effect[T, E, R]:
-        return Effect(partial(_retried, self, attempts=attempts))
+    def retried(self, schedule: Schedule, /) -> Effect[T, E, R | Random]:
+        return Effect(partial(_rerun, self, schedule=schedule, again=Err))
+
+    def repeated(self, schedule: Schedule, /) -> Effect[T, E, R | Random]:
+        return Effect(partial(_rerun, self, schedule=schedule, again=Ok))
 
     def limited(self, *, seconds: float) -> Effect[T, E | TimedOut, R]:
         return Effect(partial(_limited, self, seconds=seconds))
@@ -981,13 +985,19 @@ def do[**P, T, E, R](
     return made
 
 
-async def _retried[T, E](
-    found: Effect[T, E, object], *, attempts: int
+async def _rerun[T, E](
+    found: Effect[T, E, object],
+    *,
+    schedule: Schedule,
+    again: type[Ok[object] | Err[object]],
 ) -> Result[T, E]:
-    result = await found
-    if isinstance(result, Ok) or attempts <= 1:
-        return result
-    return await _retried(found, attempts=attempts - 1)
+    for delay in schedule.delays(random=_found(Random)):
+        match await found:
+            case ran if isinstance(ran, again):
+                await sleep(delay)
+            case ended:
+                return ended
+    return await found
 
 
 async def _limited[T, E](
