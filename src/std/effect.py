@@ -353,7 +353,9 @@ class Service[S](Protocol):
 
     @classmethod
     def provides(cls, implementation: S) -> Provides[Self]:
-        return Provides(_Build(tag=cls, build=_lifted(Ok(implementation))))
+        return Provides(
+            _Build(tag=cls, build=Effect(partial(_given, Ok(implementation))))
+        )
 
     @classmethod
     def built_by[E, Rest = Never](
@@ -516,12 +518,8 @@ async def _given[T, E](result: Result[T, E]) -> Result[T, E]:
     return await sleep(0, result)
 
 
-def _lifted[T, E](result: Result[T, E]) -> Effect[T, E]:
-    return Effect(partial(_given, result))
-
-
 def settled[T = Never, E = Never](result: Result[T, E]) -> Effect[T, E]:
-    return _lifted(result)
+    return Effect(partial(_given, result))
 
 
 async def _provided[T, E](
@@ -578,8 +576,8 @@ async def _built[T, E, F](
     match await builds.services(scope):
         case Ok(services):
             return await _provided(found, services=services)
-        case Err(error):
-            return Err(error)
+        case failure:
+            return Err(failure.error)
 
 
 type Steps[T, E, R = Never] = Generator[
@@ -637,8 +635,8 @@ async def _next[T, U, E, F](
     match await first:
         case Ok(value):
             return await _continued(value, step=step)
-        case Err(error):
-            return Err(error)
+        case failure:
+            return Err(failure.error)
 
 
 async def _recovered[T, U, E, F](
@@ -650,29 +648,22 @@ async def _recovered[T, U, E, F](
     match await first:
         case Err(error):
             return await _continued(error, step=handle)
-        case Ok(value):
-            return Ok(value)
+        case success:
+            return Ok(success.value)
 
 
 async def _merged[T, E](found: Effect[T, E, object]) -> Ok[T | E]:
     return (await found).merged()
 
 
-def _succeeded[T](value: T) -> Result[T, Never]:
-    return Ok(value)
-
-
-async def _handled_if_caught[U, X, F, Rest](
-    split: Result[X, Rest],
-    *,
-    handle: Callable[[X], Effect[U, F, object] | Result[U, F] | U]
-    | Effect[U, F, object],
+async def _handled_if_caught[U, F, Rest](
+    split: Result[Awaitable[Result[U, F]], Rest],
 ) -> Result[U, F | Rest]:
     match split:
-        case Ok(caught):
-            return await _continued(caught, step=handle)
-        case Err(uncaught):
-            return Err(uncaught)
+        case Ok(handled):
+            return await handled
+        case uncaught:
+            return Err(uncaught.error)
 
 
 async def _caught[T, U, X, F, Rest](
@@ -683,12 +674,12 @@ async def _caught[T, U, X, F, Rest](
     | Effect[U, F, object],
 ) -> Result[T | U, F | Rest]:
     match await first:
-        case Err(error):
-            return await _handled_if_caught(
-                Err(error).on(kind) | _succeeded, handle=handle
-            )
         case Ok(value):
             return Ok(value)
+        case failure:
+            return await _handled_if_caught(
+                Err(failure.error).on(kind) | partial(_continued, step=handle)
+            )
 
 
 def _cancelled_from_outside() -> bool:
