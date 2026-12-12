@@ -33,10 +33,12 @@ lazy from contextlib import AbstractContextManager
 lazy from datetime import datetime
 lazy from types import TracebackType
 
+lazy from _typeshed import DataclassInstance
+
 import std.result
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 from std.record import error, record
-from std.result import Err, Ok, Partition, Result, outcome
+from std.result import Err, Ok, Partition, Result, failing, outcome
 from std.schedule import RandomPort, Schedule
 
 
@@ -599,7 +601,39 @@ type Steps[T, E, R = Never] = Generator[
 ]
 
 
-def effect[**P, T, E](
+async def _split_by[T, X: DataclassInstance](
+    work: Callable[[], Awaitable[T | X]], *, kind: type[X]
+) -> Result[T, X]:
+    found = await work()
+
+    def given() -> T | X:
+        return found
+
+    return failing(kind)(given)()
+
+
+class _Effecting[X](Protocol):
+    def __call__[**P, T](
+        self, work: Callable[P, Awaitable[T | X]]
+    ) -> Callable[P, Effect[T, X]]: ...
+
+
+def _failing_effects[X: DataclassInstance](kind: type[X]) -> _Effecting[X]:
+    def decorate[**P, T](
+        work: Callable[P, Awaitable[T | X]],
+    ) -> Callable[P, Effect[T, X]]:
+        @wraps(work)
+        def made(*args: P.args, **kwargs: P.kwargs) -> Effect[T, X]:
+            return Effect(
+                partial(_split_by, partial(work, *args, **kwargs), kind=kind)
+            )
+
+        return made
+
+    return decorate
+
+
+def _effects[**P, T, E](
     work: Callable[P, Awaitable[Result[T, E]]],
 ) -> Callable[P, Effect[T, E]]:
     @wraps(work)
@@ -607,6 +641,29 @@ def effect[**P, T, E](
         return Effect(partial(work, *args, **kwargs))
 
     return made
+
+
+@overload
+def effect[**P, T, E](
+    work: Callable[P, Awaitable[Result[T, E]]], /
+) -> Callable[P, Effect[T, E]]: ...
+
+
+@overload
+def effect[X: DataclassInstance](*, failing: type[X]) -> _Effecting[X]: ...
+
+
+def effect[**P, T, E, X: DataclassInstance](
+    work: Callable[P, Awaitable[Result[T, E]]] | None = None,
+    /,
+    *,
+    failing: type[X] | None = None,
+) -> object:
+    if failing is not None:
+        return _failing_effects(failing)
+    if work is not None:
+        return _effects(work)
+    return _effects
 
 
 async def _ran[T, E](found: Effect[T, E, object]) -> Result[T, E]:
