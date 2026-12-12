@@ -14,6 +14,7 @@ from selectors import DefaultSelector, SelectorKey
 from typing import Final, Never, Protocol, final, overload, override
 lazy from collections.abc import Callable, Mapping, Sequence
 
+from std._scope import ran
 from std.collections import FrozenOrderedDict
 from std.effect import Clock, Effect, Environment, Random
 from std.record import error
@@ -198,10 +199,6 @@ def _refuse_nested_run() -> None:
     raise NestedRunError
 
 
-async def _ran[T, E](found: Effect[T, E]) -> Result[T, E]:
-    return await found
-
-
 @overload
 def run[T](
     found: Effect[T, Never, Clock | Random | Environment],
@@ -239,7 +236,7 @@ def run[T, E](
         & Environment.provides(environment)
     )
     return asyncio.run(
-        _ran(services.provide(found)),
+        ran(services.provide(found)),
         loop_factory=partial(clock.loop, threads=threads),
     )
 

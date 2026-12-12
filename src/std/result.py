@@ -337,16 +337,20 @@ def raised[T, E](found: Result[T, E], /) -> T:
             raise FailureError(error=found.error)
 
 
+type Catch[X] = type[X] | Sequence[type[X]]
+
+
+def kinds[X](catch: Catch[X]) -> tuple[type[X], ...]:
+    return tuple(catch) if isinstance(catch, Sequence) else (catch,)
+
+
 def caught[T, X: Exception, E = Never](
-    work: Callable[[], Result[T, E] | T],
-    /,
-    *,
-    catch: type[X] | Sequence[type[X]],
+    work: Callable[[], Result[T, E] | T], /, *, catch: Catch[X]
 ) -> Result[T, E | X]:
-    kinds = tuple(catch) if isinstance(catch, Sequence) else (catch,)
+    listed = kinds(catch)
     try:
         return outcome(work())
-    except kinds as error:
+    except listed as error:
         return Err(error)
 
 

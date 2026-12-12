@@ -42,13 +42,25 @@ from std._scope import (
     StartGate,
     current_scope,
     first_crash,
+    no_attributes,
+    ran,
     released_after,
     start_gate,
     within,
 )
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 from std.record import record
-from std.result import Defect, Err, Ok, Partition, Result, failing, outcome
+from std.result import (
+    Catch,
+    Defect,
+    Err,
+    Ok,
+    Partition,
+    Result,
+    failing,
+    kinds,
+    outcome,
+)
 from std.schedule import RandomPort, Schedule
 
 
@@ -105,35 +117,24 @@ class _Build[E]:
 
 
 @final
-class _Fed[E]:
-    __slots__: Sequence[str] = ("_parts",)
+class _Parts[E]:
+    __slots__: Sequence[str] = ("_fed", "_parts")
 
-    def __init__(self, parts: Sequence[_Builds[E]], /) -> None:
+    def __init__(self, parts: Sequence[_Builds[E]], /, *, fed: bool) -> None:
         self._parts: Final[Sequence[_Builds[E]]] = parts
+        self._fed: Final = fed
 
     def tags(self) -> Iterator[type]:
         return chain.from_iterable(part.tags() for part in self._parts)
 
     async def services(self, scope: Opened) -> Result[_Services, E]:
-        return await _fed(scope, parts=self._parts, earlier=_no_services)
+        return await _built_in_turn(
+            scope, parts=self._parts, earlier=_no_services, fed=self._fed
+        )
 
 
-@final
-class _Joined[E]:
-    __slots__: Sequence[str] = ("_parts",)
-
-    def __init__(self, parts: Sequence[_Builds[E]], /) -> None:
-        self._parts: Final[Sequence[_Builds[E]]] = parts
-
-    def tags(self) -> Iterator[type]:
-        return chain.from_iterable(part.tags() for part in self._parts)
-
-    async def services(self, scope: Opened) -> Result[_Services, E]:
-        return await _joined(scope, parts=self._parts, earlier=_no_services)
-
-
-type _Builds[E] = _Build[E] | _Fed[E] | _Joined[E]
-_nothing: Final[_Joined[Never]] = _Joined(())
+type _Builds[E] = _Build[E] | _Parts[E]
+_nothing: Final[_Parts[Never]] = _Parts((), fed=False)
 
 
 @final
@@ -146,7 +147,7 @@ class Provides[R, E = Never, S = Never]:
     def __and__[O, F, Q](
         self, other: Provides[O, F, Q]
     ) -> Provides[R | O, E | F, S | Q]:
-        return Provides(_Joined((self._builds, other._builds)))
+        return Provides(_Parts((self._builds, other._builds), fed=False))
 
     @overload
     def __rshift__[O, F](
@@ -161,7 +162,7 @@ class Provides[R, E = Never, S = Never]:
     def __rshift__[O, F, Rest](
         self, other: Provides[O, F, R | Rest]
     ) -> Provides[R | O, E | F, S | Rest]:
-        return Provides(_Fed((self._builds, other._builds)))
+        return Provides(_Parts((self._builds, other._builds), fed=True))
 
     def __contains__(self, tag: type[R]) -> bool:
         return any(provided is tag for provided in self._builds.tags())
@@ -183,9 +184,6 @@ class Provides[R, E = Never, S = Never]:
                 partial(_built, found=found, builds=self._builds),
             )
         )
-
-
-_no_attributes: Final[FrozenOrderedDict[str, Attribute]] = FrozenOrderedDict()
 
 
 @final
@@ -286,7 +284,7 @@ class Effect[T, E = Never, R = Never]:
         name: str,
         /,
         *,
-        attributes: Mapping[str, Attribute] = _no_attributes,
+        attributes: Mapping[str, Attribute] = no_attributes,
     ) -> Effect[T, E, R | Tracer]:
         return Effect(
             partial(
@@ -578,31 +576,17 @@ def _serving(implementation: object, *, tag: type) -> _Services:
     })
 
 
-async def _fed[E](
-    scope: Opened, *, parts: Sequence[_Builds[E]], earlier: _Services
+async def _built_in_turn[E](
+    scope: Opened, *, parts: Sequence[_Builds[E]], earlier: _Services, fed: bool
 ) -> Result[_Services, E]:
     match parts:
         case [first, *rest]:
-            match await _provided(first.services(scope), services=earlier):
+            match await _provided(
+                first.services(scope), services=earlier if fed else _no_services
+            ):
                 case Ok(later):
-                    return await _fed(
-                        scope, parts=rest, earlier=earlier | later
-                    )
-                case failure:
-                    return failure
-        case _:
-            return Ok(earlier)
-
-
-async def _joined[E](
-    scope: Opened, *, parts: Sequence[_Builds[E]], earlier: _Services
-) -> Result[_Services, E]:
-    match parts:
-        case [first, *rest]:
-            match await first.services(scope):
-                case Ok(later):
-                    return await _joined(
-                        scope, parts=rest, earlier=earlier | later
+                    return await _built_in_turn(
+                        scope, parts=rest, earlier=earlier | later, fed=fed
                     )
                 case failure:
                     return failure
@@ -688,10 +672,6 @@ def effect[**P, T, E, X: DataclassInstance](
     if work is not None:
         return _effects(work)
     return _effects
-
-
-async def _ran[T, E](found: Effect[T, E, object]) -> Result[T, E]:
-    return await found
 
 
 def _running[T, E](
@@ -854,12 +834,9 @@ async def _on_failure[T, E, F](
 
 
 async def _threaded[T, E, X: Exception](
-    work: Callable[[], Result[T, E] | T], *, catch: type[X] | tuple[()]
+    work: Callable[[], Result[T, E] | T], *, catch: Catch[X]
 ) -> Result[T, E | X]:
-    try:
-        return outcome(await to_thread(work))
-    except catch as error:
-        return Err(error)
+    return (await _awaited(partial(to_thread, work), catch=catch)) >> outcome
 
 
 @overload
@@ -870,22 +847,23 @@ def threaded[T, E = Never](
 
 @overload
 def threaded[T, X: Exception, E = Never](
-    work: Callable[[], Result[T, E] | T], *, catch: type[X]
+    work: Callable[[], Result[T, E] | T], *, catch: Catch[X]
 ) -> Effect[T, E | X]: ...
 
 
 def threaded[T, E, X: Exception](
-    work: Callable[[], Result[T, E] | T], *, catch: type[X] | tuple[()] = ()
+    work: Callable[[], Result[T, E] | T], *, catch: Catch[X] = ()
 ) -> Effect[T, E | X]:
     return Effect(partial(_threaded, work, catch=catch))
 
 
 async def _awaited[T, X: Exception](
-    work: Callable[[], Awaitable[T]], *, catch: type[X] | tuple[()]
+    work: Callable[[], Awaitable[T]], *, catch: Catch[X]
 ) -> Result[T, X]:
+    listed = kinds(catch)
     try:
         return Ok(await work())
-    except catch as error:
+    except listed as error:
         return Err(error)
 
 
@@ -895,12 +873,12 @@ def awaited[T](work: Callable[[], Awaitable[T]]) -> Effect[T]: ...
 
 @overload
 def awaited[T, X: Exception](
-    work: Callable[[], Awaitable[T]], *, catch: type[X]
+    work: Callable[[], Awaitable[T]], *, catch: Catch[X]
 ) -> Effect[T, X]: ...
 
 
 def awaited[T, X: Exception](
-    work: Callable[[], Awaitable[T]], *, catch: type[X] | tuple[()] = ()
+    work: Callable[[], Awaitable[T]], *, catch: Catch[X] = ()
 ) -> Effect[T, X]:
     return Effect(partial(_awaited, work, catch=catch))
 
@@ -1067,8 +1045,8 @@ async def _raced[T, U, E, F](
     try:
         async with TaskGroup() as group:
             sides: FrozenList[Task[Result[T | U, E | F]]] = FrozenList((
-                group.create_task(_ran(first)),
-                group.create_task(_ran(other)),
+                group.create_task(ran(first)),
+                group.create_task(ran(other)),
             ))
             return await _won(sides)
     except BaseExceptionGroup as crashed:
@@ -1238,22 +1216,17 @@ async def _acquired[T, E](
     return result
 
 
-async def _entered[A, X: Exception](
+async def _entered[A](
     manager: Callable[
         [], AbstractAsyncContextManager[A] | AbstractContextManager[A]
     ],
-    *,
-    catch: type[X],
-) -> Result[A, X]:
+) -> A:
     releases = current_scope.get().releases
-    try:
-        match manager():
-            case AbstractAsyncContextManager() as opened:
-                return Ok(await releases.enter_async_context(opened))
-            case opened:
-                return Ok(releases.enter_context(opened))
-    except catch as error:
-        return Err(error)
+    match manager():
+        case AbstractAsyncContextManager() as opened:
+            return await releases.enter_async_context(opened)
+        case opened:
+            return releases.enter_context(opened)
 
 
 def entered[A, X: Exception](
@@ -1261,9 +1234,15 @@ def entered[A, X: Exception](
         [], AbstractAsyncContextManager[A] | AbstractContextManager[A]
     ],
     *,
-    catch: type[X],
+    catch: Catch[X],
 ) -> Effect[A, X, Scope]:
-    return Effect(partial(_entered, manager, catch=catch))
+    return Effect(partial(_awaited, partial(_entered, manager), catch=catch))
+
+
+def scoped[T, E, Rest = Never](
+    found: Effect[T, E, Scope | Rest],
+) -> Effect[T, E, Rest]:
+    return Effect(partial(released_after, partial(within, found=found)))
 
 
 @final
@@ -1315,10 +1294,7 @@ async def _forked[T, E](
 ) -> Result[Fork[T, E], Never]:
     scope = current_scope.get()
     task = scope.forks.create_task(
-        _awaited(
-            partial(released_after, partial(within, found=found)),
-            catch=Exception,
-        )
+        _awaited(partial(scoped, found), catch=Exception)
     )
     joined = Event()
     _ = scope.releases.push_async_callback(
