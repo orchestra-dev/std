@@ -26,4 +26,9 @@ reason = "third-party-shape: Stream keeps Effect's whole interface by the owner'
 [[exception]]
 path = "src/std/[cs][oc][lh][le][em]*.py"
 rule = "keyword-only-tail"
-reason = "third-party-shape: pydantic calls __get_pydantic_core_schema__ with the source type and its schema handler as two positional arguments, so each frozen collection's schema hook in collections.py and each constraint's hook in schema.py takes both by position"
+reason = "third-party-shape: pydantic calls __get_pydantic_core_schema__ with the source type and its schema handler as two positional arguments, so each frozen collection's schema hook and each constraint's schema hook takes both by position; an entry takes one glob with no list or brace form, so the path's character classes cover exactly collections.py and schema.py"
+
+[[exception]]
+path = "src/std/schema.py"
+rule = "B010"
+reason = "third-party-shape: pydantic reads a class's config only from its __pydantic_config__ attribute, so keyed and closed_record must set it on the decorated class; B010's suggested assignment fails no-reflection and basedpyright"

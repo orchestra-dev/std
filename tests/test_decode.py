@@ -7,7 +7,7 @@ lazy from collections.abc import Callable, Mapping, Sequence
 
 import pytest
 from hypothesis import given, strategies
-from pydantic import Field, Strict
+from pydantic import Field, Strict, TypeAdapter
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.decode import (
@@ -23,21 +23,18 @@ from std.result import Err, Ok, Result
 from std.runtime import run
 from std.schema import (
     JsonValue,
+    Length,
     Malformed,
+    Pattern,
+    Range,
     TomlValue,
     camel,
     closed_record,
     kebab,
+    keyed,
     pascal,
 )
-from tests.core_records import (
-    Camel,
-    Case,
-    ClosedFirst,
-    Listed,
-    Miscounted,
-    Pascal,
-)
+from tests.core_records import Case
 
 TABLE: Final = '{"a": 1}'
 A_IS_ONE: Final = Ok(FrozenOrderedDict.of({"a": 1}))
@@ -536,17 +533,88 @@ def test_a_constraint_refuses_a_value_outside_it(
     )
 
 
+def test_a_length_and_a_pattern_bound_a_string() -> None:
+    bounded = TypeAdapter(
+        Annotated[str, Length(least=1, most=3), Pattern(regex="^a")]
+    )
+    assert bounded.core_schema == {
+        "type": "str",
+        "min_length": 1,
+        "max_length": 3,
+        "pattern": "^a",
+    }
+
+
+def test_a_range_leaves_out_the_bound_it_does_not_set() -> None:
+    assert TypeAdapter(Annotated[int, Range(least=0)]).core_schema == {
+        "type": "int",
+        "ge": 0,
+    }
+    assert TypeAdapter(Annotated[float, Range(most=1.5)]).core_schema == {
+        "type": "float",
+        "le": 1.5,
+    }
+
+
+def test_a_length_bounds_the_items_inside_a_frozen_list() -> None:
+    items = {
+        "type": "tuple",
+        "items_schema": [{"type": "int"}],
+        "variadic_item_index": 0,
+    }
+    assert TypeAdapter(
+        Annotated[FrozenList[int], Length(most=2)]
+    ).core_schema == {
+        "type": "function-after",
+        "function": {"type": "no-info", "function": FrozenList},
+        "schema": {**items, "min_length": 0, "max_length": 2},
+        "serialization": {
+            "type": "function-plain",
+            "function": tuple,
+            "info_arg": False,
+            "return_schema": items,
+        },
+    }
+
+
+def test_a_constraint_on_a_type_it_cannot_bound_is_malformed() -> None:
+    @final
+    @record
+    class Miscounted:
+        count: Annotated[int, Length(most=1)]
+
+    assert message(decoded_json('{"count": 1}', schema=Miscounted)).startswith(
+        "The schema for Miscounted doesn't compile: "
+    )
+
+
 def test_a_closed_record_keeps_its_wire_keys_in_either_order() -> None:
-    assert decoded_toml('kind-name = "a"', schema=ClosedFirst) == Ok(
+    @final
+    @closed_record
+    @keyed(kebab)
+    @record
+    class ClosedLast:
+        kind_name: str
+
+    @final
+    @keyed(kebab)
+    @closed_record
+    @record
+    class ClosedFirst:
+        kind_name: str
+
+    assert decoded_json('{"kind-name": "a"}', schema=ClosedLast) == Ok(
+        ClosedLast(kind_name="a")
+    )
+    assert decoded_json('{"kind-name": "a"}', schema=ClosedFirst) == Ok(
         ClosedFirst(kind_name="a")
     )
-    assert (
-        message(decoded_toml('kind-name = "a"\nextra = 1', schema=ClosedFirst))
-        == "Invalid TOML for ClosedFirst: extra: unknown field"
+    extra = '{"kind-name": "a", "extra": 1}'
+    assert message(decoded_json(extra, schema=ClosedLast)) == (
+        "Invalid JSON for ClosedLast: extra: unknown field"
     )
-    assert (
-        message(decoded_toml('kind-name = "a"\nextra = 1', schema=Case))
-        == "Invalid TOML for Case: extra: unknown field"
+    assert message(decoded_json(extra, schema=ClosedFirst)) == (
+        "Invalid JSON for ClosedFirst: extra: unknown field"
     )
 
 
@@ -560,22 +628,14 @@ def test_a_case_converter_renames_a_python_name(
     assert convert("kind_name") == wire
 
 
-def test_a_converted_record_decodes_by_its_converted_key() -> None:
-    assert decoded_json('{"kindName": "a"}', schema=Camel) == Ok(
-        Camel(kind_name="a")
-    )
-    assert decoded_json('{"KindName": "a"}', schema=Pascal) == Ok(
-        Pascal(kind_name="a")
-    )
-
-
 def test_a_renaming_map_renames_only_the_fields_it_lists() -> None:
+    @final
+    @keyed({"kind_name": "kind"})
+    @record
+    class Listed:
+        kind_name: str
+        level: int
+
     assert decoded_json('{"kind": "a", "level": 1}', schema=Listed) == Ok(
         Listed(kind_name="a", level=1)
-    )
-
-
-def test_a_constraint_on_a_type_it_cannot_bound_is_malformed() -> None:
-    assert message(decoded_json('{"count": 1}', schema=Miscounted)).startswith(
-        "The schema for Miscounted doesn't compile: "
     )
