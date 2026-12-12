@@ -469,7 +469,7 @@ async def _traced[T, E](
 async def _annotated(
     attributes: OrderedMapping[str, Attribute],
 ) -> Result[None, Never]:
-    if (opened := _open_span.get()) is not None:
+    if opened := _open_span.get():
         opened.annotate(attributes)
     return await sleep(0, Ok(None))
 
