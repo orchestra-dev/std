@@ -1,6 +1,7 @@
 from asyncio import Queue, get_running_loop, sleep, timeout_at
 from contextlib import AsyncExitStack, aclosing
 from functools import partial, reduce, wraps
+from operator import not_
 from typing import Final, Never, TypeIs, final, overload
 lazy from collections.abc import (
     AsyncGenerator,
@@ -989,15 +990,11 @@ async def _repeated[T, E](
         yield await found
 
 
-def _file_ended(block: Sequence[str]) -> bool:
-    return not block
-
-
 def _blocks(
     file: TextIOWrapper, *, block_size: int
-) -> Stream[list[str], OSError]:
+) -> Stream[Sequence[str], OSError]:
     read = threaded(partial(file.readlines, block_size), catch=OSError)
-    return Stream(partial(_repeated, read)).until(_file_ended)
+    return Stream(partial(_repeated, read)).until(not_)
 
 
 def _unterminated(block: Sequence[str]) -> Stream[str]:
