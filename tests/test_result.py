@@ -12,6 +12,7 @@ from std.result import (
     Result,
     ResumedError,
     collected,
+    each,
     failing,
     outcome,
     partitioned,
@@ -53,6 +54,16 @@ def test_collected_stops_at_the_first_failure() -> None:
 
 def test_collected_of_nothing_is_empty() -> None:
     assert collected(()) == Ok(FrozenList())
+
+
+def test_each_runs_a_step_on_every_value_in_order() -> None:
+    assert each(halved)((2, 8, 4)) == Ok(FrozenList((1, 4, 2)))
+
+
+def test_each_stops_at_the_first_failure() -> None:
+    numbers = iter((2, 3, 5, 4))
+    assert each(halved)(numbers) == Err("3 is odd")
+    assert FrozenList(numbers) == (5, 4)
 
 
 def test_a_step_changes_a_value_and_keeps_a_failure() -> None:

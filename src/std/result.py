@@ -319,6 +319,18 @@ def collected[T, E](found: Iterable[Result[T, E]]) -> Result[FrozenList[T], E]:
             )
 
 
+def _each[T, U, F](
+    values: Iterable[T], *, step: Callable[[T], Result[U, F]]
+) -> Result[FrozenList[U], F]:
+    return collected(map(step, values))
+
+
+def each[T, U, F](
+    step: Callable[[T], Result[U, F]],
+) -> Callable[[Iterable[T]], Result[FrozenList[U], F]]:
+    return partial(_each, step=step)
+
+
 @final
 @record
 class Partition[T, E]:
