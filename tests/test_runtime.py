@@ -4,7 +4,9 @@ from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from gc import collect
+from queue import Queue
 from random import SystemRandom
+from time import monotonic
 from typing import Final, Never, assert_type, final
 from warnings import catch_warnings, simplefilter
 
@@ -15,6 +17,7 @@ from std.effect import (
     ClockPort,
     Random,
     TimedOut,
+    each,
     effect,
     settled,
     threaded,
@@ -133,3 +136,22 @@ def test_run_under_a_running_loop_leaves_no_coroutine_unawaited() -> None:
             _ = run(settled(Ok(1)) >> nested)
         _ = collect()
     assert [str(warning.message) for warning in caught] == []
+
+
+def gathered(arrived: Queue[None], *, crowd: int) -> bool:
+    arrived.put(None)
+    deadline = monotonic() + 5
+    while arrived.qsize() < crowd and monotonic() < deadline:
+        time.sleep(0.01)
+    return arrived.qsize() >= crowd
+
+
+@pytest.mark.parametrize("clock", [SystemClock(), TestClock()])
+def test_run_with_threads_runs_that_much_threaded_work_at_once(
+    clock: SystemClock | TestClock,
+) -> None:
+    arrived: Queue[None] = Queue()
+    job = threaded(partial(gathered, arrived, crowd=64))
+    flow = settled(Ok(range(64))) >> each(lambda _: job, at_once=64)
+    found = run(flow, clock=clock, threads=64)
+    assert found == Ok((True,) * 64)
