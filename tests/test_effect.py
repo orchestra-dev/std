@@ -1,4 +1,11 @@
-from asyncio import Barrier, BrokenBarrierError, Queue, get_running_loop, sleep
+from asyncio import (
+    Barrier,
+    BrokenBarrierError,
+    CancelledError,
+    Queue,
+    get_running_loop,
+    sleep,
+)
 from contextlib import (
     AbstractContextManager,
     asynccontextmanager,
@@ -18,6 +25,7 @@ from std.effect import (
     Effect,
     Ending,
     Failed,
+    Fork,
     Provides,
     Scope,
     Service,
@@ -1438,3 +1446,125 @@ def test_a_build_fed_by_services_needs_nothing() -> None:
     fed = Registry.built_by(at(1).provide(timed_registry(journal)))
     _ = assert_type(fed, FedRegistry)
     assert run(fed.provide(sized("uv"))) == Ok(1)
+
+
+type ForkedHalf = Effect[Fork[int, str], Never, Scope]
+type Ready = Queue[int]
+
+
+def joined_fork[T, E](fork: Fork[T, E]) -> Effect[T, E]:
+    return fork.joined()
+
+
+@effect
+async def signalled(ready: Ready, value: int) -> Result[int, Never]:
+    ready.put_nowait(value)
+    return await sleep(0, Ok(value))
+
+
+@effect
+async def signal_seen(ready: Ready) -> Result[int, Never]:
+    return Ok(await ready.get())
+
+
+def test_forked_needs_a_scope() -> None:
+    _ = assert_type(halved(4).forked(), ForkedHalf)
+    assert run(scoped(halved(4).forked() >> joined_fork)) == Ok(2)
+
+
+def test_a_joined_fork_gives_its_failure() -> None:
+    assert run(scoped(halved(3).forked() >> joined_fork)) == Err("3 is odd")
+
+
+@do
+def left_running(endings: Endings, ready: Ready) -> Steps[str, str, Scope]:
+    _ = yield from (
+        watched(endings) >> partial(signalled, ready) >> stalling_number
+    ).forked()
+    seen = yield from signal_seen(ready)
+    return f"left at {seen}"
+
+
+def test_a_fork_left_running_is_interrupted_when_its_scope_ends() -> None:
+    endings: Endings = Queue()
+    ready: Ready = Queue()
+    assert (run(scoped(left_running(endings, ready))), read(endings)) == (
+        Ok("left at 4"),
+        FrozenList((Cancelled(),)),
+    )
+
+
+def held(ready: Ready, _: str) -> Effect[int, str]:
+    return signalled(ready, 1) >> stalling_number
+
+
+@do
+def interrupting(journal: Journal, ready: Ready) -> Steps[None, str, Scope]:
+    fork = yield from (
+        resource(journal, "held") >> partial(held, ready)
+    ).forked()
+    _ = yield from signal_seen(ready)
+    yield from fork.interrupted()
+    return (yield from noted(journal, "next"))
+
+
+def test_an_interrupted_fork_releases_before_the_next_step() -> None:
+    journal: Journal = Queue()
+    ready: Ready = Queue()
+    assert (run(scoped(interrupting(journal, ready))), read(journal)) == (
+        Ok(None),
+        FrozenList(("open held", "close held", "next")),
+    )
+
+
+@do
+def joined_twice() -> Steps[int, str, Scope]:
+    fork = yield from halved(4).forked()
+    first = yield from fork.joined()
+    yield from fork.interrupted()
+    return first + (yield from fork.joined())
+
+
+def test_interrupting_a_finished_fork_does_nothing() -> None:
+    assert run(scoped(joined_twice())) == Ok(4)
+
+
+@do
+def joined_after_interrupting() -> Steps[int, str, Scope]:
+    fork = yield from stalled().forked()
+    yield from fork.interrupted()
+    return (yield from fork.joined())
+
+
+def test_joining_an_interrupted_fork_is_cancelled() -> None:
+    with pytest.raises(CancelledError):
+        _ = run(scoped(joined_after_interrupting()))
+
+
+def exploding(ready: Ready, _: int) -> Effect[int, Never]:
+    ready.put_nowait(0)
+    raise RefusedError(reason="forked")
+
+
+@do
+def unjoined(ready: Ready) -> Steps[int, Never, Scope]:
+    _ = yield from (settled(Ok(4)) >> partial(exploding, ready)).forked()
+    return (yield from signal_seen(ready))
+
+
+def test_a_fork_that_raised_unjoined_raises_when_its_scope_ends() -> None:
+    ready: Ready = Queue()
+    with pytest.raises(RefusedError) as raised:
+        _ = run(scoped(unjoined(ready)))
+    assert raised.value == RefusedError(reason="forked")
+
+
+def test_a_fork_sees_the_provided_services() -> None:
+    forked = scoped(Clock.need().forked() >> joined_fork) >> now
+    assert run(at(2.5).provide(forked)) == Ok(2.5)
+
+
+def test_a_scope_raises_an_undeclared_exception_as_itself() -> None:
+    with pytest.raises(RefusedError) as raised:
+        _ = run(scoped(crashed("closed")))
+    assert raised.value == RefusedError(reason="closed")
