@@ -53,7 +53,9 @@ def _set_schema(source: object, handler: SchemaHandler, /) -> CoreSchema:
 
 
 def _dict_schema(source: object, handler: SchemaHandler, /) -> CoreSchema:
-    return _schema(source, handler=handler, read=FrozenOrderedDict, shape=dict)
+    return _schema(
+        source, handler=handler, read=FrozenOrderedDict.of, shape=dict
+    )
 
 
 def _schema(
@@ -231,16 +233,14 @@ class FrozenOrderedSet[T](OrderedSet[T]):
 class FrozenOrderedDict[K, V](OrderedMapping[K, V]):
     __slots__: Sequence[str] = ("_items",)
 
-    @overload
-    def __init__(self, items: Mapping[K, V]) -> None: ...
-    @overload
-    def __init__(self, items: Iterable[tuple[K, V]] = ()) -> None: ...
-    def __init__(
-        self, items: Mapping[K, V] | Iterable[tuple[K, V]] = ()
-    ) -> None:
+    def __init__(self, items: Iterable[tuple[K, V]] = ()) -> None:
         self._items: Final[MappingProxyType[K, V]] = MappingProxyType(
             dict(items)
         )
+
+    @staticmethod
+    def of[L, W](mapping: Mapping[L, W], /) -> FrozenOrderedDict[L, W]:
+        return FrozenOrderedDict(mapping.items())
 
     @override
     def __getitem__(self, key: K) -> V:
@@ -265,7 +265,7 @@ class FrozenOrderedDict[K, V](OrderedMapping[K, V]):
     def __or__[L, W](
         self, other: Mapping[L, W]
     ) -> FrozenOrderedDict[K | L, V | W]:
-        return FrozenOrderedDict({**self._items, **other})
+        return FrozenOrderedDict.of({**self._items, **other})
 
     @override
     def __repr__(self) -> str:

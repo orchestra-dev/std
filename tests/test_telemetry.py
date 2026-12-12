@@ -59,7 +59,7 @@ SPANS: Final = FrozenList((
         name="select",
         seconds=(1, 4),
         ending=Ok(None),
-        attributes=FrozenOrderedDict({
+        attributes=FrozenOrderedDict.of({
             "path": "src",
             "exact": True,
             "rows": 12,
@@ -72,21 +72,21 @@ SPANS: Final = FrozenList((
         name="lock",
         seconds=(4, 5),
         ending=Err("held"),
-        attributes=FrozenOrderedDict({"error.type": "Held"}),
+        attributes=FrozenOrderedDict.of({"error.type": "Held"}),
     ),
     span(
         4,
         name="wait",
         seconds=(5, 6),
         ending=Cancelled(),
-        attributes=FrozenOrderedDict({"std.cancelled": True}),
+        attributes=FrozenOrderedDict.of({"std.cancelled": True}),
     ),
     span(
         1,
         name="run",
         seconds=(0, 10),
         ending=Defect(exception=OSError()),
-        attributes=FrozenOrderedDict({"error.type": "OSError"}),
+        attributes=FrozenOrderedDict.of({"error.type": "OSError"}),
     ),
 ))
 

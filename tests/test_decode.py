@@ -19,7 +19,7 @@ from std.result import Err, Ok, Result
 from std.schema import JsonValue, Malformed, TomlValue
 
 TABLE: Final = '{"a": 1}'
-A_IS_ONE: Final = Ok(FrozenOrderedDict({"a": 1}))
+A_IS_ONE: Final = Ok(FrozenOrderedDict.of({"a": 1}))
 
 
 class Pair(TypedDict, closed=True):
@@ -77,7 +77,7 @@ def value[T](decoded: Result[T, Malformed]) -> T:
 
 def test_toml_requires_the_declared_field_type() -> None:
     assert decoded_toml("enabled = true", schema=dict[str, bool]) == Ok(
-        FrozenOrderedDict({"enabled": True})
+        FrozenOrderedDict.of({"enabled": True})
     )
     assert message(
         decoded_toml('enabled = "true"', schema=dict[str, bool])
@@ -95,10 +95,10 @@ def test_toml_syntax_error_reports_location_without_content() -> None:
 
 def test_toml_keeps_infinity_and_dates() -> None:
     assert decoded_toml("limit = inf", schema=dict[str, float]) == Ok(
-        FrozenOrderedDict({"limit": inf})
+        FrozenOrderedDict.of({"limit": inf})
     )
     assert decoded_toml("on = 2026-12-11", schema=dict[str, TomlValue]) == Ok(
-        FrozenOrderedDict({"on": date(2026, 12, 11)})
+        FrozenOrderedDict.of({"on": date(2026, 12, 11)})
     )
 
 
@@ -119,7 +119,7 @@ def test_a_schema_that_allows_untyped_values_is_refused(
 
 def test_a_schema_typing_its_added_fields_is_accepted() -> None:
     assert decoded_json('{"a": 1, "b": 2}', schema=Counted) == Ok(
-        FrozenOrderedDict({"a": 1, "b": 2})
+        FrozenOrderedDict.of({"a": 1, "b": 2})
     )
 
 
@@ -170,9 +170,9 @@ def test_a_refusal_names_the_declared_fields_it_failed_and_counts_errors() -> (
 def test_a_recoverable_field_reads_as_none_when_invalid() -> None:
     assert decoded_toml(
         'path = 1\nnames = ["a"]\nother = 2', schema=Entry
-    ) == Ok(FrozenOrderedDict({"path": None, "names": ["a"], "other": 2}))
+    ) == Ok(FrozenOrderedDict.of({"path": None, "names": ["a"], "other": 2}))
     assert decoded_toml('path = "a.py"', schema=Entry) == Ok(
-        FrozenOrderedDict({"path": "a.py"})
+        FrozenOrderedDict.of({"path": "a.py"})
     )
 
 
@@ -237,7 +237,7 @@ def test_data_that_does_not_serialise_is_malformed() -> None:
 
 def test_a_frozen_mapping_validates_as_a_mapping() -> None:
     assert (
-        validated(FrozenOrderedDict({"a": 1}), schema=Mapping[str, int])
+        validated(FrozenOrderedDict.of({"a": 1}), schema=Mapping[str, int])
         == A_IS_ONE
     )
 

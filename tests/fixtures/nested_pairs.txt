@@ -1,0 +1,65 @@
+from collections.abc import Mapping, Sequence
+from itertools import chain
+from typing import assert_type
+
+from std.collections import FrozenOrderedDict
+
+type Words = FrozenOrderedDict[str, int]
+type Lines = FrozenOrderedDict[int, Words]
+type Pages = FrozenOrderedDict[int, Lines]
+
+
+def looked(names: Mapping[str, int], key: str) -> int | None:
+    return names.get(key)
+
+
+def paged(
+    rows: Sequence[tuple[str, Sequence[str]]], names: Mapping[str, int]
+) -> Pages:
+    return FrozenOrderedDict(
+        chain(
+            (
+                (
+                    page,
+                    FrozenOrderedDict(
+                        chain(
+                            (
+                                (
+                                    line,
+                                    FrozenOrderedDict(
+                                        chain(
+                                            (
+                                                (word, found)
+                                                for word in words
+                                                if (
+                                                    found := looked(names, word)
+                                                )
+                                                is not None
+                                            ),
+                                            ((head, 0) for _ in words),
+                                        )
+                                    ),
+                                )
+                                for word in words
+                                if (line := looked(names, word)) is not None
+                            ),
+                            (
+                                (0, FrozenOrderedDict(((head, 1),)))
+                                for _ in words
+                            ),
+                        )
+                    ),
+                )
+                for head, words in rows
+                if (page := looked(names, head)) is not None
+            ),
+            ((-1, FrozenOrderedDict(())) for _ in rows),
+        )
+    )
+
+
+def keyed_by_pairs() -> FrozenOrderedDict[tuple[str, int], bytes]:
+    return assert_type(
+        FrozenOrderedDict.of({("a", 1): b"x"}),
+        FrozenOrderedDict[tuple[str, int], bytes],
+    )

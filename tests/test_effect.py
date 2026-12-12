@@ -967,7 +967,7 @@ def at(time: float) -> Provides[Clock]:
 
 
 tools: Final = Registry.provides(
-    ToolRegistry(sizes=FrozenOrderedDict({"ruff": 41, "uv": 7}))
+    ToolRegistry(sizes=FrozenOrderedDict.of({"ruff": 41, "uv": 7}))
 )
 both_services: Final = tools & at(1.5)
 
@@ -1487,11 +1487,11 @@ def test_a_transaction_rolls_back_when_the_work_is_cancelled() -> None:
 
 
 def sizes_at(time: float) -> RegistryPort:
-    return ToolRegistry(sizes=FrozenOrderedDict({"uv": int(time)}))
+    return ToolRegistry(sizes=FrozenOrderedDict.of({"uv": int(time)}))
 
 
 def tool_registry(_: str) -> RegistryPort:
-    return ToolRegistry(sizes=FrozenOrderedDict({"ruff": 41, "uv": 7}))
+    return ToolRegistry(sizes=FrozenOrderedDict.of({"ruff": 41, "uv": 7}))
 
 
 def opened_registry(journal: Journal) -> Effect[RegistryPort, str, Scope]:

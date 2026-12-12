@@ -192,7 +192,9 @@ class Stream[T, E = Never, R = Never]:
                 _around,
                 self,
                 around=partial(
-                    _traced, name=name, attributes=FrozenOrderedDict(attributes)
+                    _traced,
+                    name=name,
+                    attributes=FrozenOrderedDict.of(attributes),
                 ),
             )
         )

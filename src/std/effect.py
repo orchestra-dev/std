@@ -291,7 +291,7 @@ class Effect[T, E = Never, R = Never]:
                 _traced,
                 self,
                 name=name,
-                attributes=FrozenOrderedDict(attributes),
+                attributes=FrozenOrderedDict.of(attributes),
             )
         )
 
@@ -437,8 +437,8 @@ class _Open:
         )
         self._name: Final[str] = name
         self._started_ns: Final[int] = time_ns()
-        self._attributes: FrozenOrderedDict[str, Attribute] = FrozenOrderedDict(
-            attributes
+        self._attributes: FrozenOrderedDict[str, Attribute] = (
+            FrozenOrderedDict.of(attributes)
         )
 
     @property
@@ -475,11 +475,13 @@ def _ending_attributes(ending: Ending) -> FrozenOrderedDict[str, Attribute]:
         case Ok():
             return FrozenOrderedDict()
         case Err(error):
-            return FrozenOrderedDict({"error.type": type(error).__name__})
+            return FrozenOrderedDict.of({"error.type": type(error).__name__})
         case Defect(exception=exception):
-            return FrozenOrderedDict({"error.type": type(exception).__name__})
+            return FrozenOrderedDict.of({
+                "error.type": type(exception).__name__
+            })
         case _:
-            return FrozenOrderedDict({"std.cancelled": True})
+            return FrozenOrderedDict.of({"std.cancelled": True})
 
 
 def _result_ending[T, E](result: Result[T, E]) -> Ending:
@@ -521,7 +523,7 @@ async def _annotated(
 def annotated(
     attributes: Mapping[str, Attribute], /
 ) -> Effect[None, Never, Tracer]:
-    return Effect(partial(_annotated, FrozenOrderedDict(attributes)))
+    return Effect(partial(_annotated, FrozenOrderedDict.of(attributes)))
 
 
 async def _given[T, E](result: Result[T, E]) -> Result[T, E]:
@@ -551,7 +553,7 @@ async def _provided[T, E](
 
 
 def _serving(implementation: object, *, tag: type) -> _Services:
-    return FrozenOrderedDict({
+    return FrozenOrderedDict.of({
         tag: _Provided(tag=tag, implementation=implementation)
     })
 

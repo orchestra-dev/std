@@ -88,7 +88,7 @@ def test_traced_exports_one_span_ending_in_success() -> None:
         Ok(None),
         None,
     )
-    assert span.attributes == FrozenOrderedDict({"number": 4, "exact": True})
+    assert span.attributes == FrozenOrderedDict.of({"number": 4, "exact": True})
     assert is_hex(span.trace_id, length=32)
     assert is_hex(span.span_id, length=16)
     assert 0 < span.started_ns <= span.ended_ns
@@ -100,7 +100,7 @@ def test_a_failure_ends_its_span_failed_with_its_type() -> None:
     assert (result, span.ending, span.attributes) == (
         Err("3 is odd"),
         Err("3 is odd"),
-        FrozenOrderedDict({"error.type": "str"}),
+        FrozenOrderedDict.of({"error.type": "str"}),
     )
 
 
@@ -114,7 +114,7 @@ def test_an_exception_ends_its_span_as_a_defect_and_raises() -> None:
     [span] = read(spans)
     assert (span.ending, span.attributes) == (
         Defect(exception=BrokenError(reason="closed")),
-        FrozenOrderedDict({"error.type": "BrokenError"}),
+        FrozenOrderedDict.of({"error.type": "BrokenError"}),
     )
 
 
@@ -124,7 +124,7 @@ def test_a_span_cancelled_by_limited_ends_cancelled() -> None:
     assert (result, span.ending, span.attributes) == (
         Err(TimedOut(seconds=0.01)),
         Cancelled(),
-        FrozenOrderedDict({"std.cancelled": True}),
+        FrozenOrderedDict.of({"std.cancelled": True}),
     )
 
 
@@ -159,7 +159,7 @@ def test_annotated_adds_to_the_enclosing_span() -> None:
         quartered(8).traced("quarter", attributes={"number": 8})
     )
     *_, outer = read(spans)
-    assert outer.attributes == FrozenOrderedDict({"number": 8, "half": 4})
+    assert outer.attributes == FrozenOrderedDict.of({"number": 8, "half": 4})
 
 
 def test_spans_on_both_sides_of_and_nest_under_the_enclosing_span() -> None:
@@ -170,7 +170,7 @@ def test_spans_on_both_sides_of_and_nest_under_the_enclosing_span() -> None:
     *children, outer = read(spans)
     assert (result, outer.attributes) == (
         Ok((2, 3)),
-        FrozenOrderedDict({"side": "right"}),
+        FrozenOrderedDict.of({"side": "right"}),
     )
     assert {child.name for child in children} == {"left", "right"}
     assert {child.parent_id for child in children} == {outer.span_id}
