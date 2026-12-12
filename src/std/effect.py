@@ -39,9 +39,11 @@ import std.result
 from std._scope import (
     FailedError,
     Opened,
+    StartGate,
     current_scope,
     first_crash,
     released_after,
+    start_gate,
     within,
 )
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
@@ -932,9 +934,13 @@ async def _stopped[T, E](
 
 
 async def _slotted[T, E](
-    found: Effect[T, E, object] | Result[T, E], *, slots: Semaphore
+    found: Effect[T, E, object] | Result[T, E],
+    *,
+    slots: Semaphore,
+    gate: StartGate,
 ) -> Result[T, E]:
     _ = await slots.acquire()
+    await gate.passed()
     return await found
 
 
@@ -942,12 +948,14 @@ async def _together[T, E](
     found: Sequence[Effect[T, E, object] | Result[T, E]],
     *,
     slots: Semaphore,
+    gate: StartGate,
     stops: Callable[[Result[T, E]], bool],
 ) -> Sequence[Task[Result[T, E]]] | BaseException:
     try:
         async with TaskGroup() as group:
             tasks = FrozenList(
-                group.create_task(_slotted(item, slots=slots)) for item in found
+                group.create_task(_slotted(item, slots=slots, gate=gate))
+                for item in found
             )
             await _stopped(tasks, slots=slots, stops=stops)
     except BaseExceptionGroup as crashed:
@@ -959,10 +967,13 @@ async def _finished_together[T, E](
     found: Sequence[Effect[T, E, object] | Result[T, E]],
     *,
     at_once: int | None,
+    spaced: float,
     stops: Callable[[Result[T, E]], bool],
 ) -> Iterator[Result[T, E]]:
     slots = Semaphore(at_once if at_once is not None else len(found))
-    match await _together(found, slots=slots, stops=stops):
+    match await _together(
+        found, slots=slots, gate=start_gate(spaced), stops=stops
+    ):
         case BaseException() as crash:
             raise crash
         case tasks:
@@ -970,10 +981,15 @@ async def _finished_together[T, E](
 
 
 async def _collected[T, E](
-    found: Sequence[Effect[T, E, object] | Result[T, E]], *, at_once: int | None
+    found: Sequence[Effect[T, E, object] | Result[T, E]],
+    *,
+    at_once: int | None,
+    spaced: float,
 ) -> Result[FrozenList[T], E]:
     return std.result.collected(
-        await _finished_together(found, at_once=at_once, stops=_failed)
+        await _finished_together(
+            found, at_once=at_once, spaced=spaced, stops=_failed
+        )
     )
 
 
@@ -982,16 +998,24 @@ def collected[T, E, R = Never](
     /,
     *,
     at_once: int | None = None,
+    spaced: float = 0,
 ) -> Effect[FrozenList[T], E, R]:
-    return Effect(partial(_collected, FrozenList(found), at_once=at_once))
+    return Effect(
+        partial(_collected, FrozenList(found), at_once=at_once, spaced=spaced)
+    )
 
 
 async def _partitioned[T, E](
-    found: Sequence[Effect[T, E, object] | Result[T, E]], *, at_once: int | None
+    found: Sequence[Effect[T, E, object] | Result[T, E]],
+    *,
+    at_once: int | None,
+    spaced: float,
 ) -> Result[Partition[T, E], Never]:
     return Ok(
         std.result.partitioned(
-            await _finished_together(found, at_once=at_once, stops=_kept_on)
+            await _finished_together(
+                found, at_once=at_once, spaced=spaced, stops=_kept_on
+            )
         )
     )
 
@@ -1001,8 +1025,11 @@ def partitioned[T, E, R = Never](
     /,
     *,
     at_once: int | None = None,
+    spaced: float = 0,
 ) -> Effect[Partition[T, E], Never, R]:
-    return Effect(partial(_partitioned, FrozenList(found), at_once=at_once))
+    return Effect(
+        partial(_partitioned, FrozenList(found), at_once=at_once, spaced=spaced)
+    )
 
 
 def _each[T, U, F, S](
@@ -1010,16 +1037,18 @@ def _each[T, U, F, S](
     *,
     step: Callable[[T], Effect[U, F, S] | Result[U, F]],
     at_once: int | None,
+    spaced: float,
 ) -> Effect[FrozenList[U], F, S]:
-    return collected(map(step, values), at_once=at_once)
+    return collected(map(step, values), at_once=at_once, spaced=spaced)
 
 
 def each[T, U, F, S = Never](
     step: Callable[[T], Effect[U, F, S] | Result[U, F]],
     *,
     at_once: int | None = None,
+    spaced: float = 0,
 ) -> Callable[[Iterable[T]], Effect[FrozenList[U], F, S]]:
-    return partial(_each, step=step, at_once=at_once)
+    return partial(_each, step=step, at_once=at_once, spaced=spaced)
 
 
 async def _won[T, E](sides: Sequence[Task[Result[T, E]]]) -> Result[T, E]:

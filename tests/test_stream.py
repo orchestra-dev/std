@@ -1,4 +1,4 @@
-from asyncio import Queue, sleep
+from asyncio import Queue, get_running_loop, sleep
 from collections.abc import AsyncGenerator, Callable, Sequence
 from functools import partial
 from itertools import accumulate
@@ -630,6 +630,30 @@ def test_each_without_ahead_looks_ahead_only_as_far_as_its_bound() -> None:
     log: Queue[Event] = Queue()
     flow = streamed(slow_first).each(partial(waited, log=log), at_once=2)
     assert started_within(50, flow, log) <= 3
+
+
+@effect
+async def started_then_slept(
+    seconds: int, *, starts: Queue[float]
+) -> Result[int, Never]:
+    starts.put_nowait(get_running_loop().time())
+    return await sleep(seconds, Ok(seconds))
+
+
+def test_each_spaced_starts_its_jobs_that_far_apart() -> None:
+    starts: Queue[float] = Queue()
+    flow = streamed((1, 1, 1, 1)).each(
+        partial(started_then_slept, starts=starts), at_once=4, spaced=5
+    )
+    assert run(flow.collected(), clock=TestClock()) == Ok(
+        FrozenList((1, 1, 1, 1))
+    )
+    assert FrozenList(starts.get_nowait() for _ in range(4)) == FrozenList((
+        0,
+        5,
+        10,
+        15,
+    ))
 
 
 def test_each_rejects_looking_ahead_less_than_one() -> None:
