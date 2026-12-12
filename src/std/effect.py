@@ -12,6 +12,8 @@ from contextlib import AbstractAsyncContextManager, AsyncExitStack, suppress
 from contextvars import ContextVar
 from functools import partial, wraps
 from itertools import chain
+from secrets import token_hex
+from time import time_ns
 from typing import Final, Never, Protocol, Self, TypeIs, final, overload
 lazy from asyncio import Task
 lazy from collections.abc import (
@@ -256,6 +258,18 @@ class Effect[T, E = Never, R = Never]:
     ) -> Effect[T, E, R | S | Scope]:
         return Effect(partial(_acquired, self, release=by))
 
+    def traced(
+        self, name: str, /, **attributes: Attribute
+    ) -> Effect[T, E, R | Tracer]:
+        return Effect(
+            partial(
+                _traced,
+                self,
+                name=name,
+                attributes=FrozenOrderedDict(attributes),
+            )
+        )
+
 
 @final
 class On[T, E, R, X]:
@@ -328,6 +342,141 @@ class Service[S](Protocol):
         cls, build: Effect[S, E, Scope | Rest]
     ) -> Provides[Self, E, Rest]:
         return Provides(_Build(tag=cls, build=build))
+
+
+type Attribute = str | bool | int | float
+
+
+@final
+@record
+class Span:
+    trace_id: str
+    span_id: str
+    parent_id: str | None
+    name: str
+    started_ns: int
+    ended_ns: int
+    ending: Ending
+    attributes: FrozenOrderedDict[str, Attribute]
+
+
+class Exporter(Protocol):
+    def export(self, span: Span, /) -> None: ...
+
+
+@final
+class Tracer(Service[Exporter]): ...
+
+
+@final
+class _Open:
+    __slots__: Sequence[str] = (
+        "_attributes",
+        "_name",
+        "_parent_id",
+        "_span_id",
+        "_started_ns",
+        "_trace_id",
+    )
+
+    def __init__(
+        self,
+        *,
+        name: str,
+        parent: _Open | None,
+        attributes: FrozenOrderedDict[str, Attribute],
+    ) -> None:
+        self._trace_id: Final[str] = (
+            token_hex(16) if parent is None else parent.trace_id
+        )
+        self._span_id: Final[str] = token_hex(8)
+        self._parent_id: Final[str | None] = (
+            None if parent is None else parent.span_id
+        )
+        self._name: Final[str] = name
+        self._started_ns: Final[int] = time_ns()
+        self._attributes: FrozenOrderedDict[str, Attribute] = attributes
+
+    @property
+    def trace_id(self) -> str:
+        return self._trace_id
+
+    @property
+    def span_id(self) -> str:
+        return self._span_id
+
+    def annotate(self, attributes: FrozenOrderedDict[str, Attribute]) -> None:
+        self._attributes |= attributes
+
+    def ended(self, ending: Ending) -> Span:
+        return Span(
+            trace_id=self._trace_id,
+            span_id=self._span_id,
+            parent_id=self._parent_id,
+            name=self._name,
+            started_ns=self._started_ns,
+            ended_ns=time_ns(),
+            ending=ending,
+            attributes=self._attributes | _ending_attributes(ending),
+        )
+
+
+_open_span: Final[ContextVar[_Open | None]] = ContextVar(
+    "_open_span", default=None
+)
+
+
+def _ending_attributes(ending: Ending) -> FrozenOrderedDict[str, Attribute]:
+    match ending:
+        case Succeeded():
+            return FrozenOrderedDict()
+        case Failed(error=error):
+            return FrozenOrderedDict({"error.type": type(error).__name__})
+        case Cancelled():
+            return FrozenOrderedDict({"std.cancelled": True})
+
+
+def _result_ending[T, E](result: Result[T, E]) -> Ending:
+    match result:
+        case Ok():
+            return Succeeded()
+        case Err(error):
+            return Failed(error=error)
+
+
+async def _traced[T, E](
+    found: Effect[T, E, object],
+    *,
+    name: str,
+    attributes: FrozenOrderedDict[str, Attribute],
+) -> Result[T, E]:
+    exporter = _found(Tracer)
+    opened = _Open(name=name, parent=_open_span.get(), attributes=attributes)
+    token = _open_span.set(opened)
+    try:
+        result = await found
+    except BaseException as raised:
+        exporter.export(opened.ended(_ending(raised)))
+        raise
+    finally:
+        _open_span.reset(token)
+    exporter.export(opened.ended(_result_ending(result)))
+    return result
+
+
+async def _annotated(
+    attributes: FrozenOrderedDict[str, Attribute],
+) -> Result[None, Never]:
+    match _open_span.get():
+        case _Open() as opened:
+            opened.annotate(attributes)
+        case None:
+            pass
+    return await sleep(0, Ok(None))
+
+
+def annotated(**attributes: Attribute) -> Effect[None, Never, Tracer]:
+    return Effect(partial(_annotated, FrozenOrderedDict(attributes)))
 
 
 async def _given[T, E](result: Result[T, E]) -> Result[T, E]:
