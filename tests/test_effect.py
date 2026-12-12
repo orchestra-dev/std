@@ -587,6 +587,25 @@ def test_settled_steps_like_any_effect() -> None:
     assert run(settled(Ok(4)) >> halved >> small) == Ok(2)
 
 
+type FinishedOne = Ok[int, Never]
+type FinishedHalf = Result[int, str]
+
+
+@effect
+async def awaited_half(number: int) -> Result[int, str]:
+    one = await Ok(1)
+    half = await halved_now(number)
+    _ = assert_type(one, FinishedOne)
+    return assert_type(half, FinishedHalf)
+
+
+def test_awaiting_a_result_gives_it_back() -> None:
+    assert (run(awaited_half(8)), run(awaited_half(3))) == (
+        Ok(4),
+        Err("3 is odd"),
+    )
+
+
 def kept_below_three(number: int) -> Result[int, RefusedError]:
     if number < 3:
         return Ok(number)
@@ -597,16 +616,16 @@ def kept_below_three(number: int) -> Result[int, RefusedError]:
 def checked_then_halved(
     numbers: Iterator[int],
 ) -> Steps[int, str | RefusedError]:
-    kept = yield from settled(kept_below_three(next(numbers)))
+    kept = yield from kept_below_three(next(numbers))
     half = yield from halved(next(numbers))
-    return kept + half
+    return assert_type(kept, int) + half
 
 
-def test_do_takes_the_value_of_a_settled_ok() -> None:
+def test_do_takes_the_value_of_an_ok() -> None:
     assert run(checked_then_halved(iter((2, 6)))) == Ok(5)
 
 
-def test_do_stops_at_a_settled_err() -> None:
+def test_do_stops_at_an_err() -> None:
     numbers = iter((8, 6))
     assert (run(checked_then_halved(numbers)), FrozenList(numbers)) == (
         Err(RefusedError(reason="8 is too big")),
@@ -619,8 +638,8 @@ SIZES: Final = {"uv": 3}
 
 @do
 def looked_up(name: str) -> Steps[int, RefusedError]:
-    size = yield from settled(
-        outcome(SIZES.get(name), otherwise=RefusedError(reason=name))
+    size = yield from outcome(
+        SIZES.get(name), otherwise=RefusedError(reason=name)
     )
     return size * 2
 

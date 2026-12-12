@@ -61,8 +61,8 @@ class Ok[T, E = Never]:
         match other:
             case Ok(value):
                 return Ok((self._value, value))
-            case Err(error):
-                return Err(error)
+            case failure:
+                return Err(failure.error)
 
     def __xor__[F](self, _: Result[object, F]) -> Ok[T, F]:
         return Ok(self._value)
@@ -179,7 +179,7 @@ def _uncaught[X, Rest](
 
 def _split[X, Rest](
     failure: Err[X | Rest], *, kind: type[X]
-) -> Ok[X] | Err[Rest]:
+) -> Result[X, Rest]:
     failures = (failure,)
     return next(
         chain(
@@ -199,8 +199,8 @@ def _handled[U, X, F, Rest](
     match _split(Err(error), kind=kind):
         case Ok(caught):
             return outcome(handle(caught))
-        case Err(uncaught):
-            return Err(uncaught)
+        case uncaught:
+            return Err(uncaught.error)
 
 
 @final
