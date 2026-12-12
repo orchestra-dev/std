@@ -1,11 +1,22 @@
 from dataclasses import replace
+from importlib.resources import files
 from inspect import Parameter, signature
-from typing import final
+from pathlib import Path
+from sys import executable
+from typing import Final, final
 
 import pytest
+from nodejs_wheel.executable import call_node
 
 from std.collections import FrozenList, FrozenOrderedSet
 from std.record import error, record
+from std.result import Err, Ok
+
+TESTS: Final = Path(__file__).parent
+
+POSITIONAL_RECORDS: Final = TESTS / "fixtures" / "positional_records.txt"
+
+TYPE_CHECK_BUDGET_SECONDS: Final = 30
 
 
 @final
@@ -13,6 +24,21 @@ from std.record import error, record
 class Point:
     across: int
     down: int
+
+
+@final
+@record
+class Refused:
+    message: str
+    status: int
+
+
+@final
+@record
+class OrderedRefused:
+    __match_args__ = ("message", "status")
+    message: str
+    status: int
 
 
 @final
@@ -56,3 +82,47 @@ def test_a_changed_record_is_a_new_record() -> None:
     start = Point(across=1, down=2)
     moved = replace(start, down=3)
     assert (start.across, start.down, moved.across, moved.down) == (1, 2, 1, 3)
+
+
+def refused() -> Ok[int] | Err[Refused]:
+    return Err(Refused(message="m", status=1))
+
+
+def refused_in_order() -> Ok[int] | Err[OrderedRefused]:
+    return Err(OrderedRefused(message="m", status=1))
+
+
+def test_a_record_matches_by_keyword() -> None:
+    match refused():
+        case Err(Refused(message=message, status=status)):
+            assert (message, status) == ("m", 1)
+        case _:
+            pytest.fail("matched a success")
+
+
+def test_a_record_that_declares_its_match_order_matches_by_position() -> None:
+    match refused_in_order():
+        case Err(OrderedRefused(message, status)):
+            assert (message, status) == ("m", 1)
+        case _:
+            pytest.fail("matched a success")
+
+
+def test_a_record_built_by_position_fails_the_type_check(
+    tmp_path: Path,
+) -> None:
+    module = tmp_path / "positional_records.py"
+    _ = module.write_text(POSITIONAL_RECORDS.read_text())
+    checked = call_node(
+        str(files("basedpyright") / "index.js"),
+        "--pythonpath",
+        executable,
+        str(module),
+        return_completed_process=True,
+        cwd=TESTS.parent,
+        timeout=TYPE_CHECK_BUDGET_SECONDS,
+        capture_output=True,
+        text=True,
+    )
+    assert isinstance(checked.stdout, str)
+    assert checked.stdout.count("Expected 0 positional arguments") == 2

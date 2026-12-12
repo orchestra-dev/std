@@ -28,6 +28,7 @@ from std.effect import (
     Defect,
     Effect,
     Ending,
+    Environment,
     Exit,
     Fork,
     Provides,
@@ -36,6 +37,7 @@ from std.effect import (
     Service,
     Steps,
     TimedOut,
+    Unset,
     awaited,
     collected,
     do,
@@ -45,6 +47,7 @@ from std.effect import (
     partitioned,
     settled,
     threaded,
+    variable,
 )
 from std.record import error, record
 from std.result import Err, Ok, Partition, Result, outcome
@@ -1886,3 +1889,18 @@ def test_effect_failing_makes_a_failure_an_err_and_anything_else_ok() -> None:
 
 def test_effect_failing_keeps_the_name_of_the_function() -> None:
     assert halving.__name__ == "halving"
+
+
+type Variable = Effect[str, Unset, Environment]
+
+
+def test_variable_reads_the_provided_environment() -> None:
+    home = variable("HOME")
+    _ = assert_type(home, Variable)
+    found = Environment.provides({"HOME": "/x"}).provide(home)
+    assert run(found) == Ok("/x")
+
+
+def test_variable_fails_with_unset_when_the_name_is_missing() -> None:
+    found = Environment.provides({}).provide(variable("MISSING"))
+    assert run(found) == Err(Unset(name="MISSING"))

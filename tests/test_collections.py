@@ -1,6 +1,7 @@
 import collections.abc
 from collections.abc import Mapping, Sequence
 from importlib.resources import files
+from operator import add
 from pathlib import Path
 from sys import executable
 from typing import Final, TypedDict, assert_type, final
@@ -18,8 +19,11 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
     OrderedSet,
+    duplicates,
     grouped,
+    scanned,
     tally,
+    totals,
 )
 from std.record import record
 
@@ -34,6 +38,9 @@ TESTS: Final = Path(__file__).parent
 NESTED_PAIRS: Final = TESTS / "fixtures" / "nested_pairs.txt"
 
 TYPE_CHECK_BUDGET_SECONDS: Final = 30
+
+SCALE_ITEMS: Final = 10**6
+SCALE_DISTINCT: Final = 10**4
 
 SHELF: Final = b'{"titles":[2,1],"tags":["b","a"],"rows":{"top":[3]}}'
 
@@ -67,6 +74,8 @@ type PairKeyed = FrozenOrderedDict[tuple[str, int], bytes]
 type Paired = FrozenOrderedDict[str, int]
 type Tallied = FrozenOrderedDict[str, int]
 type GroupedByLength = FrozenOrderedDict[int, FrozenList[str]]
+type Summed = FrozenOrderedDict[str, int]
+type Measured = FrozenOrderedDict[str, float]
 
 
 def unique(values: Sequence[str]) -> FrozenList[str]:
@@ -229,10 +238,71 @@ def test_grouped_keeps_first_seen_keys_and_input_order(
     )
 
 
+def test_tally_and_grouped_scale_to_a_million_items() -> None:
+    items = range(SCALE_ITEMS)
+    keys = range(SCALE_DISTINCT)
+    repeats = SCALE_ITEMS // SCALE_DISTINCT
+    counts = tally(item % SCALE_DISTINCT for item in items)
+    groups = grouped(items, by=lambda item: item % SCALE_DISTINCT)
+    assert FrozenList(counts.items()) == FrozenList(
+        (key, repeats) for key in keys
+    )
+    assert FrozenList(groups.items()) == FrozenList(
+        (key, FrozenList(range(key, SCALE_ITEMS, SCALE_DISTINCT)))
+        for key in keys
+    )
+
+
 @given(words)
 def test_tally_and_grouped_infer_their_types(values: Sequence[str]) -> None:
     _ = assert_type(tally(values), Tallied)
     _ = assert_type(grouped(values, by=len), GroupedByLength)
+
+
+def first(pair: tuple[str, int]) -> str:
+    key, _ = pair
+    return key
+
+
+def second(pair: tuple[str, int]) -> int:
+    _, amount = pair
+    return amount
+
+
+def test_totals_sums_each_key_in_first_seen_order() -> None:
+    sums = totals(iter((("a", 1), ("b", 2), ("a", 3))), by=first, of=second)
+    assert FrozenList(sums.items()) == FrozenList((("a", 4), ("b", 2)))
+
+
+@given(words)
+def test_totals_of_ones_is_tally(values: Sequence[str]) -> None:
+    sums = totals(iter(values), by=str, of=lambda _: 1)
+    assert FrozenList(sums.items()) == FrozenList(tally(values).items())
+
+
+@given(words)
+def test_totals_infers_int_or_float_totals(values: Sequence[str]) -> None:
+    _ = assert_type(totals(values, by=str, of=len), Summed)
+    _ = assert_type(totals(values, by=str, of=lambda _: 0.5), Measured)
+
+
+@pytest.mark.parametrize(
+    ("items", "repeated"),
+    [("abba", ("b", "a")), ("abab", ("a", "b")), ("aaab", ("a",)), ("abc", ())],
+)
+def test_duplicates_reports_each_repeat_once_at_its_second_sight(
+    items: str, repeated: Sequence[str]
+) -> None:
+    assert duplicates(iter(items)) == FrozenList(repeated)
+
+
+@given(words)
+def test_duplicates_are_the_items_tallied_more_than_once(
+    values: Sequence[str],
+) -> None:
+    assert set(duplicates(values)) == {
+        value for value, count in tally(values).items() if count > 1
+    }
 
 
 def shelved(shelf: Shelf) -> ShelfRecord:
@@ -323,3 +393,10 @@ def test_nested_pair_generators_type_check_within_budget(
         capture_output=True,
     )
     assert checked.returncode == 0, checked.stdout
+
+
+def test_scanned_gives_every_running_value_from_the_start() -> None:
+    assert (
+        scanned([1, 2, 3], start=0, step=add),
+        scanned([], start=0, step=add),
+    ) == (FrozenList((0, 1, 3, 6)), FrozenList((0,)))

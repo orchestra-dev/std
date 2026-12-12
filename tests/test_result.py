@@ -1,4 +1,5 @@
 from functools import partial
+from queue import Queue
 from typing import Final, Never, assert_never, assert_type, final
 
 import pytest
@@ -11,12 +12,15 @@ from std.result import (
     Partition,
     Result,
     ResumedError,
+    Steps,
     caught,
     collected,
+    do,
     each,
     failing,
     outcome,
     partitioned,
+    refused,
 )
 
 
@@ -275,6 +279,22 @@ def test_and_of_known_outcomes_is_a_result() -> None:
     assert (paired, failed) == (Ok((1, "a")), Err("b"))
 
 
+def total(pair: tuple[int, int]) -> int:
+    left, right = pair
+    return left + right
+
+
+def doubled(number: int) -> int:
+    return number * 2
+
+
+def test_a_step_binds_tighter_than_and() -> None:
+    assert ((Ok(1) & Ok(2)) >> total, Ok(1) & Ok(2) >> doubled) == (
+        Ok(3),
+        Ok((1, 4)),
+    )
+
+
 def test_failing_as_converts_the_error_and_keeps_a_value() -> None:
     sized_reason: Result[int, int] = halved(3).failing_as(len)
     assert (sized_reason, halved(8).failing_as(len)) == (Err(8), Ok(4))
@@ -427,3 +447,86 @@ def test_caught_keeps_a_result_the_work_returns() -> None:
         caught(partial(halved, 3), catch=ValueError),
         caught(partial(halved, 8), catch=ValueError),
     ) == (Err("3 is odd"), Ok(4))
+
+
+@final
+@record
+class Bad:
+    text: str
+
+
+@final
+@record
+class TooBig:
+    total: int
+
+
+def parsed(text: str) -> Result[int, Bad]:
+    return Ok(int(text)) if text.isdigit() else Err(Bad(text=text))
+
+
+def bounded(total: int) -> Result[int, TooBig]:
+    return Ok(total) if total < 100 else Err(TooBig(total=total))
+
+
+type Journal = Queue[str]
+
+type Summed = Result[int, Bad | TooBig]
+
+
+def read(journal: Journal) -> FrozenList[str]:
+    return FrozenList(journal.get_nowait() for _ in range(journal.qsize()))
+
+
+@do
+def summed(left: str, right: str, journal: Journal) -> Steps[int, Bad | TooBig]:
+    first = yield from parsed(left)
+    journal.put_nowait("first")
+    second = yield from parsed(right)
+    journal.put_nowait("second")
+    return (yield from bounded(first + second))
+
+
+def test_do_chains_result_steps_to_the_returned_value() -> None:
+    assert assert_type(summed("2", "3", Queue()), Summed) == Ok(5)
+
+
+def test_do_stops_at_the_first_failure() -> None:
+    journal: Journal = Queue()
+    failed = summed("2", "x", journal)
+    assert (failed, read(journal)) == (
+        Err(Bad(text="x")),
+        FrozenList(("first",)),
+    )
+
+
+def test_do_closes_the_steps_at_a_failure() -> None:
+    journal: Journal = Queue()
+
+    @do
+    def guarded() -> Steps[int, Bad]:
+        try:
+            return (yield from parsed("x"))
+        finally:
+            journal.put_nowait("closed")
+
+    assert (guarded(), read(journal)) == (
+        Err(Bad(text="x")),
+        FrozenList(("closed",)),
+    )
+
+
+type Refusal = Result[None, str]
+
+
+def test_refused_makes_a_found_refusal_the_failure_and_none_ok() -> None:
+    bad = refused("bad")
+    _ = assert_type(bad, Refusal)
+    assert (refused(None), bad) == (Ok(None), Err("bad"))
+
+
+def test_collected_refusals_give_the_first_or_ok() -> None:
+    assert (
+        collected(map(refused, [None, "bad", "worse"])),
+        collected(map(refused, [None, None])),
+    ) == (Err("bad"), Ok(FrozenList((None, None))))

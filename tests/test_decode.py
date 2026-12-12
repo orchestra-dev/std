@@ -1,8 +1,10 @@
+from asyncio import create_subprocess_exec
 from datetime import UTC, date, datetime
 from functools import partial
 from math import inf
 from pathlib import Path
-from typing import Annotated, Final, Literal, TypedDict, final
+from sys import executable
+from typing import Annotated, Final, Literal, Never, TypedDict, final
 lazy from collections.abc import Callable, Mapping, Sequence
 
 import pytest
@@ -17,7 +19,7 @@ from std.decode import (
     read_toml,
     validated,
 )
-from std.effect import threaded
+from std.effect import effect, threaded
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import run
@@ -639,3 +641,33 @@ def test_a_renaming_map_renames_only_the_fields_it_lists() -> None:
     assert decoded_json('{"kind": "a", "level": 1}', schema=Listed) == Ok(
         Listed(kind_name="a", level=1)
     )
+
+
+BLOCKED: Final = (
+    "import sys\n"
+    "sys.modules['pydantic'] = None\n"
+    "sys.modules['pydantic_core'] = None\n"
+)
+CORE: Final = (
+    "collections result record schema schedule effect stream runtime"
+    " telemetry files command"
+)
+DECODING: Final = (
+    "try:\n"
+    "    import std.decode\n"
+    "except ImportError:\n"
+    "    sys.exit(0)\n"
+    "sys.exit(1)\n"
+)
+
+
+@effect
+async def exit_code(script: str) -> Result[int, Never]:
+    process = await create_subprocess_exec(executable, "-c", script)
+    return Ok(await process.wait())
+
+
+def test_only_decoding_needs_pydantic() -> None:
+    core = "".join(f"import std.{name}\n" for name in CORE.split())
+    assert run(exit_code(BLOCKED + core)) == Ok(0)
+    assert run(exit_code(BLOCKED + DECODING)) == Ok(0)

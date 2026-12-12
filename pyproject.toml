@@ -4,7 +4,10 @@ version = "0.1.0"
 description = "Our curated Python standard library, modelled on Effect"
 readme = "README.md"
 requires-python = ">=3.15"
-dependencies = ["pydantic>=2.13"]
+dependencies = []
+
+[project.optional-dependencies]
+shell = ["pydantic>=2.13"]
 
 [build-system]
 requires = ["uv_build>=0.13,<0.14"]
@@ -13,7 +16,7 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "ruff", "basedpyright", "vulture", "import-linter",
-    "pytest", "coverage", "hypothesis",
+    "pytest", "coverage", "hypothesis", "pydantic>=2.13",
     "mutmut; sys_platform != 'win32'",
 ]
 
@@ -27,7 +30,7 @@ root_package = "std"
 name = "decoding builds on results and schemas, which build on records and the collections"
 type = "layers"
 containers = ["std"]
-layers = ["files | runtime | telemetry | stream", "decode | effect", "_scope", "result | schema | schedule", "collections | record"]
+layers = ["command", "files | runtime | telemetry | stream", "decode | effect", "_scope", "result | schema | schedule", "collections | record"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]
@@ -51,4 +54,4 @@ branch = true
 source = ["src"]
 
 [tool.standards]
-interfaces = ["std.result", "std.record", "std.collections", "std.schema", "std.decode", "std.effect", "std.runtime", "std.schedule", "std.telemetry", "std.stream", "std.files"]
+interfaces = ["std.result", "std.record", "std.collections", "std.schema", "std.decode", "std.effect", "std.runtime", "std.schedule", "std.telemetry", "std.stream", "std.files", "std.command"]
