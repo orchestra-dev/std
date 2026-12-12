@@ -4,7 +4,7 @@ Typed failures and effects for Python, in the spirit of [Effect](https://effect.
 
 | Module | Gives | Example |
 |---|---|---|
-| [`std.result`](tests/test_result.py) | Failures as values: `Ok`, `Err`, `@failing`, `outcome` | `parsed(text) >> doubled \| zero` |
+| [`std.result`](tests/test_result.py) | Failures as values: `Ok`, `Err`, `@failing`, `outcome`, `caught` | `parsed(text) >> doubled \| zero` |
 | [`std.effect`](tests/test_effect.py) | Lazy async work typed `Effect[value, failure, services]`; `@effect(failing=Kind)` for helpers that return a record on failure | `fetched(url).retried(backoff).limited(seconds=5)` |
 | operators | `>>` then, `\|` or else, `&` both, `^` race (on results, the first success); a result is an operand too | `fetched(a) ^ fetched(b) \| Ok(0)` |
 | collections | `collected`, `partitioned` and `each` in `std.result`, and in `std.effect` over effects and results mixed, bounded by `at_once` | `each(fetched, at_once=4)(urls)` |
