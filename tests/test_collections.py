@@ -1,8 +1,10 @@
 import collections.abc
 from collections.abc import Mapping, Sequence
-from typing import Final, assert_type
+from typing import Final, TypedDict, assert_type, final
 
+import pytest
 from hypothesis import given, strategies
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from std.collections import (
     FrozenList,
@@ -15,11 +17,40 @@ from std.collections import (
     grouped,
     tally,
 )
+from std.record import record
 
 words: Final = strategies.lists(strategies.text(max_size=2), max_size=8)
 tables: Final = strategies.dictionaries(
     strategies.text(max_size=2), strategies.integers(), max_size=8
 )
+
+
+SHELF: Final = b'{"titles":[2,1],"tags":["b","a"],"rows":{"top":[3]}}'
+
+
+class ShelfModel(BaseModel):
+    titles: FrozenList[int]
+    tags: FrozenOrderedSet[str]
+    rows: FrozenOrderedDict[str, FrozenList[int]]
+
+
+@final
+@record
+class ShelfRecord:
+    titles: FrozenList[int]
+    tags: FrozenOrderedSet[str]
+    rows: FrozenOrderedDict[str, FrozenList[int]]
+
+
+class ShelfDict(TypedDict, closed=True):
+    titles: FrozenList[int]
+    tags: FrozenOrderedSet[str]
+    rows: FrozenOrderedDict[str, FrozenList[int]]
+
+
+type Shelf = ShelfModel | ShelfRecord | ShelfDict
+
+SHELVES: Final = FrozenList((ShelfModel, ShelfRecord, ShelfDict))
 
 
 type PairKeyed = FrozenOrderedDict[tuple[str, int], bytes]
@@ -192,3 +223,75 @@ def test_grouped_keeps_first_seen_keys_and_input_order(
 def test_tally_and_grouped_infer_their_types(values: Sequence[str]) -> None:
     _ = assert_type(tally(values), Tallied)
     _ = assert_type(grouped(values, by=len), GroupedByLength)
+
+
+def shelved(shelf: Shelf) -> ShelfRecord:
+    match shelf:
+        case ShelfRecord():
+            return shelf
+        case ShelfModel():
+            return ShelfRecord(
+                titles=shelf.titles, tags=shelf.tags, rows=shelf.rows
+            )
+        case _:
+            return ShelfRecord(**shelf)
+
+
+@pytest.mark.parametrize("schema", SHELVES)
+def test_pydantic_reads_and_writes_the_collections(schema: type[Shelf]) -> None:
+    adapter = TypeAdapter(schema)
+    shelf = adapter.validate_json(SHELF, strict=True)
+    assert adapter.dump_json(shelf) == SHELF
+    read = shelved(shelf)
+    fields = (read.titles, read.tags, read.rows, read.rows.get("top"))
+    assert FrozenList(map(type, fields)) == (
+        FrozenList,
+        FrozenOrderedSet,
+        FrozenOrderedDict,
+        FrozenList,
+    )
+
+
+@pytest.mark.parametrize("schema", SHELVES)
+def test_pydantic_keeps_the_first_of_repeated_set_items(
+    schema: type[Shelf],
+) -> None:
+    shelf = TypeAdapter(schema).validate_json(
+        b'{"titles":[],"tags":["b","a","b"],"rows":{}}'
+    )
+    assert FrozenList(shelved(shelf).tags) == ("b", "a")
+
+
+@pytest.mark.parametrize(
+    "payload",
+    FrozenList((
+        b'{"titles":["x"],"tags":[],"rows":{}}',
+        b'{"titles":[],"tags":[1],"rows":{}}',
+        b'{"titles":[],"tags":[],"rows":{"top":["x"]}}',
+    )),
+)
+def test_pydantic_validates_the_items(payload: bytes) -> None:
+    with pytest.raises(ValidationError):
+        _ = TypeAdapter(ShelfRecord).validate_json(payload, strict=True)
+
+
+@pytest.mark.parametrize(
+    ("schema", "payload"),
+    FrozenList((
+        (FrozenList, b'[1,"a"]'),
+        (FrozenOrderedSet, b'[1,"a"]'),
+        (FrozenOrderedDict, b'{"a":1}'),
+    )),
+)
+def test_pydantic_reads_bare_collections_as_any_items(
+    schema: type[
+        FrozenList[object]
+        | FrozenOrderedSet[object]
+        | FrozenOrderedDict[object, object]
+    ],
+    payload: bytes,
+) -> None:
+    adapter = TypeAdapter(schema)
+    read = adapter.validate_json(payload)
+    assert type(read) is schema
+    assert adapter.dump_json(read) == payload

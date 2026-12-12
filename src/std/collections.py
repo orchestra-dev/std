@@ -12,8 +12,67 @@ from collections.abc import (
     Sequence,
     ValuesView,
 )
-from types import MappingProxyType
-from typing import Final, SupportsIndex, final, overload, override
+from types import GenericAlias, MappingProxyType
+from typing import (
+    Final,
+    Never,
+    Protocol,
+    SupportsIndex,
+    final,
+    get_args,
+    overload,
+    override,
+)
+
+type CoreSchema = Mapping[str, object]
+
+
+class SchemaHandler(Protocol):
+    def __call__(self, source: object, /) -> CoreSchema: ...
+
+
+type Shape = type[tuple[object, ...] | dict[object, object]]
+type Hooked = tuple[object, SchemaHandler]
+
+
+def _parameterized(shape: Shape, *, arguments: Sequence[object]) -> object:
+    match arguments:
+        case ():
+            return shape
+        case (item,):
+            return GenericAlias(shape, (item, ...))
+        case _:
+            return GenericAlias(shape, tuple(arguments))
+
+
+def _list_schema(*hooked: *Hooked) -> CoreSchema:
+    return _schema(hooked, read=FrozenList, shape=tuple)
+
+
+def _set_schema(*hooked: *Hooked) -> CoreSchema:
+    return _schema(hooked, read=FrozenOrderedSet, shape=tuple)
+
+
+def _dict_schema(*hooked: *Hooked) -> CoreSchema:
+    return _schema(hooked, read=FrozenOrderedDict, shape=dict)
+
+
+def _schema(
+    hooked: Hooked, *, read: Callable[[Never], object], shape: Shape
+) -> CoreSchema:
+    source, handler = hooked
+    inner = handler(_parameterized(shape, arguments=get_args(source)))
+    return {
+        "type": "function-after",
+        "function": {"type": "no-info", "function": read},
+        "schema": inner,
+        "serialization": {
+            "type": "function-plain",
+            "function": shape,
+            "info_arg": False,
+            "return_schema": inner,
+        },
+    }
 
 
 class OrderedCollection[T](Reversible[T], Collection[T], metaclass=ABCMeta):
@@ -126,6 +185,8 @@ class FrozenList[T](tuple[T, ...], OrderedSequence[T]):
     def __repr__(self) -> str:
         return f"FrozenList({super().__repr__()})"
 
+    __get_pydantic_core_schema__: Final = staticmethod(_list_schema)
+
 
 @final
 class FrozenOrderedSet[T](OrderedSet[T]):
@@ -159,6 +220,8 @@ class FrozenOrderedSet[T](OrderedSet[T]):
     @override
     def __repr__(self) -> str:
         return f"FrozenOrderedSet({list(self._items)!r})"
+
+    __get_pydantic_core_schema__: Final = staticmethod(_set_schema)
 
 
 @final
@@ -204,6 +267,8 @@ class FrozenOrderedDict[K, V](OrderedMapping[K, V]):
     @override
     def __repr__(self) -> str:
         return f"FrozenOrderedDict({dict(self._items)!r})"
+
+    __get_pydantic_core_schema__: Final = staticmethod(_dict_schema)
 
 
 def tally[T](items: Iterable[T], /) -> FrozenOrderedDict[T, int]:
