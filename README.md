@@ -10,7 +10,7 @@ Typed failures and effects for Python, in the spirit of [Effect](https://effect.
 | collections | `collected`, `partitioned` and `each` in `std.result`, and in `std.effect` over effects and results mixed, bounded by `at_once` | `each(fetched, at_once=4)(urls)` |
 | `@do` | One `yield from` per step, typed `Steps[T, E, R]`; results are iterable for `@do` only, and awaitable as finished effects | `page = yield from fetched(url)` |
 | services | Tags the work needs, provided by the shell | `Clock.provides(SystemClock()).provide(flow)` |
-| resources | Released when their scope ends, forks included; `scoped` in `std.stream` takes an effect or a stream | `scoped(entered(partial(open, path), catch=OSError))` |
+| resources | Released when their scope ends, forks included; `scoped` in `std.stream` takes an effect or a stream; [`std.files`](tests/test_files.py) `locked(path)` holds a `flock` (`shared=True`, or `wait=False` for `Err(Held)`), POSIX only | `scoped(locked(path, wait=False) >> rebuilt)` |
 | [`std.stream`](tests/test_stream.py) | Lazy values typed `Stream[value, failure, services]` that end at the first failure: `@stream`, `streamed`, `file_lines(path)` read in a worker thread a block at a time, the operators (`^` merges, `+` concatenates), `.merged()`, `.taken`, `.kept`, `.chunked`, `.until`, `.each(step, at_once=k)`; `.collected()`, `.folded()` and `.drained()` end one in an effect | `(file_lines(path) >> parsed).each(fetched, at_once=4).drained()` |
 | [`std.schedule`](tests/test_schedule.py) | Delays for `.retried` and `.repeated` | `Exponential(seconds=1) & Times(count=3)` |
 | [`std.runtime`](tests/test_runtime.py) | `run` for shells, `TestClock` for virtual time | `run(flow, clock=TestClock())` |
