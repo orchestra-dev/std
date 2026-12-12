@@ -24,6 +24,6 @@ rule = "PLR0904"
 reason = "third-party-shape: Stream keeps Effect's whole interface by the owner's decision (std#32): the operators are dunders the cap counts, and the stream-only shaping and endings sit on the same class, so it carries 22 public methods against the cap of 20"
 
 [[exception]]
-path = "src/std/collections.py"
+path = "src/std/[cs][oc][lh][le][em]*.py"
 rule = "keyword-only-tail"
-reason = "third-party-shape: pydantic calls __get_pydantic_core_schema__ with the source type and its schema handler as two positional arguments, so each frozen collection's schema hook takes both by position"
+reason = "third-party-shape: pydantic calls __get_pydantic_core_schema__ with the source type and its schema handler as two positional arguments, so each frozen collection's schema hook in collections.py and each constraint's hook in schema.py takes both by position"

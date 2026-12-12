@@ -1,7 +1,10 @@
+from collections.abc import Collection, Mapping
 from datetime import date, datetime, time
-from typing import final
-lazy from collections.abc import Mapping, Sequence
+from functools import partial
+from typing import Final, TypeIs, final
+lazy from collections.abc import Callable, Sequence
 
+from std.collections import CoreSchema, FrozenOrderedSet, SchemaHandler
 from std.record import record
 
 type JsonValue = (
@@ -33,3 +36,135 @@ class Malformed:
 
     def at(self, origin: str) -> Malformed:
         return Malformed(message=f"{origin}: {self.message}")
+
+
+_LENGTHED: Final = FrozenOrderedSet((
+    "str",
+    "bytes",
+    "list",
+    "tuple",
+    "set",
+    "frozenset",
+    "dict",
+))
+_RANGED: Final = FrozenOrderedSet(("int", "float", "decimal"))
+_PATTERNED: Final = FrozenOrderedSet(("str",))
+
+
+def _is_schema(value: object) -> TypeIs[CoreSchema]:
+    return isinstance(value, Mapping)
+
+
+def _constrained(
+    schema: CoreSchema, /, *, kinds: Collection[str], keys: Mapping[str, object]
+) -> CoreSchema:
+    match schema:
+        case {"type": str() as kind} if kind in kinds:
+            return {**schema, **keys}
+        case {"schema": inner} if _is_schema(inner):
+            return {
+                **schema,
+                "schema": _constrained(inner, kinds=kinds, keys=keys),
+            }
+        case _:
+            return {"type": "invalid"}
+
+
+def _bounds(
+    *, least: tuple[str, object], most: tuple[str, object]
+) -> Mapping[str, object]:
+    return {key: bound for key, bound in (least, most) if bound is not None}
+
+
+def _length_schema(
+    length: Length, source: object, handler: SchemaHandler, /
+) -> CoreSchema:
+    return _constrained(
+        handler(source),
+        kinds=_LENGTHED,
+        keys=_bounds(
+            least=("min_length", length.least), most=("max_length", length.most)
+        ),
+    )
+
+
+def _range_schema(
+    bounds: Range, source: object, handler: SchemaHandler, /
+) -> CoreSchema:
+    return _constrained(
+        handler(source),
+        kinds=_RANGED,
+        keys=_bounds(least=("ge", bounds.least), most=("le", bounds.most)),
+    )
+
+
+def _pattern_schema(
+    pattern: Pattern, source: object, handler: SchemaHandler, /
+) -> CoreSchema:
+    return _constrained(
+        handler(source), kinds=_PATTERNED, keys={"pattern": pattern.regex}
+    )
+
+
+@final
+@record
+class Length:
+    least: int = 0
+    most: int | None = None
+
+    __get_pydantic_core_schema__ = _length_schema
+
+
+@final
+@record
+class Range:
+    least: float | None = None
+    most: float | None = None
+
+    __get_pydantic_core_schema__ = _range_schema
+
+
+@final
+@record
+class Pattern:
+    regex: str
+
+    __get_pydantic_core_schema__ = _pattern_schema
+
+
+def _configured[T](cls: type[T], /, *, config: Mapping[str, object]) -> type[T]:
+    existing: Mapping[str, object] = getattr(cls, "__pydantic_config__", {})
+    setattr(cls, "__pydantic_config__", {**existing, **config})
+    return cls
+
+
+def closed_record[T](cls: type[T], /) -> type[T]:
+    return _configured(cls, config={"extra": "forbid"})
+
+
+def _listed(name: str, /, *, names: Mapping[str, str]) -> str:
+    return names.get(name, name)
+
+
+def keyed[T](
+    convert: Callable[[str], str] | Mapping[str, str], /
+) -> Callable[[type[T]], type[T]]:
+    generator = (
+        partial(_listed, names=convert)
+        if isinstance(convert, Mapping)
+        else convert
+    )
+    return partial(_configured, config={"alias_generator": generator})
+
+
+def kebab(name: str, /) -> str:
+    return name.replace("_", "-")
+
+
+def pascal(name: str, /) -> str:
+    return "".join(part.capitalize() for part in name.split("_"))
+
+
+def camel(name: str, /) -> str:
+    converted = pascal(name)
+    return converted[:1].lower() + converted[1:]

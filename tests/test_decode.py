@@ -3,7 +3,7 @@ from functools import partial
 from math import inf
 from pathlib import Path
 from typing import Annotated, Final, Literal, TypedDict, final
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Callable, Mapping, Sequence
 
 import pytest
 from hypothesis import given, strategies
@@ -12,7 +12,6 @@ from pydantic import Field, Strict
 from std.collections import FrozenList, FrozenOrderedDict
 from std.decode import (
     Recoverable,
-    closed_record,
     decoded_json,
     decoded_toml,
     read_toml,
@@ -22,7 +21,23 @@ from std.effect import threaded
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import run
-from std.schema import JsonValue, Malformed, TomlValue
+from std.schema import (
+    JsonValue,
+    Malformed,
+    TomlValue,
+    camel,
+    closed_record,
+    kebab,
+    pascal,
+)
+from tests.core_records import (
+    Camel,
+    Case,
+    ClosedFirst,
+    Listed,
+    Miscounted,
+    Pascal,
+)
 
 TABLE: Final = '{"a": 1}'
 A_IS_ONE: Final = Ok(FrozenOrderedDict.of({"a": 1}))
@@ -458,4 +473,109 @@ def test_a_toml_file_read_on_a_thread_gives_the_same_result(
     _ = path.write_text(FAULTS_WITH_A_WRONG_TYPE)
     assert run(threaded(partial(read_toml, path, schema=Faults))) == (
         read_toml(path, schema=Faults)
+    )
+
+
+def test_a_constrained_core_record_decodes_by_its_wire_keys() -> None:
+    assert decoded_toml('kind-name = "ab"', schema=Case) == Ok(
+        Case(kind_name="ab")
+    )
+
+
+def test_a_constraint_accepts_the_values_at_its_bounds() -> None:
+    decoded = value(
+        decoded_toml('kind-name = "abc"\nhits = [1, 2]\nlevel = 9', schema=Case)
+    )
+    assert (decoded.kind_name, decoded.hits, decoded.level) == (
+        "abc",
+        FrozenList((1, 2)),
+        9,
+    )
+
+
+def test_a_renamed_record_refuses_its_python_names() -> None:
+    assert message(decoded_toml('kind_name = "ab"', schema=Case)) == (
+        "Invalid TOML for Case: kind-name: missing; kind_name: unknown field"
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "refused"),
+    [
+        (
+            'kind-name = "abcd"',
+            "kind-name: string should have at most 3 characters",
+        ),
+        (
+            'kind-name = ""',
+            "kind-name: string should have at least 1 character",
+        ),
+        (
+            'kind-name = "A"',
+            "kind-name: string should match pattern '^[a-z]+$'",
+        ),
+        (
+            'kind-name = "a"\nhits = [1, 2, 3]',
+            "hits: tuple should have at most 2 items after validation, not 3",
+        ),
+        (
+            'kind-name = "a"\nlevel = 10',
+            "level: expected less than or equal to 9",
+        ),
+        (
+            'kind-name = "a"\nlevel = -1',
+            "level: expected greater than or equal to 0",
+        ),
+    ],
+)
+def test_a_constraint_refuses_a_value_outside_it(
+    text: str, refused: str
+) -> None:
+    assert message(decoded_toml(text, schema=Case)) == (
+        f"Invalid TOML for Case: {refused}"
+    )
+
+
+def test_a_closed_record_keeps_its_wire_keys_in_either_order() -> None:
+    assert decoded_toml('kind-name = "a"', schema=ClosedFirst) == Ok(
+        ClosedFirst(kind_name="a")
+    )
+    assert (
+        message(decoded_toml('kind-name = "a"\nextra = 1', schema=ClosedFirst))
+        == "Invalid TOML for ClosedFirst: extra: unknown field"
+    )
+    assert (
+        message(decoded_toml('kind-name = "a"\nextra = 1', schema=Case))
+        == "Invalid TOML for Case: extra: unknown field"
+    )
+
+
+@pytest.mark.parametrize(
+    ("convert", "wire"),
+    [(kebab, "kind-name"), (camel, "kindName"), (pascal, "KindName")],
+)
+def test_a_case_converter_renames_a_python_name(
+    convert: Callable[[str], str], wire: str
+) -> None:
+    assert convert("kind_name") == wire
+
+
+def test_a_converted_record_decodes_by_its_converted_key() -> None:
+    assert decoded_json('{"kindName": "a"}', schema=Camel) == Ok(
+        Camel(kind_name="a")
+    )
+    assert decoded_json('{"KindName": "a"}', schema=Pascal) == Ok(
+        Pascal(kind_name="a")
+    )
+
+
+def test_a_renaming_map_renames_only_the_fields_it_lists() -> None:
+    assert decoded_json('{"kind": "a", "level": 1}', schema=Listed) == Ok(
+        Listed(kind_name="a", level=1)
+    )
+
+
+def test_a_constraint_on_a_type_it_cannot_bound_is_malformed() -> None:
+    assert message(decoded_json('{"count": 1}', schema=Miscounted)).startswith(
+        "The schema for Miscounted doesn't compile: "
     )

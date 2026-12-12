@@ -8,12 +8,10 @@ lazy from collections.abc import Mapping, Sequence
 
 from pydantic import (
     BeforeValidator,
-    ConfigDict,
     Field,
     PydanticUserError,
     TypeAdapter,
     ValidationError,
-    with_config,
 )
 from pydantic_core import (
     ErrorDetails,
@@ -33,8 +31,6 @@ _JSON_STRING: Final = r'"(?:\\.|[^"\\])*"'
 _NON_JSON_NUMBER: Final = re.compile(
     rf"{_JSON_STRING}|(?P<number>NaN|-?Infinity)"
 )
-
-closed_record: Final = with_config(ConfigDict(extra="forbid"))
 
 
 def _invalid_value(_: object) -> None:
