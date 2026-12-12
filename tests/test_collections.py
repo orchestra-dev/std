@@ -1,6 +1,6 @@
 import collections.abc
 from collections.abc import Mapping, Sequence
-from typing import Final
+from typing import Final, assert_type
 
 from hypothesis import given, strategies
 
@@ -18,6 +18,10 @@ words: Final = strategies.lists(strategies.text(max_size=2), max_size=8)
 tables: Final = strategies.dictionaries(
     strategies.text(max_size=2), strategies.integers(), max_size=8
 )
+
+
+type PairKeyed = FrozenOrderedDict[tuple[str, int], bytes]
+type Paired = FrozenOrderedDict[str, int]
 
 
 def unique(values: Sequence[str]) -> FrozenList[str]:
@@ -150,3 +154,10 @@ def test_representations() -> None:
     assert repr(FrozenList(("a",))) == "FrozenList(('a',))"
     assert repr(FrozenOrderedSet(("b", "a"))) == "FrozenOrderedSet(['b', 'a'])"
     assert repr(FrozenOrderedDict({"b": 1})) == "FrozenOrderedDict({'b': 1})"
+
+
+def test_tuple_keys_and_pairs_infer_their_types() -> None:
+    pair_keyed = FrozenOrderedDict({("a", 1): b"x"})
+    paired = FrozenOrderedDict({"a": 1}.items())
+    _ = assert_type(pair_keyed, PairKeyed)
+    _ = assert_type(paired, Paired)
