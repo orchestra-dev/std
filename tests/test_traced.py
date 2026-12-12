@@ -7,6 +7,7 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import (
     Cancelled,
+    Defect,
     Effect,
     Failed,
     Span,
@@ -73,7 +74,9 @@ def is_hex(text: str, *, length: int) -> bool:
 
 
 def test_traced_exports_one_span_ending_in_success() -> None:
-    result, spans = recorded(halved(4).traced("halve", number=4, exact=True))
+    result, spans = recorded(
+        halved(4).traced("halve", attributes={"number": 4, "exact": True})
+    )
     [span] = read(spans)
     assert (result, span.name, span.ending, span.parent_id) == (
         Ok(2),
@@ -97,7 +100,7 @@ def test_a_failure_ends_its_span_failed_with_its_type() -> None:
     )
 
 
-def test_an_exception_ends_its_span_failed_and_raises() -> None:
+def test_an_exception_ends_its_span_as_a_defect_and_raises() -> None:
     spans: Spans = Queue()
     traced = Tracer.provides(Recording(spans=spans)).provide(
         broken().traced("break")
@@ -106,7 +109,7 @@ def test_an_exception_ends_its_span_failed_and_raises() -> None:
         _ = run(traced)
     [span] = read(spans)
     assert (span.ending, span.attributes) == (
-        Failed(error=BrokenError(reason="closed")),
+        Defect(exception=BrokenError(reason="closed")),
         FrozenOrderedDict({"error.type": "BrokenError"}),
     )
 
@@ -124,7 +127,7 @@ def test_a_span_cancelled_by_limited_ends_cancelled() -> None:
 @do
 def quartered(number: int) -> Steps[int, str, Tracer]:
     half = yield from halved(number).traced("first")
-    yield from annotated(half=half)
+    yield from annotated({"half": half})
     return (yield from halved(half).traced("second"))
 
 
@@ -148,14 +151,16 @@ def test_spans_in_a_do_block_nest_under_the_enclosing_span() -> None:
 
 
 def test_annotated_adds_to_the_enclosing_span() -> None:
-    _, spans = recorded(quartered(8).traced("quarter", number=8))
+    _, spans = recorded(
+        quartered(8).traced("quarter", attributes={"number": 8})
+    )
     *_, outer = read(spans)
     assert outer.attributes == FrozenOrderedDict({"number": 8, "half": 4})
 
 
 def test_spans_on_both_sides_of_and_nest_under_the_enclosing_span() -> None:
     both = halved(4).traced("left") & (
-        annotated(side="right") >> halved(6).traced("right")
+        annotated({"side": "right"}) >> halved(6).traced("right")
     )
     result, spans = recorded(both.traced("both"))
     *children, outer = read(spans)
@@ -197,7 +202,7 @@ def test_retried_exports_one_span_per_attempt() -> None:
 
 
 def test_annotated_outside_a_span_exports_nothing() -> None:
-    result, spans = recorded(annotated(lost=True))
+    result, spans = recorded(annotated({"lost": True}))
     assert (result, read(spans)) == (Ok(None), FrozenList[Span]())
 
 
@@ -218,4 +223,4 @@ def test_traced_requires_a_tracer_until_one_is_provided() -> None:
     provided = Tracer.provides(Recording(spans=Queue())).provide(traced)
     _ = assert_type(traced, HalfNeedingTracer)
     _ = assert_type(provided, HalfNeedingNothing)
-    _ = assert_type(annotated(lost=True), AnnotationNeedingTracer)
+    _ = assert_type(annotated({"lost": True}), AnnotationNeedingTracer)
