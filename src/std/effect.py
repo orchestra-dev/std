@@ -831,13 +831,13 @@ async def _rerun[T, E](
     schedule: Schedule,
     again: type[Ok[object] | Err[object]],
 ) -> Result[T, E]:
-    result = await found
     for delay in schedule.delays(random=_found(Random)):
-        if not isinstance(result, again):
-            return result
-        await sleep(delay)
-        result = await found
-    return result
+        match await found:
+            case ran if isinstance(ran, again):
+                await sleep(delay)
+            case ended:
+                return ended
+    return await found
 
 
 async def _limited[T, E](

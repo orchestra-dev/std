@@ -1,9 +1,13 @@
 from asyncio import Queue, sleep
+from copy import copy
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from itertools import islice
 from random import Random
 from typing import Final, final
+lazy from collections.abc import Iterator
+
+from hypothesis import given, strategies
 
 from std.collections import FrozenList
 from std.effect import Clock, ClockPort, effect
@@ -129,13 +133,14 @@ def test_retried_backs_off_on_virtual_time() -> None:
     assert clock.now() == new_year + timedelta(seconds=7)
 
 
-def test_jitter_is_reproducible_with_a_seeded_random() -> None:
+@given(strategies.randoms())
+def test_jitter_is_reproducible_with_a_seeded_random(seeded: Random) -> None:
     clock = TestClock()
     jittered = Spaced(seconds=10).jittered() & Times(count=3)
-    waited = sum(jittered.delays(random=Random(7)))
-    assert run(
-        refused().retried(jittered), clock=clock, random=Random(7)
-    ) == Err("refused")
+    waited = sum(jittered.delays(random=copy(seeded)))
+    assert run(refused().retried(jittered), clock=clock, random=seeded) == Err(
+        "refused"
+    )
     assert clock.now() == new_year + timedelta(seconds=waited)
 
 
@@ -154,17 +159,21 @@ def test_repeated_runs_again_on_its_schedule() -> None:
 
 
 @effect
-async def replayed(
-    outcomes: FrozenList[Result[int, str]], *, runs: Queue[None]
-) -> Result[int, str]:
-    runs.put_nowait(None)
-    return await sleep(0, outcomes[runs.qsize() - 1])
+async def replayed(outcomes: Iterator[Result[int, str]]) -> Result[int, str]:
+    return await sleep(0, next(outcomes))
 
 
-def test_repeated_gives_the_last_value_or_the_first_failure() -> None:
-    succeeding: FrozenList[Result[int, str]] = FrozenList((Ok(1), Ok(2), Ok(3)))
-    failing: FrozenList[Result[int, str]] = FrozenList((Ok(1), Err("x"), Ok(3)))
+def test_repeated_gives_the_last_value_when_its_schedule_runs_out() -> None:
+    outcomes = iter((Ok(1), Ok(2), Ok(3), Ok(4)))
     assert (
-        run(replayed(succeeding, runs=Queue()).repeated(Times(count=2))),
-        run(replayed(failing, runs=Queue()).repeated(Times(count=2))),
-    ) == (Ok(3), Err("x"))
+        run(replayed(outcomes).repeated(Times(count=2))),
+        FrozenList(outcomes),
+    ) == (Ok(3), FrozenList((Ok(4),)))
+
+
+def test_repeated_stops_at_the_first_failure() -> None:
+    outcomes = iter((Ok(1), Err("x"), Ok(3)))
+    assert (
+        run(replayed(outcomes).repeated(Times(count=5))),
+        FrozenList(outcomes),
+    ) == (Err("x"), FrozenList((Ok(3),)))
