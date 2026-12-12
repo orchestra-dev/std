@@ -2,3 +2,13 @@
 path = "src/std/collections.py"
 rule = "FURB180"
 reason = "third-party-shape: typeshed types ABC.__slots__ as tuple[()], so basedpyright rejects a slotted subclass of ABC such as OrderedSet; the abstract collections take metaclass=ABCMeta instead"
+
+[[exception]]
+path = "src/std/runtime.py"
+rule = "TID251"
+reason = "shell-effect: SystemClock is the shell's one reader of the wall clock, which every effect reaches through the Clock service"
+
+[[exception]]
+path = "src/std/runtime.py"
+rule = "ASYNC109"
+reason = "inherited-signature: the virtual loop overrides asyncio's shutdown_default_executor, whose timeout parameter asyncio.Runner passes"
