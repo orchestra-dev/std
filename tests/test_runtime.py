@@ -4,7 +4,10 @@ from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from gc import collect
+from os import environ
+from queue import Queue
 from random import SystemRandom
+from time import monotonic
 from typing import Final, Never, assert_type, final
 from warnings import catch_warnings, simplefilter
 
@@ -13,11 +16,15 @@ import pytest
 from std.effect import (
     Clock,
     ClockPort,
+    Environment,
     Random,
     TimedOut,
+    Unset,
+    each,
     effect,
     settled,
     threaded,
+    variable,
 )
 from std.record import record
 from std.result import Err, Ok, Result
@@ -133,3 +140,41 @@ def test_run_under_a_running_loop_leaves_no_coroutine_unawaited() -> None:
             _ = run(settled(Ok(1)) >> nested)
         _ = collect()
     assert [str(warning.message) for warning in caught] == []
+
+
+def gathered(arrived: Queue[None], *, crowd: int) -> bool:
+    arrived.put(None)
+    deadline = monotonic() + 5
+    while arrived.qsize() < crowd and monotonic() < deadline:
+        time.sleep(0.01)
+    return arrived.qsize() >= crowd
+
+
+@pytest.mark.parametrize("clock", [SystemClock(), TestClock()])
+def test_run_with_threads_runs_that_much_threaded_work_at_once(
+    clock: SystemClock | TestClock,
+) -> None:
+    arrived: Queue[None] = Queue()
+    job = threaded(partial(gathered, arrived, crowd=64))
+    flow = settled(Ok(range(64))) >> each(lambda _: job, at_once=64)
+    found = run(flow, clock=clock, threads=64)
+    assert found == Ok((True,) * 64)
+
+
+def test_run_provides_the_environment_it_is_given() -> None:
+    found = run(variable("HOME"), environment={"HOME": "/x"})
+    assert found == Ok("/x")
+
+
+def test_run_fails_with_unset_for_a_name_missing_from_the_environment() -> None:
+    found = run(variable("MISSING"), environment={})
+    assert found == Err(Unset(name="MISSING"))
+
+
+def test_run_reads_the_process_environment_by_default() -> None:
+    assert run(variable("PATH")) == Ok(environ.get("PATH"))
+
+
+def test_an_inner_environment_wins_over_the_one_run_provides() -> None:
+    inner = Environment.provides({"X": "inner"}).provide(variable("X"))
+    assert run(inner, environment={"X": "outer"}) == Ok("inner")
