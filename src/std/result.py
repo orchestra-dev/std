@@ -1,7 +1,6 @@
 from functools import partial, wraps
 from itertools import chain
 from typing import Final, Never, Protocol, TypeIs, final, overload, override
-from warnings import deprecated
 lazy from collections.abc import (
     Callable,
     Generator,
@@ -14,10 +13,6 @@ lazy from _typeshed import DataclassInstance
 
 from std.collections import FrozenList
 from std.record import error, record
-
-
-class _Running(Protocol):
-    def exited(self) -> object: ...
 
 
 @final
@@ -52,22 +47,13 @@ class Ok[T, E = Never]:
         yield from ()
         return self
 
-    @overload
-    @deprecated("start an effect chain with settled(result)")
-    def __rshift__(self, step: Callable[[T], _Running]) -> Never: ...
-
-    @overload
     def __rshift__[U, F = Never](
-        self, step: Callable[[T], Result[U, F] | U]
-    ) -> Result[U, E | F]: ...
-
-    def __rshift__[U, F](
-        self, step: Callable[[T], Result[U, F] | U]
+        self, step: Callable[[T], Result[U, F] | U] | Result[U, F]
     ) -> Result[U, E | F]:
-        return outcome(step(self._value))
+        return _continued(self._value, step=step)
 
     def __or__[U, F = Never](
-        self, _: Callable[[E], Result[U, F] | U]
+        self, _: Callable[[E], Result[U, F] | U] | Result[U, F]
     ) -> Result[T | U, F]:
         return Ok(self._value)
 
@@ -75,8 +61,8 @@ class Ok[T, E = Never]:
         match other:
             case Ok(value):
                 return Ok((self._value, value))
-            case Err(error):
-                return Err(error)
+            case failure:
+                return Err(failure.error)
 
     def on[X](self, kind: type[X]) -> _On[T, E, X]:
         return _On(self, kind=kind)
@@ -140,24 +126,15 @@ class Err[E, T = Never]:
         yield from ()
         return self
 
-    @overload
-    @deprecated("start an effect chain with settled(result)")
-    def __rshift__(self, _: Callable[[T], _Running]) -> Never: ...
-
-    @overload
     def __rshift__[U, F = Never](
-        self, _: Callable[[T], Result[U, F] | U]
-    ) -> Result[U, E | F]: ...
-
-    def __rshift__[U, F](
-        self, _: Callable[[T], Result[U, F] | U]
+        self, _: Callable[[T], Result[U, F] | U] | Result[U, F]
     ) -> Result[U, E | F]:
         return Err(self._error)
 
     def __or__[U, F = Never](
-        self, handle: Callable[[E], Result[U, F] | U]
+        self, handle: Callable[[E], Result[U, F] | U] | Result[U, F]
     ) -> Result[T | U, F]:
-        return outcome(handle(self._error))
+        return _continued(self._error, step=handle)
 
     def __and__[U, F](self, _: Result[U, F]) -> Result[tuple[T, U], E | F]:
         return Err(self._error)
@@ -180,6 +157,16 @@ class Err[E, T = Never]:
         self, step: Callable[[E], Result[object, F] | object]
     ) -> Result[T, E | F]:
         return _unless_failed(outcome(step(self._error)), kept=self)
+
+
+def _continued[A, U, F](
+    given: A, *, step: Callable[[A], Result[U, F] | U] | Result[U, F]
+) -> Result[U, F]:
+    match step:
+        case Ok() | Err():
+            return step
+        case _:
+            return outcome(step(given))
 
 
 def _caught[X, Rest](
@@ -211,13 +198,16 @@ def _split[X, Rest](
 
 
 def _handled[U, X, F, Rest](
-    error: X | Rest, *, kind: type[X], handle: Callable[[X], Result[U, F] | U]
+    error: X | Rest,
+    *,
+    kind: type[X],
+    handle: Callable[[X], Result[U, F] | U] | Result[U, F],
 ) -> Result[U, F | Rest]:
     match _split(Err(error), kind=kind):
         case Ok(caught):
-            return outcome(handle(caught))
-        case Err(uncaught):
-            return Err(uncaught)
+            return _continued(caught, step=handle)
+        case uncaught:
+            return Err(uncaught.error)
 
 
 @final
@@ -230,16 +220,19 @@ class _On[T, E, X]:
 
     @overload
     def __or__[U, F = Never](
-        self: _On[T, X, X], handle: Callable[[X], Result[U, F] | U]
+        self: _On[T, X, X],
+        handle: Callable[[X], Result[U, F] | U] | Result[U, F],
     ) -> Result[T | U, F]: ...
 
     @overload
     def __or__[U, F = Never, Rest = Never](
-        self: _On[T, X | Rest, X], handle: Callable[[X], Result[U, F] | U]
+        self: _On[T, X | Rest, X],
+        handle: Callable[[X], Result[U, F] | U] | Result[U, F],
     ) -> Result[T | U, F | Rest]: ...
 
     def __or__[U, F, Rest](
-        self: _On[T, X | Rest, X], handle: Callable[[X], Result[U, F] | U]
+        self: _On[T, X | Rest, X],
+        handle: Callable[[X], Result[U, F] | U] | Result[U, F],
     ) -> Result[T | U, F | Rest]:
         return self._found | partial(_handled, kind=self._kind, handle=handle)
 

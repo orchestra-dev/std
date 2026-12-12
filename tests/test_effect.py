@@ -228,6 +228,41 @@ def test_a_handler_may_return_a_result() -> None:
     assert run(small(4) | halved_now) == Ok(2)
 
 
+type Fallback = Effect[int, Never]
+type Replaced = Effect[str, str]
+type PairedWithResult = Effect[tuple[int, str], str]
+type RacedWithResult = Effect[int, int]
+type CaughtWithResult = Effect[int, int]
+
+
+def test_a_result_is_a_step_or_a_handler() -> None:
+    fallback = halved(3) | Ok(0)
+    replaced = halved(8) >> Ok("done")
+    caught = (halved(3) >> small).on(str) | Ok(0)
+    _ = assert_type(fallback, Fallback)
+    _ = assert_type(replaced, Replaced)
+    _ = assert_type(caught, CaughtWithResult)
+    assert (
+        run(fallback),
+        run(replaced),
+        run(halved(8) | Ok(0)),
+        run(halved(3) >> Ok("done")),
+        run(caught),
+    ) == (Ok(0), Ok("done"), Ok(4), Err("3 is odd"), Ok(0))
+
+
+def test_both_and_a_race_take_a_result() -> None:
+    paired = halved(8) & Ok("a")
+    raced = small(3) ^ Ok(5)
+    _ = assert_type(paired, PairedWithResult)
+    _ = assert_type(raced, RacedWithResult)
+    assert (run(paired), run(raced), run(halved(8) & Err("b"))) == (
+        Ok((4, "a")),
+        Ok(5),
+        Err("b"),
+    )
+
+
 def test_a_trailing_handler_recovers_the_whole_chain() -> None:
     whole: Effect[int, Never] = halved(12) >> halved >> halved | len
     assert run(whole) == Ok(8)
