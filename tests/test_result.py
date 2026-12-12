@@ -99,7 +99,7 @@ def small(number: int) -> Result[int, int]:
 
 
 def test_a_step_joins_the_failures_of_both_results() -> None:
-    joined: Result[int, int] | Err[str] = halved(8) >> small
+    joined: Result[int, str | int] = halved(8) >> small
     assert (joined, halved(4) >> small, halved(3) >> small) == (
         Err(4),
         Ok(2),
@@ -160,8 +160,8 @@ def checked(number: int) -> Result[int, str | int]:
     return halved(number) >> small
 
 
-type CheckedOrText = Ok[int] | Ok[str] | Err[str]
-type CheckedOrSize = Ok[int] | Err[int]
+type CheckedOrText = Result[int | str, str]
+type CheckedOrSize = Result[int, int]
 
 
 def test_on_recovers_one_failure_and_keeps_the_others() -> None:
@@ -178,7 +178,7 @@ def test_on_recovers_one_failure_and_keeps_the_others() -> None:
     ) == (Ok("4"), Err("3 is odd"), Ok(8), Err(4), Ok(2))
 
 
-type NeverFailing = Ok[int] | Err[Never]
+type NeverFailing = Result[int, Never]
 
 
 def test_on_the_only_failure_leaves_none() -> None:
@@ -192,17 +192,16 @@ def test_on_needs_a_handler_of_the_caught_failure() -> None:
         _ = assert_type(Err(3).on(int) | TextLength(), TextLength)
 
 
-type HalfOrReason = Ok[int] | Ok[str]
+type HalfOrReason = Ok[int | str]
 
 
 def test_merged_gives_the_value_or_the_error_as_a_value() -> None:
     merged = halved(3).merged()
     _ = assert_type(merged, HalfOrReason)
-    wider: Ok[int | str] = merged
-    assert (wider, halved(8).merged()) == (Ok("3 is odd"), Ok(4))
+    assert (merged, halved(8).merged()) == (Ok("3 is odd"), Ok(4))
 
 
-type BothHalved = Ok[tuple[int, int]] | Err[str] | Err[int]
+type BothHalved = Result[tuple[int, int], str | int]
 
 
 def test_and_pairs_two_values() -> None:
@@ -219,11 +218,11 @@ def test_and_gives_the_first_failure_left_first() -> None:
     ) == (Err("3 is odd"), Err(4), Err("5 is odd"))
 
 
-type Paired = Ok[tuple[int, str]]
-type FailedPair = Err[str]
+type Paired = Result[tuple[int, str], Never]
+type FailedPair = Result[tuple[int, Never], str]
 
 
-def test_and_of_known_outcomes_keeps_their_kinds() -> None:
+def test_and_of_known_outcomes_is_a_result() -> None:
     paired = Ok(1) & Ok("a")
     failed = Ok(1) & Err("b")
     _ = assert_type(paired, Paired)
@@ -276,8 +275,8 @@ def digits(number: int) -> list[str] | Odd:
     return list(str(number))
 
 
-type HalvingOrOdd = Ok[int] | Err[Odd]
-type DigitsOrOdd = Ok[list[str]] | Err[Odd]
+type HalvingOrOdd = Result[int, Odd]
+type DigitsOrOdd = Result[list[str], Odd]
 
 
 def test_failing_makes_a_failure_an_err_and_anything_else_ok() -> None:
@@ -306,7 +305,7 @@ class Unknown:
 
 TOOLS: Final = {"uv": 3}
 
-type VersionOrUnknown = Ok[int] | Err[Unknown]
+type VersionOrUnknown = Result[int, Unknown]
 
 
 def test_outcome_makes_none_the_given_failure_and_anything_else_ok() -> None:

@@ -136,7 +136,7 @@ def decoded_json[T](text: str, *, schema: type[T]) -> Result[T, Malformed]:
         return Err(Malformed(message="Invalid JSON number literal"))
     adapter: Result[TypeAdapter[T], Malformed] = _adapter(schema)
     if isinstance(adapter, Err):
-        return adapter
+        return Err(adapter.error)
     try:
         return Ok(adapter.value.validate_json(text, strict=True))
     except ValidationError as error:
@@ -150,7 +150,7 @@ def decoded_json[T](text: str, *, schema: type[T]) -> Result[T, Malformed]:
 def validated[T](value: object, *, schema: type[T]) -> Result[T, Malformed]:
     adapter: Result[TypeAdapter[T], Malformed] = _adapter(schema)
     if isinstance(adapter, Err):
-        return adapter
+        return Err(adapter.error)
     try:
         _ = adapter.value.validate_json(
             to_json(value, inf_nan_mode="constants", fallback=_plain),
