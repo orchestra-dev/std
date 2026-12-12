@@ -5,6 +5,7 @@ from asyncio import (
     Semaphore,
     TaskGroup,
     as_completed,
+    current_task,
     sleep,
     timeout,
     to_thread,
@@ -54,7 +55,14 @@ class Failed:
 class Cancelled: ...
 
 
-type Ending = Succeeded | Failed | Cancelled
+@final
+@record
+class Defect:
+    exception: BaseException
+
+
+type Exit[T, E] = Ok[T] | Err[E] | Defect | Cancelled
+type Ending = Succeeded | Failed | Defect | Cancelled
 
 
 @final
@@ -246,6 +254,9 @@ class Effect[T, E = Never, R = Never]:
         step: Callable[[E], Effect[object, F, S] | Result[object, F] | object],
     ) -> Effect[T, E | F, R | S]:
         return Effect(partial(_on_failure, self, step=step))
+
+    def exited(self) -> Effect[Exit[T, E], Never, R]:
+        return Effect(partial(_exited, self))
 
     def retried(self, *, attempts: int) -> Effect[T, E, R]:
         return Effect(partial(_retried, self, attempts=attempts))
@@ -513,6 +524,46 @@ async def _caught[T, U, X, F, Rest](
             )
         case success:
             return success
+
+
+def _cancelled_from_outside() -> bool:
+    match current_task():
+        case None:
+            return True
+        case task:
+            return task.cancelling() == 0
+
+
+@final
+@record
+class _Exiting[T, E]:
+    ended: Future[Exit[T, E]]
+
+    async def __aenter__(self) -> None:
+        return None
+
+    async def __aexit__(
+        self,
+        _kind: type[BaseException] | None,
+        raised: BaseException | None,
+        _trace: TracebackType | None,
+    ) -> bool:
+        match raised:
+            case CancelledError() if _cancelled_from_outside():
+                self.ended.set_result(Cancelled())
+                return True
+            case Exception():
+                self.ended.set_result(Defect(exception=raised))
+                return True
+            case _:
+                return False
+
+
+async def _exited[T, E](found: Effect[T, E, object]) -> Ok[Exit[T, E]]:
+    ended: Future[Exit[T, E]] = Future()
+    async with _Exiting(ended=ended):
+        ended.set_result(await found)
+    return Ok(ended.result())
 
 
 async def _failing_as[T, E, F](
@@ -828,7 +879,7 @@ def _ending(raised: BaseException | None) -> Ending:
         case FailedError(error=error):
             return Failed(error=error)
         case _:
-            return Failed(error=raised)
+            return Defect(exception=raised)
 
 
 @final
