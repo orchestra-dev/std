@@ -25,7 +25,6 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import (
     Cancelled,
-    Defect,
     Effect,
     Ending,
     Environment,
@@ -50,7 +49,7 @@ from std.effect import (
     variable,
 )
 from std.record import error, record
-from std.result import Err, Ok, Partition, Result, outcome
+from std.result import Defect, Err, Ok, Partition, Result, outcome
 from std.runtime import TestClock, run
 from std.schedule import Spaced, Times
 from std.stream import scoped
