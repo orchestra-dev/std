@@ -1,13 +1,19 @@
 from asyncio import create_subprocess_exec
 from asyncio.subprocess import DEVNULL, PIPE
-from typing import final
-lazy from collections.abc import Mapping, Sequence
+from functools import partial
+from tempfile import TemporaryFile
+from typing import Final, final
+lazy from collections.abc import AsyncGenerator, Mapping, Sequence
 lazy from pathlib import Path
+lazy from typing import IO
 
 from std.collections import FrozenList
-from std.effect import effect
+from std.effect import effect, entered
 from std.record import record
 from std.result import Err, Ok, Result
+from std.stream import Stream, scoped, stream, streamed
+
+_line_limit: Final = 1 << 20
 
 
 @final
@@ -62,3 +68,56 @@ async def command(
     if status != 0:
         return Err(CommandFailed(argv=ran, status=status, stderr=_text(stderr)))
     return Ok(Finished(argv=ran, stdout=_text(stdout), stderr=_text(stderr)))
+
+
+@stream
+async def _lines(
+    errors: IO[bytes],
+    /,
+    *,
+    argv: Sequence[str],
+    cwd: Path | None,
+    env: Mapping[str, str] | None,
+) -> AsyncGenerator[Result[str, CommandFailed | OSError]]:
+    try:
+        process = await create_subprocess_exec(
+            *argv,
+            cwd=cwd,
+            env=env,
+            stdin=DEVNULL,
+            stdout=PIPE,
+            stderr=errors,
+            limit=_line_limit,
+        )
+    except OSError as error:
+        yield Err(error)
+        return
+    try:
+        output = process.stdout
+        if output is not None:
+            async for line in output:
+                yield Ok(_text(line).removesuffix("\n"))
+        status = await process.wait()
+    finally:
+        if process.returncode is None:
+            process.kill()
+            _ = await process.wait()
+    if status == 0:
+        return
+    _ = errors.seek(0)
+    failed = CommandFailed(
+        argv=FrozenList(argv), status=status, stderr=_text(errors.read())
+    )
+    yield Err(failed)
+
+
+def command_lines(
+    argv: Sequence[str],
+    /,
+    *,
+    cwd: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> Stream[str, CommandFailed | OSError]:
+    errors = entered(TemporaryFile, catch=OSError)
+    lines = partial(_lines, argv=argv, cwd=cwd, env=env)
+    return scoped(streamed(errors) >> lines)

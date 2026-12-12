@@ -27,7 +27,7 @@ root_package = "std"
 name = "decoding builds on results and schemas, which build on records and the collections"
 type = "layers"
 containers = ["std"]
-layers = ["command | files | runtime | telemetry | stream", "decode | effect", "_scope", "result | schema | schedule", "collections | record"]
+layers = ["command", "files | runtime | telemetry | stream", "decode | effect", "_scope", "result | schema | schedule", "collections | record"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]
