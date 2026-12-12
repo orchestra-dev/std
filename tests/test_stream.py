@@ -4,7 +4,7 @@ from functools import partial
 from itertools import accumulate
 from operator import add
 from pathlib import Path
-from typing import Never, assert_type, final
+from typing import Final, Never, assert_type, final
 
 import pytest
 
@@ -572,6 +572,36 @@ def test_each_keeps_input_order_and_runs_no_more_than_its_bound() -> None:
         FrozenList((3, 1, 2, 1, 1))
     )
     assert most_at_once(events(log)) == 2
+
+
+slow_first: Final[FrozenList[int]] = FrozenList((100, *(1 for _ in range(11))))
+
+
+def started_within(seconds: float, flow: Stream[int], log: Queue[Event]) -> int:
+    assert run(flow.drained().limited(seconds=seconds), clock=TestClock()) == (
+        Err(TimedOut(seconds=seconds))
+    )
+    return sum(kind == "started" for kind, _ in events(log))
+
+
+def test_each_ahead_starts_jobs_past_a_slow_one_and_keeps_input_order() -> None:
+    log: Queue[Event] = Queue()
+    flow = streamed(slow_first).each(
+        partial(waited, log=log), at_once=2, ahead=64
+    )
+    assert started_within(50, flow, log) == len(slow_first)
+    assert run(flow.collected(), clock=TestClock()) == Ok(slow_first)
+
+
+def test_each_without_ahead_looks_ahead_only_as_far_as_its_bound() -> None:
+    log: Queue[Event] = Queue()
+    flow = streamed(slow_first).each(partial(waited, log=log), at_once=2)
+    assert started_within(50, flow, log) <= 3
+
+
+def test_each_rejects_looking_ahead_less_than_one() -> None:
+    with pytest.raises(ValueError, match="0"):
+        _ = streamed((1,)).each(twice, at_once=1, ahead=0)
 
 
 def test_each_unordered_gives_values_as_they_finish() -> None:
