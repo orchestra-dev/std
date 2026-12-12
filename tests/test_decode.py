@@ -47,6 +47,12 @@ class Tool:
     built: datetime
 
 
+@final
+@record
+class Scores:
+    points: FrozenList[int]
+
+
 class Counted(TypedDict, extra_items=int):
     a: int
 
@@ -234,3 +240,11 @@ def test_a_frozen_mapping_validates_as_a_mapping() -> None:
         validated(FrozenOrderedDict({"a": 1}), schema=Mapping[str, int])
         == A_IS_ONE
     )
+
+
+def test_a_frozen_list_field_decodes_from_toml_and_json() -> None:
+    expected = Ok(Scores(points=FrozenList((1, 2))))
+    toml = decoded_toml("points = [1, 2]", schema=Scores)
+    json = decoded_json('{"points": [1, 2]}', schema=Scores)
+    assert (toml, json) == (expected, expected)
+    assert type(value(toml).points) is type(value(json).points) is FrozenList
