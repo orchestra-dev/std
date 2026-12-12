@@ -379,6 +379,60 @@ def test_each_starts_no_step_after_the_first_failure() -> None:
     ) == (1, 3)
 
 
+@effect
+async def started_then_slept(
+    seconds: int, *, starts: Queue[float]
+) -> Result[int, Never]:
+    starts.put_nowait(get_running_loop().time())
+    return await sleep(seconds, Ok(seconds))
+
+
+def start_times(starts: Queue[float]) -> tuple[float, ...]:
+    return tuple(starts.get_nowait() for _ in range(starts.qsize()))
+
+
+def test_each_spaced_starts_its_steps_that_far_apart() -> None:
+    starts: Queue[float] = Queue()
+    spaced = each(
+        partial(started_then_slept, starts=starts), at_once=4, spaced=5
+    )
+    assert run(spaced((1, 1, 1, 1)), clock=TestClock()) == Ok(
+        FrozenList((1, 1, 1, 1))
+    )
+    assert start_times(starts) == (0, 5, 10, 15)
+
+
+def test_each_spaced_waits_for_a_slot_when_the_bound_is_slower() -> None:
+    starts: Queue[float] = Queue()
+    spaced = each(
+        partial(started_then_slept, starts=starts), at_once=1, spaced=5
+    )
+    assert run(spaced((10, 10, 10)), clock=TestClock()) == Ok(
+        FrozenList((10, 10, 10))
+    )
+    assert start_times(starts) == (0, 10, 20)
+
+
+def test_each_unspaced_starts_its_steps_at_once() -> None:
+    starts: Queue[float] = Queue()
+    unspaced = each(partial(started_then_slept, starts=starts), at_once=4)
+    assert run(unspaced((1, 1, 1)), clock=TestClock()) == Ok(
+        FrozenList((1, 1, 1))
+    )
+    assert start_times(starts) == (0, 0, 0)
+
+
+def test_partitioned_spaced_starts_its_effects_that_far_apart() -> None:
+    starts: Queue[float] = Queue()
+    found = partitioned(
+        map(partial(started_then_slept, starts=starts), (1, 1)), spaced=3
+    )
+    assert run(found, clock=TestClock()) == Ok(
+        Partition(values=FrozenList((1, 1)), errors=FrozenList())
+    )
+    assert start_times(starts) == (0, 3)
+
+
 def test_gathered_runs_no_more_effects_at_once_than_its_bound() -> None:
     log: Queue[Event] = Queue()
     assert run(
