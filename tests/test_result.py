@@ -86,6 +86,24 @@ def test_a_handler_may_return_a_plain_value() -> None:
     assert measured == Ok(8)
 
 
+type Fallback = Result[int, Never]
+type Replaced = Result[str, str]
+
+
+def test_a_result_is_a_step_or_a_handler() -> None:
+    fallback = halved(3) | Ok(0)
+    replaced = halved(8) >> Ok("done")
+    _ = assert_type(fallback, Fallback)
+    _ = assert_type(replaced, Replaced)
+    assert (
+        fallback,
+        replaced,
+        halved(8) | Ok(0),
+        halved(3) >> Ok("done"),
+        halved(3) | Err(1),
+    ) == (Ok(0), Ok("done"), Ok(4), Err("3 is odd"), Err(1))
+
+
 def test_partitioned_splits_values_from_errors_in_order() -> None:
     assert partitioned(map(halved, (2, 3, 8, 5))) == Partition(
         values=FrozenList((1, 4)), errors=FrozenList(("3 is odd", "5 is odd"))

@@ -205,26 +205,28 @@ class Effect[T, E = Never, R = Never]:
     def __rshift__[U, F = Never, S = Never](
         self,
         step: Callable[[T], Effect[U, F, S] | Result[U, F] | U]
-        | Effect[U, F, S],
+        | Effect[U, F, S]
+        | Result[U, F],
     ) -> Effect[U, E | F, R | S]:
         return Effect(partial(_next, self, step=step))
 
     def __or__[U, F = Never, S = Never](
         self,
         handle: Callable[[E], Effect[U, F, S] | Result[U, F] | U]
-        | Effect[U, F, S],
+        | Effect[U, F, S]
+        | Result[U, F],
     ) -> Effect[T | U, F, R | S]:
         return Effect(partial(_recovered, self, handle=handle))
 
-    def __and__[U, F, S](
-        self, other: Effect[U, F, S]
+    def __and__[U, F, S = Never](
+        self, other: Effect[U, F, S] | Result[U, F]
     ) -> Effect[tuple[T, U], E | F, R | S]:
-        return gathered((self >> _left, other >> _right)) >> _pair
+        return gathered((self >> _left, _operand(other) >> _right)) >> _pair
 
-    def __xor__[U, F, S](
-        self, other: Effect[U, F, S]
+    def __xor__[U, F, S = Never](
+        self, other: Effect[U, F, S] | Result[U, F]
     ) -> Effect[T | U, E | F, R | S]:
-        return Effect(partial(_raced, self, other=other))
+        return Effect(partial(_raced, self, other=_operand(other)))
 
     def on[X](self, kind: type[X]) -> _On[T, E, R, X]:
         return _On(self, kind=kind)
@@ -301,20 +303,23 @@ class _On[T, E, R, X]:
     def __or__[U, F = Never, S = Never](
         self: _On[T, X, R, X],
         handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
-        | Effect[U, F, S],
+        | Effect[U, F, S]
+        | Result[U, F],
     ) -> Effect[T | U, F, R | S]: ...
 
     @overload
     def __or__[U, F = Never, S = Never, Rest = Never](
         self: _On[T, X | Rest, R, X],
         handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
-        | Effect[U, F, S],
+        | Effect[U, F, S]
+        | Result[U, F],
     ) -> Effect[T | U, F | Rest, R | S]: ...
 
     def __or__[U, F, S, Rest](
         self: _On[T, X | Rest, R, X],
         handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
-        | Effect[U, F, S],
+        | Effect[U, F, S]
+        | Result[U, F],
     ) -> Effect[T | U, F | Rest, R | S]:
         return Effect(
             partial(_caught, self._found, kind=self._kind, handle=handle)
@@ -520,6 +525,14 @@ def _lifted[T, E](result: Result[T, E]) -> Effect[T, E]:
     return Effect(partial(_given, result))
 
 
+def _operand[T, E, R](found: Effect[T, E, R] | Result[T, E]) -> Effect[T, E, R]:
+    match found:
+        case Effect():
+            return found
+        case _:
+            return _lifted(found)
+
+
 def settled[T = Never, E = Never](result: Result[T, E]) -> Effect[T, E]:
     return _lifted(result)
 
@@ -619,10 +632,11 @@ async def _continued[A, U, F](
     given: A,
     *,
     step: Callable[[A], Effect[U, F, object] | Result[U, F] | U]
-    | Effect[U, F, object],
+    | Effect[U, F, object]
+    | Result[U, F],
 ) -> Result[U, F]:
     match step:
-        case Effect() as following:
+        case Effect() | Ok() | Err() as following:
             return await following
         case _:
             return await _resolved(step(given))
@@ -632,7 +646,8 @@ async def _next[T, U, E, F](
     first: Effect[T, E, object],
     *,
     step: Callable[[T], Effect[U, F, object] | Result[U, F] | U]
-    | Effect[U, F, object],
+    | Effect[U, F, object]
+    | Result[U, F],
 ) -> Result[U, E | F]:
     match await first:
         case Ok(value):
@@ -645,7 +660,8 @@ async def _recovered[T, U, E, F](
     first: Effect[T, E, object],
     *,
     handle: Callable[[E], Effect[U, F, object] | Result[U, F] | U]
-    | Effect[U, F, object],
+    | Effect[U, F, object]
+    | Result[U, F],
 ) -> Result[T | U, F]:
     match await first:
         case Err(error):
@@ -666,7 +682,8 @@ async def _handled_if_caught[U, X, F, Rest](
     split: Result[X, Rest],
     *,
     handle: Callable[[X], Effect[U, F, object] | Result[U, F] | U]
-    | Effect[U, F, object],
+    | Effect[U, F, object]
+    | Result[U, F],
 ) -> Result[U, F | Rest]:
     match split:
         case Ok(caught):
@@ -680,7 +697,8 @@ async def _caught[T, U, X, F, Rest](
     *,
     kind: type[X],
     handle: Callable[[X], Effect[U, F, object] | Result[U, F] | U]
-    | Effect[U, F, object],
+    | Effect[U, F, object]
+    | Result[U, F],
 ) -> Result[T | U, F | Rest]:
     match await first:
         case Err(error):
