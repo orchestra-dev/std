@@ -1,5 +1,5 @@
 import re
-from functools import cache
+from functools import cache, partial
 from tomllib import TOMLDecodeError, loads
 from typing import Annotated, Final, TypeIs, final
 lazy from collections.abc import Mapping, Sequence
@@ -134,11 +134,14 @@ def decoded_json[T](text: str, *, schema: type[T]) -> Result[T, Malformed]:
         match.lastgroup == "number" for match in _NON_JSON_NUMBER.finditer(text)
     ):
         return Err(Malformed(message="Invalid JSON number literal"))
-    adapter: Result[TypeAdapter[T], Malformed] = _adapter(schema)
-    if isinstance(adapter, Err):
-        return Err(adapter.error)
+    return _adapter(schema) >> partial(_json_decoded, text=text, schema=schema)
+
+
+def _json_decoded[T](
+    adapter: TypeAdapter[T], *, text: str, schema: type[T]
+) -> Result[T, Malformed]:
     try:
-        return Ok(adapter.value.validate_json(text, strict=True))
+        return Ok(adapter.validate_json(text, strict=True))
     except ValidationError as error:
         return Err(
             Malformed(
@@ -148,15 +151,20 @@ def decoded_json[T](text: str, *, schema: type[T]) -> Result[T, Malformed]:
 
 
 def validated[T](value: object, *, schema: type[T]) -> Result[T, Malformed]:
-    adapter: Result[TypeAdapter[T], Malformed] = _adapter(schema)
-    if isinstance(adapter, Err):
-        return Err(adapter.error)
+    return _adapter(schema) >> partial(
+        _validated_by, value=value, schema=schema
+    )
+
+
+def _validated_by[T](
+    adapter: TypeAdapter[T], *, value: object, schema: type[T]
+) -> Result[T, Malformed]:
     try:
-        _ = adapter.value.validate_json(
+        _ = adapter.validate_json(
             to_json(value, inf_nan_mode="constants", fallback=_plain),
             strict=True,
         )
-        return Ok(adapter.value.validate_python(value))
+        return Ok(adapter.validate_python(value))
     except PydanticSerializationError:
         return Err(Malformed(message=f"Invalid data for {schema.__name__}"))
     except ValidationError as error:

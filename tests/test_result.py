@@ -214,6 +214,12 @@ def test_on_the_only_failure_leaves_none() -> None:
     assert (measured, halved(8).on(str) | len) == (Ok(8), Ok(4))
 
 
+def test_on_recovers_with_a_result() -> None:
+    caught = checked(3).on(str) | Ok(0)
+    _ = assert_type(caught, CheckedOrSize)
+    assert (caught, checked(8).on(str) | Ok(0)) == (Ok(0), Err(4))
+
+
 def test_on_needs_a_handler_of_the_caught_failure() -> None:
     with pytest.raises(TypeError, match="len"):
         _ = assert_type(Err(3).on(int) | TextLength(), TextLength)
