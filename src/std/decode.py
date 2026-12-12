@@ -77,7 +77,7 @@ def _path(location: Sequence[int | str]) -> str:
     ).removeprefix(".")
 
 
-_KINDS: Final = FrozenOrderedDict({
+_KINDS: Final = FrozenOrderedDict.of({
     "missing": "missing",
     "extra_forbidden": "unknown field",
     "unexpected_keyword_argument": "unknown field",
