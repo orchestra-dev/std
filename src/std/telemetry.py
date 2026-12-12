@@ -1,3 +1,4 @@
+import sys
 from functools import partial
 from json import dumps
 from math import isfinite
@@ -115,3 +116,46 @@ def written(
         partial(path.open, "a", buffering=1, encoding="utf-8"), catch=OSError
     )
     return made >> opened >> partial(_exporter, service=service)
+
+
+def _ended_as(span: Span) -> str:
+    match span.ending:
+        case Ok():
+            return ""
+        case Cancelled():
+            return " cancelled"
+        case _:
+            return f" failed ({span.attributes.get('error.type')})"
+
+
+def _printed_line(span: Span) -> str:
+    seconds = (span.ended_ns - span.started_ns) / 1e9
+    return f"{span.name} {seconds:.3f}s{_ended_as(span)}\n"
+
+
+@final
+@record
+class _Printed:
+    file: TextIO | None
+
+    def export(self, span: Span, /) -> None:
+        file = self.file if self.file is not None else sys.stderr
+        _ = file.write(_printed_line(span))
+
+
+def printed(file: TextIO | None = None, /) -> TracerPort:
+    return _Printed(file=file)
+
+
+@final
+@record
+class _Fanned:
+    ports: FrozenList[TracerPort]
+
+    def export(self, span: Span, /) -> None:
+        for port in self.ports:
+            port.export(span)
+
+
+def exported_to(*ports: TracerPort) -> TracerPort:
+    return _Fanned(ports=FrozenList(ports))
