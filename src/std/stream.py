@@ -12,6 +12,7 @@ lazy from collections.abc import (
     Mapping,
     Sequence,
 )
+lazy from io import TextIOWrapper
 lazy from os import PathLike
 
 import std.result
@@ -26,6 +27,7 @@ from std.effect import (
     Tracer,
     awaited,
     collected,
+    entered,
     settled,
     threaded,
 )
@@ -980,36 +982,31 @@ async def _drained[E](found: Stream[object, E, object]) -> Result[None, E]:
     return std.result.collected(failures) >> _nothing
 
 
-async def _split_lines(
-    read: Callable[[], str],
-) -> AsyncGenerator[Result[str, OSError]]:
-    pending = ""
+async def _repeated[T, E](
+    found: Effect[T, E, object],
+) -> AsyncGenerator[Result[T, E]]:
     while True:
-        match await threaded(read, catch=OSError):
-            case Ok(""):
-                break
-            case Ok(block):
-                *complete, pending = (pending + block).split("\n")
-                for line in complete:
-                    yield Ok(line)
-            case failed:
-                yield failed
-                return
-    if pending:
-        yield Ok(pending)
+        yield await found
 
 
-@stream
-async def file_lines(
+def _file_ended(block: Sequence[str]) -> bool:
+    return not block
+
+
+def _blocks(
+    file: TextIOWrapper, *, block_size: int
+) -> Stream[list[str], OSError]:
+    read = threaded(partial(file.readlines, block_size), catch=OSError)
+    return Stream(partial(_repeated, read)).until(_file_ended)
+
+
+def _unterminated(block: Sequence[str]) -> Stream[str]:
+    return streamed(FrozenList(line.removesuffix("\n") for line in block))
+
+
+def file_lines(
     path: str | PathLike[str], /, *, block_size: int = _block_size
-) -> AsyncGenerator[Result[str, OSError]]:
-    match await threaded(partial(open, path, encoding="utf-8"), catch=OSError):
-        case Ok(file):
-            with file:
-                async with aclosing(
-                    _split_lines(partial(file.read, block_size))
-                ) as split:
-                    async for line in split:
-                        yield line
-        case failed:
-            yield Err(failed.error)
+) -> Stream[str, OSError]:
+    opened = entered(partial(open, path, encoding="utf-8"), catch=OSError)
+    blocks = streamed(opened) >> partial(_blocks, block_size=block_size)
+    return scoped(blocks) >> _unterminated
