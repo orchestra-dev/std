@@ -201,11 +201,25 @@ def _error(found: Err[object]) -> object:
 type Result[T, E] = Ok[T] | Err[E]
 
 
-def _settled[T, E](found: Result[T, E] | T) -> TypeIs[Result[T, E]]:
+def _settled(found: object) -> TypeIs[Result[object, object]]:
     return isinstance(found, Ok | Err)
 
 
-def outcome[T, E](found: Result[T, E] | T) -> Result[T, E]:
+@overload
+def outcome[T, E](found: Result[T, E] | T, /) -> Result[T, E]: ...
+
+
+@overload
+def outcome[T, E: DataclassInstance](
+    found: T | None, /, *, otherwise: E
+) -> Result[T, E]: ...
+
+
+def outcome(
+    found: object, /, *, otherwise: object = None
+) -> Result[object, object]:
+    if otherwise is not None:
+        return Ok(found) if found is not None else Err(otherwise)
     if _settled(found):
         return found
     return Ok(found)
