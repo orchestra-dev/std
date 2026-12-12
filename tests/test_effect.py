@@ -1,4 +1,11 @@
-from asyncio import Barrier, BrokenBarrierError, Queue, get_running_loop, sleep
+from asyncio import (
+    Barrier,
+    BrokenBarrierError,
+    Future,
+    Queue,
+    get_running_loop,
+    sleep,
+)
 from contextlib import (
     AbstractContextManager,
     asynccontextmanager,
@@ -7,6 +14,7 @@ from contextlib import (
 from functools import partial
 from itertools import accumulate
 from re import escape
+from traceback import format_exception
 from typing import Final, Never, Protocol, assert_type, final
 lazy from collections.abc import AsyncGenerator, Callable, Generator, Iterator
 
@@ -15,8 +23,10 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import (
     Cancelled,
+    Defect,
     Effect,
     Ending,
+    Exit,
     Failed,
     Provides,
     Scope,
@@ -35,7 +45,7 @@ from std.effect import (
     settled,
 )
 from std.record import error, record
-from std.result import Err, Ok, Result
+from std.result import Err, Ok, Result, outcome
 from std.runtime import run
 
 
@@ -369,6 +379,99 @@ def test_gathered_raises_the_first_crash_and_notes_the_others() -> None:
     assert raised.value == RefusedError(reason="first")
 
 
+@effect
+async def after(rounds: int, result: Result[int, str]) -> Result[int, str]:
+    for _ in range(rounds):
+        await sleep(0)
+    return result
+
+
+def test_a_race_gives_the_first_success() -> None:
+    raced: Effect[int, str | int] = after(5, Ok(1)) ^ small(2)
+    assert (run(raced), run(halved(4) ^ after(5, Ok(1)))) == (Ok(2), Ok(2))
+
+
+def test_a_race_waits_past_a_failure_for_a_success() -> None:
+    assert (
+        run(halved(3) ^ after(5, Ok(1))),
+        run(after(5, Ok(1)) ^ small(3)),
+    ) == (Ok(1), Ok(1))
+
+
+def test_a_race_of_two_failures_gives_the_last() -> None:
+    assert (
+        run(after(5, Err("slow")) ^ halved(3)),
+        run(halved(3) ^ after(5, Err("slow"))),
+    ) == (Err("slow"), Err("slow"))
+
+
+def test_a_race_of_failures_in_one_round_gives_the_left() -> None:
+    assert (run(halved(3) ^ small(3)), run(small(3) ^ halved(3))) == (
+        Err("3 is odd"),
+        Err(3),
+    )
+
+
+def test_a_race_of_successes_in_one_round_gives_the_left() -> None:
+    assert (run(halved(4) ^ small(1)), run(small(1) ^ halved(4))) == (
+        Ok(2),
+        Ok(1),
+    )
+
+
+def test_a_race_groups_either_way() -> None:
+    slow = after(3, Err("slow"))
+    slower = after(6, Err("slower"))
+    assert (
+        run((slower ^ halved(3)) ^ slow),
+        run(slower ^ (halved(3) ^ slow)),
+    ) == (Err("slower"), Err("slower"))
+
+
+def test_a_race_ends_the_loser_before_it_returns() -> None:
+    journal: Journal = Queue()
+    assert (
+        run(stalled().ensuring(noted(journal, "cleaned")) ^ small(1)),
+        read(journal),
+    ) == (Ok(1), FrozenList(("cleaned",)))
+
+
+def test_a_race_releases_the_losers_scope() -> None:
+    journal: Journal = Queue()
+    holding = resource(journal, "first") >> stalling
+    assert (run(scoped(holding) ^ after(5, Ok(1))), read(journal)) == (
+        Ok(1),
+        FrozenList(("open first", "close first")),
+    )
+
+
+def test_a_limited_race_cancels_both() -> None:
+    journal: Journal = Queue()
+    cleanup = noted(journal, "cleaned")
+    raced = stalled().ensuring(cleanup) ^ stalled().ensuring(cleanup)
+    assert (run(raced.limited(seconds=0.01)), read(journal)) == (
+        Err(TimedOut(seconds=0.01)),
+        FrozenList(("cleaned", "cleaned")),
+    )
+
+
+def test_a_race_raises_an_undeclared_exception_and_cancels_the_other() -> None:
+    journal: Journal = Queue()
+    with pytest.raises(RefusedError) as raised:
+        _ = run(
+            stalled().ensuring(noted(journal, "cleaned")) ^ crashed("closed")
+        )
+    assert (raised.value, read(journal)) == (
+        RefusedError(reason="closed"),
+        FrozenList(("cleaned",)),
+    )
+
+
+def test_a_race_binds_between_both_and_a_handler() -> None:
+    raced = halved(3) ^ halved(4) & small(1) | str
+    assert run(raced) == Ok((2, 1))
+
+
 def test_retried_runs_again_until_it_succeeds() -> None:
     outcomes = iter((Err("first"), Err("second"), Ok(3)))
     assert run(replayed(outcomes).retried(attempts=3)) == Ok(3)
@@ -473,6 +576,24 @@ def test_do_stops_at_a_settled_err() -> None:
     assert (run(checked_then_halved(numbers)), FrozenList(numbers)) == (
         Err(RefusedError(reason="8 is too big")),
         FrozenList((6,)),
+    )
+
+
+SIZES: Final = {"uv": 3}
+
+
+@do
+def looked_up(name: str) -> Steps[int, RefusedError]:
+    size = yield from settled(
+        outcome(SIZES.get(name), otherwise=RefusedError(reason=name))
+    )
+    return size * 2
+
+
+def test_do_takes_an_optional_value_with_a_failure_for_none() -> None:
+    assert (run(looked_up("uv")), run(looked_up("pip"))) == (
+        Ok(6),
+        Err(RefusedError(reason="pip")),
     )
 
 
@@ -1106,6 +1227,69 @@ def test_a_release_sees_how_the_work_ended() -> None:
 
 def stalling_number(_: int) -> Effect[int, str]:
     return stalled()
+
+
+def crashing_number(_: int) -> Effect[int, OSError]:
+    return crashed("closed")
+
+
+def test_a_release_sees_a_defect_when_the_scope_crashes() -> None:
+    endings: Endings = Queue()
+    ended = run(scoped(watched(endings) >> crashing_number).exited()).value
+    assert (ended, read(endings)) == (
+        Defect(exception=RefusedError(reason="closed")),
+        FrozenList((Defect(exception=RefusedError(reason="closed")),)),
+    )
+
+
+type HalfExit = Effect[Exit[int, str], Never]
+
+
+def test_exited_gives_a_value_or_a_declared_failure() -> None:
+    succeeded = halved(8).exited()
+    _ = assert_type(succeeded, HalfExit)
+    assert (run(succeeded), run(halved(3).exited())) == (
+        Ok(Ok(4)),
+        Ok(Err("3 is odd")),
+    )
+
+
+def test_exited_keeps_a_defect_with_its_traceback() -> None:
+    match run(crashed("closed").exited()).value:
+        case Defect(exception=exception):
+            trace = "".join(format_exception(exception))
+            assert (exception, "refuse_with" in trace) == (
+                RefusedError(reason="closed"),
+                True,
+            )
+        case other:
+            pytest.fail(f"expected a defect, got {other!r}")
+
+
+async def cancelled_elsewhere() -> int:
+    waiting: Future[int] = get_running_loop().create_future()
+    _ = waiting.cancel()
+    return await waiting
+
+
+def test_exited_gives_cancelled_when_an_awaited_future_is_cancelled() -> None:
+    abandoned = awaited(cancelled_elsewhere, catch=OSError).exited()
+    assert run(abandoned).value == Cancelled()
+
+
+def test_limited_still_times_out_over_exited() -> None:
+    assert run(stalled().exited().limited(seconds=0.01)) == Err(
+        TimedOut(seconds=0.01)
+    )
+
+
+def test_a_failing_sibling_still_cancels_an_exited_side() -> None:
+    journal: Journal = Queue()
+    watched_side = stalled().exited() >> noted(journal, "continued")
+    assert (run(watched_side & small(3)), read(journal)) == (
+        Err(3),
+        FrozenList(()),
+    )
 
 
 @asynccontextmanager

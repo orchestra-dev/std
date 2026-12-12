@@ -1,12 +1,15 @@
 from asyncio import (
+    FIRST_COMPLETED,
     CancelledError,
     Future,
     Semaphore,
     TaskGroup,
     as_completed,
+    current_task,
     sleep,
     timeout,
     to_thread,
+    wait,
 )
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, suppress
 from contextvars import ContextVar
@@ -54,7 +57,14 @@ class Failed:
 class Cancelled: ...
 
 
-type Ending = Succeeded | Failed | Cancelled
+@final
+@record
+class Defect:
+    exception: BaseException
+
+
+type Exit[T, E] = Ok[T] | Err[E] | Defect | Cancelled
+type Ending = Succeeded | Failed | Defect | Cancelled
 
 
 @final
@@ -221,6 +231,11 @@ class Effect[T, E = Never, R = Never]:
     ) -> Effect[tuple[T, U], E | F, R | S]:
         return gathered((self >> _left, other >> _right)) >> _pair
 
+    def __xor__[U, F, S](
+        self, other: Effect[U, F, S]
+    ) -> Effect[T | U, E | F, R | S]:
+        return Effect(partial(_raced, self, other=other))
+
     def on[X](self, kind: type[X]) -> On[T, E, R, X]:
         return On(self, kind=kind)
 
@@ -241,6 +256,9 @@ class Effect[T, E = Never, R = Never]:
         step: Callable[[E], Effect[object, F, S] | Result[object, F] | object],
     ) -> Effect[T, E | F, R | S]:
         return Effect(partial(_on_failure, self, step=step))
+
+    def exited(self) -> Effect[Exit[T, E], Never, R]:
+        return Effect(partial(_exited, self))
 
     def retried(self, *, attempts: int) -> Effect[T, E, R]:
         return Effect(partial(_retried, self, attempts=attempts))
@@ -522,6 +540,46 @@ async def _caught[T, U, X, F, Rest](
             return success
 
 
+def _cancelled_from_outside() -> bool:
+    match current_task():
+        case None:
+            return True
+        case task:
+            return task.cancelling() == 0
+
+
+@final
+@record
+class _Exiting[T, E]:
+    ended: Future[Exit[T, E]]
+
+    async def __aenter__(self) -> None:
+        return None
+
+    async def __aexit__(
+        self,
+        _kind: type[BaseException] | None,
+        raised: BaseException | None,
+        _trace: TracebackType | None,
+    ) -> bool:
+        match raised:
+            case CancelledError() if _cancelled_from_outside():
+                self.ended.set_result(Cancelled())
+                return True
+            case Exception():
+                self.ended.set_result(Defect(exception=raised))
+                return True
+            case _:
+                return False
+
+
+async def _exited[T, E](found: Effect[T, E, object]) -> Ok[Exit[T, E]]:
+    ended: Future[Exit[T, E]] = Future()
+    async with _Exiting(ended=ended):
+        ended.set_result(await found)
+    return Ok(ended.result())
+
+
 async def _failing_as[T, E, F](
     first: Effect[T, E, object], *, convert: Callable[[E], F]
 ) -> Result[T, F]:
@@ -670,6 +728,36 @@ def each[T, U, F, S](
     return partial(_each, step=step, at_once=at_once)
 
 
+async def _won[T, E](sides: Sequence[Task[Result[T, E]]]) -> Result[T, E]:
+    _ = await wait(sides, return_when=FIRST_COMPLETED)
+    running = FrozenList(side for side in sides if not side.done())
+    finished = FrozenList(side.result() for side in sides if side.done())
+    match FrozenList(found for found in finished if isinstance(found, Ok)):
+        case [success, *_]:
+            for side in running:
+                _ = side.cancel()
+            return success
+        case _ if running:
+            return await _won(running)
+        case _:
+            left, *_ = finished
+            return left
+
+
+async def _raced[T, U, E, F](
+    first: Effect[T, E, object], *, other: Effect[U, F, object]
+) -> Result[T | U, E | F]:
+    try:
+        async with TaskGroup() as group:
+            sides: FrozenList[Task[Result[T | U, E | F]]] = FrozenList((
+                group.create_task(_ran(first)),
+                group.create_task(_ran(other)),
+            ))
+            return await _won(sides)
+    except BaseExceptionGroup as crashed:
+        raise _first_crash(crashed) from None
+
+
 @final
 @record
 class _Left[T]:
@@ -805,7 +893,7 @@ def _ending(raised: BaseException | None) -> Ending:
         case FailedError(error=error):
             return Failed(error=error)
         case _:
-            return Failed(error=raised)
+            return Defect(exception=raised)
 
 
 @final

@@ -1,4 +1,5 @@
-from typing import Never, assert_never, assert_type, final
+from functools import partial
+from typing import Final, Never, assert_never, assert_type, final
 
 import pytest
 
@@ -11,6 +12,7 @@ from std.result import (
     Result,
     collected,
     failing,
+    outcome,
     partitioned,
 )
 
@@ -294,3 +296,29 @@ def test_failing_takes_its_value_type_from_the_rest_of_the_return() -> None:
 
 def test_failing_keeps_the_name_of_the_function() -> None:
     assert halving.__name__ == "halving"
+
+
+@final
+@record
+class Unknown:
+    name: str
+
+
+TOOLS: Final = {"uv": 3}
+
+type VersionOrUnknown = Ok[int] | Err[Unknown]
+
+
+def test_outcome_makes_none_the_given_failure_and_anything_else_ok() -> None:
+    known = outcome(TOOLS.get("uv"), otherwise=Unknown(name="uv"))
+    missing = outcome(TOOLS.get("pip"), otherwise=Unknown(name="pip"))
+    _ = assert_type(known, VersionOrUnknown)
+    assert (known, missing) == (Ok(3), Err(Unknown(name="pip")))
+
+
+def test_outcome_with_a_failure_steps_after_a_result() -> None:
+    located = partial(outcome, otherwise=Unknown(name="pip"))
+    assert (Ok(TOOLS.get("uv")) >> located, Ok(None) >> located) == (
+        Ok(3),
+        Err(Unknown(name="pip")),
+    )
