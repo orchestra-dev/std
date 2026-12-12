@@ -31,6 +31,7 @@ from std.effect import (
     Failed,
     Fork,
     Provides,
+    Random,
     Scope,
     Service,
     Steps,
@@ -49,6 +50,7 @@ from std.effect import (
 from std.record import error, record
 from std.result import Err, Ok, Result, outcome
 from std.runtime import run
+from std.schedule import Times
 
 
 @final
@@ -476,21 +478,21 @@ def test_a_race_binds_between_both_and_a_handler() -> None:
 
 def test_retried_runs_again_until_it_succeeds() -> None:
     outcomes = iter((Err("first"), Err("second"), Ok(3)))
-    assert run(replayed(outcomes).retried(attempts=3)) == Ok(3)
+    assert run(replayed(outcomes).retried(Times(count=2))) == Ok(3)
 
 
-def test_retried_gives_the_last_failure_when_its_attempts_run_out() -> None:
+def test_retried_gives_the_last_failure_when_its_schedule_runs_out() -> None:
     outcomes = iter((Err("first"), Err("second"), Ok(3)))
     assert (
-        run(replayed(outcomes).retried(attempts=2)),
+        run(replayed(outcomes).retried(Times(count=1))),
         FrozenList(outcomes),
     ) == (Err("second"), FrozenList((Ok(3),)))
 
 
-def test_retried_with_one_attempt_runs_once() -> None:
+def test_retried_on_an_empty_schedule_runs_once() -> None:
     outcomes = iter((Err("first"), Ok(2)))
     assert (
-        run(replayed(outcomes).retried(attempts=1)),
+        run(replayed(outcomes).retried(Times(count=0))),
         FrozenList(outcomes),
     ) == (Err("first"), FrozenList((Ok(2),)))
 
@@ -498,9 +500,17 @@ def test_retried_with_one_attempt_runs_once() -> None:
 def test_retried_stops_at_the_first_success() -> None:
     outcomes = iter((Ok(1), Ok(2)))
     assert (
-        run(replayed(outcomes).retried(attempts=3)),
+        run(replayed(outcomes).retried(Times(count=2))),
         FrozenList(outcomes),
     ) == (Ok(1), FrozenList((Ok(2),)))
+
+
+type Retried = Effect[int, str, Random]
+
+
+def test_retried_and_repeated_need_random() -> None:
+    _ = assert_type(replayed(iter(())).retried(Times(count=0)), Retried)
+    _ = assert_type(replayed(iter(())).repeated(Times(count=0)), Retried)
 
 
 def test_limited_fails_an_effect_that_outlasts_its_seconds() -> None:
@@ -881,7 +891,9 @@ def test_each_and_gathered_see_the_services_in_their_tasks() -> None:
 
 
 def test_retried_and_limited_keep_the_requirements() -> None:
-    retried: Effect[int, str, Registry] = sized("uv").retried(attempts=2)
+    retried: Effect[int, str, Registry | Random] = sized("uv").retried(
+        Times(count=1)
+    )
     limited: Effect[int, str | TimedOut, Registry] = sized("uv").limited(
         seconds=60
     )

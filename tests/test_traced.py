@@ -10,6 +10,7 @@ from std.effect import (
     Defect,
     Effect,
     Failed,
+    Random,
     Scope,
     Span,
     Steps,
@@ -25,6 +26,7 @@ from std.effect import (
 from std.record import error, record
 from std.result import Err, Ok, Result
 from std.runtime import run
+from std.schedule import Times
 
 type Spans = Queue[Span]
 
@@ -48,7 +50,9 @@ def read(spans: Spans) -> FrozenList[Span]:
     return FrozenList(spans.get_nowait() for _ in range(spans.qsize()))
 
 
-def recorded[T, E](found: Effect[T, E, Tracer]) -> tuple[Result[T, E], Spans]:
+def recorded[T, E](
+    found: Effect[T, E, Tracer | Random],
+) -> tuple[Result[T, E], Spans]:
     spans: Spans = Queue()
     return run(Tracer.provides(Recording(spans=spans)).provide(found)), spans
 
@@ -211,7 +215,7 @@ def test_retried_exports_one_span_per_attempt() -> None:
     for outcome in (Err("busy"), Err("busy"), Ok(1)):
         outcomes.put_nowait(outcome)
     result, spans = recorded(
-        replayed(outcomes).traced("try").retried(attempts=3)
+        replayed(outcomes).traced("try").retried(Times(count=2))
     )
     assert (result, FrozenList(span.ending for span in read(spans))) == (
         Ok(1),
