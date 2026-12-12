@@ -8,6 +8,7 @@ from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
 from std.result import (
     Err,
+    FailureError,
     Ok,
     Partition,
     Result,
@@ -20,6 +21,7 @@ from std.result import (
     failing,
     outcome,
     partitioned,
+    raised,
     refused,
 )
 
@@ -530,3 +532,20 @@ def test_collected_refusals_give_the_first_or_ok() -> None:
         collected(map(refused, [None, "bad", "worse"])),
         collected(map(refused, [None, None])),
     ) == (Err("bad"), Ok(FrozenList((None, None))))
+
+
+def test_raised_gives_the_value_of_a_success() -> None:
+    assert raised(Ok(1)) == 1
+
+
+def test_raised_raises_a_failure_that_is_an_exception_itself() -> None:
+    failure = OSError("disk gone")
+    with pytest.raises(OSError, match="disk gone") as found:
+        _ = raised(Err(failure))
+    assert found.value is failure
+
+
+def test_raised_raises_failure_error_holding_any_other_failure() -> None:
+    with pytest.raises(FailureError) as found:
+        _ = raised(Err(Bad(text="x")))
+    assert found.value.error == Bad(text="x")
