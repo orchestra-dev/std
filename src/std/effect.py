@@ -56,7 +56,7 @@ class Defect:
     exception: BaseException
 
 
-type Exit[T, E] = Ok[T] | Err[E] | Defect | Cancelled
+type Exit[T, E] = Result[T, E] | Defect | Cancelled
 type Ending = Exit[None, object]
 
 
@@ -353,7 +353,9 @@ class Service[S](Protocol):
 
     @classmethod
     def provides(cls, implementation: S) -> Provides[Self]:
-        return Provides(_Build(tag=cls, build=settled(Ok(implementation))))
+        return Provides(
+            _Build(tag=cls, build=Effect(partial(_given, Ok(implementation))))
+        )
 
     @classmethod
     def built_by[E, Rest = Never](
@@ -575,10 +577,12 @@ async def _built[T, E, F](
         case Ok(services):
             return await _provided(found, services=services)
         case failure:
-            return failure
+            return Err(failure.error)
 
 
-type Steps[T, E, R = Never] = Generator[Effect[object, E, R], None, T]
+type Steps[T, E, R = Never] = Generator[
+    Effect[object, E, R] | Err[E, object], None, T
+]
 
 
 def effect[**P, T, E](
@@ -632,7 +636,7 @@ async def _next[T, U, E, F](
         case Ok(value):
             return await _continued(value, step=step)
         case failure:
-            return failure
+            return Err(failure.error)
 
 
 async def _recovered[T, U, E, F](
@@ -645,24 +649,21 @@ async def _recovered[T, U, E, F](
         case Err(error):
             return await _continued(error, step=handle)
         case success:
-            return success
+            return Ok(success.value)
 
 
 async def _merged[T, E](found: Effect[T, E, object]) -> Ok[T | E]:
     return (await found).merged()
 
 
-async def _handled_if_caught[U, X, F, Rest](
-    split: Ok[X] | Err[Rest],
-    *,
-    handle: Callable[[X], Effect[U, F, object] | Result[U, F] | U]
-    | Effect[U, F, object],
+async def _handled_if_caught[U, F, Rest](
+    split: Result[Awaitable[Result[U, F]], Rest],
 ) -> Result[U, F | Rest]:
     match split:
-        case Ok(caught):
-            return await _continued(caught, step=handle)
+        case Ok(handled):
+            return await handled
         case uncaught:
-            return uncaught
+            return Err(uncaught.error)
 
 
 async def _caught[T, U, X, F, Rest](
@@ -673,12 +674,12 @@ async def _caught[T, U, X, F, Rest](
     | Effect[U, F, object],
 ) -> Result[T | U, F | Rest]:
     match await first:
-        case Err() as failure:
+        case Ok(value):
+            return Ok(value)
+        case failure:
             return await _handled_if_caught(
-                failure.on(kind) | Ok, handle=handle
+                Err(failure.error).on(kind) | partial(_continued, step=handle)
             )
-        case success:
-            return success
 
 
 def _cancelled_from_outside() -> bool:
@@ -947,7 +948,7 @@ async def _kept[T, E](
 
 def _finishing[T, E](
     steps: Steps[T, E, object], *, value: Future[T]
-) -> Generator[Effect[object, E, object]]:
+) -> Generator[Effect[object, E, object] | Err[E, object]]:
     value.set_result((yield from steps))
 
 
@@ -958,7 +959,7 @@ async def _done[T, E](steps: Callable[[], Steps[T, E, object]]) -> Result[T, E]:
         result = await step
         if isinstance(result, Err):
             running.close()
-            return result
+            return Err(result.error)
     return Ok(value.result())
 
 

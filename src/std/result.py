@@ -1,25 +1,22 @@
-from functools import wraps
+from functools import partial, wraps
 from itertools import chain
-from typing import (
-    Final,
-    Never,
-    Protocol,
-    Self,
-    TypeIs,
-    final,
-    overload,
-    override,
+from typing import Final, Never, Protocol, TypeIs, final, overload, override
+lazy from collections.abc import (
+    Callable,
+    Generator,
+    Iterable,
+    Iterator,
+    Sequence,
 )
-lazy from collections.abc import Callable, Iterable, Iterator, Sequence
 
 lazy from _typeshed import DataclassInstance
 
 from std.collections import FrozenList
-from std.record import record
+from std.record import error, record
 
 
 @final
-class Ok[T]:
+class Ok[T, E = Never]:
     __slots__: Sequence[str] = ("_value",)
     __match_args__: Final = ("value",)
 
@@ -42,51 +39,63 @@ class Ok[T]:
     def __repr__(self) -> str:
         return f"Ok({self._value!r})"
 
-    def __rshift__[U, F = Never](
-        self, step: Callable[[T], Ok[U] | Err[F] | U]
-    ) -> Ok[U] | Err[F]:
-        return outcome(step(self._value))
+    def __iter__(self) -> Generator[Err[E, object], None, T]:
+        yield from ()
+        return self._value
 
-    def __or__(self, _: Callable[[Never], object]) -> Ok[T]:
+    def __await__(self) -> Generator[Never, None, Ok[T, E]]:
+        yield from ()
         return self
 
-    @overload
-    def __and__[U](self, other: Ok[U]) -> Ok[tuple[T, U]]: ...
+    def __rshift__[U, F = Never](
+        self, step: Callable[[T], Result[U, F] | U]
+    ) -> Result[U, E | F]:
+        return outcome(step(self._value))
 
-    @overload
-    def __and__[F](self, other: Err[F]) -> Err[F]: ...
+    def __or__[U, F = Never](
+        self, _: Callable[[E], Result[U, F] | U]
+    ) -> Result[T | U, F]:
+        return Ok(self._value)
 
-    def __and__[U, F](self, other: Ok[U] | Err[F]) -> Ok[tuple[T, U]] | Err[F]:
+    def __and__[U, F](self, other: Result[U, F]) -> Result[tuple[T, U], E | F]:
         match other:
             case Ok(value):
                 return Ok((self._value, value))
             case failure:
-                return failure
+                return Err(failure.error)
 
-    def on(self, _: type[object]) -> Self:
-        return self
+    def on[X](self, kind: type[X]) -> _On[T, E, X]:
+        return _On(self, kind=kind)
 
-    def merged(self) -> Ok[T]:
-        return self
+    def merged(self) -> Ok[T | E]:
+        return Ok(self._value)
 
-    def failing_as(self, _: Callable[[Never], object]) -> Ok[T]:
-        return self
+    def failing_as[F](self, _: Callable[[E], F]) -> Result[T, F]:
+        return Ok(self._value)
 
     def on_success[F = Never](
-        self, step: Callable[[T], Ok[object] | Err[F] | object]
-    ) -> Ok[T] | Err[F]:
+        self, step: Callable[[T], Result[object, F] | object]
+    ) -> Result[T, E | F]:
         return _unless_failed(outcome(step(self._value)), kept=self)
 
-    def on_failure(self, _: Callable[[Never], object]) -> Ok[T]:
+    def on_failure[F = Never](
+        self, _: Callable[[E], Result[object, F] | object]
+    ) -> Result[T, E | F]:
         return self
 
 
-def _value(found: Ok[object]) -> object:
+def _value(found: Ok[object, object]) -> object:
     return found.value
 
 
 @final
-class Err[E]:
+@error
+class ResumedError(Exception):
+    error: object
+
+
+@final
+class Err[E, T = Never]:
     __slots__: Sequence[str] = ("_error",)
     __match_args__: Final = ("error",)
 
@@ -109,32 +118,44 @@ class Err[E]:
     def __repr__(self) -> str:
         return f"Err({self._error!r})"
 
-    def __rshift__(self, _: Callable[[Never], object]) -> Err[E]:
+    def __iter__(self) -> Generator[Err[E, object], None, T]:
+        yield self
+        raise ResumedError(error=self._error)
+
+    def __await__(self) -> Generator[Never, None, Err[E, T]]:
+        yield from ()
         return self
+
+    def __rshift__[U, F = Never](
+        self, _: Callable[[T], Result[U, F] | U]
+    ) -> Result[U, E | F]:
+        return Err(self._error)
 
     def __or__[U, F = Never](
-        self, handle: Callable[[E], Ok[U] | Err[F] | U]
-    ) -> Ok[U] | Err[F]:
+        self, handle: Callable[[E], Result[U, F] | U]
+    ) -> Result[T | U, F]:
         return outcome(handle(self._error))
 
-    def __and__(self, _: Ok[object] | Err[object]) -> Err[E]:
-        return self
+    def __and__[U, F](self, _: Result[U, F]) -> Result[tuple[T, U], E | F]:
+        return Err(self._error)
 
-    def on[X](self, kind: type[X]) -> _OnErr[E, X]:
-        return _OnErr(self, kind=kind)
+    def on[X](self, kind: type[X]) -> _On[T, E, X]:
+        return _On(self, kind=kind)
 
-    def merged(self) -> Ok[E]:
+    def merged(self) -> Ok[T | E]:
         return Ok(self._error)
 
-    def failing_as[F](self, convert: Callable[[E], F]) -> Err[F]:
+    def failing_as[F](self, convert: Callable[[E], F]) -> Result[T, F]:
         return Err(convert(self._error))
 
-    def on_success(self, _: Callable[[Never], object]) -> Err[E]:
+    def on_success[F = Never](
+        self, _: Callable[[T], Result[object, F] | object]
+    ) -> Result[T, E | F]:
         return self
 
     def on_failure[F = Never](
-        self, step: Callable[[E], Ok[object] | Err[F] | object]
-    ) -> Err[E | F]:
+        self, step: Callable[[E], Result[object, F] | object]
+    ) -> Result[T, E | F]:
         return _unless_failed(outcome(step(self._error)), kept=self)
 
 
@@ -152,7 +173,7 @@ def _uncaught[X, Rest](
 
 def _split[X, Rest](
     failure: Err[X | Rest], *, kind: type[X]
-) -> Ok[X] | Err[Rest]:
+) -> Result[X, Rest]:
     failures = (failure,)
     return next(
         chain(
@@ -166,39 +187,45 @@ def _split[X, Rest](
     )
 
 
-@final
-class _OnErr[E, X]:
-    __slots__: Sequence[str] = ("_failure", "_kind")
+def _handled[U, X, F, Rest](
+    error: X | Rest, *, kind: type[X], handle: Callable[[X], Result[U, F] | U]
+) -> Result[U, F | Rest]:
+    match _split(Err(error), kind=kind):
+        case Ok(caught):
+            return outcome(handle(caught))
+        case uncaught:
+            return Err(uncaught.error)
 
-    def __init__(self, failure: Err[E], /, *, kind: type[X]) -> None:
-        self._failure: Final[Err[E]] = failure
+
+@final
+class _On[T, E, X]:
+    __slots__: Sequence[str] = ("_found", "_kind")
+
+    def __init__(self, found: Result[T, E], /, *, kind: type[X]) -> None:
+        self._found: Final[Result[T, E]] = found
         self._kind: Final[type[X]] = kind
 
     @overload
     def __or__[U, F = Never](
-        self: _OnErr[X, X], handle: Callable[[X], Ok[U] | Err[F] | U]
-    ) -> Ok[U] | Err[F]: ...
+        self: _On[T, X, X], handle: Callable[[X], Result[U, F] | U]
+    ) -> Result[T | U, F]: ...
 
     @overload
     def __or__[U, F = Never, Rest = Never](
-        self: _OnErr[X | Rest, X], handle: Callable[[X], Ok[U] | Err[F] | U]
-    ) -> Ok[U] | Err[F | Rest]: ...
+        self: _On[T, X | Rest, X], handle: Callable[[X], Result[U, F] | U]
+    ) -> Result[T | U, F | Rest]: ...
 
     def __or__[U, F, Rest](
-        self: _OnErr[X | Rest, X], handle: Callable[[X], Ok[U] | Err[F] | U]
-    ) -> Ok[U] | Err[F | Rest]:
-        match _split(self._failure, kind=self._kind):
-            case Ok(caught):
-                return outcome(handle(caught))
-            case uncaught:
-                return uncaught
+        self: _On[T, X | Rest, X], handle: Callable[[X], Result[U, F] | U]
+    ) -> Result[T | U, F | Rest]:
+        return self._found | partial(_handled, kind=self._kind, handle=handle)
 
 
-def _error(found: Err[object]) -> object:
+def _error(found: Err[object, object]) -> object:
     return found.error
 
 
-type Result[T, E] = Ok[T] | Err[E]
+type Result[T, E] = Ok[T, E] | Err[E, T]
 
 
 def _settled(found: object) -> TypeIs[Result[object, object]]:
@@ -246,10 +273,12 @@ def failing[X: DataclassInstance](kind: type[X], /) -> _Failing[X]:
     return decorate
 
 
-def _unless_failed[K, F](seen: Result[object, F], *, kept: K) -> K | Err[F]:
+def _unless_failed[T, E, F](
+    seen: Result[object, F], *, kept: Result[T, E]
+) -> Result[T, E | F]:
     match seen:
-        case Err() as failure:
-            return failure
+        case Err(error):
+            return Err(error)
         case _:
             return kept
 
@@ -266,8 +295,8 @@ def _through_failure[T, E](
 def collected[T, E](found: Iterable[Result[T, E]]) -> Result[FrozenList[T], E]:
     items = FrozenList(_through_failure(found))
     match next(reversed(items), None):
-        case Err() as failure:
-            return failure
+        case Err(error):
+            return Err(error)
         case _:
             return Ok(
                 FrozenList(item.value for item in items if isinstance(item, Ok))
