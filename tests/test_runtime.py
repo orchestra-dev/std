@@ -1,14 +1,27 @@
 import time
 from asyncio import sleep
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from functools import partial
+from gc import collect
 from random import SystemRandom
 from typing import Final, Never, assert_type, final
+from warnings import catch_warnings, simplefilter
 
-from std.effect import Clock, ClockPort, Random, TimedOut, effect, threaded
+import pytest
+
+from std.effect import (
+    Clock,
+    ClockPort,
+    Random,
+    TimedOut,
+    effect,
+    settled,
+    threaded,
+)
 from std.record import record
 from std.result import Err, Ok, Result
-from std.runtime import SystemClock, TestClock, run
+from std.runtime import NestedRunError, SystemClock, TestClock, run
 from std.schedule import RandomPort
 
 type Counted = Ok[int]
@@ -101,3 +114,22 @@ def test_a_test_clock_holds_time_while_blocking_work_runs() -> None:
     blocking = threaded(partial(time.sleep, 0.05)).limited(seconds=0.01)
     assert run(blocking, clock=clock) == Ok(None)
     assert clock.now() == new_year
+
+
+def nested(_: int) -> Ok[int]:
+    return run(settled(Ok(2)))
+
+
+def test_run_under_a_running_loop_points_to_the_outer_run() -> None:
+    with pytest.raises(NestedRunError, match="already running") as raised:
+        _ = run(settled(Ok(1)) >> nested)
+    assert "outer run" in str(raised.value)
+
+
+def test_run_under_a_running_loop_leaves_no_coroutine_unawaited() -> None:
+    with catch_warnings(record=True) as caught:
+        simplefilter("always")
+        with suppress(NestedRunError):
+            _ = run(settled(Ok(1)) >> nested)
+        _ = collect()
+    assert [str(warning.message) for warning in caught] == []

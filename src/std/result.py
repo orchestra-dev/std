@@ -274,6 +274,19 @@ def outcome(
     return Ok(found)
 
 
+def caught[T, X: Exception, E = Never](
+    work: Callable[[], Result[T, E] | T],
+    /,
+    *,
+    catch: type[X] | Sequence[type[X]],
+) -> Result[T, E | X]:
+    kinds = tuple(catch) if isinstance(catch, Sequence) else (catch,)
+    try:
+        return outcome(work())
+    except kinds as error:
+        return Err(error)
+
+
 class _Failing[X](Protocol):
     def __call__[**P, T](
         self, work: Callable[P, T | X]

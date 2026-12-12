@@ -1,7 +1,7 @@
 import re
 from functools import cache, partial
 from tomllib import TOMLDecodeError, loads
-from typing import Annotated, Final, TypeIs, final
+from typing import Annotated, Final, TypeIs, get_args, get_origin
 lazy from collections.abc import Mapping, Sequence
 
 from pydantic import (
@@ -13,10 +13,9 @@ from pydantic import (
     ValidationError,
     with_config,
 )
-from pydantic_core import PydanticSerializationError, to_json
+from pydantic_core import ErrorDetails, PydanticSerializationError, to_json
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record
+from std.collections import FrozenOrderedDict
 from std.result import Err, Ok, Result
 from std.schema import Malformed
 
@@ -64,35 +63,57 @@ def _allows_untyped(value: object) -> bool:
     return _is_sequence(value) and any(map(_allows_untyped, value))
 
 
-def _leading(location: object) -> object:
-    return next(iter(location), None) if _is_sequence(location) else None
+def _schema_name(schema: object) -> str:
+    underlying, *_ = (
+        get_args(schema) if get_origin(schema) is Annotated else (schema,)
+    )
+    return getattr(underlying, "__name__", None) or str(underlying)
 
 
-@final
-@record
-class _Refused:
-    origin: str
-    name: str
-    count: int
+def _path(location: Sequence[int | str]) -> str:
+    return "".join(
+        f"[{part}]" if isinstance(part, int) else f".{part}"
+        for part in location
+    ).removeprefix(".")
 
 
-def _refusal_message(
-    refused: _Refused, *, fields: object, locations: Sequence[object]
+_KINDS: Final = FrozenOrderedDict.of({
+    "missing": "missing",
+    "extra_forbidden": "unknown field",
+    "unexpected_keyword_argument": "unknown field",
+    "value_error": "invalid value",
+    "assertion_error": "invalid value",
+})
+
+
+def _kind(kind: str, *, message: str) -> str:
+    described = (
+        f"expected {message.removeprefix('Input should be ')}"
+        if message.startswith("Input should be ")
+        else message[:1].lower() + message[1:]
+    )
+    return _KINDS.get(kind, described)
+
+
+def _refusal(detail: ErrorDetails) -> str:
+    path = _path(detail.get("loc"))
+    described = _kind(detail.get("type"), message=detail.get("msg"))
+    return f"{path}: {described}" if path else described
+
+
+_LISTED: Final = 10
+
+
+def _validation_message(
+    origin: str, *, schema: object, error: ValidationError
 ) -> str:
-    present = (
-        fields if _is_mapping(fields) else FrozenOrderedDict[object, object]()
+    details = error.errors(
+        include_context=False, include_input=False, include_url=False
     )
-    named_fields = FrozenOrderedSet(
-        field
-        for location in locations
-        if isinstance(field := _leading(location), str) and field in present
-    )
-    location = f" in {', '.join(named_fields)}" if named_fields else ""
-    noun = "error" if refused.count == 1 else "errors"
-    return (
-        f"Invalid {refused.origin} for {refused.name}{location}"
-        f" ({refused.count} validation {noun})"
-    )
+    listed = "; ".join(map(_refusal, details[:_LISTED]))
+    rest = len(details) - _LISTED
+    more = f"; and {rest} more" if rest > 0 else ""
+    return f"Invalid {origin} for {_schema_name(schema)}: {listed}{more}"
 
 
 @cache
@@ -102,31 +123,16 @@ def _adapter[T](schema: type[T]) -> Result[TypeAdapter[T], Malformed]:
     except PydanticUserError as error:
         return Err(
             Malformed(
-                message=f"The schema for {schema.__name__} doesn't compile: {error}"
+                message=f"The schema for {_schema_name(schema)} doesn't compile: {error}"
             )
         )
     if _allows_untyped(compiled.core_schema):
         return Err(
             Malformed(
-                message=f"The schema for {schema.__name__} allows untyped values"
+                message=f"The schema for {_schema_name(schema)} allows untyped values"
             )
         )
     return Ok(compiled)
-
-
-def _validation_message[T](
-    origin: str, *, schema: type[T], error: ValidationError
-) -> str:
-    details = error.errors(
-        include_context=False, include_input=False, include_url=False
-    )
-    return _refusal_message(
-        _Refused(
-            origin=origin, name=schema.__name__, count=error.error_count()
-        ),
-        fields=getattr(schema, "__annotations__", None),
-        locations=FrozenList(detail.get("loc") for detail in details),
-    )
 
 
 def decoded_json[T](text: str, *, schema: type[T]) -> Result[T, Malformed]:
@@ -151,13 +157,19 @@ def _json_decoded[T](
 
 
 def validated[T](value: object, *, schema: type[T]) -> Result[T, Malformed]:
+    return _validated(value, schema=schema, origin="data")
+
+
+def _validated[T](
+    value: object, *, schema: type[T], origin: str
+) -> Result[T, Malformed]:
     return _adapter(schema) >> partial(
-        _validated_by, value=value, schema=schema
+        _validated_by, value=value, schema=schema, origin=origin
     )
 
 
 def _validated_by[T](
-    adapter: TypeAdapter[T], *, value: object, schema: type[T]
+    adapter: TypeAdapter[T], *, value: object, schema: type[T], origin: str
 ) -> Result[T, Malformed]:
     try:
         _ = adapter.validate_json(
@@ -166,11 +178,13 @@ def _validated_by[T](
         )
         return Ok(adapter.validate_python(value))
     except PydanticSerializationError:
-        return Err(Malformed(message=f"Invalid data for {schema.__name__}"))
+        return Err(
+            Malformed(message=f"Invalid {origin} for {_schema_name(schema)}")
+        )
     except ValidationError as error:
         return Err(
             Malformed(
-                message=_validation_message("data", schema=schema, error=error)
+                message=_validation_message(origin, schema=schema, error=error)
             )
         )
 
@@ -184,4 +198,4 @@ def decoded_toml[T](text: str, *, schema: type[T]) -> Result[T, Malformed]:
                 message=f"Invalid TOML at line {error.lineno}, column {error.colno}"
             )
         )
-    return validated(contents, schema=schema)
+    return _validated(contents, schema=schema, origin="TOML")

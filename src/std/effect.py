@@ -257,11 +257,17 @@ class Effect[T, E = Never, R = Never]:
     def exited(self) -> Effect[Exit[T, E], Never, R]:
         return Effect(partial(_exited, self))
 
-    def retried(self, schedule: Schedule, /) -> Effect[T, E, R | Random]:
-        return Effect(partial(_rerun, self, schedule=schedule, again=Err))
+    def retried(
+        self, schedule: Schedule, /, *, on: type[object] = object
+    ) -> Effect[T, E, R | Random]:
+        again = partial(_failed_with, kind=on)
+        return Effect(partial(_rerun, self, schedule=schedule, again=again))
 
-    def repeated(self, schedule: Schedule, /) -> Effect[T, E, R | Random]:
-        return Effect(partial(_rerun, self, schedule=schedule, again=Ok))
+    def repeated(
+        self, schedule: Schedule, /, *, until: Callable[[T], bool] | None = None
+    ) -> Effect[T, E, R | Random]:
+        again = partial(_unmet, until=until)
+        return Effect(partial(_rerun, self, schedule=schedule, again=again))
 
     def limited(self, *, seconds: float) -> Effect[T, E | TimedOut, R]:
         return Effect(partial(_limited, self, seconds=seconds))
@@ -291,7 +297,7 @@ class Effect[T, E = Never, R = Never]:
                 _traced,
                 self,
                 name=name,
-                attributes=FrozenOrderedDict(attributes),
+                attributes=FrozenOrderedDict.of(attributes),
             )
         )
 
@@ -437,8 +443,8 @@ class _Open:
         )
         self._name: Final[str] = name
         self._started_ns: Final[int] = time_ns()
-        self._attributes: FrozenOrderedDict[str, Attribute] = FrozenOrderedDict(
-            attributes
+        self._attributes: FrozenOrderedDict[str, Attribute] = (
+            FrozenOrderedDict.of(attributes)
         )
 
     @property
@@ -475,11 +481,13 @@ def _ending_attributes(ending: Ending) -> FrozenOrderedDict[str, Attribute]:
         case Ok():
             return FrozenOrderedDict()
         case Err(error):
-            return FrozenOrderedDict({"error.type": type(error).__name__})
+            return FrozenOrderedDict.of({"error.type": type(error).__name__})
         case Defect(exception=exception):
-            return FrozenOrderedDict({"error.type": type(exception).__name__})
+            return FrozenOrderedDict.of({
+                "error.type": type(exception).__name__
+            })
         case _:
-            return FrozenOrderedDict({"std.cancelled": True})
+            return FrozenOrderedDict.of({"std.cancelled": True})
 
 
 def _result_ending[T, E](result: Result[T, E]) -> Ending:
@@ -521,7 +529,7 @@ async def _annotated(
 def annotated(
     attributes: Mapping[str, Attribute], /
 ) -> Effect[None, Never, Tracer]:
-    return Effect(partial(_annotated, FrozenOrderedDict(attributes)))
+    return Effect(partial(_annotated, FrozenOrderedDict.of(attributes)))
 
 
 async def _given[T, E](result: Result[T, E]) -> Result[T, E]:
@@ -551,7 +559,7 @@ async def _provided[T, E](
 
 
 def _serving(implementation: object, *, tag: type) -> _Services:
-    return FrozenOrderedDict({
+    return FrozenOrderedDict.of({
         tag: _Provided(tag=tag, implementation=implementation)
     })
 
@@ -1093,15 +1101,29 @@ async def _rerun[T, E](
     found: Effect[T, E, object],
     *,
     schedule: Schedule,
-    again: type[Ok[object] | Err[object]],
+    again: Callable[[Result[T, E]], bool],
 ) -> Result[T, E]:
     for delay in schedule.delays(random=_found(Random)):
         match await found:
-            case ran if isinstance(ran, again):
+            case ran if again(ran):
                 await sleep(delay)
             case ended:
                 return ended
     return await found
+
+
+def _failed_with(ran: Result[object, object], *, kind: type[object]) -> bool:
+    return isinstance(ran, Err) and isinstance(ran.error, kind)
+
+
+def _unmet[T](
+    ran: Result[T, object], *, until: Callable[[T], bool] | None
+) -> bool:
+    match ran:
+        case Ok(value):
+            return until is None or not until(value)
+        case _:
+            return False
 
 
 async def _limited[T, E](

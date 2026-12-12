@@ -1,5 +1,10 @@
 import asyncio
-from asyncio import AbstractEventLoop, EventLoop, SelectorEventLoop
+from asyncio import (
+    AbstractEventLoop,
+    EventLoop,
+    SelectorEventLoop,
+    get_running_loop,
+)
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -9,8 +14,21 @@ from typing import Final, Never, Protocol, final, overload, override
 lazy from collections.abc import Callable, Sequence
 
 from std.effect import Clock, Effect, Random
+from std.record import error
 from std.result import Ok, Result
 from std.schedule import RandomPort
+
+
+@final
+@error
+class NestedRunError(Exception):
+    @override
+    def __str__(self) -> str:
+        return (
+            "run was called while an event loop is already running. run"
+            " belongs at the program's edge: return the effect and let the"
+            " outer run await it."
+        )
 
 
 class Timekeeper(Protocol):
@@ -154,6 +172,14 @@ _system_clock: Final = SystemClock()
 _system_random: Final = SystemRandom()
 
 
+def _refuse_nested_run() -> None:
+    try:
+        _ = get_running_loop()
+    except RuntimeError:
+        return
+    raise NestedRunError
+
+
 async def _ran[T, E](found: Effect[T, E]) -> Result[T, E]:
     return await found
 
@@ -182,5 +208,6 @@ def run[T, E](
     clock: Timekeeper = _system_clock,
     random: RandomPort = _system_random,
 ) -> Result[T, E]:
+    _refuse_nested_run()
     services = Clock.provides(clock) & Random.provides(random)
     return asyncio.run(_ran(services.provide(found)), loop_factory=clock.loop)

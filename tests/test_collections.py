@@ -1,9 +1,13 @@
 import collections.abc
 from collections.abc import Mapping, Sequence
+from importlib.resources import files
+from pathlib import Path
+from sys import executable
 from typing import Final, TypedDict, assert_type, final
 
 import pytest
 from hypothesis import given, strategies
+from nodejs_wheel.executable import call_node
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from std.collections import (
@@ -24,6 +28,12 @@ tables: Final = strategies.dictionaries(
     strategies.text(max_size=2), strategies.integers(), max_size=8
 )
 
+
+TESTS: Final = Path(__file__).parent
+
+NESTED_PAIRS: Final = TESTS / "fixtures" / "nested_pairs.txt"
+
+TYPE_CHECK_BUDGET_SECONDS: Final = 30
 
 SHELF: Final = b'{"titles":[2,1],"tags":["b","a"],"rows":{"top":[3]}}'
 
@@ -124,7 +134,7 @@ def test_dict_keeps_insertion_order_and_last_value(
 def test_dict_merge_matches_dict_merge(
     left: Mapping[str, int], right: Mapping[str, int]
 ) -> None:
-    merged = FrozenOrderedDict(left) | right
+    merged = FrozenOrderedDict.of(left) | right
     expected = {**left, **right}
     assert FrozenList(merged.items()) == FrozenList(expected.items())
     assert isinstance(merged, FrozenOrderedDict)
@@ -146,7 +156,7 @@ def test_dict_hash_ignores_order(
 def test_views_are_ordered_sets(
     entries: Mapping[str, int], other: Sequence[str]
 ) -> None:
-    table = FrozenOrderedDict(entries)
+    table = FrozenOrderedDict.of(entries)
     keys = table.keys()
     assert isinstance(keys, OrderedSet)
     assert isinstance(table.values(), OrderedCollection)
@@ -188,11 +198,11 @@ def test_capabilities() -> None:
 def test_representations() -> None:
     assert repr(FrozenList(("a",))) == "FrozenList(('a',))"
     assert repr(FrozenOrderedSet(("b", "a"))) == "FrozenOrderedSet(['b', 'a'])"
-    assert repr(FrozenOrderedDict({"b": 1})) == "FrozenOrderedDict({'b': 1})"
+    assert repr(FrozenOrderedDict.of({"b": 1})) == "FrozenOrderedDict({'b': 1})"
 
 
 def test_tuple_keys_and_pairs_infer_their_types() -> None:
-    pair_keyed = FrozenOrderedDict({("a", 1): b"x"})
+    pair_keyed = FrozenOrderedDict.of({("a", 1): b"x"})
     paired = FrozenOrderedDict({"a": 1}.items())
     _ = assert_type(pair_keyed, PairKeyed)
     _ = assert_type(paired, Paired)
@@ -295,3 +305,21 @@ def test_pydantic_reads_bare_collections_as_any_items(
     read = adapter.validate_json(payload)
     assert type(read) is schema
     assert adapter.dump_json(read) == payload
+
+
+def test_nested_pair_generators_type_check_within_budget(
+    tmp_path: Path,
+) -> None:
+    module = tmp_path / "nested_pairs.py"
+    _ = module.write_text(NESTED_PAIRS.read_text())
+    checked = call_node(
+        str(files("basedpyright") / "index.js"),
+        "--pythonpath",
+        executable,
+        str(module),
+        return_completed_process=True,
+        cwd=TESTS.parent,
+        timeout=TYPE_CHECK_BUDGET_SECONDS,
+        capture_output=True,
+    )
+    assert checked.returncode == 0, checked.stdout

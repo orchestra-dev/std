@@ -1,5 +1,5 @@
 from asyncio import Queue, sleep
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Callable, Sequence
 from functools import partial
 from itertools import accumulate
 from operator import add
@@ -223,6 +223,75 @@ def test_a_stream_ends_at_its_first_failure_and_closes_its_source() -> None:
         *(f"read {n}" for n in range(6)),
         "closed",
     ))
+
+
+async def bad_in_the_middle(
+    journal: Journal,
+) -> AsyncGenerator[Result[int, str]]:
+    try:
+        yield await sleep(0, Ok(1))
+        yield await sleep(0, Err("bad"))
+        yield await sleep(0, Ok(3))
+    finally:
+        journal.put_nowait("closed")
+
+
+def merged(found: TextFailing) -> Shown:
+    return found.merged()
+
+
+def handled(found: TextFailing) -> Recovered:
+    return found | zero
+
+
+def handled_on(found: TextFailing) -> Recovered:
+    return found.on(str) | zero
+
+
+def kept_merged(found: TextFailing) -> Shown:
+    return found.kept(bool).merged()
+
+
+def chunked_merged(found: TextFailing) -> Stream[FrozenList[int] | str]:
+    return found.chunked(2).merged()
+
+
+def taken_merged(found: TextFailing) -> Shown:
+    return found.taken(3).merged()
+
+
+def each_merged(found: TextFailing) -> Shown:
+    return found.each(doubled, at_once=2).merged()
+
+
+type Ending = Callable[[TextFailing], Stream[object]]
+
+
+@pytest.mark.parametrize(
+    ("ending", "expected"),
+    [
+        (merged, (1, "bad")),
+        (handled, (1, 0)),
+        (handled_on, (1, 0)),
+        (kept_merged, (1, "bad")),
+        (chunked_merged, (FrozenList((1,)), "bad")),
+        (taken_merged, (1, "bad")),
+        (each_merged, (2, "bad")),
+    ],
+)
+def test_every_stream_ends_at_its_first_failure_and_closes_its_source(
+    ending: Ending, expected: Sequence[object]
+) -> None:
+    journal: Journal = Queue()
+    built = (
+        Stream(partial(bad_in_the_middle, journal)),
+        stream(bad_in_the_middle)(journal),
+    )
+    assert (
+        tuple(run(ending(found).collected()) for found in built)
+        == (Ok(FrozenList(expected)),) * 2
+    )
+    assert read(journal) == FrozenList(("closed", "closed"))
 
 
 def test_each_run_starts_the_stream_again() -> None:

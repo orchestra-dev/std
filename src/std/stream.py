@@ -192,7 +192,9 @@ class Stream[T, E = Never, R = Never]:
                 _around,
                 self,
                 around=partial(
-                    _traced, name=name, attributes=FrozenOrderedDict(attributes)
+                    _traced,
+                    name=name,
+                    attributes=FrozenOrderedDict.of(attributes),
                 ),
             )
         )
@@ -346,20 +348,12 @@ def streamed[T, E, R](
             return Stream(partial(_values, found))
 
 
-def _never(_: object) -> bool:
-    return False
-
-
 def stream[**P, T, E](
     work: Callable[P, AsyncGenerator[Result[T, E]]],
 ) -> Callable[P, Stream[T, E]]:
     @wraps(work)
     def made(*args: P.args, **kwargs: P.kwargs) -> Stream[T, E]:
-        return Stream(
-            partial(
-                _until, Stream(partial(work, *args, **kwargs)), stops=_never
-            )
-        )
+        return Stream(partial(work, *args, **kwargs))
 
     return made
 
@@ -431,23 +425,37 @@ def _continued[A, X, U, F](
             return failure(item.error)
 
 
+async def _through_failure[T, E](
+    pulled: AsyncGenerator[Result[T, E]],
+) -> AsyncGenerator[Result[T, E]]:
+    try:
+        async for item in pulled:
+            yield item
+            if isinstance(item, Err):
+                return
+    finally:
+        await pulled.aclose()
+
+
+def _pulled[T, E](found: Stream[T, E, object]) -> AsyncGenerator[Result[T, E]]:
+    return _through_failure(found.pulled())
+
+
 async def _bound[A, X, U, F](
     found: Stream[A, X, object],
     *,
     success: Callable[[A], Stream[U, F, object]],
     failure: Callable[[X], Stream[U, F, object]],
 ) -> AsyncGenerator[Result[U, F]]:
-    pulled = found.pulled()
+    pulled = _pulled(found)
     try:
         async for item in pulled:
-            following = _continued(
-                item, success=success, failure=failure
-            ).pulled()
+            following = _pulled(
+                _continued(item, success=success, failure=failure)
+            )
             try:
                 async for each in following:
                     yield each
-                    if isinstance(each, Err):
-                        return
             finally:
                 await following.aclose()
     finally:
@@ -457,11 +465,11 @@ async def _bound[A, X, U, F](
 async def _until[T, E](
     found: Stream[T, E, object], *, stops: Callable[[T], bool]
 ) -> AsyncGenerator[Result[T, E]]:
-    pulled = found.pulled()
+    pulled = _pulled(found)
     try:
         async for item in pulled:
             yield item
-            if not isinstance(item, Ok) or stops(item.value):
+            if isinstance(item, Ok) and stops(item.value):
                 return
     finally:
         await pulled.aclose()
@@ -470,7 +478,7 @@ async def _until[T, E](
 async def _kept[T, E](
     found: Stream[T, E, object], *, keeps: Callable[[T], bool]
 ) -> AsyncGenerator[Result[T, E]]:
-    pulled = found.pulled()
+    pulled = _pulled(found)
     try:
         async for item in pulled:
             if isinstance(item, Ok) and not keeps(item.value):
@@ -483,7 +491,7 @@ async def _kept[T, E](
 async def _taken[T, E](
     found: Stream[T, E, object], *, count: int
 ) -> AsyncGenerator[Result[T, E]]:
-    pulled = found.pulled()
+    pulled = _pulled(found)
     try:
         for _ in range(count):
             if isinstance(item := await anext(pulled, _ended), _Ended):
@@ -515,7 +523,7 @@ def _grouped[T, E](
 async def _chunked[T, E](
     found: Stream[T, E, object], *, size: int
 ) -> AsyncGenerator[Result[FrozenList[T], E]]:
-    pulled = found.pulled()
+    pulled = _pulled(found)
     try:
         while chunk := [item async for item in _up_to(pulled, count=size)]:
             for grouped in _grouped(chunk):
@@ -557,13 +565,11 @@ async def _closed(pulls: Iterable[AsyncGenerator[object]]) -> None:
 async def _zipped[T, U, E, F](
     found: Stream[T, E, object], *, other: Stream[U, F, object]
 ) -> AsyncGenerator[Result[tuple[T, U], E | F]]:
-    left = found.pulled()
-    right = other.pulled()
+    left = _pulled(found)
+    right = _pulled(other)
     try:
         while not isinstance(pair := await _paired(left, right=right), _Ended):
             yield pair
-            if isinstance(pair, Err):
-                return
     finally:
         await _closed((left, right))
 
@@ -582,15 +588,13 @@ async def _limited[T, E](
     found: Stream[T, E, object], *, seconds: float
 ) -> AsyncGenerator[Result[T, E | TimedOut]]:
     deadline = get_running_loop().time() + seconds
-    pulled = found.pulled()
+    pulled = _pulled(found)
     try:
         while not isinstance(
             item := await _before(pulled, deadline=deadline, seconds=seconds),
             _Ended,
         ):
             yield item
-            if isinstance(item, Err):
-                return
     finally:
         await pulled.aclose()
 
@@ -607,7 +611,7 @@ async def _closed_then(
 async def _ensured[T, E](
     found: Stream[T, E, object], *, cleanup: Effect[object, Never, object]
 ) -> AsyncGenerator[Result[T, E]]:
-    pulled = found.pulled()
+    pulled = _pulled(found)
     try:
         async for item in pulled:
             yield item
@@ -670,7 +674,7 @@ async def _pumped[T, E](
     demand: Queue[_Pull | _Ended],
     supply: Queue[Result[T, E] | _Ended],
 ) -> Result[None, E]:
-    pulled = found.pulled()
+    pulled = _pulled(found)
     try:
         return await _supplied(pulled, demand=demand, supply=supply)
     except Exception:
@@ -716,8 +720,6 @@ async def _around[T, E](
             item := await _asked(demand, supply=supply), _Ended
         ):
             yield item
-            if isinstance(item, Err):
-                break
     except BaseException as raised:
         await _let_go(pumping, demand=demand, raised=raised)
         raise
@@ -802,7 +804,7 @@ async def _assigned_each[A, U, X](
     work: Queue[_Job[A, U, X] | _Ended],
     opened: Callable[[], Awaitable[_Lane[U, X]]],
 ) -> None:
-    async with aclosing(found.pulled()) as pulled:
+    async with aclosing(_pulled(found)) as pulled:
         async for item in pulled:
             await _assigned(item, work=work, opened=opened)
 
@@ -830,7 +832,7 @@ async def _fed[A, U, X](
 async def _ran_job[A, U, F](
     job: _Job[A, U, F], *, step: Callable[[A], Stream[U, F, object]]
 ) -> None:
-    async with aclosing(step(job.value).pulled()) as following:
+    async with aclosing(_pulled(step(job.value))) as following:
         async for item in following:
             await job.into.put(item)
 
@@ -954,8 +956,6 @@ async def _each_at_once[A, X, U, F](
         while not isinstance(arrival := await lanes.outputs.get(), _Ended):
             for item in _delivered(arrival):
                 yield item
-            if isinstance(arrival, Err):
-                return
     finally:
         await _interrupted(forks)
 
@@ -963,7 +963,7 @@ async def _each_at_once[A, X, U, F](
 async def _collected[T, E](
     found: Stream[T, E, object],
 ) -> Result[FrozenList[T], E]:
-    async with aclosing(found.pulled()) as pulled:
+    async with aclosing(_pulled(found)) as pulled:
         return std.result.collected([item async for item in pulled])
 
 
@@ -978,7 +978,7 @@ def _nothing(_: object) -> None:
 
 
 async def _drained[E](found: Stream[object, E, object]) -> Result[None, E]:
-    async with aclosing(found.pulled()) as pulled:
+    async with aclosing(_pulled(found)) as pulled:
         failures = [item async for item in pulled if isinstance(item, Err)]
     return std.result.collected(failures) >> _nothing
 

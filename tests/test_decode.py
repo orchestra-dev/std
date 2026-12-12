@@ -4,6 +4,7 @@ from typing import Annotated, Final, TypedDict, final
 lazy from collections.abc import Mapping, Sequence
 
 import pytest
+from hypothesis import given, strategies
 from pydantic import Field
 
 from std.collections import FrozenList, FrozenOrderedDict
@@ -19,7 +20,7 @@ from std.result import Err, Ok, Result
 from std.schema import JsonValue, Malformed, TomlValue
 
 TABLE: Final = '{"a": 1}'
-A_IS_ONE: Final = Ok(FrozenOrderedDict({"a": 1}))
+A_IS_ONE: Final = Ok(FrozenOrderedDict.of({"a": 1}))
 
 
 class Pair(TypedDict, closed=True):
@@ -65,6 +66,26 @@ class Right(TypedDict, closed=True):
     kind: int
 
 
+@final
+@closed_record
+@record
+class Fault:
+    case: str
+
+
+@final
+@closed_record
+@record
+class Faults:
+    fault: FrozenList[Fault]
+
+
+@final
+@record
+class Renamed:
+    wire: Annotated[int, Field(alias="wire-key")]
+
+
 def message(decoded: Result[object, Malformed]) -> str:
     assert isinstance(decoded, Err)
     return decoded.error.message
@@ -77,11 +98,11 @@ def value[T](decoded: Result[T, Malformed]) -> T:
 
 def test_toml_requires_the_declared_field_type() -> None:
     assert decoded_toml("enabled = true", schema=dict[str, bool]) == Ok(
-        FrozenOrderedDict({"enabled": True})
+        FrozenOrderedDict.of({"enabled": True})
     )
     assert message(
         decoded_toml('enabled = "true"', schema=dict[str, bool])
-    ) == ("Invalid data for dict (1 validation error)")
+    ) == ("Invalid TOML for dict: enabled: expected a valid boolean")
 
 
 def test_toml_syntax_error_reports_location_without_content() -> None:
@@ -95,10 +116,10 @@ def test_toml_syntax_error_reports_location_without_content() -> None:
 
 def test_toml_keeps_infinity_and_dates() -> None:
     assert decoded_toml("limit = inf", schema=dict[str, float]) == Ok(
-        FrozenOrderedDict({"limit": inf})
+        FrozenOrderedDict.of({"limit": inf})
     )
     assert decoded_toml("on = 2026-12-11", schema=dict[str, TomlValue]) == Ok(
-        FrozenOrderedDict({"on": date(2026, 12, 11)})
+        FrozenOrderedDict.of({"on": date(2026, 12, 11)})
     )
 
 
@@ -119,7 +140,7 @@ def test_a_schema_that_allows_untyped_values_is_refused(
 
 def test_a_schema_typing_its_added_fields_is_accepted() -> None:
     assert decoded_json('{"a": 1, "b": 2}', schema=Counted) == Ok(
-        FrozenOrderedDict({"a": 1, "b": 2})
+        FrozenOrderedDict.of({"a": 1, "b": 2})
     )
 
 
@@ -149,30 +170,85 @@ def test_json_keeps_non_json_number_literals_inside_strings() -> None:
 def test_json_decodes_strictly_into_any_json_value() -> None:
     assert decoded_json(TABLE, schema=dict[str, JsonValue]) == A_IS_ONE
     assert message(decoded_json('{"a": "1"}', schema=dict[str, int])) == (
-        "Invalid JSON for dict (1 validation error)"
+        "Invalid JSON for dict: a: expected a valid integer"
     )
 
 
-def test_a_refusal_names_the_declared_fields_it_failed_and_counts_errors() -> (
-    None
-):
+def test_a_refusal_names_each_path_and_kind() -> None:
     assert message(decoded_json('{"a": "1", "b": "2"}', schema=Pair)) == (
-        "Invalid JSON for Pair in a, b (2 validation errors)"
-    )
-    assert message(decoded_json(TABLE, schema=Pair)) == (
-        "Invalid JSON for Pair in b (1 validation error)"
+        "Invalid JSON for Pair: a: expected a valid integer;"
+        " b: expected a valid integer"
     )
     assert message(validated(1, schema=Pair)) == (
-        "Invalid data for Pair (1 validation error)"
+        "Invalid data for Pair: expected an object"
     )
+
+
+def test_a_refusal_names_a_wrong_type_by_its_full_path() -> None:
+    (only,) = value(decoded_toml('[[fault]]\ncase = "a"', schema=Faults)).fault
+    assert only.case == "a"
+    assert message(
+        decoded_toml(
+            '[[fault]]\ncase = "a"\n[[fault]]\ncase = 3\nextra = 1',
+            schema=Faults,
+        )
+    ) == (
+        "Invalid TOML for Faults: fault[1].case: expected a valid string;"
+        " fault[1].extra: unknown field"
+    )
+
+
+def test_a_missing_field_reads_missing() -> None:
+    assert message(decoded_json(TABLE, schema=Pair)) == (
+        "Invalid JSON for Pair: b: missing"
+    )
+
+
+def test_a_renamed_field_is_named_by_its_wire_key() -> None:
+    assert value(decoded_json('{"wire-key": 1}', schema=Renamed)).wire == 1
+    assert message(decoded_json('{"wire-key": "1"}', schema=Renamed)) == (
+        "Invalid JSON for Renamed: wire-key: expected a valid integer"
+    )
+
+
+@pytest.mark.parametrize(
+    "schema", FrozenList((Annotated[Pair, Field(strict=True)],))
+)
+def test_an_annotated_schema_is_named_by_its_underlying_type(
+    schema: type[Pair],
+) -> None:
+    assert message(decoded_json(TABLE, schema=schema)) == (
+        "Invalid JSON for Pair: b: missing"
+    )
+
+
+def test_a_refusal_lists_ten_errors_and_counts_the_rest() -> None:
+    found = message(decoded_json(f'[{'"a", ' * 11}"a"]', schema=list[int]))
+    listed = "; ".join(
+        f"[{index}]: expected a valid integer" for index in range(10)
+    )
+    assert found == f"Invalid JSON for list: {listed}; and 2 more"
+
+
+@given(
+    strategies.text(alphabet="xyz", min_size=1).map(lambda text: f"q{text}q")
+)
+def test_a_refusal_quotes_no_value_from_the_input(text: str) -> None:
+    refusal = message(
+        validated(
+            {"fault": [{"case": 1}, {"case": text, text: text}], "a": text},
+            schema=Faults,
+        )
+    )
+    assert text not in refusal.replace(f"fault[1].{text}: unknown field", "")
 
 
 def test_a_recoverable_field_reads_as_none_when_invalid() -> None:
     assert decoded_toml(
         'path = 1\nnames = ["a"]\nother = 2', schema=Entry
-    ) == Ok(FrozenOrderedDict({"path": None, "names": ["a"], "other": 2}))
+    ) == Ok(FrozenOrderedDict.of({"path": None, "names": ["a"], "other": 2}))
     assert decoded_toml('path = "a.py"', schema=Entry) == Ok(
-        FrozenOrderedDict({"path": "a.py"})
+        FrozenOrderedDict.of({"path": "a.py"})
     )
 
 
@@ -185,7 +261,7 @@ def test_a_malformed_value_names_its_origin() -> None:
 def test_a_closed_record_rejects_an_undeclared_key() -> None:
     assert message(
         decoded_json('{"name": "a", "extra": 1}', schema=Closed)
-    ) == ("Invalid JSON for Closed (1 validation error)")
+    ) == ("Invalid JSON for Closed: extra: unknown field")
 
 
 def test_a_closed_record_accepts_its_declared_keys() -> None:
@@ -226,7 +302,7 @@ def test_a_mapping_decodes_into_a_record_strictly() -> None:
             {"version": "1", "owner": {"name": "a"}, "built": BUILT},
             schema=Tool,
         )
-    ) == ("Invalid data for Tool in version (1 validation error)")
+    ) == ("Invalid data for Tool: version: expected a valid integer")
 
 
 def test_data_that_does_not_serialise_is_malformed() -> None:
@@ -237,7 +313,7 @@ def test_data_that_does_not_serialise_is_malformed() -> None:
 
 def test_a_frozen_mapping_validates_as_a_mapping() -> None:
     assert (
-        validated(FrozenOrderedDict({"a": 1}), schema=Mapping[str, int])
+        validated(FrozenOrderedDict.of({"a": 1}), schema=Mapping[str, int])
         == A_IS_ONE
     )
 
