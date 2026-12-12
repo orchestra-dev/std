@@ -13,7 +13,7 @@ Typed failures and effects for Python, in the spirit of [Effect](https://effect.
 | [`std.schedule`](tests/test_schedule.py) | Delays for `.retried` and `.repeated` | `Exponential(seconds=1) & Times(count=3)` |
 | [`std.runtime`](tests/test_runtime.py) | `run` for shells, `TestClock` for virtual time | `run(flow, clock=TestClock())` |
 | [`std.telemetry`](tests/test_telemetry.py) | Spans from `.traced(...)`, written where tuner reads them | `Tracer.built_by(written("app"))` |
-| [`std.schema`](src/std/schema.py), [`std.decode`](tests/test_decode.py) | Declared data, decoded in the shell | `decode_json(text, schema=Config)` |
+| [`std.schema`](src/std/schema.py), [`std.decode`](tests/test_decode.py) | Declared data, decoded in the shell | `decoded_json(text, schema=Config)` |
 | [`std.record`](tests/test_record.py), [`std.collections`](tests/test_collections.py) | Frozen records and collections | `@record class Point: x: int` |
 
 The tests show each behaviour in full. [standards](https://github.com/orchestra-dev/standards) gates std at the revision `.github/workflows/standards.yml` pins.

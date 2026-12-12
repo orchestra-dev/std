@@ -34,27 +34,15 @@ lazy from datetime import datetime
 lazy from types import TracebackType
 
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
-from std.random import RandomPort
 from std.record import error, record
 from std.result import Err, Ok, Result, collected, outcome
-from std.schedule import Schedule
+from std.schedule import RandomPort, Schedule
 
 
 @final
 @record
 class TimedOut:
     seconds: float
-
-
-@final
-@record
-class Succeeded: ...
-
-
-@final
-@record
-class Failed:
-    error: object
 
 
 @final
@@ -69,7 +57,7 @@ class Defect:
 
 
 type Exit[T, E] = Ok[T] | Err[E] | Defect | Cancelled
-type Ending = Succeeded | Failed | Defect | Cancelled
+type Ending = Exit[None, object]
 
 
 @final
@@ -238,8 +226,8 @@ class Effect[T, E = Never, R = Never]:
     ) -> Effect[T | U, E | F, R | S]:
         return Effect(partial(_raced, self, other=other))
 
-    def on[X](self, kind: type[X]) -> On[T, E, R, X]:
-        return On(self, kind=kind)
+    def on[X](self, kind: type[X]) -> _On[T, E, R, X]:
+        return _On(self, kind=kind)
 
     def merged(self) -> Effect[T | E, Never, R]:
         return Effect(partial(_merged, self))
@@ -302,7 +290,7 @@ class Effect[T, E = Never, R = Never]:
 
 
 @final
-class On[T, E, R, X]:
+class _On[T, E, R, X]:
     __slots__: Sequence[str] = ("_found", "_kind")
 
     def __init__(self, found: Effect[T, E, R], /, *, kind: type[X]) -> None:
@@ -311,20 +299,20 @@ class On[T, E, R, X]:
 
     @overload
     def __or__[U, F = Never, S = Never](
-        self: On[T, X, R, X],
+        self: _On[T, X, R, X],
         handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
         | Effect[U, F, S],
     ) -> Effect[T | U, F, R | S]: ...
 
     @overload
     def __or__[U, F = Never, S = Never, Rest = Never](
-        self: On[T, X | Rest, R, X],
+        self: _On[T, X | Rest, R, X],
         handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
         | Effect[U, F, S],
     ) -> Effect[T | U, F | Rest, R | S]: ...
 
     def __or__[U, F, S, Rest](
-        self: On[T, X | Rest, R, X],
+        self: _On[T, X | Rest, R, X],
         handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
         | Effect[U, F, S],
     ) -> Effect[T | U, F | Rest, R | S]:
@@ -402,12 +390,12 @@ class Span:
     attributes: FrozenOrderedDict[str, Attribute]
 
 
-class Exporter(Protocol):
+class TracerPort(Protocol):
     def export(self, _span: Span, /) -> None: ...
 
 
 @final
-class Tracer(Service[Exporter]): ...
+class Tracer(Service[TracerPort]): ...
 
 
 @final
@@ -472,9 +460,9 @@ _open_span: Final[ContextVar[_Open | None]] = ContextVar(
 
 def _ending_attributes(ending: Ending) -> FrozenOrderedDict[str, Attribute]:
     match ending:
-        case Succeeded():
+        case Ok():
             return FrozenOrderedDict()
-        case Failed(error=error):
+        case Err(error):
             return FrozenOrderedDict({"error.type": type(error).__name__})
         case Defect(exception=exception):
             return FrozenOrderedDict({"error.type": type(exception).__name__})
@@ -485,9 +473,9 @@ def _ending_attributes(ending: Ending) -> FrozenOrderedDict[str, Attribute]:
 def _result_ending[T, E](result: Result[T, E]) -> Ending:
     match result:
         case Err(error):
-            return Failed(error=error)
+            return Err(error)
         case _:
-            return Succeeded()
+            return Ok(None)
 
 
 async def _traced[T, E](
@@ -765,7 +753,7 @@ async def _on_failure[T, E, F](
             return success
 
 
-async def _attempted[T, E, X: Exception](
+async def _threaded[T, E, X: Exception](
     work: Callable[[], Result[T, E] | T], *, catch: type[X] | tuple[()]
 ) -> Result[T, E | X]:
     try:
@@ -775,25 +763,25 @@ async def _attempted[T, E, X: Exception](
 
 
 @overload
-def attempted[T, E = Never](
+def threaded[T, E = Never](
     work: Callable[[], Result[T, E] | T],
 ) -> Effect[T, E]: ...
 
 
 @overload
-def attempted[T, X: Exception, E = Never](
+def threaded[T, X: Exception, E = Never](
     work: Callable[[], Result[T, E] | T], *, catch: type[X]
 ) -> Effect[T, E | X]: ...
 
 
-def attempted[T, E, X: Exception](
+def threaded[T, E, X: Exception](
     work: Callable[[], Result[T, E] | T], *, catch: type[X] | tuple[()] = ()
 ) -> Effect[T, E | X]:
-    return Effect(partial(_attempted, work, catch=catch))
+    return Effect(partial(_threaded, work, catch=catch))
 
 
 async def _awaited[T, X: Exception](
-    work: Callable[[], Awaitable[T]], *, catch: type[X]
+    work: Callable[[], Awaitable[T]], *, catch: type[X] | tuple[()]
 ) -> Result[T, X]:
     try:
         return Ok(await work())
@@ -801,8 +789,18 @@ async def _awaited[T, X: Exception](
         return Err(error)
 
 
+@overload
+def awaited[T](work: Callable[[], Awaitable[T]]) -> Effect[T]: ...
+
+
+@overload
 def awaited[T, X: Exception](
     work: Callable[[], Awaitable[T]], *, catch: type[X]
+) -> Effect[T, X]: ...
+
+
+def awaited[T, X: Exception](
+    work: Callable[[], Awaitable[T]], *, catch: type[X] | tuple[()] = ()
 ) -> Effect[T, X]:
     return Effect(partial(_awaited, work, catch=catch))
 
@@ -1070,11 +1068,11 @@ def scoped[T, E, Rest = Never](
 def _ending(raised: BaseException | None) -> Ending:
     match raised:
         case None:
-            return Succeeded()
+            return Ok(None)
         case CancelledError():
             return Cancelled()
         case FailedError(error=error):
-            return Failed(error=error)
+            return Err(error)
         case _:
             return Defect(exception=raised)
 

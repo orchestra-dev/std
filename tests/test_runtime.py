@@ -5,11 +5,11 @@ from functools import partial
 from random import SystemRandom
 from typing import Final, Never, assert_type, final
 
-from std.effect import Clock, ClockPort, Random, TimedOut, attempted, effect
-from std.random import RandomPort
+from std.effect import Clock, ClockPort, Random, TimedOut, effect, threaded
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import SystemClock, TestClock, run
+from std.schedule import RandomPort
 
 type Counted = Ok[int]
 type Parsed = Result[int, str]
@@ -98,6 +98,6 @@ def test_a_test_clock_runs_timers_on_virtual_time() -> None:
 
 def test_a_test_clock_holds_time_while_blocking_work_runs() -> None:
     clock = TestClock()
-    blocking = attempted(partial(time.sleep, 0.05)).limited(seconds=0.01)
+    blocking = threaded(partial(time.sleep, 0.05)).limited(seconds=0.01)
     assert run(blocking, clock=clock) == Ok(None)
     assert clock.now() == new_year

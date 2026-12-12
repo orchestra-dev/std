@@ -4,17 +4,15 @@ from pathlib import Path
 from typing import Final, NotRequired, TypedDict
 
 from std.collections import FrozenList, FrozenOrderedDict
-from std.decode import decode_json
+from std.decode import decoded_json
 from std.effect import (
     Attribute,
     Cancelled,
     Defect,
     Ending,
-    Exporter,
-    Failed,
     Span,
-    Succeeded,
     Tracer,
+    TracerPort,
     scoped,
     settled,
 )
@@ -60,7 +58,7 @@ SPANS: Final = FrozenList((
         2,
         name="select",
         seconds=(1, 4),
-        ending=Succeeded(),
+        ending=Ok(None),
         attributes=FrozenOrderedDict({
             "path": "src",
             "exact": True,
@@ -73,7 +71,7 @@ SPANS: Final = FrozenList((
         3,
         name="lock",
         seconds=(4, 5),
-        ending=Failed(error="held"),
+        ending=Err("held"),
         attributes=FrozenOrderedDict({"error.type": "Held"}),
     ),
     span(
@@ -93,7 +91,7 @@ SPANS: Final = FrozenList((
 ))
 
 
-def exported(exporter: Exporter) -> None:
+def exported(exporter: TracerPort) -> None:
     for each in SPANS:
         exporter.export(each)
 
@@ -132,7 +130,7 @@ class Request(TypedDict, closed=True):
 
 
 def linked(line: str) -> tuple[str, object]:
-    match decode_json(line, schema=Request):
+    match decoded_json(line, schema=Request):
         case Ok(
             {
                 "resourceSpans": [
