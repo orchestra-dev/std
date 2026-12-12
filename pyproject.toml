@@ -7,7 +7,7 @@ requires-python = ">=3.15"
 dependencies = []
 
 [project.optional-dependencies]
-shell = ["pydantic>=2.13"]
+shell = ["pydantic>=2.13", "tomli-w>=1.2"]
 
 [build-system]
 requires = ["uv_build>=0.13,<0.14"]
@@ -16,7 +16,7 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "ruff", "basedpyright", "vulture", "import-linter",
-    "pytest", "coverage", "hypothesis", "pydantic>=2.13",
+    "pytest", "coverage", "hypothesis", "pydantic>=2.13", "tomli-w>=1.2",
     "mutmut; sys_platform != 'win32'",
 ]
 
