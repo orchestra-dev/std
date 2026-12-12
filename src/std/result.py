@@ -279,6 +279,22 @@ def refused[E](found: E | None, /) -> Result[None, E]:
     return Err(found) if found is not None else Ok(None)
 
 
+@final
+@error
+class FailureError(Exception):
+    error: object
+
+
+def raised[T, E](found: Result[T, E], /) -> T:
+    match found:
+        case Ok(value):
+            return value
+        case Err(Exception() as failure):
+            raise failure
+        case _:
+            raise FailureError(error=found.error)
+
+
 def caught[T, X: Exception, E = Never](
     work: Callable[[], Result[T, E] | T],
     /,
