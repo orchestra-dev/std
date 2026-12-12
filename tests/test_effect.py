@@ -42,7 +42,6 @@ from std.effect import (
     effect,
     entered,
     partitioned,
-    scoped,
     settled,
     threaded,
 )
@@ -50,6 +49,7 @@ from std.record import error, record
 from std.result import Err, Ok, Partition, Result, outcome
 from std.runtime import run
 from std.schedule import Times
+from std.stream import scoped
 
 
 @final

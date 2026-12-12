@@ -13,12 +13,12 @@ from std.effect import (
     Span,
     Tracer,
     TracerPort,
-    scoped,
     settled,
 )
 from std.result import Err, Ok
 from std.runtime import run
 from std.schema import JsonValue
+from std.stream import scoped
 from std.telemetry import written
 
 FIXTURE: Final = Path(__file__).parent / "fixtures" / "traces.jsonl"
