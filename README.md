@@ -6,7 +6,7 @@ Typed failures and effects for Python, in the spirit of [Effect](https://effect.
 |---|---|---|
 | [`std.result`](tests/test_result.py) | Failures as values: `Ok`, `Err`, `@failing`, `outcome`, `caught` | `parsed(text) >> doubled \| zero` |
 | [`std.effect`](tests/test_effect.py) | Lazy async work typed `Effect[value, failure, services]`; `@effect(failing=Kind)` for helpers that return a record on failure | `fetched(url).retried(backoff, on=NotReady).limited(seconds=5)` |
-| operators | `>>` then, `\|` or else, `&` both, `^` race (on results, the first success); a result is an operand too | `fetched(a) ^ fetched(b) \| Ok(0)` |
+| operators | `>>` then, `\|` or else, `&` both, `^` race (on results, the first success); a result is an operand too; `>>` binds tightest, so `a & b >> f` is `a & (b >> f)` and the pair needs `(a & b) >> f` | `fetched(a) ^ fetched(b) \| Ok(0)` |
 | collections | `collected`, `partitioned` and `each` in `std.result`, and in `std.effect` over effects and results mixed, bounded by `at_once` | `each(fetched, at_once=4)(urls)` |
 | `@do` | One `yield from` per step: `std.effect`'s builds an effect typed `Steps[T, E, R]`, `std.result`'s chains plain results typed `Steps[T, E]` to a `Result` and stops at the first failure; results are iterable for `@do` only, and awaitable as finished effects | `page = yield from fetched(url)` |
 | services | Tags the work needs, provided by the shell | `Clock.provides(SystemClock()).provide(flow)` |

@@ -278,6 +278,22 @@ def test_and_of_known_outcomes_is_a_result() -> None:
     assert (paired, failed) == (Ok((1, "a")), Err("b"))
 
 
+def total(pair: tuple[int, int]) -> int:
+    left, right = pair
+    return left + right
+
+
+def doubled(number: int) -> int:
+    return number * 2
+
+
+def test_a_step_binds_tighter_than_and() -> None:
+    assert ((Ok(1) & Ok(2)) >> total, Ok(1) & Ok(2) >> doubled) == (
+        Ok(3),
+        Ok((1, 4)),
+    )
+
+
 def test_failing_as_converts_the_error_and_keeps_a_value() -> None:
     sized_reason: Result[int, int] = halved(3).failing_as(len)
     assert (sized_reason, halved(8).failing_as(len)) == (Err(8), Ok(4))
