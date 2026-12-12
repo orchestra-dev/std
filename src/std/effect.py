@@ -1,4 +1,5 @@
 from asyncio import (
+    FIRST_COMPLETED,
     CancelledError,
     Future,
     Semaphore,
@@ -7,6 +8,7 @@ from asyncio import (
     sleep,
     timeout,
     to_thread,
+    wait,
 )
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, suppress
 from contextvars import ContextVar
@@ -218,6 +220,11 @@ class Effect[T, E = Never, R = Never]:
         self, other: Effect[U, F, S]
     ) -> Effect[tuple[T, U], E | F, R | S]:
         return gathered((self >> _left, other >> _right)) >> _pair
+
+    def __xor__[U, F, S](
+        self, other: Effect[U, F, S]
+    ) -> Effect[T | U, E | F, R | S]:
+        return Effect(partial(_raced, self, other=other))
 
     def on[X](self, kind: type[X]) -> On[T, E, R, X]:
         return On(self, kind=kind)
@@ -654,6 +661,36 @@ def each[T, U, F, S](
     step: Callable[[T], Effect[U, F, S]], *, at_once: int | None = None
 ) -> Callable[[Iterable[T]], Effect[FrozenList[U], F, S]]:
     return partial(_each, step=step, at_once=at_once)
+
+
+async def _won[T, E](sides: Sequence[Task[Result[T, E]]]) -> Result[T, E]:
+    _ = await wait(sides, return_when=FIRST_COMPLETED)
+    running = FrozenList(side for side in sides if not side.done())
+    finished = FrozenList(side.result() for side in sides if side.done())
+    match FrozenList(found for found in finished if isinstance(found, Ok)):
+        case [success, *_]:
+            for side in running:
+                _ = side.cancel()
+            return success
+        case _ if running:
+            return await _won(running)
+        case _:
+            left, *_ = finished
+            return left
+
+
+async def _raced[T, U, E, F](
+    first: Effect[T, E, object], *, other: Effect[U, F, object]
+) -> Result[T | U, E | F]:
+    try:
+        async with TaskGroup() as group:
+            sides: FrozenList[Task[Result[T | U, E | F]]] = FrozenList((
+                group.create_task(_ran(first)),
+                group.create_task(_ran(other)),
+            ))
+            return await _won(sides)
+    except BaseExceptionGroup as crashed:
+        raise _first_crash(crashed) from None
 
 
 @final
