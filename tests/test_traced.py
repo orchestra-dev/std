@@ -19,12 +19,12 @@ from std.effect import (
     collected,
     do,
     effect,
-    scoped,
 )
 from std.record import error, record
 from std.result import Err, Ok, Result
 from std.runtime import run
 from std.schedule import Times
+from std.stream import scoped
 
 type Spans = Queue[Span]
 
