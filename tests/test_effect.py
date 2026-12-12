@@ -36,17 +36,18 @@ from std.effect import (
     Steps,
     TimedOut,
     awaited,
+    collected,
     do,
     each,
     effect,
     entered,
-    gathered,
+    partitioned,
     scoped,
     settled,
     threaded,
 )
 from std.record import error, record
-from std.result import Err, Ok, Result, outcome
+from std.result import Err, Ok, Partition, Result, outcome
 from std.runtime import run
 from std.schedule import Times
 
@@ -240,6 +241,41 @@ def test_a_handler_may_return_a_result() -> None:
     assert run(small(4) | halved_now) == Ok(2)
 
 
+type Fallback = Effect[int, Never]
+type Replaced = Effect[str, str]
+type PairedWithResult = Effect[tuple[int, str], str]
+type RacedWithResult = Effect[int, int]
+type CaughtWithResult = Effect[int, int]
+
+
+def test_a_result_is_a_step_or_a_handler() -> None:
+    fallback = halved(3) | Ok(0)
+    replaced = halved(8) >> Ok("done")
+    caught = (halved(3) >> small).on(str) | Ok(0)
+    _ = assert_type(fallback, Fallback)
+    _ = assert_type(replaced, Replaced)
+    _ = assert_type(caught, CaughtWithResult)
+    assert (
+        run(fallback),
+        run(replaced),
+        run(halved(8) | Ok(0)),
+        run(halved(3) >> Ok("done")),
+        run(caught),
+    ) == (Ok(0), Ok("done"), Ok(4), Err("3 is odd"), Ok(0))
+
+
+def test_both_and_a_race_take_a_result() -> None:
+    paired = halved(8) & Ok("a")
+    raced = small(3) ^ Ok(5)
+    _ = assert_type(paired, PairedWithResult)
+    _ = assert_type(raced, RacedWithResult)
+    assert (run(paired), run(raced), run(halved(8) & Err("b"))) == (
+        Ok((4, "a")),
+        Ok(5),
+        Err("b"),
+    )
+
+
 def test_a_trailing_handler_recovers_the_whole_chain() -> None:
     whole: Effect[int, Never] = halved(12) >> halved >> halved | len
     assert run(whole) == Ok(8)
@@ -342,32 +378,87 @@ def test_each_starts_no_step_after_the_first_failure() -> None:
 def test_gathered_runs_no_more_effects_at_once_than_its_bound() -> None:
     log: Queue[Event] = Queue()
     assert run(
-        gathered(map(partial(logged, log=log), (2, 0, 1)), at_once=1)
+        collected(map(partial(logged, log=log), (2, 0, 1)), at_once=1)
     ) == Ok(FrozenList((2, 0, 1)))
     assert most_at_once(log) == 1
 
 
 def test_gathered_holds_every_value_in_order() -> None:
-    assert run(gathered(map(halved, (2, 8, 4)))) == Ok(FrozenList((1, 4, 2)))
+    assert run(collected(map(halved, (2, 8, 4)))) == Ok(FrozenList((1, 4, 2)))
 
 
 def test_gathered_of_nothing_is_empty() -> None:
     nothing: FrozenList[Effect[int, str]] = FrozenList()
-    assert run(gathered(nothing)) == Ok(FrozenList())
+    assert run(collected(nothing)) == Ok(FrozenList())
 
 
 def test_gathered_runs_its_effects_together() -> None:
     barrier = Barrier(2)
     waited = awaited(barrier.wait, catch=BrokenBarrierError)
-    assert run(gathered((waited, waited)) >> sorted) == Ok([0, 1])
+    assert run(collected((waited, waited)) >> sorted) == Ok([0, 1])
 
 
 def test_gathered_cancels_the_rest_at_the_first_failure() -> None:
-    assert run(gathered((stalled(), halved(3), stalled()))) == Err("3 is odd")
+    assert run(collected((stalled(), halved(3), stalled()))) == Err("3 is odd")
 
 
 def test_gathered_joins_the_failures_of_its_effects() -> None:
-    assert run(gathered((halved(4), small(2), small(3)))) == Err(3)
+    assert run(collected((halved(4), small(2), small(3)))) == Err(3)
+
+
+type Halves = Effect[FrozenList[int], str]
+
+
+def test_collected_takes_effects_and_results_together() -> None:
+    mixed = collected((halved(2), halved_now(8)))
+    _ = assert_type(mixed, Halves)
+    assert run(mixed) == Ok(FrozenList((1, 4)))
+
+
+def test_collected_of_results_is_an_effect() -> None:
+    finished = collected((halved_now(2), halved_now(3)))
+    _ = assert_type(finished, Halves)
+    assert run(finished) == Err("3 is odd")
+
+
+def test_each_takes_a_step_that_returns_results() -> None:
+    assert run(each(halved_now)((2, 8))) == Ok(FrozenList((1, 4)))
+
+
+type Split = Effect[Partition[int, str | int], Never]
+
+
+def test_partitioned_keeps_values_and_failures_in_order() -> None:
+    split = partitioned((halved(3), small(2), halved_now(8), small(4)))
+    _ = assert_type(split, Split)
+    assert run(split) == Ok(
+        Partition(values=FrozenList((2, 4)), errors=FrozenList(("3 is odd", 4)))
+    )
+
+
+def test_partitioned_runs_every_effect_past_a_failure() -> None:
+    log: Queue[Event] = Queue()
+    split = partitioned(map(partial(logged, log=log), (3, 1, 4)), at_once=1)
+    assert run(split) == Ok(
+        Partition(values=FrozenList((1,)), errors=FrozenList((3, 4)))
+    )
+    assert events(log) == (
+        ("started", 3),
+        ("ended", 3),
+        ("started", 1),
+        ("ended", 1),
+        ("started", 4),
+        ("ended", 4),
+    )
+
+
+def test_partitioned_runs_no_more_effects_at_once_than_its_bound() -> None:
+    log: Queue[Event] = Queue()
+    split = partitioned(map(partial(logged, log=log), (3, 1, 4, 2)), at_once=2)
+    assert run(split) == Ok(
+        Partition(values=FrozenList((1, 2)), errors=FrozenList((3, 4)))
+    )
+    assert most_at_once(log) == 2
 
 
 async def refuse_with(reason: str) -> int:
@@ -395,14 +486,14 @@ def test_gathered_cancels_the_rest_at_an_undeclared_exception() -> None:
     journal: Journal = Queue()
     cleanup = noted(journal, "cleaned")
     with pytest.raises(RefusedError):
-        _ = run(gathered((stalled().ensuring(cleanup), crashed("closed"))))
+        _ = run(collected((stalled().ensuring(cleanup), crashed("closed"))))
     assert read(journal) == FrozenList(("cleaned",))
 
 
 def test_gathered_raises_the_first_crash_and_notes_the_others() -> None:
     noted_second = f"raised alongside {RefusedError(reason='second')!r}"
     with pytest.raises(RefusedError, match=escape(noted_second)) as raised:
-        _ = run(gathered((crashed("first"), crashed("second"))))
+        _ = run(collected((crashed("first"), crashed("second"))))
     assert raised.value == RefusedError(reason="first")
 
 
@@ -922,13 +1013,13 @@ def test_each_and_gathered_see_the_services_in_their_tasks() -> None:
         "ruff",
         "uv",
     ))
-    gathered_times: Effect[FrozenList[float], Never, Clock] = gathered((
+    collected_times: Effect[FrozenList[float], Never, Clock] = collected((
         Clock.need() >> now,
         Clock.need() >> now,
     ))
     assert (
         run(tools.provide(each_sized)),
-        run(at(3).provide(gathered_times)),
+        run(at(3).provide(collected_times)),
     ) == (Ok(FrozenList((41, 7))), Ok(FrozenList((3, 3))))
 
 

@@ -16,9 +16,9 @@ from std.effect import (
     TimedOut,
     Tracer,
     annotated,
+    collected,
     do,
     effect,
-    gathered,
     scoped,
 )
 from std.record import error, record
@@ -178,7 +178,7 @@ def test_spans_on_both_sides_of_and_nest_under_the_enclosing_span() -> None:
 
 
 def test_gathered_spans_nest_under_the_enclosing_span() -> None:
-    together = gathered(halved(number).traced("halve") for number in (2, 4))
+    together = collected(halved(number).traced("halve") for number in (2, 4))
     _, spans = recorded(together.traced("all"))
     *children, outer = read(spans)
     assert FrozenList(child.parent_id for child in children) == FrozenList((

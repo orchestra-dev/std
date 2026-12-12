@@ -35,9 +35,10 @@ lazy from types import TracebackType
 
 lazy from _typeshed import DataclassInstance
 
+import std.result
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 from std.record import error, record
-from std.result import Err, Ok, Result, collected, failing, outcome
+from std.result import Err, Ok, Partition, Result, failing, outcome
 from std.schedule import RandomPort, Schedule
 
 
@@ -207,26 +208,28 @@ class Effect[T, E = Never, R = Never]:
     def __rshift__[U, F = Never, S = Never](
         self,
         step: Callable[[T], Effect[U, F, S] | Result[U, F] | U]
-        | Effect[U, F, S],
+        | Effect[U, F, S]
+        | Result[U, F],
     ) -> Effect[U, E | F, R | S]:
         return Effect(partial(_next, self, step=step))
 
     def __or__[U, F = Never, S = Never](
         self,
         handle: Callable[[E], Effect[U, F, S] | Result[U, F] | U]
-        | Effect[U, F, S],
+        | Effect[U, F, S]
+        | Result[U, F],
     ) -> Effect[T | U, F, R | S]:
         return Effect(partial(_recovered, self, handle=handle))
 
-    def __and__[U, F, S](
-        self, other: Effect[U, F, S]
+    def __and__[U, F, S = Never](
+        self, other: Effect[U, F, S] | Result[U, F]
     ) -> Effect[tuple[T, U], E | F, R | S]:
-        return gathered((self >> _left, other >> _right)) >> _pair
+        return collected((self >> _left, _operand(other) >> _right)) >> _pair
 
-    def __xor__[U, F, S](
-        self, other: Effect[U, F, S]
+    def __xor__[U, F, S = Never](
+        self, other: Effect[U, F, S] | Result[U, F]
     ) -> Effect[T | U, E | F, R | S]:
-        return Effect(partial(_raced, self, other=other))
+        return Effect(partial(_raced, self, other=_operand(other)))
 
     def on[X](self, kind: type[X]) -> _On[T, E, R, X]:
         return _On(self, kind=kind)
@@ -303,20 +306,23 @@ class _On[T, E, R, X]:
     def __or__[U, F = Never, S = Never](
         self: _On[T, X, R, X],
         handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
-        | Effect[U, F, S],
+        | Effect[U, F, S]
+        | Result[U, F],
     ) -> Effect[T | U, F, R | S]: ...
 
     @overload
     def __or__[U, F = Never, S = Never, Rest = Never](
         self: _On[T, X | Rest, R, X],
         handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
-        | Effect[U, F, S],
+        | Effect[U, F, S]
+        | Result[U, F],
     ) -> Effect[T | U, F | Rest, R | S]: ...
 
     def __or__[U, F, S, Rest](
         self: _On[T, X | Rest, R, X],
         handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
-        | Effect[U, F, S],
+        | Effect[U, F, S]
+        | Result[U, F],
     ) -> Effect[T | U, F | Rest, R | S]:
         return Effect(
             partial(_caught, self._found, kind=self._kind, handle=handle)
@@ -520,6 +526,14 @@ async def _given[T, E](result: Result[T, E]) -> Result[T, E]:
     return await sleep(0, result)
 
 
+def _operand[T, E, R](found: Effect[T, E, R] | Result[T, E]) -> Effect[T, E, R]:
+    match found:
+        case Effect():
+            return found
+        case _:
+            return settled(found)
+
+
 def settled[T = Never, E = Never](result: Result[T, E]) -> Effect[T, E]:
     return Effect(partial(_given, result))
 
@@ -674,10 +688,11 @@ async def _continued[A, U, F](
     given: A,
     *,
     step: Callable[[A], Effect[U, F, object] | Result[U, F] | U]
-    | Effect[U, F, object],
+    | Effect[U, F, object]
+    | Result[U, F],
 ) -> Result[U, F]:
     match step:
-        case Effect() as following:
+        case Effect() | Ok() | Err() as following:
             return await following
         case _:
             return await _resolved(step(given))
@@ -687,7 +702,8 @@ async def _next[T, U, E, F](
     first: Effect[T, E, object],
     *,
     step: Callable[[T], Effect[U, F, object] | Result[U, F] | U]
-    | Effect[U, F, object],
+    | Effect[U, F, object]
+    | Result[U, F],
 ) -> Result[U, E | F]:
     match await first:
         case Ok(value):
@@ -700,7 +716,8 @@ async def _recovered[T, U, E, F](
     first: Effect[T, E, object],
     *,
     handle: Callable[[E], Effect[U, F, object] | Result[U, F] | U]
-    | Effect[U, F, object],
+    | Effect[U, F, object]
+    | Result[U, F],
 ) -> Result[T | U, F]:
     match await first:
         case Err(error):
@@ -728,7 +745,8 @@ async def _caught[T, U, X, F, Rest](
     *,
     kind: type[X],
     handle: Callable[[X], Effect[U, F, object] | Result[U, F] | U]
-    | Effect[U, F, object],
+    | Effect[U, F, object]
+    | Result[U, F],
 ) -> Result[T | U, F | Rest]:
     match await first:
         case Ok(value):
@@ -863,11 +881,22 @@ def awaited[T, X: Exception](
     return Effect(partial(_awaited, work, catch=catch))
 
 
-async def _stopped_at_failure[T, E](
-    tasks: Sequence[Task[Result[T, E]]], *, slots: Semaphore
+def _failed[T, E](found: Result[T, E]) -> TypeIs[Err[E, T]]:
+    return isinstance(found, Err)
+
+
+def _kept_on(_: Result[object, object]) -> bool:
+    return False
+
+
+async def _stopped[T, E](
+    tasks: Sequence[Task[Result[T, E]]],
+    *,
+    slots: Semaphore,
+    stops: Callable[[Result[T, E]], bool],
 ) -> None:
     async for done in as_completed(tasks):
-        if isinstance(done.result(), Err):
+        if stops(done.result()):
             for task in tasks:
                 _ = task.cancel()
             return
@@ -875,22 +904,24 @@ async def _stopped_at_failure[T, E](
 
 
 async def _slotted[T, E](
-    found: Effect[T, E, object], *, slots: Semaphore
+    found: Effect[T, E, object] | Result[T, E], *, slots: Semaphore
 ) -> Result[T, E]:
     _ = await slots.acquire()
-    return await _ran(found)
+    return await found
 
 
 async def _together[T, E](
-    effects: Sequence[Effect[T, E, object]], *, slots: Semaphore
+    found: Sequence[Effect[T, E, object] | Result[T, E]],
+    *,
+    slots: Semaphore,
+    stops: Callable[[Result[T, E]], bool],
 ) -> Sequence[Task[Result[T, E]]] | BaseException:
     try:
         async with TaskGroup() as group:
             tasks = FrozenList(
-                group.create_task(_slotted(found, slots=slots))
-                for found in effects
+                group.create_task(_slotted(item, slots=slots)) for item in found
             )
-            await _stopped_at_failure(tasks, slots=slots)
+            await _stopped(tasks, slots=slots, stops=stops)
     except BaseExceptionGroup as crashed:
         return _first_crash(crashed)
     return tasks
@@ -903,36 +934,69 @@ def _first_crash(crashed: BaseExceptionGroup[BaseException]) -> BaseException:
     return first
 
 
-async def _gathered[T, E](
-    effects: Sequence[Effect[T, E, object]], *, at_once: int | None
-) -> Result[FrozenList[T], E]:
-    slots = Semaphore(at_once if at_once is not None else len(effects))
-    match await _together(effects, slots=slots):
+async def _finished_together[T, E](
+    found: Sequence[Effect[T, E, object] | Result[T, E]],
+    *,
+    at_once: int | None,
+    stops: Callable[[Result[T, E]], bool],
+) -> Iterator[Result[T, E]]:
+    slots = Semaphore(at_once if at_once is not None else len(found))
+    match await _together(found, slots=slots, stops=stops):
         case BaseException() as crash:
             raise crash
         case tasks:
-            return collected(
-                task.result() for task in tasks if not task.cancelled()
-            )
+            return (task.result() for task in tasks if not task.cancelled())
 
 
-def gathered[T, E, R](
-    effects: Iterable[Effect[T, E, R]], *, at_once: int | None = None
+async def _collected[T, E](
+    found: Sequence[Effect[T, E, object] | Result[T, E]], *, at_once: int | None
+) -> Result[FrozenList[T], E]:
+    return std.result.collected(
+        await _finished_together(found, at_once=at_once, stops=_failed)
+    )
+
+
+def collected[T, E, R = Never](
+    found: Iterable[Effect[T, E, R] | Result[T, E]],
+    /,
+    *,
+    at_once: int | None = None,
 ) -> Effect[FrozenList[T], E, R]:
-    return Effect(partial(_gathered, FrozenList(effects), at_once=at_once))
+    return Effect(partial(_collected, FrozenList(found), at_once=at_once))
+
+
+async def _partitioned[T, E](
+    found: Sequence[Effect[T, E, object] | Result[T, E]], *, at_once: int | None
+) -> Result[Partition[T, E], Never]:
+    return Ok(
+        std.result.partitioned(
+            await _finished_together(found, at_once=at_once, stops=_kept_on)
+        )
+    )
+
+
+def partitioned[T, E, R = Never](
+    found: Iterable[Effect[T, E, R] | Result[T, E]],
+    /,
+    *,
+    at_once: int | None = None,
+) -> Effect[Partition[T, E], Never, R]:
+    return Effect(partial(_partitioned, FrozenList(found), at_once=at_once))
 
 
 def _each[T, U, F, S](
     values: Iterable[T],
     *,
-    step: Callable[[T], Effect[U, F, S]],
+    step: Callable[[T], Effect[U, F, S] | Result[U, F]],
     at_once: int | None,
 ) -> Effect[FrozenList[U], F, S]:
-    return gathered(map(step, values), at_once=at_once)
+    return collected(map(step, values), at_once=at_once)
 
 
-def each[T, U, F, S](
-    step: Callable[[T], Effect[U, F, S]], *, at_once: int | None = None
+def each[T, U, F, S = Never](
+    step: Callable[[T], Effect[U, F, S] | Result[U, F]],
+    *,
+    at_once: int | None = None,
 ) -> Callable[[Iterable[T]], Effect[FrozenList[U], F, S]]:
     return partial(_each, step=step, at_once=at_once)
 

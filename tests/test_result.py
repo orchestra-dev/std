@@ -12,6 +12,7 @@ from std.result import (
     Result,
     ResumedError,
     collected,
+    each,
     failing,
     outcome,
     partitioned,
@@ -55,6 +56,16 @@ def test_collected_of_nothing_is_empty() -> None:
     assert collected(()) == Ok(FrozenList())
 
 
+def test_each_runs_a_step_on_every_value_in_order() -> None:
+    assert each(halved)((2, 8, 4)) == Ok(FrozenList((1, 4, 2)))
+
+
+def test_each_stops_at_the_first_failure() -> None:
+    numbers = iter((2, 3, 5, 4))
+    assert each(halved)(numbers) == Err("3 is odd")
+    assert FrozenList(numbers) == (5, 4)
+
+
 def test_a_step_changes_a_value_and_keeps_a_failure() -> None:
     assert (halved(8) >> str, halved(3) >> str) == (Ok("4"), Err("3 is odd"))
 
@@ -85,6 +96,24 @@ def test_a_handler_recovers_a_failure_and_keeps_a_value() -> None:
 def test_a_handler_may_return_a_plain_value() -> None:
     measured: Result[int, Never] = halved(3) | len
     assert measured == Ok(8)
+
+
+type Fallback = Result[int, Never]
+type Replaced = Result[str, str]
+
+
+def test_a_result_is_a_step_or_a_handler() -> None:
+    fallback = halved(3) | Ok(0)
+    replaced = halved(8) >> Ok("done")
+    _ = assert_type(fallback, Fallback)
+    _ = assert_type(replaced, Replaced)
+    assert (
+        fallback,
+        replaced,
+        halved(8) | Ok(0),
+        halved(3) >> Ok("done"),
+        halved(3) | Err(1),
+    ) == (Ok(0), Ok("done"), Ok(4), Err("3 is odd"), Err(1))
 
 
 def test_partitioned_splits_values_from_errors_in_order() -> None:
@@ -194,6 +223,12 @@ def test_on_the_only_failure_leaves_none() -> None:
     measured = halved(3).on(str) | len
     _ = assert_type(measured, NeverFailing)
     assert (measured, halved(8).on(str) | len) == (Ok(8), Ok(4))
+
+
+def test_on_recovers_with_a_result() -> None:
+    caught = checked(3).on(str) | Ok(0)
+    _ = assert_type(caught, CheckedOrSize)
+    assert (caught, checked(8).on(str) | Ok(0)) == (Ok(0), Err(4))
 
 
 def test_on_needs_a_handler_of_the_caught_failure() -> None:

@@ -48,12 +48,12 @@ class Ok[T, E = Never]:
         return self
 
     def __rshift__[U, F = Never](
-        self, step: Callable[[T], Result[U, F] | U]
+        self, step: Callable[[T], Result[U, F] | U] | Result[U, F]
     ) -> Result[U, E | F]:
-        return outcome(step(self._value))
+        return _continued(self._value, step=step)
 
     def __or__[U, F = Never](
-        self, _: Callable[[E], Result[U, F] | U]
+        self, _: Callable[[E], Result[U, F] | U] | Result[U, F]
     ) -> Result[T | U, F]:
         return Ok(self._value)
 
@@ -130,14 +130,14 @@ class Err[E, T = Never]:
         return self
 
     def __rshift__[U, F = Never](
-        self, _: Callable[[T], Result[U, F] | U]
+        self, _: Callable[[T], Result[U, F] | U] | Result[U, F]
     ) -> Result[U, E | F]:
         return Err(self._error)
 
     def __or__[U, F = Never](
-        self, handle: Callable[[E], Result[U, F] | U]
+        self, handle: Callable[[E], Result[U, F] | U] | Result[U, F]
     ) -> Result[T | U, F]:
-        return outcome(handle(self._error))
+        return _continued(self._error, step=handle)
 
     def __and__[U, F](self, _: Result[U, F]) -> Result[tuple[T, U], E | F]:
         return Err(self._error)
@@ -163,6 +163,16 @@ class Err[E, T = Never]:
         self, step: Callable[[E], Result[object, F] | object]
     ) -> Result[T, E | F]:
         return _unless_failed(outcome(step(self._error)), kept=self)
+
+
+def _continued[A, U, F](
+    given: A, *, step: Callable[[A], Result[U, F] | U] | Result[U, F]
+) -> Result[U, F]:
+    match step:
+        case Ok() | Err():
+            return step
+        case _:
+            return outcome(step(given))
 
 
 def _caught[X, Rest](
@@ -194,11 +204,14 @@ def _split[X, Rest](
 
 
 def _handled[U, X, F, Rest](
-    error: X | Rest, *, kind: type[X], handle: Callable[[X], Result[U, F] | U]
+    error: X | Rest,
+    *,
+    kind: type[X],
+    handle: Callable[[X], Result[U, F] | U] | Result[U, F],
 ) -> Result[U, F | Rest]:
     match _split(Err(error), kind=kind):
         case Ok(caught):
-            return outcome(handle(caught))
+            return _continued(caught, step=handle)
         case uncaught:
             return Err(uncaught.error)
 
@@ -213,16 +226,19 @@ class _On[T, E, X]:
 
     @overload
     def __or__[U, F = Never](
-        self: _On[T, X, X], handle: Callable[[X], Result[U, F] | U]
+        self: _On[T, X, X],
+        handle: Callable[[X], Result[U, F] | U] | Result[U, F],
     ) -> Result[T | U, F]: ...
 
     @overload
     def __or__[U, F = Never, Rest = Never](
-        self: _On[T, X | Rest, X], handle: Callable[[X], Result[U, F] | U]
+        self: _On[T, X | Rest, X],
+        handle: Callable[[X], Result[U, F] | U] | Result[U, F],
     ) -> Result[T | U, F | Rest]: ...
 
     def __or__[U, F, Rest](
-        self: _On[T, X | Rest, X], handle: Callable[[X], Result[U, F] | U]
+        self: _On[T, X | Rest, X],
+        handle: Callable[[X], Result[U, F] | U] | Result[U, F],
     ) -> Result[T | U, F | Rest]:
         return self._found | partial(_handled, kind=self._kind, handle=handle)
 
@@ -307,6 +323,18 @@ def collected[T, E](found: Iterable[Result[T, E]]) -> Result[FrozenList[T], E]:
             return Ok(
                 FrozenList(item.value for item in items if isinstance(item, Ok))
             )
+
+
+def _each[T, U, F](
+    values: Iterable[T], *, step: Callable[[T], Result[U, F]]
+) -> Result[FrozenList[U], F]:
+    return collected(map(step, values))
+
+
+def each[T, U, F](
+    step: Callable[[T], Result[U, F]],
+) -> Callable[[Iterable[T]], Result[FrozenList[U], F]]:
+    return partial(_each, step=step)
 
 
 @final
