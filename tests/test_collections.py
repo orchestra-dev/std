@@ -12,6 +12,8 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
     OrderedSet,
+    grouped,
+    tally,
 )
 
 words: Final = strategies.lists(strategies.text(max_size=2), max_size=8)
@@ -22,6 +24,8 @@ tables: Final = strategies.dictionaries(
 
 type PairKeyed = FrozenOrderedDict[tuple[str, int], bytes]
 type Paired = FrozenOrderedDict[str, int]
+type Tallied = FrozenOrderedDict[str, int]
+type GroupedByLength = FrozenOrderedDict[int, FrozenList[str]]
 
 
 def unique(values: Sequence[str]) -> FrozenList[str]:
@@ -161,3 +165,30 @@ def test_tuple_keys_and_pairs_infer_their_types() -> None:
     paired = FrozenOrderedDict({"a": 1}.items())
     _ = assert_type(pair_keyed, PairKeyed)
     _ = assert_type(paired, Paired)
+
+
+@given(words)
+def test_tally_counts_each_item_in_first_seen_order(
+    values: Sequence[str],
+) -> None:
+    counts = tally(iter(values))
+    assert FrozenList(counts.items()) == FrozenList(
+        (value, values.count(value)) for value in unique(values)
+    )
+
+
+@given(words)
+def test_grouped_keeps_first_seen_keys_and_input_order(
+    values: Sequence[str],
+) -> None:
+    groups = grouped(iter(values), by=len)
+    assert FrozenList(groups.items()) == FrozenList(
+        (size, FrozenList(value for value in values if len(value) == size))
+        for size in FrozenOrderedSet(map(len, values))
+    )
+
+
+@given(words)
+def test_tally_and_grouped_infer_their_types(values: Sequence[str]) -> None:
+    _ = assert_type(tally(values), Tallied)
+    _ = assert_type(grouped(values, by=len), GroupedByLength)

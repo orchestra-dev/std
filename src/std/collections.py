@@ -1,6 +1,7 @@
 import collections.abc
 from abc import ABCMeta
 from collections.abc import (
+    Callable,
     Collection,
     ItemsView,
     Iterable,
@@ -203,3 +204,20 @@ class FrozenOrderedDict[K, V](OrderedMapping[K, V]):
     @override
     def __repr__(self) -> str:
         return f"FrozenOrderedDict({dict(self._items)!r})"
+
+
+def tally[T](items: Iterable[T], /) -> FrozenOrderedDict[T, int]:
+    values = FrozenList(items)
+    return FrozenOrderedDict(
+        (item, values.count(item)) for item in FrozenOrderedSet(values)
+    )
+
+
+def grouped[T, K](
+    items: Iterable[T], /, *, by: Callable[[T], K]
+) -> FrozenOrderedDict[K, FrozenList[T]]:
+    keyed = FrozenList((by(item), item) for item in items)
+    return FrozenOrderedDict(
+        (key, FrozenList(item for other, item in keyed if other == key))
+        for key in FrozenOrderedSet(key for key, _ in keyed)
+    )
