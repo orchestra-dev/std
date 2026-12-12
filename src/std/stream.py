@@ -113,8 +113,22 @@ class Stream[T, E = Never, R = Never]:
             )
         )
 
+    def __add__[U, F = Never, S = Never](
+        self, then: _Operand[U, F, S]
+    ) -> Stream[T | U, E | F, R | S]:
+        parts: FrozenList[Stream[T | U, E | F, R | S]] = FrozenList((
+            self,
+            streamed(then),
+        ))
+        return Stream(
+            partial(_bound, streamed(parts), success=streamed, failure=_failed)
+        )
+
     def on[X](self, kind: type[X]) -> _On[T, E, R, X]:
         return _On(self, kind=kind)
+
+    def merged(self) -> Stream[T | E, Never, R]:
+        return Stream(partial(_bound, self, success=_passed, failure=_passed))
 
     def failing_as[F](self, convert: Callable[[E], F]) -> Stream[T, F, R]:
         return Stream(
