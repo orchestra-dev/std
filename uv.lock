@@ -472,7 +472,9 @@ wheels = [
 name = "std"
 version = "0.1.0"
 source = { editable = "." }
-dependencies = [
+
+[package.optional-dependencies]
+shell = [
     { name = "pydantic" },
 ]
 
@@ -483,13 +485,15 @@ dev = [
     { name = "hypothesis" },
     { name = "import-linter" },
     { name = "mutmut", marker = "sys_platform != 'win32'" },
+    { name = "pydantic" },
     { name = "pytest" },
     { name = "ruff" },
     { name = "vulture" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "pydantic", specifier = ">=2.13" }]
+requires-dist = [{ name = "pydantic", marker = "extra == 'shell'", specifier = ">=2.13" }]
+provides-extras = ["shell"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -498,6 +502,7 @@ dev = [
     { name = "hypothesis" },
     { name = "import-linter" },
     { name = "mutmut", marker = "sys_platform != 'win32'" },
+    { name = "pydantic", specifier = ">=2.13" },
     { name = "pytest" },
     { name = "ruff" },
     { name = "vulture" },

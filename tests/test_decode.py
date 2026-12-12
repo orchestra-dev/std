@@ -1,5 +1,7 @@
+from asyncio import create_subprocess_exec, run
 from datetime import UTC, date, datetime
 from math import inf
+from sys import executable
 from typing import Annotated, Final, TypedDict, final
 lazy from collections.abc import Mapping, Sequence
 
@@ -324,3 +326,32 @@ def test_a_frozen_list_field_decodes_from_toml_and_json() -> None:
     json = decoded_json('{"points": [1, 2]}', schema=Scores)
     assert (toml, json) == (expected, expected)
     assert type(value(toml).points) is type(value(json).points) is FrozenList
+
+
+BLOCKED: Final = (
+    "import sys\n"
+    "sys.modules['pydantic'] = None\n"
+    "sys.modules['pydantic_core'] = None\n"
+)
+CORE: Final = (
+    "collections result record schema schedule effect stream runtime"
+    " telemetry files"
+)
+DECODING: Final = (
+    "try:\n"
+    "    import std.decode\n"
+    "except ImportError:\n"
+    "    sys.exit(0)\n"
+    "sys.exit(1)\n"
+)
+
+
+async def exit_code(script: str) -> int:
+    process = await create_subprocess_exec(executable, "-c", script)
+    return await process.wait()
+
+
+def test_only_decoding_needs_pydantic() -> None:
+    core = "".join(f"import std.{name}\n" for name in CORE.split())
+    assert run(exit_code(BLOCKED + core)) == 0
+    assert run(exit_code(BLOCKED + DECODING)) == 0
