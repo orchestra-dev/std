@@ -14,7 +14,7 @@ Typed failures and effects for Python, in the spirit of [Effect](https://effect.
 | [`std.stream`](tests/test_stream.py) | Lazy values typed `Stream[value, failure, services]` that end at the first failure: `@stream`, `streamed`, `file_lines(path)` read in a worker thread a block at a time, the operators (`^` merges, `+` concatenates), `.merged()`, `.taken`, `.kept`, `.chunked`, `.until`, `.each(step, at_once=k)`; `.collected()`, `.folded()` and `.drained()` end one in an effect | `(file_lines(path) >> parsed).each(fetched, at_once=4).drained()` |
 | [`std.schedule`](tests/test_schedule.py) | Delays for `.retried` and `.repeated` | `Exponential(seconds=1) & Times(count=3)` |
 | [`std.runtime`](tests/test_runtime.py) | `run` for shells, `TestClock` for virtual time | `run(flow, clock=TestClock())` |
-| [`std.telemetry`](tests/test_telemetry.py) | Spans from `.traced(...)`, written where tuner reads them | `Tracer.built_by(written("app"))` |
+| [`std.telemetry`](tests/test_telemetry.py) | Spans from `.traced(...)`, written where tuner reads them, printed to the console, or both | `Tracer.built_by(written("app"))`, `Tracer.provides(printed())`, `exported_to(*ports)` |
 | [`std.schema`](src/std/schema.py), [`std.decode`](tests/test_decode.py), [`std.record`](tests/test_record.py), [`std.collections`](tests/test_collections.py) | Declared data decoded in the shell; frozen records and collections; `tally` counts and `grouped` groups, in first-seen order | `decoded_json(text, schema=Config)` |
 
 The tests show each behaviour in full. [standards](https://github.com/orchestra-dev/standards) gates std at the revision `.github/workflows/standards.yml` pins.

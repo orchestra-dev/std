@@ -1,7 +1,12 @@
 from collections.abc import Sequence
+from functools import partial
+from io import StringIO
 from os import getpid
 from pathlib import Path
-from typing import Final, NotRequired, TypedDict
+from re import fullmatch
+from typing import Final, NotRequired, TypedDict, final
+
+import pytest
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.decode import decoded_json
@@ -15,11 +20,12 @@ from std.effect import (
     TracerPort,
     settled,
 )
+from std.record import record
 from std.result import Err, Ok
 from std.runtime import run
 from std.schema import JsonValue
 from std.stream import scoped
-from std.telemetry import written
+from std.telemetry import exported_to, printed, written
 
 FIXTURE: Final = Path(__file__).parent / "fixtures" / "traces.jsonl"
 
@@ -96,8 +102,12 @@ def exported(exporter: TracerPort) -> None:
         exporter.export(each)
 
 
+def traces_of(root: Path, service: str) -> Path:
+    return root / service / f"traces-{getpid()}.jsonl"
+
+
 def traces(root: Path) -> Path:
-    return root / "librarian" / f"traces-{getpid()}.jsonl"
+    return traces_of(root, "librarian")
 
 
 def test_written_appends_one_otlp_line_per_span(tmp_path: Path) -> None:
@@ -160,3 +170,41 @@ def test_written_fails_when_its_directory_cannot_be_made(
     result = run(scoped(written("librarian", root=root) >> exported))
     assert isinstance(result, Err)
     assert isinstance(result.error, OSError)
+
+
+def test_printed_writes_each_span_with_its_seconds_and_ending() -> None:
+    file = StringIO()
+    exported(printed(file))
+    assert file.getvalue().splitlines() == [
+        "select 3.000s",
+        "lock 1.000s failed (Held)",
+        "wait 1.000s cancelled",
+        "run 10.000s failed (OSError)",
+    ]
+
+
+def test_printed_and_written_both_take_a_traced_step(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = written("app", root=tmp_path) >> partial(exported_to, printed())
+    step = settled(Ok(1)).traced("step")
+    assert run(Tracer.built_by(built).provide(step)) == Ok(1)
+    err = capsys.readouterr().err
+    assert fullmatch(r"step \d+\.\d{3}s\n", err) is not None
+    assert len(traces_of(tmp_path, "app").read_text().splitlines()) == 1
+
+
+@final
+@record
+class Refused: ...
+
+
+def test_printed_names_the_error_of_a_failed_step(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    file = StringIO()
+    tracer = Tracer.provides(printed(file))
+    failed = settled(Err(Refused())).traced("step")
+    assert run(tracer.provide(failed)) == Err(Refused())
+    assert file.getvalue().endswith(" failed (Refused)\n")
+    assert not capsys.readouterr().err
