@@ -28,16 +28,13 @@ from std.effect import (
     Effect,
     Ending,
     Exit,
-    Failed,
     Fork,
     Provides,
     Random,
     Scope,
     Service,
     Steps,
-    Succeeded,
     TimedOut,
-    attempted,
     awaited,
     do,
     each,
@@ -46,6 +43,7 @@ from std.effect import (
     gathered,
     scoped,
     settled,
+    threaded,
 )
 from std.record import error, record
 from std.result import Err, Ok, Result, outcome
@@ -109,7 +107,7 @@ def test_an_effect_succeeds_with_its_value_or_fails_with_its_error() -> None:
 
 def test_an_effect_does_nothing_until_it_runs() -> None:
     numbers = iter((1, 2, 3))
-    taken = attempted(partial(next, numbers), catch=StopIteration)
+    taken = threaded(partial(next, numbers), catch=StopIteration)
     assert (run(taken), run(taken), FrozenList(numbers)) == (
         Ok(1),
         Ok(2),
@@ -117,15 +115,15 @@ def test_an_effect_does_nothing_until_it_runs() -> None:
     )
 
 
-def test_attempted_returns_the_exception_it_declares() -> None:
-    parsed = attempted(partial(int, "seven"), catch=ValueError)
+def test_threaded_returns_the_exception_it_declares() -> None:
+    parsed = threaded(partial(int, "seven"), catch=ValueError)
     assert reason_of(run(parsed)) == (
         "invalid literal for int() with base 10: 'seven'"
     )
 
 
-def test_attempted_raises_an_exception_it_does_not_declare() -> None:
-    parsed = attempted(partial(int, "seven"), catch=KeyError)
+def test_threaded_raises_an_exception_it_does_not_declare() -> None:
+    parsed = threaded(partial(int, "seven"), catch=KeyError)
     with pytest.raises(ValueError, match="seven"):
         _ = run(parsed)
 
@@ -136,22 +134,22 @@ def checked_half(number: int) -> Result[int, str]:
     return Ok(number // 2)
 
 
-def test_attempted_without_a_catch_gives_the_result_the_work_returns() -> None:
-    halved_on_a_thread: Effect[int, str] = attempted(partial(checked_half, 4))
+def test_threaded_without_a_catch_gives_the_result_the_work_returns() -> None:
+    halved_on_a_thread: Effect[int, str] = threaded(partial(checked_half, 4))
     assert (
         run(halved_on_a_thread),
-        run(attempted(partial(checked_half, 3))),
+        run(threaded(partial(checked_half, 3))),
     ) == (Ok(2), Err("3 is odd"))
 
 
-def test_attempted_without_a_catch_succeeds_with_a_plain_value() -> None:
-    counted: Effect[int, Never] = attempted(partial(len, "seven"))
+def test_threaded_without_a_catch_succeeds_with_a_plain_value() -> None:
+    counted: Effect[int, Never] = threaded(partial(len, "seven"))
     assert run(counted) == Ok(5)
 
 
-def test_attempted_raises_what_the_work_raises_off_the_event_loop() -> None:
+def test_threaded_raises_what_the_work_raises_off_the_event_loop() -> None:
     with pytest.raises(RuntimeError, match="no running event loop"):
-        _ = run(attempted(get_running_loop))
+        _ = run(threaded(get_running_loop))
 
 
 def test_awaited_returns_what_the_coroutine_gives() -> None:
@@ -168,6 +166,18 @@ def test_awaited_returns_the_exception_it_declares() -> None:
 def test_awaited_raises_an_exception_it_does_not_declare() -> None:
     with pytest.raises(RefusedError):
         _ = run(awaited(refuse, catch=OSError))
+
+
+def test_awaited_without_a_catch_succeeds_with_what_the_coroutine_gives() -> (
+    None
+):
+    slept: Effect[str, Never] = awaited(partial(sleep, 0, "rested"))
+    assert run(slept) == Ok("rested")
+
+
+def test_awaited_without_a_catch_raises_what_the_coroutine_raises() -> None:
+    with pytest.raises(RefusedError):
+        _ = run(awaited(refuse))
 
 
 def test_a_step_runs_the_next_effect_on_a_value() -> None:
@@ -258,7 +268,7 @@ def test_each_runs_a_step_on_every_value_in_order() -> None:
 
 
 def test_each_takes_the_values_of_a_step() -> None:
-    summed = attempted(partial(range, 2, 9, 2), catch=ValueError)
+    summed = threaded(partial(range, 2, 9, 2), catch=ValueError)
     assert run(summed >> each(halved) >> sum) == Ok(10)
 
 
@@ -696,7 +706,7 @@ def test_on_joins_the_requirements_of_its_handler() -> None:
 
 def test_a_fallback_effect_runs_only_on_a_failure() -> None:
     numbers = iter((7, 9))
-    fallback = attempted(partial(next, numbers), catch=StopIteration)
+    fallback = threaded(partial(next, numbers), catch=StopIteration)
     recovered: Effect[int, StopIteration] = halved(3) | fallback
     assert (run(recovered), run(halved(8) | fallback), FrozenList(numbers)) == (
         Ok(7),
@@ -1235,7 +1245,7 @@ def test_a_release_sees_how_the_work_ended() -> None:
     )
     assert (results, read(endings)) == (
         (Ok(4), Err(4), Err(3)),
-        FrozenList((Succeeded(), Failed(error=4), Cancelled())),
+        FrozenList((Ok(None), Err(4), Cancelled())),
     )
 
 

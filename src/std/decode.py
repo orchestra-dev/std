@@ -129,7 +129,7 @@ def _validation_message[T](
     )
 
 
-def decode_json[T](text: str, *, schema: type[T]) -> Result[T, Malformed]:
+def decoded_json[T](text: str, *, schema: type[T]) -> Result[T, Malformed]:
     if any(
         match.lastgroup == "number" for match in _NON_JSON_NUMBER.finditer(text)
     ):
@@ -147,7 +147,7 @@ def decode_json[T](text: str, *, schema: type[T]) -> Result[T, Malformed]:
         )
 
 
-def validate[T](value: object, *, schema: type[T]) -> Result[T, Malformed]:
+def validated[T](value: object, *, schema: type[T]) -> Result[T, Malformed]:
     adapter: Result[TypeAdapter[T], Malformed] = _adapter(schema)
     if isinstance(adapter, Err):
         return adapter
@@ -167,7 +167,7 @@ def validate[T](value: object, *, schema: type[T]) -> Result[T, Malformed]:
         )
 
 
-def decode_toml[T](text: str, *, schema: type[T]) -> Result[T, Malformed]:
+def decoded_toml[T](text: str, *, schema: type[T]) -> Result[T, Malformed]:
     try:
         contents: object = loads(text)
     except TOMLDecodeError as error:
@@ -176,4 +176,4 @@ def decode_toml[T](text: str, *, schema: type[T]) -> Result[T, Malformed]:
                 message=f"Invalid TOML at line {error.lineno}, column {error.colno}"
             )
         )
-    return validate(contents, schema=schema)
+    return validated(contents, schema=schema)

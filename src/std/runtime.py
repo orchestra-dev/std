@@ -9,8 +9,8 @@ from typing import Final, Never, Protocol, final, overload, override
 lazy from collections.abc import Callable, Sequence
 
 from std.effect import Clock, Effect, Random
-from std.random import RandomPort
 from std.result import Ok, Result
+from std.schedule import RandomPort
 
 
 class Timekeeper(Protocol):

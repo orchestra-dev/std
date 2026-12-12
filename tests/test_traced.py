@@ -9,12 +9,10 @@ from std.effect import (
     Cancelled,
     Defect,
     Effect,
-    Failed,
     Random,
     Scope,
     Span,
     Steps,
-    Succeeded,
     TimedOut,
     Tracer,
     annotated,
@@ -87,7 +85,7 @@ def test_traced_exports_one_span_ending_in_success() -> None:
     assert (result, span.name, span.ending, span.parent_id) == (
         Ok(2),
         "halve",
-        Succeeded(),
+        Ok(None),
         None,
     )
     assert span.attributes == FrozenOrderedDict({"number": 4, "exact": True})
@@ -101,7 +99,7 @@ def test_a_failure_ends_its_span_failed_with_its_type() -> None:
     [span] = read(spans)
     assert (result, span.ending, span.attributes) == (
         Err("3 is odd"),
-        Failed(error="3 is odd"),
+        Err("3 is odd"),
         FrozenOrderedDict({"error.type": "str"}),
     )
 
@@ -219,7 +217,7 @@ def test_retried_exports_one_span_per_attempt() -> None:
     )
     assert (result, FrozenList(span.ending for span in read(spans))) == (
         Ok(1),
-        FrozenList((Failed(error="busy"), Failed(error="busy"), Succeeded())),
+        FrozenList((Err("busy"), Err("busy"), Ok(None))),
     )
 
 

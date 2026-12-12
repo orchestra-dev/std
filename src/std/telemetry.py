@@ -13,14 +13,14 @@ from std.effect import (
     Cancelled,
     Effect,
     Ending,
-    Exporter,
     Scope,
     Span,
-    Succeeded,
-    attempted,
+    TracerPort,
     entered,
+    threaded,
 )
 from std.record import record
+from std.result import Ok
 from std.schema import JsonValue
 
 TELEMETRY: Final = Path("~", ".local", "share", "telemetry")
@@ -53,7 +53,7 @@ def _attributes(attributes: Mapping[str, Attribute]) -> JsonValue:
 
 def _code(ending: Ending) -> int:
     match ending:
-        case Succeeded():
+        case Ok():
             return _OK
         case Cancelled():
             return _UNSET
@@ -100,15 +100,15 @@ class _Lines:
         _ = self.file.write(_line(span, service=self.service))
 
 
-def _exporter(file: TextIO, *, service: str) -> Exporter:
+def _exporter(file: TextIO, *, service: str) -> TracerPort:
     return _Lines(file=file, service=service)
 
 
 def written(
     service: str, /, *, root: Path = TELEMETRY
-) -> Effect[Exporter, OSError, Scope]:
+) -> Effect[TracerPort, OSError, Scope]:
     path = root.expanduser() / service / f"traces-{getpid()}.jsonl"
-    made = attempted(
+    made = threaded(
         partial(path.parent.mkdir, parents=True, exist_ok=True), catch=OSError
     )
     opened = entered(

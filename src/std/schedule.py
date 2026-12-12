@@ -4,11 +4,14 @@ from operator import mul
 from typing import Final, Protocol, final, override
 lazy from collections.abc import Iterator
 
-from std.random import RandomPort
 from std.record import record
 
 _least_jitter: Final = 0.8
 _jitter_span: Final = 0.4
+
+
+class RandomPort(Protocol):
+    def random(self) -> float: ...
 
 
 class Schedule(Protocol):

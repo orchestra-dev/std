@@ -120,8 +120,8 @@ class Err[E]:
     def __and__(self, _: Ok[object] | Err[object]) -> Err[E]:
         return self
 
-    def on[X](self, kind: type[X]) -> OnErr[E, X]:
-        return OnErr(self, kind=kind)
+    def on[X](self, kind: type[X]) -> _OnErr[E, X]:
+        return _OnErr(self, kind=kind)
 
     def merged(self) -> Ok[E]:
         return Ok(self._error)
@@ -167,7 +167,7 @@ def _split[X, Rest](
 
 
 @final
-class OnErr[E, X]:
+class _OnErr[E, X]:
     __slots__: Sequence[str] = ("_failure", "_kind")
 
     def __init__(self, failure: Err[E], /, *, kind: type[X]) -> None:
@@ -176,16 +176,16 @@ class OnErr[E, X]:
 
     @overload
     def __or__[U, F = Never](
-        self: OnErr[X, X], handle: Callable[[X], Ok[U] | Err[F] | U]
+        self: _OnErr[X, X], handle: Callable[[X], Ok[U] | Err[F] | U]
     ) -> Ok[U] | Err[F]: ...
 
     @overload
     def __or__[U, F = Never, Rest = Never](
-        self: OnErr[X | Rest, X], handle: Callable[[X], Ok[U] | Err[F] | U]
+        self: _OnErr[X | Rest, X], handle: Callable[[X], Ok[U] | Err[F] | U]
     ) -> Ok[U] | Err[F | Rest]: ...
 
     def __or__[U, F, Rest](
-        self: OnErr[X | Rest, X], handle: Callable[[X], Ok[U] | Err[F] | U]
+        self: _OnErr[X | Rest, X], handle: Callable[[X], Ok[U] | Err[F] | U]
     ) -> Ok[U] | Err[F | Rest]:
         match _split(self._failure, kind=self._kind):
             case Ok(caught):
