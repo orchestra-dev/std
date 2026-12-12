@@ -1,11 +1,12 @@
 import asyncio
-from asyncio import AbstractEventLoop, EventLoop, Future, SelectorEventLoop
+from asyncio import AbstractEventLoop, EventLoop, SelectorEventLoop
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from random import SystemRandom
 from selectors import DefaultSelector, SelectorKey
 from typing import Final, Never, Protocol, final, overload, override
 lazy from collections.abc import Callable, Sequence
-lazy from concurrent.futures import Executor
 
 from std.effect import Clock, Effect, Random
 from std.random import RandomPort
@@ -45,7 +46,7 @@ class _VirtualTime:
     def started(self) -> None:
         self.working += 1
 
-    def finished(self, _work: object = None) -> None:
+    def finished(self) -> None:
         self.working -= 1
 
 
@@ -68,23 +69,54 @@ class _AdvancingSelector(DefaultSelector):
 
 
 @final
+class _CountingExecutor(ThreadPoolExecutor):
+    def __init__(self, time: _VirtualTime, loop: AbstractEventLoop, /) -> None:
+        super().__init__(thread_name_prefix="asyncio")
+        self._time: Final[_VirtualTime] = time
+        self._loop: Final[AbstractEventLoop] = loop
+
+    @override
+    def submit[**P, T](
+        self, fn: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs
+    ) -> Future[T]:
+        relayed: Future[T] = Future()
+        running = super().submit(fn, *args, **kwargs)
+        self._time.started()
+        running.add_done_callback(partial(self._relay, relayed=relayed))
+        relayed.add_done_callback(partial(_cancel_unstarted, running=running))
+        return relayed
+
+    def _relay[T](self, ran: Future[T], *, relayed: Future[T]) -> None:
+        if ran.cancelled():
+            _ = relayed.cancel()
+        elif relayed.set_running_or_notify_cancel():
+            _copy_outcome(ran, into=relayed)
+        _ = self._loop.call_soon_threadsafe(self._time.finished)
+
+
+def _copy_outcome[T](ran: Future[T], *, into: Future[T]) -> None:
+    error = ran.exception()
+    if error is None:
+        into.set_result(ran.result())
+    else:
+        into.set_exception(error)
+
+
+def _cancel_unstarted[T](relayed: Future[T], *, running: Future[T]) -> None:
+    if relayed.cancelled():
+        _ = running.cancel()
+
+
+@final
 class _VirtualLoop(SelectorEventLoop):
     def __init__(self, time: _VirtualTime, /) -> None:
         super().__init__(_AdvancingSelector(time))
         self._virtual_time: Final[_VirtualTime] = time
+        self.set_default_executor(_CountingExecutor(time, self))
 
     @override
     def time(self) -> float:
         return self._virtual_time.seconds
-
-    @override
-    def run_in_executor[*Ts, T](
-        self, executor: Executor | None, func: Callable[[*Ts], T], *args: *Ts
-    ) -> Future[T]:
-        running = super().run_in_executor(executor, func, *args)
-        self._virtual_time.started()
-        running.add_done_callback(self._virtual_time.finished)
-        return running
 
     @override
     async def shutdown_default_executor(
