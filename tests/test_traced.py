@@ -11,6 +11,7 @@ from std.effect import (
     Effect,
     Failed,
     Random,
+    Scope,
     Span,
     Steps,
     Succeeded,
@@ -20,6 +21,7 @@ from std.effect import (
     do,
     effect,
     gathered,
+    scoped,
 )
 from std.record import error, record
 from std.result import Err, Ok, Result
@@ -185,6 +187,22 @@ def test_gathered_spans_nest_under_the_enclosing_span() -> None:
         outer.span_id,
         outer.span_id,
     ))
+
+
+@do
+def forked_halving(number: int) -> Steps[int, str, Tracer | Scope]:
+    fork = yield from halved(number).traced("forked").forked()
+    return (yield from fork.joined())
+
+
+def test_a_forked_span_nests_under_the_span_that_forked_it() -> None:
+    result, spans = recorded(scoped(forked_halving(4).traced("forking")))
+    forked, forking = read(spans)
+    assert (result, forked.name, forking.name) == (Ok(2), "forked", "forking")
+    assert (forked.parent_id, forked.trace_id) == (
+        forking.span_id,
+        forking.trace_id,
+    )
 
 
 @effect
