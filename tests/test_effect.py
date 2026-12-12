@@ -1,4 +1,11 @@
-from asyncio import Barrier, BrokenBarrierError, Queue, get_running_loop, sleep
+from asyncio import (
+    Barrier,
+    BrokenBarrierError,
+    Future,
+    Queue,
+    get_running_loop,
+    sleep,
+)
 from contextlib import (
     AbstractContextManager,
     asynccontextmanager,
@@ -7,6 +14,7 @@ from contextlib import (
 from functools import partial
 from itertools import accumulate
 from re import escape
+from traceback import format_exception
 from typing import Final, Never, Protocol, assert_type, final
 lazy from collections.abc import AsyncGenerator, Callable, Generator, Iterator
 
@@ -15,8 +23,10 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import (
     Cancelled,
+    Defect,
     Effect,
     Ending,
+    Exit,
     Failed,
     Provides,
     Scope,
@@ -1106,6 +1116,69 @@ def test_a_release_sees_how_the_work_ended() -> None:
 
 def stalling_number(_: int) -> Effect[int, str]:
     return stalled()
+
+
+def crashing_number(_: int) -> Effect[int, OSError]:
+    return crashed("closed")
+
+
+def test_a_release_sees_a_defect_when_the_scope_crashes() -> None:
+    endings: Endings = Queue()
+    ended = run(scoped(watched(endings) >> crashing_number).exited()).value
+    assert (ended, read(endings)) == (
+        Defect(exception=RefusedError(reason="closed")),
+        FrozenList((Defect(exception=RefusedError(reason="closed")),)),
+    )
+
+
+type HalfExit = Effect[Exit[int, str], Never]
+
+
+def test_exited_gives_a_value_or_a_declared_failure() -> None:
+    succeeded = halved(8).exited()
+    _ = assert_type(succeeded, HalfExit)
+    assert (run(succeeded), run(halved(3).exited())) == (
+        Ok(Ok(4)),
+        Ok(Err("3 is odd")),
+    )
+
+
+def test_exited_keeps_a_defect_with_its_traceback() -> None:
+    match run(crashed("closed").exited()).value:
+        case Defect(exception=exception):
+            trace = "".join(format_exception(exception))
+            assert (exception, "refuse_with" in trace) == (
+                RefusedError(reason="closed"),
+                True,
+            )
+        case other:
+            pytest.fail(f"expected a defect, got {other!r}")
+
+
+async def cancelled_elsewhere() -> int:
+    waiting: Future[int] = get_running_loop().create_future()
+    _ = waiting.cancel()
+    return await waiting
+
+
+def test_exited_gives_cancelled_when_an_awaited_future_is_cancelled() -> None:
+    abandoned = awaited(cancelled_elsewhere, catch=OSError).exited()
+    assert run(abandoned).value == Cancelled()
+
+
+def test_limited_still_times_out_over_exited() -> None:
+    assert run(stalled().exited().limited(seconds=0.01)) == Err(
+        TimedOut(seconds=0.01)
+    )
+
+
+def test_a_failing_sibling_still_cancels_an_exited_side() -> None:
+    journal: Journal = Queue()
+    watched_side = stalled().exited() >> noted(journal, "continued")
+    assert (run(watched_side & small(3)), read(journal)) == (
+        Err(3),
+        FrozenList(()),
+    )
 
 
 @asynccontextmanager
