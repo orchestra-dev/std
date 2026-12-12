@@ -35,7 +35,7 @@ from std.effect import (
     settled,
 )
 from std.record import error, record
-from std.result import Err, Ok, Result
+from std.result import Err, Ok, Result, outcome
 from std.runtime import run
 
 
@@ -566,6 +566,24 @@ def test_do_stops_at_a_settled_err() -> None:
     assert (run(checked_then_halved(numbers)), FrozenList(numbers)) == (
         Err(RefusedError(reason="8 is too big")),
         FrozenList((6,)),
+    )
+
+
+SIZES: Final = {"uv": 3}
+
+
+@do
+def looked_up(name: str) -> Steps[int, RefusedError]:
+    size = yield from settled(
+        outcome(SIZES.get(name), otherwise=RefusedError(reason=name))
+    )
+    return size * 2
+
+
+def test_do_takes_an_optional_value_with_a_failure_for_none() -> None:
+    assert (run(looked_up("uv")), run(looked_up("pip"))) == (
+        Ok(6),
+        Err(RefusedError(reason="pip")),
     )
 
 
