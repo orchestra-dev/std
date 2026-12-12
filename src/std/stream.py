@@ -1,6 +1,7 @@
 from asyncio import Queue, get_running_loop, sleep, timeout_at
 from contextlib import AsyncExitStack, aclosing
 from functools import partial, reduce, wraps
+from operator import not_
 from typing import Final, Never, TypeIs, final, overload
 lazy from collections.abc import (
     AsyncGenerator,
@@ -12,6 +13,8 @@ lazy from collections.abc import (
     Mapping,
     Sequence,
 )
+lazy from io import TextIOWrapper
+lazy from os import PathLike
 
 import std.result
 from std._scope import released_after, within
@@ -25,7 +28,9 @@ from std.effect import (
     Tracer,
     awaited,
     collected,
+    entered,
     settled,
+    threaded,
 )
 from std.record import record
 from std.result import Err, Ok, Result
@@ -39,6 +44,7 @@ type _Around = Callable[
 ]
 
 _no_attributes: Final[FrozenOrderedDict[str, Attribute]] = FrozenOrderedDict()
+_block_size: Final = 1 << 16
 
 
 @final
@@ -975,3 +981,29 @@ async def _drained[E](found: Stream[object, E, object]) -> Result[None, E]:
     async with aclosing(found.pulled()) as pulled:
         failures = [item async for item in pulled if isinstance(item, Err)]
     return std.result.collected(failures) >> _nothing
+
+
+async def _repeated[T, E](
+    found: Effect[T, E, object],
+) -> AsyncGenerator[Result[T, E]]:
+    while True:
+        yield await found
+
+
+def _blocks(
+    file: TextIOWrapper, *, block_size: int
+) -> Stream[Sequence[str], OSError]:
+    read = threaded(partial(file.readlines, block_size), catch=OSError)
+    return Stream(partial(_repeated, read)).until(not_)
+
+
+def _unterminated(block: Sequence[str]) -> Stream[str]:
+    return streamed(FrozenList(line.removesuffix("\n") for line in block))
+
+
+def file_lines(
+    path: str | PathLike[str], /, *, block_size: int = _block_size
+) -> Stream[str, OSError]:
+    opened = entered(partial(open, path, encoding="utf-8"), catch=OSError)
+    blocks = streamed(opened) >> partial(_blocks, block_size=block_size)
+    return scoped(blocks) >> _unterminated

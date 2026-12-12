@@ -3,6 +3,7 @@ from collections.abc import AsyncGenerator, Sequence
 from functools import partial
 from itertools import accumulate
 from operator import add
+from pathlib import Path
 from typing import Never, assert_type, final
 
 import pytest
@@ -22,11 +23,12 @@ from std.effect import (
     effect,
     entered,
     settled,
+    threaded,
 )
 from std.record import error, record
 from std.result import Err, Ok, Result
 from std.runtime import TestClock, run
-from std.stream import Stream, scoped, stream, streamed
+from std.stream import Stream, file_lines, scoped, stream, streamed
 
 type Journal = Queue[str]
 
@@ -783,3 +785,56 @@ def test_traced_ends_cancelled_when_its_consumer_is_cancelled() -> None:
     assert run(limited, clock=TestClock()) == Err(TimedOut(seconds=1))
     (traced,) = named(FrozenList((spans.get_nowait(),)), "stream")
     assert traced.attributes.get("std.cancelled") is True
+
+
+type FileLines = Stream[str, OSError]
+
+
+def test_file_lines_joins_lines_that_span_blocks(tmp_path: Path) -> None:
+    path = tmp_path / "lines.txt"
+    _ = path.write_text("first line\n\nsecond\nlast", encoding="utf-8")
+    flow = file_lines(path, block_size=4)
+    _ = assert_type(flow, FileLines)
+    assert run(flow.collected()) == Ok(
+        FrozenList(("first line", "", "second", "last"))
+    )
+
+
+def test_file_lines_of_an_empty_file_is_empty(tmp_path: Path) -> None:
+    path = tmp_path / "empty.txt"
+    _ = path.write_text("", encoding="utf-8")
+    assert run(file_lines(path).collected()) == Ok(FrozenList())
+
+
+def test_file_lines_of_a_missing_file_fails_with_os_error(
+    tmp_path: Path,
+) -> None:
+    match run(file_lines(tmp_path / "missing.txt").collected()):
+        case Err(FileNotFoundError()):
+            pass
+        case other:
+            pytest.fail(f"expected a missing file, got {other}")
+
+
+def _held_open(path: Path) -> bool:
+    return any(
+        descriptor.readlink() == path
+        for descriptor in Path("/proc/self/fd").iterdir()
+        if descriptor.is_symlink()
+    )
+
+
+def _held(path: Path) -> Effect[bool]:
+    return threaded(partial(_held_open, path))
+
+
+def _held_while_reading(path: Path, _: str) -> Effect[bool]:
+    return _held(path)
+
+
+def test_file_lines_closes_the_file_when_stopped_early(tmp_path: Path) -> None:
+    path = tmp_path / "lines.txt"
+    _ = path.write_text("one\ntwo\nthree\n", encoding="utf-8")
+    first = file_lines(path, block_size=2).taken(1)
+    flow = (first >> partial(_held_while_reading, path)) + _held(path)
+    assert run(flow.collected()) == Ok(FrozenList((True, False)))
