@@ -1,0 +1,22 @@
+from typing import final
+
+from std.record import record
+
+
+@final
+@record
+class Refused:
+    message: str
+    status: int
+
+
+@final
+@record
+class Ordered:
+    __match_args__ = ("message", "status")
+    message: str
+    status: int
+
+
+refused = Refused("m", 1)
+ordered = Ordered("m", 1)
