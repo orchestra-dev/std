@@ -35,6 +35,9 @@ NESTED_PAIRS: Final = TESTS / "fixtures" / "nested_pairs.txt"
 
 TYPE_CHECK_BUDGET_SECONDS: Final = 30
 
+SCALE_ITEMS: Final = 10**6
+SCALE_DISTINCT: Final = 10**4
+
 SHELF: Final = b'{"titles":[2,1],"tags":["b","a"],"rows":{"top":[3]}}'
 
 
@@ -226,6 +229,21 @@ def test_grouped_keeps_first_seen_keys_and_input_order(
     assert FrozenList(groups.items()) == FrozenList(
         (size, FrozenList(value for value in values if len(value) == size))
         for size in FrozenOrderedSet(map(len, values))
+    )
+
+
+def test_tally_and_grouped_scale_to_a_million_items() -> None:
+    items = range(SCALE_ITEMS)
+    keys = range(SCALE_DISTINCT)
+    repeats = SCALE_ITEMS // SCALE_DISTINCT
+    counts = tally(item % SCALE_DISTINCT for item in items)
+    groups = grouped(items, by=lambda item: item % SCALE_DISTINCT)
+    assert FrozenList(counts.items()) == FrozenList(
+        (key, repeats) for key in keys
+    )
+    assert FrozenList(groups.items()) == FrozenList(
+        (key, FrozenList(range(key, SCALE_ITEMS, SCALE_DISTINCT)))
+        for key in keys
     )
 
 
