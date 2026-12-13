@@ -45,6 +45,7 @@ Fails:
 ```python
 from enum import StrEnum
 
+
 class ShipmentStatus(StrEnum):
     PENDING = "pending"
     IN_TRANSIT = "in_transit"
@@ -54,6 +55,7 @@ Passes:
 
 ```python
 from enum import StrEnum, auto
+
 
 class ShipmentStatus(StrEnum):
     PENDING = auto()
@@ -102,6 +104,7 @@ Fails:
 ```python
 from collections.abc import Mapping
 
+
 def counted(rows: Mapping[str, list[int]]) -> int:
     return len(rows)
 ```
@@ -110,6 +113,7 @@ Passes:
 
 ```python
 from collections.abc import Mapping, Sequence
+
 
 def counted(rows: Mapping[str, Sequence[int]]) -> int:
     seen: FrozenOrderedSet[str] = FrozenOrderedSet(())
@@ -298,6 +302,7 @@ from collections.abc import Iterable
 
 Row = tuple
 
+
 def ranked(rows: Iterable[Row]) -> list[Row]:
     return sorted(rows)
 ```
@@ -308,6 +313,7 @@ Passes:
 from collections.abc import Iterable
 
 Row = tuple
+
 
 def ranked(rows: Iterable[Row]) -> tuple[Row, ...]:
     return tuple(sorted(rows))
@@ -1015,6 +1021,7 @@ Fails:
 ```python
 Document = str
 
+
 def render(doc: Document, minify: bool, inline_css: bool) -> str:
     return doc
 ```
@@ -1023,6 +1030,7 @@ Passes:
 
 ```python
 Document = str
+
 
 def render(
     doc: Document, *, minify: bool = False, inline_css: bool = False
@@ -1037,6 +1045,7 @@ Fails:
 ```python
 from domain import Unpack
 
+
 def configured(**options: Unpack[str]) -> None: ...
 ```
 
@@ -1045,9 +1054,11 @@ Passes:
 ```python
 from typing import NotRequired, TypedDict, Unpack
 
+
 class Options(TypedDict):
     width: int
     label: NotRequired[str]
+
 
 def configured(**options: Unpack[Options]) -> int:
     return options["width"]
@@ -1242,6 +1253,7 @@ Passes:
 ```python
 from collections.abc import Sequence
 
+
 def with_tag(tags: Sequence[str] = ()) -> tuple[str, ...]:
     return (*tags, "reviewed")
 ```
@@ -1319,6 +1331,7 @@ Fails:
 ```python
 from collections.abc import Callable
 
+
 def read(callback: Callable) -> None:
     pass
 ```
@@ -1327,6 +1340,7 @@ Passes:
 
 ```python
 from collections.abc import Callable
+
 
 def read(callback: Callable[[int], str]) -> None:
     pass
@@ -1339,6 +1353,7 @@ Fails:
 ```python
 from typing import TypedDict
 
+
 class RowPayload(TypedDict):
     amount: int
 ```
@@ -1347,6 +1362,7 @@ Passes:
 
 ```python
 from typing import TypedDict
+
 
 class RowPayload(TypedDict, closed=True):
     amount: int
@@ -1528,6 +1544,7 @@ Fails:
 
 ```python
 from std.record import record
+
 
 @record
 class Basket:
@@ -1755,7 +1772,9 @@ Fails:
 ```python
 def f(left, right):
     if isinstance(left, int) or isinstance(right, int):
-        return isinstance(left, int) and isinstance(right, int) and left == right
+        return (
+            isinstance(left, int) and isinstance(right, int) and left == right
+        )
     return False
 ```
 
@@ -1847,6 +1866,7 @@ from typing import final, override
 
 from app.exporters import Exporter
 
+
 @final
 class CsvExporter(Exporter):
     @override
@@ -1859,6 +1879,7 @@ Passes:
 from typing import final, override
 
 from app.shapes import Renderer
+
 
 class CsvRenderer(Renderer):
     def render(self) -> bytes: ...
@@ -1995,6 +2016,7 @@ from typing import NewType
 Money = NewType("Money", Decimal)
 Rate = NewType("Rate", Decimal)
 
+
 def discounted(total: Money, *, rate: Rate) -> Decimal:
     return total * (1 - rate)
 ```
@@ -2006,6 +2028,7 @@ from typing import NewType
 
 Money = NewType("Money", Decimal)
 Rate = NewType("Rate", Decimal)
+
 
 def discounted(total: Money, *, rate: Rate) -> Money:
     return Money(total * (1 - rate))
@@ -2039,6 +2062,7 @@ Fails:
 import ast
 from typing import final, override
 
+
 @final
 class CallCounter(ast.NodeVisitor):
     @override
@@ -2055,10 +2079,12 @@ Passes:
 ```python
 from typing import Protocol
 
+
 class Renderer(Protocol):
     root: str
 
     def render(self) -> bytes: ...
+
 
 class CsvRenderer(Renderer):
     def render(self) -> bytes: ...
@@ -2114,7 +2140,10 @@ Fails:
 
 ```python
 class Row: ...
+
+
 class UnpaidRow(Row): ...
+
 
 def is_unpaid(row: Row) -> bool:
     return isinstance(row, UnpaidRow)
@@ -2125,8 +2154,12 @@ Passes:
 ```python
 from typing import TypeIs
 
+
 class Row: ...
+
+
 class UnpaidRow(Row): ...
+
 
 def is_unpaid(row: Row) -> TypeIs[UnpaidRow]:
     return isinstance(row, UnpaidRow)
@@ -2823,6 +2856,7 @@ Fails:
 
 ```python
 from operator import getitem
+
 value = getitem(items, key)
 ```
 
@@ -2876,6 +2910,7 @@ Passes:
 
 ```python
 LABELS = FrozenOrderedDict({1: "one", 2: "two", 3: "three"})
+
 
 def f(codes):
     return FrozenList(
@@ -3111,9 +3146,9 @@ Fails:
 ```python
 def f(val):
     out = None
-    if val == 'true':
+    if val == "true":
         out = True
-    elif val == 'false':
+    elif val == "false":
         out = False
     return out
 ```
@@ -3132,7 +3167,7 @@ Fails:
 ```python
 def f(val):
     out = 0.0
-    if '.' in val:
+    if "." in val:
         out = float(val)
     return out
 ```
@@ -3207,7 +3242,11 @@ import os
 def f(root):
     for base, _dirs, files in os.walk(root):
         for name in files:
-            g(os.path.relpath(os.path.join(base, name), root).replace(os.sep, "/"))
+            g(
+                os.path.relpath(os.path.join(base, name), root).replace(
+                    os.sep, "/"
+                )
+            )
 ```
 
 Passes:
@@ -3252,7 +3291,7 @@ def f(lines):
 Fails:
 
 ```python
-stem = name[:-len(".py")]
+stem = name[: -len(".py")]
 ```
 
 Passes:
@@ -3382,6 +3421,8 @@ Fails:
 ```python
 def register():
     pass
+
+
 register()
 ```
 
@@ -3390,7 +3431,9 @@ Passes:
 ```python
 def register():
     pass
-if __name__ == '__main__':
+
+
+if __name__ == "__main__":
     register()
 ```
 
@@ -3400,7 +3443,8 @@ Fails:
 
 ```python
 from builtins import compile as build
-build('1', 'input', 'eval')
+
+build("1", "input", "eval")
 ```
 
 Passes:
@@ -3432,7 +3476,7 @@ Fails:
 
 ```python
 def compute():
-    raise ValueError('input')
+    raise ValueError("input")
 ```
 
 Passes:
