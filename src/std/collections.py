@@ -200,9 +200,7 @@ class FrozenOrderedSet[T](OrderedSet[T]):
     __slots__: Sequence[str] = ("_items",)
 
     def __init__(self, items: Iterable[T] = ()) -> None:
-        self._items: Final[frozendict[T, None]] = frozendict() | dict.fromkeys(
-            items, None
-        )
+        self._items: Final[frozendict[T, None]] = frozendict.fromkeys(items)
 
     @override
     def __contains__(self, item: object) -> bool:

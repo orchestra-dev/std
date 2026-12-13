@@ -203,13 +203,13 @@ def test_effect_catching_returns_the_exception_it_declares() -> None:
 
 
 @catching(LookupError)
-async def numbered(key: str) -> int:
+async def raised_key_error(key: str) -> int:
     await sleep(0)
     raise KeyError(key)
 
 
 def test_effect_catching_returns_a_subclass_of_a_declared_exception() -> None:
-    assert run(numbered("two")).failing_as(type) == Err(KeyError)
+    assert run(raised_key_error("two")).failing_as(type) == Err(KeyError)
 
 
 type RefusedOrBroken = Effect[int, OSError | RefusedError]

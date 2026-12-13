@@ -13,7 +13,6 @@ from std.decode import decoded_json
 from std.effect import (
     Attribute,
     Cancelled,
-    Crashed,
     Failed,
     Span,
     SpanEnding,
@@ -24,7 +23,7 @@ from std.effect import (
     settled,
 )
 from std.record import record
-from std.result import Err, Ok, Result
+from std.result import Defect, Err, Ok, Result
 from std.runtime import run
 from std.schema import JsonValue
 from std.stream import scoped
@@ -94,7 +93,7 @@ SPANS: Final = FrozenList((
         1,
         name="run",
         seconds=(0, 10),
-        ending=Crashed(exception=OSError()),
+        ending=Defect(exception=OSError()),
         attributes=FrozenOrderedDict.of({"error.type": "OSError"}),
     ),
 ))

@@ -1,4 +1,4 @@
-from asyncio import sleep
+from asyncio import Queue, sleep
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -120,19 +120,19 @@ def test_a_lock_in_a_missing_directory_is_not_found(tmp_path: Path) -> None:
             pytest.fail(f"expected FileNotFoundError, got {other!r}")
 
 
-type Seen = list[Path]
+type Seen = Queue[Path]
 
 
 def made_then_succeeded(seen: Seen) -> Effect[None, OSError]:
-    return scoped(temp_directory() >> seen.append)
+    return scoped(temp_directory() >> seen.put_nowait)
 
 
 def made_then_failed(seen: Seen) -> Effect[None, OSError | str]:
-    return scoped(temp_directory() >> seen.append >> Err("broken"))
+    return scoped(temp_directory() >> seen.put_nowait >> Err("broken"))
 
 
 def made_then_interrupted(seen: Seen) -> Effect[None, object]:
-    made = temp_directory() >> seen.append >> slept(3600)
+    made = temp_directory() >> seen.put_nowait >> slept(3600)
     return scoped(made).limited(seconds=1)
 
 
@@ -142,19 +142,25 @@ def made_then_interrupted(seen: Seen) -> Effect[None, object]:
 def test_a_temp_directory_is_removed_once_its_scope_ends(
     ended: Callable[[Seen], Effect[None, object]],
 ) -> None:
-    seen: Seen = []
+    seen: Seen = Queue()
     _ = run(ended(seen).exited(), clock=TestClock())
-    (directory,) = seen
-    assert not directory.exists()
+    assert (seen.qsize(), seen.get_nowait().exists()) == (1, False)
 
 
-def made_directory(directory: Path) -> tuple[bool, str]:
-    return directory.is_dir(), directory.name
+@final
+@record
+class Made:
+    exists: bool
+    name: str
+
+
+def made_directory(directory: Path) -> Made:
+    return Made(exists=directory.is_dir(), name=directory.name)
 
 
 def test_a_temp_directory_exists_in_its_scope_named_with_its_prefix() -> None:
     match run(scoped(temp_directory(prefix="lane-") >> made_directory)):
-        case Ok((True, name)):
+        case Ok(Made(exists=True, name=name)):
             assert name.startswith("lane-")
         case other:
             pytest.fail(f"expected a directory, got {other!r}")
