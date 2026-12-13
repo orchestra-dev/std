@@ -1,8 +1,6 @@
 from asyncio import create_subprocess_exec
 from datetime import UTC, date, datetime
-from functools import partial
 from math import inf
-from pathlib import Path
 from sys import executable
 from typing import Annotated, Final, Literal, Never, TypedDict, final
 lazy from collections.abc import Callable, Mapping, Sequence
@@ -18,10 +16,9 @@ from std.decode import (
     decoded_toml,
     encoded_json,
     encoded_toml,
-    read_toml,
     validated,
 )
-from std.effect import effect, threaded
+from std.effect import effect
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import run
@@ -485,21 +482,6 @@ def test_a_frozen_list_field_decodes_from_toml_and_json() -> None:
 FAULTS_WITH_A_WRONG_TYPE: Final = '[[fault]]\ncase = "a"\n[[fault]]\ncase = 3'
 
 
-def test_a_toml_file_refusal_starts_with_its_path(tmp_path: Path) -> None:
-    path = tmp_path / "faults.toml"
-    _ = path.write_text(FAULTS_WITH_A_WRONG_TYPE)
-    refused = "Invalid TOML for Faults: fault[1].case: expected a valid string"
-    assert read_toml(path, schema=Faults) == Err(
-        Malformed(message=f"{path}: {refused}")
-    )
-
-
-def test_a_missing_toml_file_is_not_found(tmp_path: Path) -> None:
-    read = read_toml(tmp_path / "absent.toml", schema=Faults)
-    assert isinstance(read, Err)
-    assert isinstance(read.error, FileNotFoundError)
-
-
 def test_toml_bytes_decode_as_their_text() -> None:
     text = '[[fault]]\ncase = "\u00e5"'
     assert decoded_toml(text.encode(), schema=Faults) == decoded_toml(
@@ -510,16 +492,6 @@ def test_toml_bytes_decode_as_their_text() -> None:
 def test_toml_bytes_that_are_not_utf8_name_the_byte_only() -> None:
     assert message(decoded_toml(b'case = "\xff\xfe"', schema=Fault)) == (
         "Invalid UTF-8 at byte 8"
-    )
-
-
-def test_a_toml_file_read_on_a_thread_gives_the_same_result(
-    tmp_path: Path,
-) -> None:
-    path = tmp_path / "faults.toml"
-    _ = path.write_text(FAULTS_WITH_A_WRONG_TYPE)
-    assert run(threaded(partial(read_toml, path, schema=Faults))) == (
-        read_toml(path, schema=Faults)
     )
 
 

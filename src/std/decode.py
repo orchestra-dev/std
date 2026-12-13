@@ -1,7 +1,5 @@
 import re
 from functools import cache, partial
-from os import PathLike
-from pathlib import Path
 from tomllib import TOMLDecodeError, loads
 from typing import Annotated, Final, Never, TypeIs, final, get_args, get_origin
 lazy from collections.abc import Callable, Mapping, Sequence
@@ -287,18 +285,6 @@ def _toml_decoded[T](text: str, *, schema: type[T]) -> Result[T, Malformed]:
             )
         )
     return _validated(contents, schema=schema, origin="TOML")
-
-
-def read_toml[T](
-    path: str | PathLike[str], /, *, schema: type[T]
-) -> Result[T, Malformed | OSError]:
-    try:
-        contents = Path(path).read_bytes()
-    except OSError as error:
-        return Err(error)
-    return decoded_toml(contents, schema=schema).failing_as(
-        partial(Malformed.at, origin=str(path))
-    )
 
 
 def _is_table(value: object) -> TypeIs[Mapping[str, object]]:

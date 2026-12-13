@@ -6,13 +6,14 @@ from pathlib import Path
 from shutil import rmtree
 from tempfile import mkdtemp
 from typing import Final, final
-lazy from collections.abc import Sequence
 lazy from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, flock
 lazy from os import PathLike
 
-from std.effect import Effect, Scope, effect, threaded
+from std.effect import Effect, Ending, Scope, effect, threaded
 from std.record import record
-from std.result import Defect, Err, Ok, Result, caught
+from std.result import Err, Ok, Result
+from std.schema import Malformed
+lazy from std.decode import decoded_toml
 
 _poll_seconds: Final = 0.05
 
@@ -62,27 +63,25 @@ def locked(
     return held >> taken
 
 
-def _made(prefix: str) -> Path:
-    return Path(mkdtemp(prefix=prefix))
+def _removing(path: Path, _: Ending) -> Effect[None]:
+    return threaded(partial(rmtree, path, ignore_errors=True))
 
 
-def temp_directory(*, prefix: str = "std-") -> Result[Path, OSError]:
-    return caught(partial(_made, prefix), catch=OSError)
+def temp_directory(*, prefix: str = "std-") -> Effect[Path, OSError, Scope]:
+    made = threaded(partial(mkdtemp, prefix=prefix), catch=OSError) >> Path
+    return made.released(by=_removing)
 
 
-def _removed_unless(
-    path: Path, /, *, ending: object, kept: Sequence[type]
-) -> None:
-    if isinstance(ending, tuple(kept)):
-        return
-    rmtree(path, ignore_errors=True)
+def _decoded_at[T](
+    contents: bytes, *, path: Path, schema: type[T]
+) -> Result[T, Malformed]:
+    return decoded_toml(contents, schema=schema).failing_as(
+        partial(Malformed.at, origin=str(path))
+    )
 
 
-def removed(path: Path, /, *, ending: object) -> None:
-    _removed_unless(path, ending=ending, kept=())
-
-
-def removed_on_failure(
-    path: Path, /, *, ending: Result[object, object] | Defect
-) -> None:
-    _removed_unless(path, ending=ending, kept=(Ok,))
+def read_toml[T](
+    path: Path, schema: type[T], /
+) -> Effect[T, Malformed | OSError]:
+    read = threaded(path.read_bytes, catch=OSError)
+    return read >> partial(_decoded_at, path=path, schema=schema)
