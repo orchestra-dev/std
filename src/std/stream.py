@@ -121,10 +121,7 @@ class Stream[T, E = Never, R = Never]:
     def __add__[U, F = Never, S = Never](
         self, then: _Operand[U, F, S]
     ) -> Stream[T | U, E | F, R | S]:
-        parts = FrozenList[Stream[T | U, E | F, R | S]]((
-            self,
-            streamed(then),
-        ))
+        parts = FrozenList[Stream[T | U, E | F, R | S]]((self, streamed(then)))
         return Stream(
             partial(_bound, streamed(parts), success=streamed, failure=_failed)
         )
@@ -444,6 +441,10 @@ async def _through_failure[T, E](
         await pulled.aclose()
 
 
+def _handoff[T]() -> Queue[T]:
+    return Queue(maxsize=1)
+
+
 def _pulled[T, E](found: Stream[T, E, object]) -> AsyncGenerator[Result[T, E]]:
     return _through_failure(found.pulled())
 
@@ -712,7 +713,7 @@ async def _around[T, E](
     found: Stream[T, E, object], *, around: _Around
 ) -> AsyncGenerator[Result[T, E]]:
     demand = Queue[_Pull | _Ended](maxsize=1)
-    supply = Queue[Result[T, E] | _Ended](maxsize=1)
+    supply: Queue[Result[T, E] | _Ended] = _handoff()
     pumping = await _started(
         around(Effect(partial(_pumped, found, demand=demand, supply=supply)))
     )
@@ -984,7 +985,7 @@ async def _collected[T, E](
 async def _folded[A, T, E](
     found: Stream[T, E, object], *, start: A, step: Callable[[A, T], A]
 ) -> Result[A, E]:
-    held = Queue[Result[A, E]](maxsize=1)
+    held: Queue[Result[A, E]] = _handoff()
     held.put_nowait(Ok(start))
     async with aclosing(_pulled(found)) as pulled:
         async for item in pulled:

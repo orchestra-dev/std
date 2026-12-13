@@ -84,7 +84,7 @@ async def _opened_and_released[T, E](
 async def released_after[T, E](
     work: Callable[[Opened], Awaitable[Result[T, E]]],
 ) -> Result[T, E]:
-    ended = Future[Result[T, E]]()
+    ended: Future[Result[T, E]] = get_running_loop().create_future()
     if not isinstance(
         crash := await _opened_and_released(work, ended=ended),
         FailedError | None,

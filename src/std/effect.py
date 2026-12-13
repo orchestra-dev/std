@@ -1265,7 +1265,7 @@ async def _raced[T, U, E, F](
 ) -> Result[T | U, E | F]:
     try:
         async with TaskGroup() as group:
-            sides = FrozenList[Task[Result[T | U, E | F]]]((
+            sides: Sequence[Task[Result[T | U, E | F]]] = FrozenList((
                 group.create_task(ran(first)),
                 group.create_task(ran(other)),
             ))
