@@ -404,8 +404,9 @@ def test_on_success_fails_with_the_failure_of_its_step() -> None:
     )
 
 
-def _noted(seen: Journal, value: object) -> None:
+def _noted(seen: Journal, value: object) -> Ok[None]:
     seen.put_nowait(f"{value}")
+    return Ok(None)
 
 
 def test_both_pair_values_until_the_shorter_stream_ends() -> None:
@@ -713,7 +714,7 @@ def test_each_raises_an_undeclared_exception_as_itself() -> None:
 
 
 def opened(journal: Journal, name: str) -> Effect[str, OSError, Scope]:
-    return entered(partial(_handle, journal, name), catch=OSError)
+    return entered(partial(_handle, journal, name), catching=OSError)
 
 
 def _handle(journal: Journal, name: str) -> _Handle:

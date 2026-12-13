@@ -78,12 +78,12 @@ class Ok[T, E = Never]:
         return Ok(self._value)
 
     def on_success[F = Never](
-        self, step: Callable[[T], Result[object, F] | object]
+        self, step: Callable[[T], Result[object, F]]
     ) -> Result[T, E | F]:
-        return _unless_failed(outcome(step(self._value)), kept=self)
+        return _unless_failed(step(self._value), kept=self)
 
     def on_failure[F = Never](
-        self, _: Callable[[E], Result[object, F] | object]
+        self, _: Callable[[E], Result[object, F]]
     ) -> Result[T, E | F]:
         return self
 
@@ -160,14 +160,14 @@ class Err[E, T = Never]:
         return Err(convert(self._error))
 
     def on_success[F = Never](
-        self, _: Callable[[T], Result[object, F] | object]
+        self, _: Callable[[T], Result[object, F]]
     ) -> Result[T, E | F]:
         return self
 
     def on_failure[F = Never](
-        self, step: Callable[[E], Result[object, F] | object]
+        self, step: Callable[[E], Result[object, F]]
     ) -> Result[T, E | F]:
-        return _unless_failed(outcome(step(self._error)), kept=self)
+        return _unless_failed(step(self._error), kept=self)
 
 
 def _continued[A, U, F](
@@ -289,42 +289,6 @@ class Defect:
     exception: BaseException
 
 
-class Release[A, T, F](Protocol):
-    def __call__(
-        self, resource: A, /, *, ending: Result[T, F] | Defect
-    ) -> object: ...
-
-
-def _used[A, T, F](
-    resource: A,
-    /,
-    *,
-    body: Callable[[A], Result[T, F]],
-    release: Release[A, T, F],
-) -> Result[T, F]:
-    try:
-        ended = body(resource)
-    except BaseException as raised:
-        _ = release(resource, ending=Defect(exception=raised))
-        raise
-    _ = release(resource, ending=ended)
-    return ended
-
-
-def scoped[A, T, E, F](
-    acquired: Result[A, E],
-    /,
-    *,
-    body: Callable[[A], Result[T, F]],
-    release: Release[A, T, F],
-) -> Result[T, E | F]:
-    match acquired:
-        case Ok(resource):
-            return _used(resource, body=body, release=release)
-        case failure:
-            return Err(failure.error)
-
-
 @final
 @error
 class FailureError(Exception):
@@ -341,21 +305,26 @@ def raised[T, E](found: Result[T, E], /) -> T:
             raise FailureError(error=found.error)
 
 
-type Catch[X] = type[X] | Sequence[type[X]]
+class Catching[X](Protocol):
+    def __call__[**P, T, E = Never](
+        self, work: Callable[P, Result[T, E] | T]
+    ) -> Callable[P, Result[T, E | X]]: ...
 
 
-def kinds[X](catch: Catch[X]) -> tuple[type[X], ...]:
-    return tuple(catch) if isinstance(catch, Sequence) else (catch,)
+def catching[X: Exception](*kinds: type[X]) -> Catching[X]:
+    def decorate[**P, T, E = Never](
+        work: Callable[P, Result[T, E] | T],
+    ) -> Callable[P, Result[T, E | X]]:
+        @wraps(work)
+        def made(*args: P.args, **kwargs: P.kwargs) -> Result[T, E | X]:
+            try:
+                return outcome(work(*args, **kwargs))
+            except kinds as error:
+                return Err(error)
 
+        return made
 
-def caught[T, X: Exception, E = Never](
-    work: Callable[[], Result[T, E] | T], /, *, catch: Catch[X]
-) -> Result[T, E | X]:
-    listed = kinds(catch)
-    try:
-        return outcome(work())
-    except listed as error:
-        return Err(error)
+    return decorate
 
 
 class _Failing[X](Protocol):

@@ -111,10 +111,11 @@ def written(
 ) -> Effect[TracerPort, OSError, Scope]:
     path = root.expanduser() / service / f"traces-{getpid()}.jsonl"
     made = threaded(
-        partial(path.parent.mkdir, parents=True, exist_ok=True), catch=OSError
+        partial(path.parent.mkdir, parents=True, exist_ok=True),
+        catching=OSError,
     )
     opened = entered(
-        partial(path.open, "a", buffering=1, encoding="utf-8"), catch=OSError
+        partial(path.open, "a", buffering=1, encoding="utf-8"), catching=OSError
     )
     return made >> opened >> partial(_exporter, service=service)
 

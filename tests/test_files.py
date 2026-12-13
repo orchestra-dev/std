@@ -2,16 +2,16 @@ from asyncio import sleep
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Final, Never, final
+from typing import Never, final
 
 import pytest
 
-import std.result
 from std.effect import Clock, ClockPort, Effect, Scope, effect
-from std.files import Held, locked, removed, removed_on_failure, temp_directory
-from std.record import error
-from std.result import Err, Ok, Release, Result
+from std.files import Held, locked, read_toml, temp_directory
+from std.record import record
+from std.result import Err, Ok, Result
 from std.runtime import TestClock, run
+from std.schema import Malformed
 from std.stream import scoped
 
 type Ending = Callable[[Path], Effect[object, object]]
@@ -120,70 +120,70 @@ def test_a_lock_in_a_missing_directory_is_not_found(tmp_path: Path) -> None:
             pytest.fail(f"expected FileNotFoundError, got {other!r}")
 
 
-type Released = Release[Path, Path, Path]
+type Seen = list[Path]
 
 
-def kept(directory: Path) -> Result[Path, Path]:
-    (directory / "made").touch()
-    return Ok(directory)
+def made_then_succeeded(seen: Seen) -> Effect[None, OSError]:
+    return scoped(temp_directory() >> seen.append)
 
 
-def dropped(directory: Path) -> Result[Path, Path]:
-    (directory / "made").touch()
-    return Err(directory)
+def made_then_failed(seen: Seen) -> Effect[None, OSError | str]:
+    return scoped(temp_directory() >> seen.append >> Err("broken"))
 
 
-def directory_of(found: Result[Path, OSError | Path]) -> Path:
-    match found.merged():
-        case Ok(Path() as directory):
-            return directory
+def made_then_interrupted(seen: Seen) -> Effect[None, object]:
+    made = temp_directory() >> seen.append >> slept(3600)
+    return scoped(made).limited(seconds=1)
+
+
+@pytest.mark.parametrize(
+    "ended", [made_then_succeeded, made_then_failed, made_then_interrupted]
+)
+def test_a_temp_directory_is_removed_once_its_scope_ends(
+    ended: Callable[[Seen], Effect[None, object]],
+) -> None:
+    seen: Seen = []
+    _ = run(ended(seen).exited(), clock=TestClock())
+    (directory,) = seen
+    assert not directory.exists()
+
+
+def made_directory(directory: Path) -> tuple[bool, str]:
+    return directory.is_dir(), directory.name
+
+
+def test_a_temp_directory_exists_in_its_scope_named_with_its_prefix() -> None:
+    match run(scoped(temp_directory(prefix="lane-") >> made_directory)):
+        case Ok((True, name)):
+            assert name.startswith("lane-")
         case other:
             pytest.fail(f"expected a directory, got {other!r}")
 
 
-ENDINGS: Final = [
-    (removed, kept, False),
-    (removed, dropped, False),
-    (removed_on_failure, kept, True),
-    (removed_on_failure, dropped, False),
-]
-
-
-@pytest.mark.parametrize(("release", "body", "remains"), ENDINGS)
-def test_a_temp_directory_remains_only_as_its_release_decides(
-    release: Released,
-    body: Callable[[Path], Result[Path, Path]],
-    *,
-    remains: bool,
-) -> None:
-    found = std.result.scoped(temp_directory(), body=body, release=release)
-    directory = directory_of(found)
-    remained = directory.exists()
-    removed(directory, ending=found)
-    assert remained == remains
-
-
 @final
-@error
-class CrashedError(Exception):
-    directory: Path
+@record
+class Config:
+    name: str
 
 
-def crashed(directory: Path) -> Result[Path, Path]:
-    raise CrashedError(directory=directory)
+def test_a_toml_file_reads_into_its_schema(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    _ = path.write_text('name = "lane"')
+    assert run(read_toml(path, Config)) == Ok(Config(name="lane"))
 
 
-@pytest.mark.parametrize("release", [removed, removed_on_failure])
-def test_a_temp_directory_is_removed_when_its_body_raises(
-    release: Released,
-) -> None:
-    with pytest.raises(CrashedError) as raised_by:
-        _ = std.result.scoped(temp_directory(), body=crashed, release=release)
-    assert not raised_by.value.directory.exists()
-
-
-def test_a_temp_directory_is_named_with_its_prefix() -> None:
-    found = std.result.scoped(
-        temp_directory(prefix="lane-"), body=kept, release=removed
+def test_a_toml_file_refusal_starts_with_its_path(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    _ = path.write_text("name = 3")
+    refused = "Invalid TOML for Config: name: expected a valid string"
+    assert run(read_toml(path, Config)) == Err(
+        Malformed(message=f"{path}: {refused}")
     )
-    assert directory_of(found).name.startswith("lane-")
+
+
+def test_a_missing_toml_file_is_not_found(tmp_path: Path) -> None:
+    match run(read_toml(tmp_path / "absent.toml", Config)):
+        case Err(FileNotFoundError()):
+            pass
+        case other:
+            pytest.fail(f"expected FileNotFoundError, got {other!r}")
