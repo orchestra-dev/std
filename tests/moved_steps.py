@@ -11,6 +11,7 @@ from std.result import Err, Ok, Result
 from std.runtime import run
 
 WORK: Final = 200_000
+SLOW_WORK: Final = 30 * WORK
 
 type Where = Literal["moved", "in place"]
 
@@ -34,6 +35,11 @@ def worked(size: int) -> int:
 
 def where(main: int) -> Where:
     _ = worked(WORK)
+    return "moved" if getpid() != main else "in place"
+
+
+def where_slowly(main: int) -> Where:
+    _ = worked(SLOW_WORK)
     return "moved" if getpid() != main else "in place"
 
 

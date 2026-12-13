@@ -126,3 +126,9 @@ def test_a_core_limit_of_one_runs_every_step_in_place(
     placed: Mapping[str, str],
 ) -> None:
     assert placed.get("core limit 1") == repr(Ok(Ok("in place")))
+
+
+def test_a_moved_step_counts_as_running_work_under_test_clock(
+    placed: Mapping[str, str],
+) -> None:
+    assert placed.get("limited under TestClock") == repr(Ok(Ok("moved")))

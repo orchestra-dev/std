@@ -8,7 +8,7 @@ from std.collections import FrozenList, FrozenOrderedDict
 from std.decode import encoded_json
 from std.effect import Effect, Exit, Random, Steps, collected, do, each, settled
 from std.result import Ok, Result
-from std.runtime import run
+from std.runtime import TestClock, run
 from std.schedule import Spaced, Times
 from std.stream import streamed
 from tests.moved_steps import (
@@ -23,6 +23,7 @@ from tests.moved_steps import (
     staying,
     where,
     where_and_worked,
+    where_slowly,
     worked,
     worker_pid,
 )
@@ -117,6 +118,11 @@ def first_batch(main: int) -> Result[FrozenList[tuple[Where, int]], Never]:
     return run(settled(Ok((main,) * 4)) >> each(where_and_worked))
 
 
+def limited_under_test_clock(main: int) -> Result[Exit[Where, object], Never]:
+    flow = (settled(Ok(main)) >> where_slowly).limited(seconds=1)
+    return run(warmed(twice(flow), main=main), clock=TestClock())
+
+
 def labelled(found: Exit[object, object], *, name: str) -> tuple[str, str]:
     return name, repr(found)
 
@@ -141,6 +147,7 @@ def placement_report() -> str:
         ("worker gone", repr(worker_gone(main))),
         ("each over slow inputs", repr(batch)),
         ("core limit 1", repr(limited)),
+        ("limited under TestClock", repr(limited_under_test_clock(main))),
     ))
     encoded = encoded_json(found, schema=FrozenOrderedDict[str, str])
     assert isinstance(encoded, Ok)

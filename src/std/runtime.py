@@ -130,12 +130,42 @@ def _cancel_unstarted[T](relayed: Future[T], *, running: Future[T]) -> None:
         _ = running.cancel()
 
 
+class _HasFileno(Protocol):
+    def fileno(self) -> int: ...
+
+
+type _Readable = int | _HasFileno
+
+
+def _descriptor(readable: _Readable) -> int:
+    return readable if isinstance(readable, int) else readable.fileno()
+
+
 @final
 class _VirtualLoop(SelectorEventLoop):
     def __init__(self, time: _VirtualTime, /) -> None:
         super().__init__(_AdvancingSelector(time))
         self._virtual_time: Final[_VirtualTime] = time
+        self._read: frozenset[int] = frozenset()
         self.set_default_executor(_CountingExecutor(time, self))
+
+    @override
+    def add_reader[*A](
+        self, fd: _Readable, callback: Callable[[*A], object], *args: *A
+    ) -> None:
+        super().add_reader(fd, callback, *args)
+        if (number := _descriptor(fd)) in self._read:
+            return
+        self._read |= {number}
+        self._virtual_time.started()
+
+    @override
+    def remove_reader(self, fd: _Readable) -> bool:
+        removed = super().remove_reader(fd)
+        if (number := _descriptor(fd)) in self._read:
+            self._read -= {number}
+            self._virtual_time.finished()
+        return removed
 
     @override
     def time(self) -> float:
