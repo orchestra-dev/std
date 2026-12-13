@@ -29,6 +29,16 @@ class Report:
     table: FrozenOrderedDict[str, int]
 
 
+@final
+@record
+class Cancelling:
+    ended: str
+    prompt: bool
+    killed: int
+    following: FrozenList[str]
+    replaced: bool
+
+
 def worked(size: int) -> int:
     return sum(number * number for number in range(size))
 

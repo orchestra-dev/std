@@ -8,9 +8,10 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 from std.command import command
 from std.decode import decoded_json
+from std.effect import TimedOut
 from std.result import Defect, Err, Ok
 from std.runtime import NestedRunError, run
-from tests.moved_steps import WORK, Place, Report, moving, staying
+from tests.moved_steps import WORK, Cancelling, Place, Report, moving, staying
 
 ROOT: Final = Path(__file__).parent.parent
 
@@ -132,3 +133,26 @@ def test_a_moved_step_counts_as_running_work_under_test_clock(
     placed: Mapping[str, str],
 ) -> None:
     assert placed.get("limited under TestClock") == repr(Ok(Ok("moved")))
+
+
+@pytest.mark.parametrize(
+    ("name", "ended", "killed"),
+    [
+        ("limited on a moved step", Err(TimedOut(seconds=0.05)), 1),
+        ("failing sibling in collected", Err("failed"), 2),
+        ("lost race", Ok(-1), 1),
+    ],
+)
+def test_cancelling_a_moved_step_kills_its_worker_and_the_next_step_moves(
+    name: str, ended: object, killed: int, placed: Mapping[str, str]
+) -> None:
+    decoded = decoded_json(placed.get(name, ""), Cancelling)
+    assert isinstance(decoded, Ok)
+    found = decoded.value
+    assert (
+        found.ended,
+        found.prompt,
+        found.killed,
+        found.following,
+        found.replaced,
+    ) == (repr(ended), True, killed, FrozenList(("moved",) * 3), True)
