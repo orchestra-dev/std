@@ -756,6 +756,10 @@ class _Started[T, E]:
     def previous(self) -> None:
         return None
 
+    @property
+    def ended(self) -> ContextVar[Result[T, E]]:
+        return self._ended
+
     async def advanced(self, results: Context) -> None:
         _ = results.run(self._ended.set, await self._work())
 
@@ -784,8 +788,12 @@ class _Followed[T, E, U, F]:
     def previous(self) -> _Stage:
         return self._previous
 
+    @property
+    def ended(self) -> ContextVar[Result[U, F]]:
+        return self._ended
+
     async def advanced(self, results: Context) -> None:
-        followed = await self._follow(results[self._given])
+        followed = await self._follow(results.run(self._given.get))
         _ = results.run(self._ended.set, followed)
 
 
@@ -822,18 +830,18 @@ class _Chain[T, E]:
         results = Context()
         for stage in _stages_up_to(self._last):
             await stage.advanced(results)
-        return results[self._ended]
+        return results.run(self._ended.get)
 
     def followed[U, F](
         self, follow: Callable[[Result[T, E]], Awaitable[Result[U, F]]]
     ) -> _Chain[U, F]:
-        ended: ContextVar[Result[U, F]] = ContextVar("ended")
-        return _Chain(
-            _Followed(
-                self._last, given=self._ended, follow=follow, ended=ended
-            ),
-            ended=ended,
+        last = _Followed(
+            self._last,
+            given=self._ended,
+            follow=follow,
+            ended=ContextVar("ended"),
         )
+        return _Chain(last, ended=last.ended)
 
 
 def _chained[T, E](
@@ -845,8 +853,8 @@ def _chained[T, E](
 def _chain[T, E](work: Callable[[], Awaitable[Result[T, E]]]) -> _Chain[T, E]:
     if _chained(work):
         return work
-    ended: ContextVar[Result[T, E]] = ContextVar("ended")
-    return _Chain(_Started(work, ended=ended), ended=ended)
+    first = _Started(work, ended=ContextVar("ended"))
+    return _Chain(first, ended=first.ended)
 
 
 async def _merged[T, E](found: Effect[T, E, object]) -> Ok[T | E]:

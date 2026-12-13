@@ -2008,8 +2008,8 @@ def test_variable_fails_with_unset_when_the_name_is_missing() -> None:
     assert run(found) == Err(Unset(name="MISSING"))
 
 
-def failed_with(number: int) -> Result[int, int]:
-    return Err(number)
+def failed_past(number: int) -> Result[int, int]:
+    return Err(number + 1)
 
 
 def recovered_past(number: int) -> Result[int, int]:
@@ -2017,9 +2017,9 @@ def recovered_past(number: int) -> Result[int, int]:
 
 
 def failed_then_recovered(chain: Effect[int, int], _: int) -> Effect[int, int]:
-    return chain >> failed_with | recovered_past
+    return chain >> failed_past | recovered_past
 
 
 def test_a_chain_of_ten_thousand_steps_runs() -> None:
     chain = reduce(failed_then_recovered, range(5_000), settled(Ok(0)))
-    assert run(chain) == Ok(5_000)
+    assert run(chain) == Ok(10_000)
