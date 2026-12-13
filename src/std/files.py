@@ -54,7 +54,7 @@ def locked(
     path: str | PathLike[str], /, *, shared: bool = False, wait: bool = True
 ) -> Effect[None, Held | OSError, Scope]:
     opened = threaded(
-        partial(os.open, path, O_RDWR | O_CREAT, 0o644), catch=OSError
+        partial(os.open, path, O_RDWR | O_CREAT, 0o644), catching=OSError
     )
     taken = partial(_taken, path=Path(path), shared=shared, wait=wait)
     held = opened.released(
@@ -64,7 +64,7 @@ def locked(
 
 
 def temp_directory(*, prefix: str = "std-") -> Effect[Path, OSError, Scope]:
-    made = threaded(partial(mkdtemp, prefix=prefix), catch=OSError) >> Path
+    made = threaded(partial(mkdtemp, prefix=prefix), catching=OSError) >> Path
     return made.released(
         by=lambda path, _: threaded(partial(rmtree, path, ignore_errors=True))
     )
@@ -81,5 +81,5 @@ def _decoded_at[T](
 def read_toml[T](
     path: Path, schema: type[T], /
 ) -> Effect[T, Malformed | OSError]:
-    read = threaded(path.read_bytes, catch=OSError)
+    read = threaded(path.read_bytes, catching=OSError)
     return read >> partial(_decoded_at, path=path, schema=schema)

@@ -27,8 +27,8 @@ from std.effect import (
     Scope,
     TimedOut,
     Tracer,
-    awaited,
     collected,
+    effect,
     entered,
     settled,
     threaded,
@@ -146,8 +146,7 @@ class Stream[T, E = Never, R = Never]:
         )
 
     def on_success[F = Never, S = Never](
-        self,
-        step: Callable[[T], Effect[object, F, S] | Result[object, F] | object],
+        self, step: Callable[[T], Effect[object, F, S] | Result[object, F]]
     ) -> Stream[T, E | F, R | S]:
         return Stream(
             partial(
@@ -159,8 +158,7 @@ class Stream[T, E = Never, R = Never]:
         )
 
     def on_failure[F = Never, S = Never](
-        self,
-        step: Callable[[E], Effect[object, F, S] | Result[object, F] | object],
+        self, step: Callable[[E], Effect[object, F, S] | Result[object, F]]
     ) -> Stream[T, E | F, R | S]:
         return Stream(
             partial(
@@ -400,17 +398,13 @@ def _converted[E, F](
 
 
 def _succeeded[T, F, S](
-    value: T,
-    *,
-    step: Callable[[T], Effect[object, F, S] | Result[object, F] | object],
+    value: T, *, step: Callable[[T], Effect[object, F, S] | Result[object, F]]
 ) -> Stream[T, F, S]:
     return streamed(settled(Ok(value)).on_success(step))
 
 
 def _failed_after[E, F, S](
-    error: E,
-    *,
-    step: Callable[[E], Effect[object, F, S] | Result[object, F] | object],
+    error: E, *, step: Callable[[E], Effect[object, F, S] | Result[object, F]]
 ) -> Stream[Never, E | F, S]:
     return streamed(settled(Err(error)).on_failure(step))
 
@@ -824,9 +818,8 @@ async def _fed[A, U, X](
     workers: int,
 ) -> Result[None, Never]:
     if isinstance(
-        fed := await awaited(
-            partial(_assigned_each, found, work=work, opened=opened),
-            catch=Exception,
+        fed := await effect(catching=Exception)(_assigned_each)(
+            found, work=work, opened=opened
         ),
         Err,
     ):
@@ -860,7 +853,7 @@ async def _worked[A, U, F](
 ) -> Result[None, Never]:
     while isinstance(job := await work.get(), _Job):
         await gate.passed()
-        ran = await awaited(partial(_ran_job, job, step=step), catch=Exception)
+        ran = await effect(catching=Exception)(_ran_job)(job, step=step)
         await job.into.put(_reported(ran))
     return Ok(None)
 
@@ -1031,7 +1024,7 @@ async def _repeated[T, E](
 def _blocks(
     file: TextIOWrapper, *, block_size: int
 ) -> Stream[Sequence[str], OSError]:
-    read = threaded(partial(file.readlines, block_size), catch=OSError)
+    read = threaded(partial(file.readlines, block_size), catching=OSError)
     return Stream(partial(_repeated, read)).until(not_)
 
 
@@ -1042,6 +1035,6 @@ def _unterminated(block: Sequence[str]) -> Stream[str]:
 def file_lines(
     path: str | PathLike[str], /, *, block_size: int = _block_size
 ) -> Stream[str, OSError]:
-    opened = entered(partial(open, path, encoding="utf-8"), catch=OSError)
+    opened = entered(partial(open, path, encoding="utf-8"), catching=OSError)
     blocks = streamed(opened) >> partial(_blocks, block_size=block_size)
     return scoped(blocks) >> _unterminated

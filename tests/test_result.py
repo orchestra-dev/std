@@ -14,7 +14,7 @@ from std.result import (
     Result,
     ResumedError,
     Steps,
-    caught,
+    catching,
     collected,
     do,
     each,
@@ -308,8 +308,7 @@ def test_on_success_runs_a_step_on_a_value_and_keeps_the_value() -> None:
         halved(4).on_success(halved),
         watched,
         halved(3).on_success(small),
-        halved(4).on_success(str),
-    ) == (Ok(2), Err(4), Err("3 is odd"), Ok(2))
+    ) == (Ok(2), Err(4), Err("3 is odd"))
 
 
 def test_on_failure_runs_a_step_on_an_error_and_keeps_it() -> None:
@@ -318,8 +317,7 @@ def test_on_failure_runs_a_step_on_an_error_and_keeps_it() -> None:
         watched,
         small(3).on_failure(halved),
         small(2).on_failure(halved),
-        small(4).on_failure(str),
-    ) == (Err(4), Err("3 is odd"), Ok(2), Err(4))
+    ) == (Err(4), Err("3 is odd"), Ok(2))
 
 
 @final
@@ -406,14 +404,29 @@ def test_xor_gives_the_first_success_else_the_left_failure() -> None:
 type ParsedNumber = Result[int, ValueError]
 
 
-def test_caught_holds_the_listed_exception_as_a_failure() -> None:
-    parsed = caught(partial(int, "x"), catch=ValueError)
+@catching(ValueError)
+def port_of(text: str) -> int:
+    return int(text)
+
+
+def test_catching_holds_the_listed_exception_as_a_failure() -> None:
+    parsed = port_of("x")
     _ = assert_type(parsed, ParsedNumber)
     match parsed:
         case Err(ValueError() as failure):
             assert "'x'" in str(failure)
         case _:
             pytest.fail(f"expected a ValueError, got {parsed!r}")
+
+
+def test_catching_succeeds_with_what_the_function_returns() -> None:
+    assert port_of("80") == Ok(80)
+
+
+def test_catching_holds_a_subclass_of_a_listed_exception() -> None:
+    assert catching(OSError)(opened)("").failing_as(type) == Err(
+        FileNotFoundError
+    )
 
 
 def opened(name: str) -> str:
@@ -427,28 +440,28 @@ def opened(name: str) -> str:
 type OpenedOrMissing = Result[str, OSError | KeyError]
 
 
-def test_caught_with_several_kinds_fails_as_their_union() -> None:
-    found = caught(partial(opened, "lane"), catch=(OSError, KeyError))
-    _ = assert_type(found, OpenedOrMissing)
+def test_catching_several_kinds_fails_as_their_union() -> None:
+    found = catching(OSError, KeyError)(opened)
+    _ = assert_type(found("lane"), OpenedOrMissing)
     assert (
-        found,
-        caught(partial(opened, "land"), catch=[OSError, KeyError]).failing_as(
-            type
-        ),
-        caught(partial(opened, ""), catch=(OSError, KeyError)).failing_as(type),
+        found("lane"),
+        found("land").failing_as(type),
+        found("").failing_as(type),
     ) == (Ok("done"), Err(KeyError), Err(FileNotFoundError))
 
 
-def test_caught_lets_an_unlisted_exception_through() -> None:
+def test_catching_lets_an_unlisted_exception_through() -> None:
     with pytest.raises(ValueError, match="'x'"):
-        _ = caught(partial(int, "x"), catch=KeyError)
+        _ = catching(KeyError)(int)("x")
 
 
-def test_caught_keeps_a_result_the_work_returns() -> None:
-    assert (
-        caught(partial(halved, 3), catch=ValueError),
-        caught(partial(halved, 8), catch=ValueError),
-    ) == (Err("3 is odd"), Ok(4))
+type HalvedOrParsed = Result[int, str | ValueError]
+
+
+def test_catching_keeps_a_failure_the_function_returns() -> None:
+    caught_half = catching(ValueError)(halved)
+    _ = assert_type(caught_half(3), HalvedOrParsed)
+    assert (caught_half(3), caught_half(8)) == (Err("3 is odd"), Ok(4))
 
 
 @final
