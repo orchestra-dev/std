@@ -73,7 +73,7 @@ def temp_directory(*, prefix: str = "std-") -> Effect[Path, OSError, Scope]:
 def _decoded_at[T](
     contents: bytes, *, path: Path, schema: type[T]
 ) -> Result[T, Malformed]:
-    return decoded_toml(contents, schema=schema).failing_as(
+    return decoded_toml(contents, schema).failing_as(
         partial(Malformed.at, origin=str(path))
     )
 
