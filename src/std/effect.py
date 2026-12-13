@@ -193,7 +193,7 @@ class Effect[T, E = Never, R = Never]:
 
     @overload
     def __rshift__[U, F = Never, S = Never](
-        self, step: Callable[[T], Effect[U, F, S]]
+        self, step: Callable[[T], Effect[U, F, S] | Result[U, F]]
     ) -> Effect[U, E | F, R | S]: ...
 
     @overload
@@ -212,7 +212,7 @@ class Effect[T, E = Never, R = Never]:
 
     @overload
     def __or__[U, F = Never, S = Never](
-        self, handle: Callable[[E], Effect[U, F, S]]
+        self, handle: Callable[[E], Effect[U, F, S] | Result[U, F]]
     ) -> Effect[T | U, F, R | S]: ...
 
     @overload
@@ -320,12 +320,14 @@ class _On[T, E, R, X]:
 
     @overload
     def __or__[U, F = Never, S = Never](
-        self: _On[T, X, R, X], handle: Callable[[X], Effect[U, F, S]]
+        self: _On[T, X, R, X],
+        handle: Callable[[X], Effect[U, F, S] | Result[U, F]],
     ) -> Effect[T | U, F, R | S]: ...
 
     @overload
     def __or__[U, F = Never, S = Never, Rest = Never](
-        self: _On[T, X | Rest, R, X], handle: Callable[[X], Effect[U, F, S]]
+        self: _On[T, X | Rest, R, X],
+        handle: Callable[[X], Effect[U, F, S] | Result[U, F]],
     ) -> Effect[T | U, F | Rest, R | S]: ...
 
     @overload
