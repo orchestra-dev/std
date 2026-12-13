@@ -1192,7 +1192,11 @@ def _each[T, U, F, S](
     at_once: int | None,
     spaced: float,
 ) -> Effect[FrozenList[U], F, S]:
-    return collected(map(step, values), at_once=at_once, spaced=spaced)
+    return collected(
+        (settled(Ok(value)) >> step for value in values),
+        at_once=at_once,
+        spaced=spaced,
+    )
 
 
 def each[T, U, F, S = Never](

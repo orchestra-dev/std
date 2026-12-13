@@ -457,6 +457,35 @@ def test_each_spaced_starts_its_steps_that_far_apart() -> None:
     assert start_times(starts) == (0, 5, 10, 15)
 
 
+def called_with(number: int, *, calls: Queue[int]) -> Result[int, Never]:
+    calls.put_nowait(number)
+    return Ok(number)
+
+
+def test_each_runs_a_result_step_only_when_the_effect_runs() -> None:
+    calls: Queue[int] = Queue()
+    flow = each(partial(called_with, calls=calls), at_once=1)((1, 2, 3))
+    assert calls.empty()
+    assert (run(flow), run(flow)) == (Ok(FrozenList((1, 2, 3))),) * 2
+    assert tuple(calls.get_nowait() for _ in range(calls.qsize())) == (
+        (1, 2, 3) * 2
+    )
+
+
+def started_now(number: int, *, starts: Queue[float]) -> Result[int, Never]:
+    starts.put_nowait(get_running_loop().time())
+    return Ok(number)
+
+
+def test_each_spaced_starts_its_result_steps_that_far_apart() -> None:
+    starts: Queue[float] = Queue()
+    spaced = each(partial(started_now, starts=starts), at_once=1, spaced=5)
+    assert run(spaced((1, 2, 3)), clock=TestClock()) == Ok(
+        FrozenList((1, 2, 3))
+    )
+    assert start_times(starts) == (0, 5, 10)
+
+
 def test_each_spaced_waits_for_a_slot_when_the_bound_is_slower() -> None:
     starts: Queue[float] = Queue()
     spaced = each(
