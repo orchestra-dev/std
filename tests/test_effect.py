@@ -2111,10 +2111,48 @@ def recovered_past(number: int) -> Result[int, int]:
     return Ok(number + 1)
 
 
+def counted_on(number: int) -> Result[int, Never]:
+    return Ok(number + 1)
+
+
 def failed_then_recovered(chain: Effect[int, int], _: int) -> Effect[int, int]:
     return chain >> failed_past | recovered_past
 
 
-def test_a_chain_of_ten_thousand_steps_runs() -> None:
-    chain = reduce(failed_then_recovered, range(5_000), settled(Ok(0)))
-    assert run(chain) == Ok(10_000)
+def stepped(chain: Effect[int, int], _: int) -> Effect[int, int]:
+    return chain >> recovered_past
+
+
+def recovered(chain: Effect[int, int], _: int) -> Effect[int, int]:
+    return (chain >> failed_past) | failed_past
+
+
+def seen(chain: Effect[int, int], _: int) -> Effect[int, int]:
+    return chain.on_success(counted_on).on_failure(counted_on)
+
+
+def converted(chain: Effect[int, int], _: int) -> Effect[int, int]:
+    return chain.failing_as(abs).merged() >> failed_past
+
+
+def caught_each(chain: Effect[int, int], _: int) -> Effect[int, int]:
+    return chain.on(int) | failed_past
+
+
+@pytest.mark.parametrize(
+    ("link", "ended"),
+    [
+        (stepped, Ok(20_000)),
+        (recovered, Err(20_001)),
+        (failed_then_recovered, Ok(40_000)),
+        (seen, Ok(0)),
+        (converted, Err(20_000)),
+        (caught_each, Ok(0)),
+    ],
+)
+def test_a_chain_of_twenty_thousand_steps_runs(
+    link: Callable[[Effect[int, int], int], Effect[int, int]],
+    ended: Result[int, int],
+) -> None:
+    chain = reduce(link, range(20_000), settled(Ok(0)))
+    assert run(chain) == ended
