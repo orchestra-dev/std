@@ -65,6 +65,13 @@ _records: Final[WeakSet[type]] = WeakSet()
 _unresolved: Final[WeakSet[type]] = WeakSet()
 
 
+def _parameter_kinds[T, **P, *Ts]() -> tuple[object, ...]:
+    return (T, P, Ts)
+
+
+_type_parameter_kinds: Final = tuple(type(each) for each in _parameter_kinds())
+
+
 class _Waiting(Enum):
     UNRESOLVED = auto()
 
@@ -91,25 +98,18 @@ def _accepted(cls: type) -> bool:
 
 @final
 class _Scope:
-    __slots__: Final = ("aliases", "known", "parameters")
+    __slots__: Final = ("aliases", "known")
 
     def __init__(
-        self,
-        *,
-        known: Mapping[str, type],
-        aliases: OrderedSet[TypeAliasType],
-        parameters: OrderedSet[object],
+        self, *, known: Mapping[str, type], aliases: OrderedSet[TypeAliasType]
     ) -> None:
         self.known: Final = known
         self.aliases: Final = aliases
-        self.parameters: Final = parameters
 
 
 def _within(scope: _Scope, *, alias: TypeAliasType) -> _Scope:
     return _Scope(
-        known=scope.known,
-        aliases=scope.aliases | FrozenOrderedSet((alias,)),
-        parameters=scope.parameters | FrozenOrderedSet(alias.__type_params__),
+        known=scope.known, aliases=scope.aliases | FrozenOrderedSet((alias,))
     )
 
 
@@ -170,7 +170,7 @@ def _verdict(held: object, *, scope: _Scope) -> _Verdict:
             return _aliased(held, scope=scope)
         case _ if held is None or held is Never:
             return None
-        case _ if any(held is each for each in scope.parameters):
+        case _ if isinstance(held, _type_parameter_kinds):
             return None
         case _:
             return _parameterized(held, scope=scope)
@@ -191,11 +191,7 @@ def _refusal(cls: type, *, name: str, verdict: _Refused) -> TypeError:
 
 def _checked(cls: type, *, known: Mapping[str, type]) -> bool:
     declared = FrozenOrderedSet(each.name for each in fields(cls))
-    scope = _Scope(
-        known=known,
-        aliases=FrozenOrderedSet(),
-        parameters=FrozenOrderedSet(cls.__type_params__),
-    )
+    scope = _Scope(known=known, aliases=FrozenOrderedSet())
     verdicts = FrozenList(
         (name, _verdict(held, scope=scope))
         for name, held in get_annotations(cls, format=Format.FORWARDREF).items()
