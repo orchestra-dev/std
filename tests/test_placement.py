@@ -10,7 +10,7 @@ from std.command import command
 from std.decode import decoded_json
 from std.result import Defect, Err, Ok
 from std.runtime import NestedRunError, run
-from tests.moved_steps import Place, Report, moving, staying
+from tests.moved_steps import WORK, Place, Report, moving, staying
 
 ROOT: Final = Path(__file__).parent.parent
 
@@ -102,6 +102,20 @@ def test_a_step_whose_first_value_cannot_cross_moves_for_the_next_value(
 
 def test_stream_each_moves_a_slow_step(placed: Mapping[str, str]) -> None:
     assert placed.get("stream each") == repr(Ok(FrozenList(("moved", "moved"))))
+
+
+def test_each_moves_the_calls_after_the_first_slow_one(
+    placed: Mapping[str, str],
+) -> None:
+    worked = sum(number * number for number in range(WORK))
+    assert placed.get("each over slow inputs") == repr(
+        Ok(
+            FrozenList((
+                ("in place", worked),
+                *(("moved", worked) for _ in range(3)),
+            ))
+        )
+    )
 
 
 def test_no_worker_outlives_run(placed: Mapping[str, str]) -> None:

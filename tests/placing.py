@@ -6,8 +6,8 @@ from typing import Final, Never
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.decode import encoded_json
-from std.effect import Effect, Exit, Random, Steps, collected, do, settled
-from std.result import Ok
+from std.effect import Effect, Exit, Random, Steps, collected, do, each, settled
+from std.result import Ok, Result
 from std.runtime import run
 from std.schedule import Spaced, Times
 from std.stream import streamed
@@ -22,6 +22,7 @@ from tests.moved_steps import (
     reported_ok,
     staying,
     where,
+    where_and_worked,
     worked,
     worker_pid,
 )
@@ -112,12 +113,17 @@ def worker_gone(main: int) -> bool:
             return False
 
 
+def first_batch(main: int) -> Result[FrozenList[tuple[Where, int]], Never]:
+    return run(settled(Ok((main,) * 4)) >> each(where_and_worked))
+
+
 def labelled(found: Exit[object, object], *, name: str) -> tuple[str, str]:
     return name, repr(found)
 
 
 def placement_report() -> str:
     main = getpid()
+    batch = first_batch(main)
     ran = run(
         warmed(
             collected(
@@ -133,6 +139,7 @@ def placement_report() -> str:
     limited = run(twice(settled(Ok(main)) >> where), core_limit=1)
     found = FrozenOrderedDict(ran.value) | FrozenOrderedDict((
         ("worker gone", repr(worker_gone(main))),
+        ("each over slow inputs", repr(batch)),
         ("core limit 1", repr(limited)),
     ))
     encoded = encoded_json(found, schema=FrozenOrderedDict[str, str])

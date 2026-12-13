@@ -37,6 +37,11 @@ def where(main: int) -> Where:
     return "moved" if getpid() != main else "in place"
 
 
+def where_and_worked(main: int) -> Result[tuple[Where, int], Never]:
+    found = worked(WORK)
+    return Ok((("moved" if getpid() != main else "in place"), found))
+
+
 def where_quickly(main: int) -> Where:
     return "moved" if getpid() != main else "in place"
 

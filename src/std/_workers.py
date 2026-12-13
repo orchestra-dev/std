@@ -1,4 +1,4 @@
-from asyncio import CancelledError, Future, Queue, get_running_loop
+from asyncio import CancelledError, Event, Future, Queue, get_running_loop
 from functools import partial
 from multiprocessing.connection import Connection
 from multiprocessing.spawn import get_preparation_data, prepare
@@ -248,12 +248,6 @@ def _woken(ready: Future[None]) -> None:
         ready.set_result(None)
 
 
-def _ready[T](found: T) -> Future[T]:
-    ready: Future[T] = get_running_loop().create_future()
-    ready.set_result(found)
-    return ready
-
-
 @final
 class _Timed:
     __slots__: Sequence[str] = ("moves", "recent")
@@ -334,6 +328,7 @@ class Workers:
         "_first",
         "_idle",
         "_limit",
+        "_opened",
         "_scope",
         "_started",
         "_starting",
@@ -346,6 +341,7 @@ class Workers:
         self._capacity: int = 0
         self._started: FrozenList[_Worker] = FrozenList()
         self._starting: bool = False
+        self._opened: Final = Event()
         self._first: _Worker | None = None
 
     def placed[A, T](
@@ -360,51 +356,73 @@ class Workers:
         if timed.settled():
             stay(step)
             return None
-        self._filled_once_replied()
-        match self._idle:
-            case Queue() if self._capacity == 0:
-                return None
-            case Queue() as idle if timed.slow():
-                return self._moved(given, step=step, timed=timed, idle=idle)
-            case _:
-                pass
-        found = timed.measured(given, step=step)
-        if self._starting or not timed.slow():
-            return _ready(found)
-        self._starting = True
-        return self._started_after(found)
+        return self._running(given, step=step, timed=timed)
 
-    async def _started_after[T](self, found: T) -> T:
-        self._capacity = max(await self._granted(), 0)
+    async def _running[A, T](
+        self, given: A, /, *, step: Callable[[A], T], timed: _Timed
+    ) -> T:
+        if timed.slow():
+            await self._open()
+            match self._idle:
+                case Queue() as idle if self._capacity > 0 and timed.slow():
+                    return await self._moved(
+                        given, step=step, timed=timed, idle=idle
+                    )
+                case _:
+                    return timed.measured(given, step=step)
+        found = timed.measured(given, step=step)
+        if timed.slow() and not self._starting:
+            await self._start()
+        return found
+
+    async def _open(self) -> None:
+        if not self._starting:
+            await self._start()
+        _ = await self._opened.wait()
+
+    async def _start(self) -> None:
+        self._starting = True
+        try:
+            self._capacity = max(await self._granted(), 0)
+        except CancelledError:
+            self._filled()
+            raise
         self._started = _started(self._capacity)
         match self._started:
             case (first, *_) if _sent(first.requests, int):
                 self._first = first
+                get_running_loop().add_reader(
+                    first.replies.fileno(), self._crossed_once_replied
+                )
             case _:
                 self._capacity = 0
-                self._idle = Queue()
-        return found
+                self._filled()
 
-    def _filled_once_replied(self) -> None:
+    def _crossed_once_replied(self) -> None:
         match self._first:
-            case _Worker() as first if first.replies.poll():
+            case _Worker() as first:
                 self._first = None
+                _ = get_running_loop().remove_reader(first.replies.fileno())
                 crossing = catching(OSError, EOFError)(
                     partial(_crossed, first)
                 )()
-            case _:
+            case None:
                 return
         match crossing:
             case Ok(seconds):
                 _known.crossing = seconds
             case _:
                 self._capacity = 0
+        self._filled()
+
+    def _filled(self) -> None:
         idle = _no_workers()
         for worker in self._started:
             idle.put_nowait(worker)
         for _ in range(self._capacity - len(self._started)):
             idle.put_nowait(None)
         self._idle = idle
+        self._opened.set()
 
     async def _moved[A, T](
         self,
@@ -499,6 +517,12 @@ class Workers:
                 return 0
 
     async def stopped(self) -> None:
+        match self._first:
+            case _Worker() as first:
+                self._first = None
+                _ = get_running_loop().remove_reader(first.replies.fileno())
+            case None:
+                pass
         started = self._started
         self._started = FrozenList()
         if started:
