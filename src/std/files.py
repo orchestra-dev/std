@@ -9,7 +9,7 @@ from typing import Final, final
 lazy from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, flock
 lazy from os import PathLike
 
-from std.effect import Effect, Ending, Scope, effect, threaded
+from std.effect import Effect, Scope, effect, threaded
 from std.record import record
 from std.result import Err, Ok, Result
 from std.schema import Malformed
@@ -63,13 +63,11 @@ def locked(
     return held >> taken
 
 
-def _removing(path: Path, _: Ending) -> Effect[None]:
-    return threaded(partial(rmtree, path, ignore_errors=True))
-
-
 def temp_directory(*, prefix: str = "std-") -> Effect[Path, OSError, Scope]:
     made = threaded(partial(mkdtemp, prefix=prefix), catch=OSError) >> Path
-    return made.released(by=_removing)
+    return made.released(
+        by=lambda path, _: threaded(partial(rmtree, path, ignore_errors=True))
+    )
 
 
 def _decoded_at[T](

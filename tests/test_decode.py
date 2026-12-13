@@ -479,9 +479,6 @@ def test_a_frozen_list_field_decodes_from_toml_and_json() -> None:
     assert type(value(toml).points) is type(value(json).points) is FrozenList
 
 
-FAULTS_WITH_A_WRONG_TYPE: Final = '[[fault]]\ncase = "a"\n[[fault]]\ncase = 3'
-
-
 def test_toml_bytes_decode_as_their_text() -> None:
     text = '[[fault]]\ncase = "\u00e5"'
     assert decoded_toml(text.encode(), schema=Faults) == decoded_toml(
