@@ -200,7 +200,18 @@ class Effect[T, E = Never, R = Never]:
         yield Effect(partial(_kept, self, value=value))
         return value.result()
 
+    @overload
     def __rshift__[U, F = Never, S = Never](
+        self, step: Callable[[T], Effect[U, F, S]]
+    ) -> Effect[U, E | F, R | S]: ...
+
+    @overload
+    def __rshift__[U, F = Never, S = Never](
+        self,
+        step: Callable[[T], Result[U, F] | U] | Effect[U, F, S] | Result[U, F],
+    ) -> Effect[U, E | F, R | S]: ...
+
+    def __rshift__[U, F, S](
         self,
         step: Callable[[T], Effect[U, F, S] | Result[U, F] | U]
         | Effect[U, F, S]
@@ -208,7 +219,20 @@ class Effect[T, E = Never, R = Never]:
     ) -> Effect[U, E | F, R | S]:
         return Effect(_chain(self._work).followed(partial(_next, step=step)))
 
+    @overload
     def __or__[U, F = Never, S = Never](
+        self, handle: Callable[[E], Effect[U, F, S]]
+    ) -> Effect[T | U, F, R | S]: ...
+
+    @overload
+    def __or__[U, F = Never, S = Never](
+        self,
+        handle: Callable[[E], Result[U, F] | U]
+        | Effect[U, F, S]
+        | Result[U, F],
+    ) -> Effect[T | U, F, R | S]: ...
+
+    def __or__[U, F, S](
         self,
         handle: Callable[[E], Effect[U, F, S] | Result[U, F] | U]
         | Effect[U, F, S]
@@ -307,8 +331,18 @@ class _On[T, E, R, X]:
 
     @overload
     def __or__[U, F = Never, S = Never](
+        self: _On[T, X, R, X], handle: Callable[[X], Effect[U, F, S]]
+    ) -> Effect[T | U, F, R | S]: ...
+
+    @overload
+    def __or__[U, F = Never, S = Never, Rest = Never](
+        self: _On[T, X | Rest, R, X], handle: Callable[[X], Effect[U, F, S]]
+    ) -> Effect[T | U, F | Rest, R | S]: ...
+
+    @overload
+    def __or__[U, F = Never, S = Never](
         self: _On[T, X, R, X],
-        handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
+        handle: Callable[[X], Result[U, F] | U]
         | Effect[U, F, S]
         | Result[U, F],
     ) -> Effect[T | U, F, R | S]: ...
@@ -316,7 +350,7 @@ class _On[T, E, R, X]:
     @overload
     def __or__[U, F = Never, S = Never, Rest = Never](
         self: _On[T, X | Rest, R, X],
-        handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
+        handle: Callable[[X], Result[U, F] | U]
         | Effect[U, F, S]
         | Result[U, F],
     ) -> Effect[T | U, F | Rest, R | S]: ...

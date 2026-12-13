@@ -981,6 +981,23 @@ def test_a_step_may_be_an_effect_that_runs_next() -> None:
     ) == (Ok(1), Err("3 is odd"), Err(3))
 
 
+type HalvedTwice = Result[int, str]
+
+
+def test_run_joins_a_step_that_returns_an_effect() -> None:
+    halved_twice = run(halved(4) >> halved)
+    _ = assert_type(halved_twice, HalvedTwice)
+    assert (halved_twice, run(halved(6) >> halved)) == (Ok(1), Err("3 is odd"))
+
+
+def test_run_joins_a_handler_that_returns_an_effect() -> None:
+    recovered = run(halved(3) | length)
+    caught = run(halved(3).on(str) | length)
+    _ = assert_type(recovered, HalvedTwice)
+    _ = assert_type(caught, HalvedTwice)
+    assert (recovered, caught) == (Ok(4), Ok(4))
+
+
 def test_an_effect_step_joins_its_requirements() -> None:
     joined: Effect[float, str, Registry | Clock] = sized("uv") >> (
         Clock.need() >> now
@@ -1443,6 +1460,19 @@ def test_scoped_releases_what_it_acquired_when_a_step_fails() -> None:
     assert (run(scoped(failing)), read(journal)) == (
         Err("broken would not open"),
         FrozenList(("open first", "close first")),
+    )
+
+
+type UsedInScope = Effect[str, str]
+
+
+def test_scoped_joins_a_step_that_returns_an_effect() -> None:
+    journal: Journal = Queue()
+    held = scoped(resource(journal, "first") >> partial(used, journal))
+    _ = assert_type(held, UsedInScope)
+    assert (run(held), read(journal)) == (
+        Ok("first"),
+        FrozenList(("open first", "use first", "close first")),
     )
 
 
