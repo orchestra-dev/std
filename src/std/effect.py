@@ -1369,7 +1369,7 @@ async def _rerun[T, E](
     schedule: Schedule,
     again: Callable[[Result[T, E]], bool],
 ) -> Result[T, E]:
-    for delay in schedule.delays(random=_found(Random)):
+    for delay in schedule.delays(_found(Random)):
         match await found:
             case ran if again(ran):
                 await sleep(delay)
