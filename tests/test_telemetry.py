@@ -13,14 +13,17 @@ from std.decode import decoded_json
 from std.effect import (
     Attribute,
     Cancelled,
-    Ending,
+    Crashed,
+    Failed,
     Span,
+    SpanEnding,
+    Succeeded,
     Tracer,
     TracerPort,
     settled,
 )
 from std.record import record
-from std.result import Defect, Err, Ok
+from std.result import Err, Ok
 from std.runtime import run
 from std.schema import JsonValue
 from std.stream import scoped
@@ -42,7 +45,7 @@ def span(
     *,
     name: str,
     seconds: tuple[int, int],
-    ending: Ending,
+    ending: SpanEnding,
     attributes: Attributes,
 ) -> Span:
     started, ended = seconds
@@ -63,7 +66,7 @@ SPANS: Final = FrozenList((
         2,
         name="select",
         seconds=(1, 4),
-        ending=Ok(None),
+        ending=Succeeded(),
         attributes=FrozenOrderedDict.of({
             "path": "src",
             "exact": True,
@@ -76,7 +79,7 @@ SPANS: Final = FrozenList((
         3,
         name="lock",
         seconds=(4, 5),
-        ending=Err("held"),
+        ending=Failed(error_type="Held"),
         attributes=FrozenOrderedDict.of({"error.type": "Held"}),
     ),
     span(
@@ -90,7 +93,7 @@ SPANS: Final = FrozenList((
         1,
         name="run",
         seconds=(0, 10),
-        ending=Defect(exception=OSError()),
+        ending=Crashed(exception=OSError()),
         attributes=FrozenOrderedDict.of({"error.type": "OSError"}),
     ),
 ))
@@ -98,7 +101,7 @@ SPANS: Final = FrozenList((
 
 def exported(exporter: TracerPort) -> None:
     for each in SPANS:
-        exporter.export(each)
+        exporter(each)
 
 
 def traces_of(root: Path, service: str) -> Path:

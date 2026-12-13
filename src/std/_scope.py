@@ -2,10 +2,10 @@ from asyncio import Future, Queue, TaskGroup, get_running_loop, sleep
 from contextlib import AsyncExitStack
 from contextvars import ContextVar
 from typing import Final, Never, final
-lazy from collections.abc import Awaitable, Callable
+lazy from collections.abc import Awaitable, Callable, Sequence
 
 from std.collections import FrozenOrderedDict
-from std.record import error, record
+from std.record import error
 from std.result import Err, Result
 
 
@@ -16,23 +16,30 @@ class FailedError(Exception):
 
 
 @final
-@record
 class Opened:
-    releases: AsyncExitStack[bool | None]
-    forks: TaskGroup
+    __slots__: Sequence[str] = ("forks", "releases")
+
+    def __init__(
+        self, *, releases: AsyncExitStack[bool | None], forks: TaskGroup
+    ) -> None:
+        self.releases: Final = releases
+        self.forks: Final = forks
 
 
 @final
-@record
 class StartGate:
-    seconds: float
-    earliest: Queue[float]
+    __slots__: Sequence[str] = ("earliest", "seconds")
 
-    async def passed(self) -> None:
-        now = get_running_loop().time()
-        start = max(now, self.earliest.get_nowait())
-        self.earliest.put_nowait(start + self.seconds)
-        await sleep(start - now)
+    def __init__(self, *, seconds: float, earliest: Queue[float]) -> None:
+        self.seconds: Final = seconds
+        self.earliest: Final = earliest
+
+
+async def passed(gate: StartGate) -> None:
+    now = get_running_loop().time()
+    start = max(now, gate.earliest.get_nowait())
+    gate.earliest.put_nowait(start + gate.seconds)
+    await sleep(start - now)
 
 
 def start_gate(seconds: float) -> StartGate:

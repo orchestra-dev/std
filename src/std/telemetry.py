@@ -4,8 +4,8 @@ from json import dumps
 from math import isfinite
 from os import getpid
 from pathlib import Path
-from typing import Final, final
-lazy from collections.abc import Mapping
+from typing import Final
+lazy from collections.abc import Mapping, Sequence
 lazy from typing import TextIO
 
 from std.collections import FrozenList
@@ -13,15 +13,14 @@ from std.effect import (
     Attribute,
     Cancelled,
     Effect,
-    Ending,
     Scope,
     Span,
+    SpanEnding,
+    Succeeded,
     TracerPort,
     entered,
     threaded,
 )
-from std.record import record
-from std.result import Ok
 from std.schema import JsonValue
 
 TELEMETRY: Final = Path("~", ".local", "share", "telemetry")
@@ -52,9 +51,9 @@ def _attributes(attributes: Mapping[str, Attribute]) -> JsonValue:
     )
 
 
-def _code(ending: Ending) -> int:
+def _code(ending: SpanEnding) -> int:
     match ending:
-        case Ok():
+        case Succeeded():
             return _OK
         case Cancelled():
             return _UNSET
@@ -91,18 +90,12 @@ def _line(span: Span, *, service: str) -> str:
     return dumps(request, separators=(",", ":")) + "\n"
 
 
-@final
-@record
-class _Lines:
-    file: TextIO
-    service: str
-
-    def export(self, span: Span, /) -> None:
-        _ = self.file.write(_line(span, service=self.service))
+def _line_written(span: Span, *, file: TextIO, service: str) -> None:
+    _ = file.write(_line(span, service=service))
 
 
 def _exporter(file: TextIO, *, service: str) -> TracerPort:
-    return _Lines(file=file, service=service)
+    return partial(_line_written, file=file, service=service)
 
 
 def written(
@@ -121,7 +114,7 @@ def written(
 
 def _ended_as(span: Span) -> str:
     match span.ending:
-        case Ok():
+        case Succeeded():
             return ""
         case Cancelled():
             return " cancelled"
@@ -134,29 +127,18 @@ def _printed_line(span: Span) -> str:
     return f"{span.name} {seconds:.3f}s{_ended_as(span)}\n"
 
 
-@final
-@record
-class _Printed:
-    file: TextIO | None
-
-    def export(self, span: Span, /) -> None:
-        file = self.file if self.file is not None else sys.stderr
-        _ = file.write(_printed_line(span))
+def _printed_to(span: Span, *, file: TextIO | None) -> None:
+    _ = (file if file is not None else sys.stderr).write(_printed_line(span))
 
 
 def printed(file: TextIO | None = None, /) -> TracerPort:
-    return _Printed(file=file)
+    return partial(_printed_to, file=file)
 
 
-@final
-@record
-class _Fanned:
-    ports: FrozenList[TracerPort]
-
-    def export(self, span: Span, /) -> None:
-        for port in self.ports:
-            port.export(span)
+def _fanned(span: Span, *, ports: Sequence[TracerPort]) -> None:
+    for port in ports:
+        port(span)
 
 
 def exported_to(*ports: TracerPort) -> TracerPort:
-    return _Fanned(ports=FrozenList(ports))
+    return partial(_fanned, ports=FrozenList(ports))

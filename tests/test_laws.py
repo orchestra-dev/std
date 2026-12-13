@@ -320,7 +320,7 @@ def events(log: Queue[Event]) -> FrozenList[Event]:
 @final
 @record
 class Ran:
-    values: Observed
+    values: Result[FrozenList[int], Never]
     most_at_once: int
     starts: FrozenList[float]
 

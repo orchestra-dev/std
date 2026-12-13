@@ -22,7 +22,6 @@ from pydantic_core.core_schema import CoreSchema
 from tomli_w import dumps
 
 from std.collections import FrozenOrderedDict
-from std.record import record
 from std.result import Err, Ok, Result
 from std.schema import Malformed
 
@@ -158,12 +157,26 @@ def _is_core_schema(value: object) -> TypeIs[CoreSchema]:
 
 
 @final
-@record
 class _Decoder[T]:
-    exact: SchemaValidator
-    typed: TypeAdapter[T]
-    serialized: Callable[[T], object]
-    serialized_without_none: Callable[[T], object]
+    __slots__: Sequence[str] = (
+        "exact",
+        "serialized",
+        "serialized_without_none",
+        "typed",
+    )
+
+    def __init__(
+        self,
+        *,
+        exact: SchemaValidator,
+        typed: TypeAdapter[T],
+        serialized: Callable[[T], object],
+        serialized_without_none: Callable[[T], object],
+    ) -> None:
+        self.exact: Final = exact
+        self.typed: Final = typed
+        self.serialized: Final = serialized
+        self.serialized_without_none: Final = serialized_without_none
 
 
 @cache

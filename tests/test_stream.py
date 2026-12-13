@@ -11,10 +11,13 @@ import pytest
 from std.collections import FrozenList
 from std.effect import (
     Clock,
+    Crashed,
     Effect,
+    Failed,
     Fork,
     Scope,
     Span,
+    Succeeded,
     TimedOut,
     Tracer,
     annotated,
@@ -25,7 +28,7 @@ from std.effect import (
     threaded,
 )
 from std.record import error, record
-from std.result import Defect, Err, Ok, Result
+from std.result import Err, Ok, Result
 from std.runtime import TestClock, run
 from std.stream import Stream, file_lines, scoped, stream, streamed
 
@@ -719,10 +722,12 @@ def _handle(journal: Journal, name: str) -> _Handle:
 
 
 @final
-@record
 class _Handle:
-    journal: Journal
-    name: str
+    __slots__: Sequence[str] = ("journal", "name")
+
+    def __init__(self, *, journal: Journal, name: str) -> None:
+        self.journal: Final = journal
+        self.name: Final = name
 
     async def __aenter__(self) -> str:
         self.journal.put_nowait(f"open {self.name}")
@@ -791,21 +796,12 @@ def test_forked_works_inside_a_scoped_stream() -> None:
 type Spans = Queue[Span]
 
 
-@final
-@record
-class Recording:
-    spans: Spans
-
-    def export(self, span: Span, /) -> None:
-        self.spans.put_nowait(span)
-
-
 def recorded[T, E](
     found: Effect[T, E, Tracer],
 ) -> tuple[Result[T, E], FrozenList[Span]]:
     spans: Spans = Queue()
     result = run(
-        Tracer.provides(Recording(spans=spans)).provide(found.traced("outer"))
+        Tracer.provides(spans.put_nowait).provide(found.traced("outer"))
     )
     return result, FrozenList(spans.get_nowait() for _ in range(spans.qsize()))
 
@@ -828,7 +824,7 @@ def test_traced_is_the_parent_of_the_effects_inside_it() -> None:
     assert len(steps) == 3
     assert traced.parent_id == outer.span_id
     assert len({span.trace_id for span in spans}) == 1
-    assert traced.ending == Ok(None)
+    assert traced.ending == Succeeded()
     assert FrozenList(span.name for span in spans) == (
         FrozenList(("step", "step", "step", "stream", "outer"))
     )
@@ -844,7 +840,7 @@ def test_traced_is_exported_once_with_success_at_an_early_stop() -> None:
     result, spans = recorded(flow.taken(1).collected())
     (traced,), (outer,) = named(spans, "stream"), named(spans, "outer")
     assert result == Ok(FrozenList((0,)))
-    assert traced.ending == Ok(None)
+    assert traced.ending == Succeeded()
     assert "error.type" not in traced.attributes
     assert traced.ended_ns <= outer.ended_ns
 
@@ -856,19 +852,19 @@ def test_traced_ends_with_the_failure_of_the_stream() -> None:
     )
     (traced,) = named(spans, "stream")
     assert result == Err("five")
-    assert traced.ending == Err("five")
+    assert traced.ending == Failed(error_type="str")
     assert traced.attributes.get("error.type") == "str"
 
 
 def test_traced_ends_with_a_defect_when_the_stream_crashes() -> None:
     spans: Spans = Queue()
-    flow = Tracer.provides(Recording(spans=spans)).provide(
+    flow = Tracer.provides(spans.put_nowait).provide(
         crashing().traced("stream").collected()
     )
     with pytest.raises(BrokenError):
         _ = run(flow)
     (traced,) = named(FrozenList((spans.get_nowait(),)), "stream")
-    assert traced.ending == Defect(exception=BrokenError(reason="crashed"))
+    assert traced.ending == Crashed(exception=BrokenError(reason="crashed"))
 
 
 @effect
@@ -892,7 +888,7 @@ def test_traced_leaves_the_consumer_outside_the_span_between_pulls() -> None:
     assert probes <= outer.attributes.keys()
     assert not probes & traced.attributes.keys()
     assert consumer.parent_id == outer.span_id
-    assert traced.ending == Ok(None)
+    assert traced.ending == Succeeded()
 
 
 def test_cleanup_at_an_early_stop_runs_inside_the_span() -> None:
@@ -928,16 +924,14 @@ def test_a_traced_race_stopped_early_is_exported_once_with_success() -> None:
     result, spans = recorded(flow.taken(2).collected())
     (traced,) = named(spans, "stream")
     assert len(result.merged().value) == 2
-    assert traced.ending == Ok(None)
+    assert traced.ending == Succeeded()
 
 
 def test_traced_ends_cancelled_when_its_consumer_is_cancelled() -> None:
     journal: Journal = Queue()
     spans: Spans = Queue()
     flow = ticks(journal, "t", every=10, total=2).traced("stream").collected()
-    limited = (
-        Tracer.provides(Recording(spans=spans)).provide(flow).limited(seconds=1)
-    )
+    limited = Tracer.provides(spans.put_nowait).provide(flow).limited(seconds=1)
     assert run(limited, clock=TestClock()) == Err(TimedOut(seconds=1))
     (traced,) = named(FrozenList((spans.get_nowait(),)), "stream")
     assert traced.attributes.get("std.cancelled") is True
