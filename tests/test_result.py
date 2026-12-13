@@ -290,8 +290,8 @@ def doubled(number: int) -> int:
     return number * 2
 
 
-def test_a_step_binds_tighter_than_and() -> None:
-    assert ((Ok(1) & Ok(2)) >> total, Ok(1) & Ok(2) >> doubled) == (
+def test_a_step_runs_on_the_group_it_is_bracketed_with() -> None:
+    assert ((Ok(1) & Ok(2)) >> total, Ok(1) & (Ok(2) >> doubled)) == (
         Ok(3),
         Ok((1, 4)),
     )
