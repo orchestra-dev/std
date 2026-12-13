@@ -4,8 +4,8 @@ from functools import partial
 from typing import Final, TypeIs, final
 lazy from collections.abc import Callable, Sequence
 
-from std.collections import CoreSchema, FrozenOrderedSet, SchemaHandler
 from std._pydantic import configured
+from std.collections import CoreSchema, FrozenOrderedSet, SchemaHandler
 from std.record import record
 
 type JsonValue = (
