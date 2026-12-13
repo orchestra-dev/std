@@ -50,6 +50,9 @@ def start_gate(seconds: float) -> StartGate:
 
 no_attributes: Final[FrozenOrderedDict[str, Never]] = FrozenOrderedDict()
 current_scope: Final[ContextVar[Opened]] = ContextVar("current_scope")
+core_limit: Final[ContextVar[int | None]] = ContextVar(
+    "core_limit", default=None
+)
 
 
 def first_crash(crashed: BaseExceptionGroup[BaseException]) -> BaseException:
@@ -70,6 +73,13 @@ async def within[T, E](
 
 
 async def ran[T, E](found: Awaitable[Result[T, E]]) -> Result[T, E]:
+    return await found
+
+
+async def ran_on_cores[T, E](
+    found: Awaitable[Result[T, E]], *, limit: int | None
+) -> Result[T, E]:
+    _ = core_limit.set(limit)
     return await found
 
 

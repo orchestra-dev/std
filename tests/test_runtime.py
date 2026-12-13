@@ -156,14 +156,23 @@ def gathered(arrived: Queue[None], *, crowd: int) -> bool:
 
 
 @pytest.mark.parametrize("clock", [SystemClock(), TestClock()])
-def test_run_with_threads_runs_that_much_threaded_work_at_once(
+def test_run_runs_threaded_work_at_once(clock: SystemClock | TestClock) -> None:
+    arrived: Queue[None] = empty_queue()
+    job = threaded(partial(gathered, arrived, crowd=4))
+    flow = settled(Ok(range(4))) >> each(lambda _: job, at_once=4)
+    assert run(flow, clock=clock) == Ok((True,) * 4)
+
+
+def squared(number: int) -> Ok[int]:
+    return Ok(number * number)
+
+
+@pytest.mark.parametrize("clock", [SystemClock(), TestClock()])
+def test_run_with_a_core_limit_of_one_gives_the_default_results(
     clock: SystemClock | TestClock,
 ) -> None:
-    arrived: Queue[None] = empty_queue()
-    job = threaded(partial(gathered, arrived, crowd=64))
-    flow = settled(Ok(range(64))) >> each(lambda _: job, at_once=64)
-    found = run(flow, clock=clock, threads=64)
-    assert found == Ok((True,) * 64)
+    flow = settled(Ok(range(8))) >> each(squared, at_once=8)
+    assert run(flow, clock=clock, core_limit=1) == run(flow, clock=clock)
 
 
 def test_run_provides_the_environment_it_is_given() -> None:
