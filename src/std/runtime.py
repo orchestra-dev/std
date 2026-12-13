@@ -14,9 +14,10 @@ from selectors import DefaultSelector, SelectorKey
 from typing import Final, Never, Protocol, final, overload, override
 lazy from collections.abc import Callable, Mapping, Sequence
 
+from std._cores import held_slots
 from std._scope import ran_on_cores
 from std.collections import FrozenOrderedDict
-from std.effect import Clock, Effect, Environment, Random
+from std.effect import Clock, Effect, Environment, Random, Scope
 from std.record import error
 from std.result import Ok, Result
 from std.schedule import RandomPort
@@ -223,6 +224,10 @@ def run[T, E](
         ran_on_cores(services.provide(found), limit=core_limit),
         loop_factory=clock.loop,
     )
+
+
+def reserved_cores(*, at_most: int | None = None) -> Effect[int, Never, Scope]:
+    return held_slots(at_most=at_most)
 
 
 _no_codes: Final[FrozenOrderedDict[type, int]] = FrozenOrderedDict()
