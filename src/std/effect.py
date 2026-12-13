@@ -649,7 +649,7 @@ async def _caught_by[T, E, X: Exception](
 
 class _Catching[X](Protocol):
     def __call__[**P, T, E = Never](
-        self, work: Callable[P, Awaitable[Result[T, E] | T]], /
+        self, work: Callable[P, Awaitable[Result[T, E] | T]]
     ) -> Callable[P, Effect[T, E | X]]: ...
 
 

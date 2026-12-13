@@ -341,28 +341,26 @@ def raised[T, E](found: Result[T, E], /) -> T:
             raise FailureError(error=found.error)
 
 
-@final
-class Catching[X: Exception]:
-    __slots__: Sequence[str] = ("_kinds",)
-
-    def __init__(self, kinds: tuple[type[X], ...], /) -> None:
-        self._kinds: Final = kinds
-
+class Catching[X](Protocol):
     def __call__[**P, T, E = Never](
-        self, work: Callable[P, Result[T, E] | T], /
+        self, work: Callable[P, Result[T, E] | T]
+    ) -> Callable[P, Result[T, E | X]]: ...
+
+
+def catching[X: Exception](*kinds: type[X]) -> Catching[X]:
+    def decorate[**P, T, E = Never](
+        work: Callable[P, Result[T, E] | T],
     ) -> Callable[P, Result[T, E | X]]:
         @wraps(work)
         def made(*args: P.args, **kwargs: P.kwargs) -> Result[T, E | X]:
             try:
                 return outcome(work(*args, **kwargs))
-            except self._kinds as error:
+            except kinds as error:
                 return Err(error)
 
         return made
 
-
-def catching[X: Exception](*kinds: type[X]) -> Catching[X]:
-    return Catching(kinds)
+    return decorate
 
 
 class _Failing[X](Protocol):

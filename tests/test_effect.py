@@ -178,6 +178,9 @@ def test_threaded_raises_what_the_work_raises_off_the_event_loop() -> None:
         _ = run(threaded(get_running_loop))
 
 
+type RestedOrBroken = Effect[str, OSError]
+
+
 @effect(catching=OSError)
 async def rested(text: str) -> str:
     return await sleep(0, text)
@@ -185,7 +188,7 @@ async def rested(text: str) -> str:
 
 def test_effect_catching_succeeds_with_what_the_coroutine_gives() -> None:
     slept = rested("rested")
-    _ = assert_type(slept, Effect[str, OSError])
+    _ = assert_type(slept, RestedOrBroken)
     assert run(slept) == Ok("rested")
 
 
@@ -200,7 +203,8 @@ def test_effect_catching_returns_the_exception_it_declares() -> None:
 
 @effect(catching=LookupError)
 async def numbered(key: str) -> int:
-    return await sleep(0, {"one": 1}[key])
+    await sleep(0)
+    raise KeyError(key)
 
 
 def test_effect_catching_returns_a_subclass_of_a_declared_exception() -> None:
