@@ -14,7 +14,7 @@ class RandomPort(Protocol):
     def random(self) -> float: ...
 
 
-class _Combinable(Protocol):
+class Combinable(Protocol):
     def delays(self, random: RandomPort, /) -> Iterator[float]: ...
 
     def __and__(self: Schedule, other: Schedule) -> Both:
@@ -35,7 +35,7 @@ class _Combinable(Protocol):
 
 @final
 @record
-class Spaced(_Combinable):
+class Spaced(Combinable):
     seconds: float
 
     @override
@@ -45,7 +45,7 @@ class Spaced(_Combinable):
 
 @final
 @record
-class Exponential(_Combinable):
+class Exponential(Combinable):
     seconds: float
     factor: float = 2.0
 
@@ -56,7 +56,7 @@ class Exponential(_Combinable):
 
 @final
 @record
-class Times(_Combinable):
+class Times(Combinable):
     count: int
 
     @override
@@ -66,7 +66,7 @@ class Times(_Combinable):
 
 @final
 @record
-class Both(_Combinable):
+class Both(Combinable):
     left: Schedule
     right: Schedule
 
@@ -82,7 +82,7 @@ class Both(_Combinable):
 
 @final
 @record
-class Either(_Combinable):
+class Either(Combinable):
     left: Schedule
     right: Schedule
 
@@ -100,7 +100,7 @@ class Either(_Combinable):
 
 @final
 @record
-class Then(_Combinable):
+class Then(Combinable):
     first: Schedule
     then: Schedule
 
@@ -111,7 +111,7 @@ class Then(_Combinable):
 
 @final
 @record
-class Capped(_Combinable):
+class Capped(Combinable):
     schedule: Schedule
     seconds: float
 
@@ -126,7 +126,7 @@ def _jittered(delay: float, *, random: RandomPort) -> float:
 
 @final
 @record
-class Jittered(_Combinable):
+class Jittered(Combinable):
     schedule: Schedule
 
     @override

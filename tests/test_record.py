@@ -1,6 +1,6 @@
 from asyncio import Queue
 from dataclasses import replace
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from enum import Enum
 from fractions import Fraction
@@ -176,15 +176,80 @@ def test_a_record_holds_each_immutable_type() -> None:
         points: FrozenList[Point]
         names: FrozenOrderedSet[str]
         groups: FrozenOrderedDict[str, FrozenList[int]]
-        maybe: int | None
+        either: int | str
         mode: Literal["a", "b"]
         sized: Annotated[int, "count"]
         aliased: _Tags
         problem: ValueError
         outcome: Ok[int, Never] | Err[str, Never]
 
-    assert Immutable.__name__ == "Immutable"
-    assert _Shade.DARK.value == 1
+    made = Immutable(
+        nothing=None,
+        flag=True,
+        count=1,
+        ratio=0.5,
+        wave=1j,
+        name="n",
+        raw=b"r",
+        span=range(2),
+        pure=PurePath("p"),
+        path=Path("q"),
+        day=date(2026, 1, 1),
+        moment=time(1),
+        stamp=datetime(2026, 1, 1, tzinfo=UTC),
+        gap=timedelta(seconds=1),
+        price=Decimal("1.5"),
+        share=Fraction(1, 3),
+        shade=_Shade.DARK,
+        point=Point(across=1, down=2),
+        row=(1, 2),
+        tags=frozenset({"t"}),
+        table=frozendict(),
+        points=FrozenList((Point(across=0, down=0),)),
+        names=FrozenOrderedSet(("x",)),
+        groups=FrozenOrderedDict.of({"g": FrozenList((1,))}),
+        either="e",
+        mode="a",
+        sized=3,
+        aliased=FrozenList(("tag",)),
+        problem=ValueError("bad"),
+        outcome=Ok(1),
+    )
+    assert (
+        made.flag,
+        made.ratio,
+        made.wave,
+        made.raw,
+        made.pure,
+        made.day,
+        made.moment,
+        made.gap,
+        made.price,
+        made.share,
+        made.shade,
+        made.point,
+        made.row,
+        made.either,
+        made.aliased,
+        str(made.problem),
+    ) == (
+        True,
+        0.5,
+        1j,
+        b"r",
+        PurePath("p"),
+        date(2026, 1, 1),
+        time(1),
+        timedelta(seconds=1),
+        Decimal("1.5"),
+        Fraction(1, 3),
+        _Shade.DARK,
+        Point(across=1, down=2),
+        (1, 2),
+        "e",
+        FrozenList(("tag",)),
+        "bad",
+    )
 
 
 def _holding_a_namespace() -> type:
