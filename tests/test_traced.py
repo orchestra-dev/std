@@ -1,7 +1,6 @@
 from asyncio import Queue, sleep
 from string import hexdigits
-from typing import Final, Never, assert_type, final
-lazy from collections.abc import Sequence
+from typing import Never, assert_type, final
 
 import pytest
 
@@ -33,17 +32,6 @@ type Spans = Queue[Span]
 
 
 @final
-class Recording:
-    __slots__: Sequence[str] = ("spans",)
-
-    def __init__(self, *, spans: Spans) -> None:
-        self.spans: Final = spans
-
-    def export(self, span: Span, /) -> None:
-        self.spans.put_nowait(span)
-
-
-@final
 @error
 class BrokenError(Exception):
     reason: str
@@ -57,7 +45,7 @@ def recorded[T, E](
     found: Effect[T, E, Tracer | Random],
 ) -> tuple[Result[T, E], Spans]:
     spans: Spans = Queue()
-    return run(Tracer.provides(Recording(spans=spans)).provide(found)), spans
+    return run(Tracer.provides(spans.put_nowait).provide(found)), spans
 
 
 @effect
@@ -111,9 +99,7 @@ def test_a_failure_ends_its_span_failed_with_its_type() -> None:
 
 def test_an_exception_ends_its_span_as_a_defect_and_raises() -> None:
     spans: Spans = Queue()
-    traced = Tracer.provides(Recording(spans=spans)).provide(
-        broken().traced("break")
-    )
+    traced = Tracer.provides(spans.put_nowait).provide(broken().traced("break"))
     with pytest.raises(BrokenError):
         _ = run(traced)
     [span] = read(spans)
@@ -246,7 +232,8 @@ type AnnotationNeedingTracer = Effect[None, Never, Tracer]
 
 def test_traced_requires_a_tracer_until_one_is_provided() -> None:
     traced = halved(4).traced("halve")
-    provided = Tracer.provides(Recording(spans=Queue())).provide(traced)
+    spans: Spans = Queue()
+    provided = Tracer.provides(spans.put_nowait).provide(traced)
     _ = assert_type(traced, HalfNeedingTracer)
     _ = assert_type(provided, HalfNeedingNothing)
     _ = assert_type(annotated({"lost": True}), AnnotationNeedingTracer)

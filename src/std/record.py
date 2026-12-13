@@ -27,7 +27,12 @@ from typing import (
 )
 from weakref import WeakSet
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedSet,
+)
 
 _immutable: Final = (
     NoneType,
@@ -89,7 +94,7 @@ def _verdict_of_all(
     held: Iterable[object],
     *,
     known: Mapping[str, type],
-    aliases: frozenset[TypeAliasType],
+    aliases: OrderedSet[TypeAliasType],
 ) -> _Verdict:
     verdicts = FrozenList(
         _verdict(each, known=known, aliases=aliases)
@@ -105,7 +110,7 @@ def _resolved(
     reference: ForwardRef,
     *,
     known: Mapping[str, type],
-    aliases: frozenset[TypeAliasType],
+    aliases: OrderedSet[TypeAliasType],
 ) -> _Verdict:
     held: object = reference.evaluate(locals=known, format=Format.FORWARDREF)
     if isinstance(held, ForwardRef):
@@ -113,68 +118,92 @@ def _resolved(
     return _verdict(held, known=known, aliases=aliases)
 
 
+def _aliased(
+    alias: TypeAliasType,
+    *,
+    known: Mapping[str, type],
+    aliases: OrderedSet[TypeAliasType],
+) -> _Verdict:
+    if alias in aliases:
+        return None
+    value: object = call_evaluate_function(
+        alias.evaluate_value, Format.FORWARDREF
+    )
+    within = aliases | FrozenOrderedSet((alias,))
+    return _verdict(value, known=known, aliases=within)
+
+
+def _parameterized(
+    held: object,
+    *,
+    known: Mapping[str, type],
+    aliases: OrderedSet[TypeAliasType],
+) -> _Verdict:
+    origin: object = get_origin(held)
+    arguments: tuple[object, ...] = get_args(held)
+    match origin:
+        case None:
+            held_class = isinstance(held, type) and _accepted(held)
+            return None if held_class else _Refused(held)
+        case TypeAliasType():
+            return _verdict_of_all(
+                chain((origin,), arguments), known=known, aliases=aliases
+            )
+        case _ if origin is Annotated:
+            first, *_ = arguments
+            return _verdict(first, known=known, aliases=aliases)
+        case _ if origin is Literal:
+            return None
+        case _ if origin is UnionType or (
+            isinstance(origin, type) and _accepted(origin)
+        ):
+            return _verdict_of_all(arguments, known=known, aliases=aliases)
+        case _:
+            return _Refused(held)
+
+
 def _verdict(
     held: object,
     *,
     known: Mapping[str, type],
-    aliases: frozenset[TypeAliasType],
+    aliases: OrderedSet[TypeAliasType],
 ) -> _Verdict:
-    origin = get_origin(held)
-    arguments: tuple[object, ...] = get_args(held)
     match held:
         case ForwardRef():
             return _resolved(held, known=known, aliases=aliases)
+        case TypeAliasType():
+            return _aliased(held, known=known, aliases=aliases)
         case TypeVar():
             return None
         case _ if held is None or held is Never:
             return None
-        case TypeAliasType() if held in aliases:
-            return None
-        case TypeAliasType():
-            value: object = call_evaluate_function(
-                held.evaluate_value, Format.FORWARDREF
-            )
-            return _verdict(value, known=known, aliases=aliases | {held})
-        case _ if origin is Annotated:
-            return _verdict(arguments[0], known=known, aliases=aliases)
-        case _ if origin is Literal:
-            return None
-        case _ if origin is UnionType:
-            return _verdict_of_all(arguments, known=known, aliases=aliases)
-        case _ if isinstance(origin, TypeAliasType):
-            return _verdict_of_all(
-                chain((origin,), arguments), known=known, aliases=aliases
-            )
-        case _ if isinstance(origin, type) and _accepted(origin):
-            return _verdict_of_all(arguments, known=known, aliases=aliases)
-        case type() if origin is None and _accepted(held):
-            return None
         case _:
-            return _Refused(held)
+            return _parameterized(held, known=known, aliases=aliases)
 
 
 def _shown(held: object) -> str:
     return held.__qualname__ if isinstance(held, type) else repr(held)
 
 
-def _checked(cls: type, *, known: Mapping[str, type]) -> bool:
-    annotations = get_annotations(cls, format=Format.FORWARDREF)
-    declared = FrozenList(
-        each.name for each in fields(cls) if each.name in annotations
+def _refusal(cls: type, *, name: str, verdict: _Refused) -> TypeError:
+    _records.discard(cls)
+    _unresolved.discard(cls)
+    held = _shown(verdict.held)
+    return TypeError(
+        f"record {cls.__qualname__} field {name} holds {held}, which can change"
     )
+
+
+def _checked(cls: type, *, known: Mapping[str, type]) -> bool:
+    declared = FrozenOrderedSet(each.name for each in fields(cls))
     verdicts = FrozenList(
-        (name, _verdict(annotations[name], known=known, aliases=frozenset()))
-        for name in declared
+        (name, _verdict(held, known=known, aliases=FrozenOrderedSet()))
+        for name, held in get_annotations(cls, format=Format.FORWARDREF).items()
+        if name in declared
     )
     for name, verdict in verdicts:
         if isinstance(verdict, _Refused):
-            _records.discard(cls)
-            _unresolved.discard(cls)
-            message = (
-                f"record {cls.__qualname__} field {name} holds"
-                f" {_shown(verdict.held)}, which can change"
-            )
-            raise TypeError(message)
+            raise _refusal(cls, name=name, verdict=verdict)
     return all(verdict is None for _, verdict in verdicts)
 
 

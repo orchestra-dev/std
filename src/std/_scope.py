@@ -34,11 +34,12 @@ class StartGate:
         self.seconds: Final = seconds
         self.earliest: Final = earliest
 
-    async def passed(self) -> None:
-        now = get_running_loop().time()
-        start = max(now, self.earliest.get_nowait())
-        self.earliest.put_nowait(start + self.seconds)
-        await sleep(start - now)
+
+async def passed(gate: StartGate) -> None:
+    now = get_running_loop().time()
+    start = max(now, gate.earliest.get_nowait())
+    gate.earliest.put_nowait(start + gate.seconds)
+    await sleep(start - now)
 
 
 def start_gate(seconds: float) -> StartGate:

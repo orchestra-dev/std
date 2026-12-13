@@ -4,7 +4,7 @@ from json import dumps
 from math import isfinite
 from os import getpid
 from pathlib import Path
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Mapping, Sequence
 lazy from typing import TextIO
 
@@ -90,20 +90,12 @@ def _line(span: Span, *, service: str) -> str:
     return dumps(request, separators=(",", ":")) + "\n"
 
 
-@final
-class _Lines:
-    __slots__: Sequence[str] = ("file", "service")
-
-    def __init__(self, *, file: TextIO, service: str) -> None:
-        self.file: Final = file
-        self.service: Final = service
-
-    def export(self, span: Span, /) -> None:
-        _ = self.file.write(_line(span, service=self.service))
+def _line_written(span: Span, *, file: TextIO, service: str) -> None:
+    _ = file.write(_line(span, service=service))
 
 
 def _exporter(file: TextIO, *, service: str) -> TracerPort:
-    return _Lines(file=file, service=service)
+    return partial(_line_written, file=file, service=service)
 
 
 def written(
@@ -135,33 +127,18 @@ def _printed_line(span: Span) -> str:
     return f"{span.name} {seconds:.3f}s{_ended_as(span)}\n"
 
 
-@final
-class _Printed:
-    __slots__: Sequence[str] = ("file",)
-
-    def __init__(self, *, file: TextIO | None) -> None:
-        self.file: Final = file
-
-    def export(self, span: Span, /) -> None:
-        file = self.file if self.file is not None else sys.stderr
-        _ = file.write(_printed_line(span))
+def _printed_to(span: Span, *, file: TextIO | None) -> None:
+    _ = (file if file is not None else sys.stderr).write(_printed_line(span))
 
 
 def printed(file: TextIO | None = None, /) -> TracerPort:
-    return _Printed(file=file)
+    return partial(_printed_to, file=file)
 
 
-@final
-class _Fanned:
-    __slots__: Sequence[str] = ("ports",)
-
-    def __init__(self, *, ports: FrozenList[TracerPort]) -> None:
-        self.ports: Final = ports
-
-    def export(self, span: Span, /) -> None:
-        for port in self.ports:
-            port.export(span)
+def _fanned(span: Span, *, ports: Sequence[TracerPort]) -> None:
+    for port in ports:
+        port(span)
 
 
 def exported_to(*ports: TracerPort) -> TracerPort:
-    return _Fanned(ports=FrozenList(ports))
+    return partial(_fanned, ports=FrozenList(ports))

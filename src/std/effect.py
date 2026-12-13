@@ -42,6 +42,7 @@ from std._scope import (
     current_scope,
     first_crash,
     no_attributes,
+    passed,
     ran,
     released_after,
     start_gate,
@@ -466,8 +467,7 @@ class Span:
     attributes: FrozenOrderedDict[str, Attribute]
 
 
-class TracerPort(Protocol):
-    def export(self, _span: Span, /) -> None: ...
+type TracerPort = Callable[[Span], None]
 
 
 @final
@@ -544,7 +544,7 @@ def _ending_attributes(ending: SpanEnding) -> FrozenOrderedDict[str, Attribute]:
             return FrozenOrderedDict.of({
                 "error.type": type(exception).__name__
             })
-        case Cancelled():
+        case _:
             return FrozenOrderedDict.of({"std.cancelled": True})
 
 
@@ -556,7 +556,7 @@ def _span_ending(ending: Exit[object, object]) -> SpanEnding:
             return Failed(error_type=type(error).__name__)
         case Defect(exception=exception):
             return Crashed(exception=exception)
-        case Cancelled():
+        case _:
             return ending
 
 
@@ -572,11 +572,11 @@ async def _traced[T, E](
     try:
         result = await found
     except BaseException as raised:
-        exporter.export(opened.ended(_span_ending(_ending(raised))))
+        exporter(opened.ended(_span_ending(_ending(raised))))
         raise
     finally:
         _open_span.reset(token)
-    exporter.export(opened.ended(_span_ending(result)))
+    exporter(opened.ended(_span_ending(result)))
     return result
 
 
@@ -1117,7 +1117,7 @@ async def _worked[T, E](
 ) -> _Finished[T, E]:
     finished = list[tuple[int, Result[T, E]]]()
     for index, item in queued:
-        await gate.passed()
+        await passed(gate)
         finished.append((index, result := await item))
         if stops(result):
             break

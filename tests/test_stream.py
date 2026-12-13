@@ -796,23 +796,12 @@ def test_forked_works_inside_a_scoped_stream() -> None:
 type Spans = Queue[Span]
 
 
-@final
-class Recording:
-    __slots__: Sequence[str] = ("spans",)
-
-    def __init__(self, *, spans: Spans) -> None:
-        self.spans: Final = spans
-
-    def export(self, span: Span, /) -> None:
-        self.spans.put_nowait(span)
-
-
 def recorded[T, E](
     found: Effect[T, E, Tracer],
 ) -> tuple[Result[T, E], FrozenList[Span]]:
     spans: Spans = Queue()
     result = run(
-        Tracer.provides(Recording(spans=spans)).provide(found.traced("outer"))
+        Tracer.provides(spans.put_nowait).provide(found.traced("outer"))
     )
     return result, FrozenList(spans.get_nowait() for _ in range(spans.qsize()))
 
@@ -869,7 +858,7 @@ def test_traced_ends_with_the_failure_of_the_stream() -> None:
 
 def test_traced_ends_with_a_defect_when_the_stream_crashes() -> None:
     spans: Spans = Queue()
-    flow = Tracer.provides(Recording(spans=spans)).provide(
+    flow = Tracer.provides(spans.put_nowait).provide(
         crashing().traced("stream").collected()
     )
     with pytest.raises(BrokenError):
@@ -942,9 +931,7 @@ def test_traced_ends_cancelled_when_its_consumer_is_cancelled() -> None:
     journal: Journal = Queue()
     spans: Spans = Queue()
     flow = ticks(journal, "t", every=10, total=2).traced("stream").collected()
-    limited = (
-        Tracer.provides(Recording(spans=spans)).provide(flow).limited(seconds=1)
-    )
+    limited = Tracer.provides(spans.put_nowait).provide(flow).limited(seconds=1)
     assert run(limited, clock=TestClock()) == Err(TimedOut(seconds=1))
     (traced,) = named(FrozenList((spans.get_nowait(),)), "stream")
     assert traced.attributes.get("std.cancelled") is True

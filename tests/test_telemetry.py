@@ -101,7 +101,7 @@ SPANS: Final = FrozenList((
 
 def exported(exporter: TracerPort) -> None:
     for each in SPANS:
-        exporter.export(each)
+        exporter(each)
 
 
 def traces_of(root: Path, service: str) -> Path:

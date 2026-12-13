@@ -18,7 +18,7 @@ lazy from os import PathLike
 
 import std.effect
 import std.result
-from std._scope import StartGate, no_attributes, start_gate
+from std._scope import StartGate, no_attributes, passed, start_gate
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 from std.effect import (
     Attribute,
@@ -854,7 +854,7 @@ async def _worked[A, U, F](
     gate: StartGate,
 ) -> Result[None, Never]:
     while isinstance(job := await work.get(), _Job):
-        await gate.passed()
+        await passed(gate)
         ran = await effect(catching=Exception)(_ran_job)(job, step=step)
         await job.into.put(_reported(ran))
     return Ok(None)

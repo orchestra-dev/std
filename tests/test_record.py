@@ -1,3 +1,4 @@
+from asyncio import Queue
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -8,7 +9,8 @@ from inspect import Parameter, signature
 from pathlib import Path, PurePath
 from sys import executable
 from types import SimpleNamespace
-from typing import Annotated, Any, Final, Literal, Never, final
+from typing import Annotated, Final, Literal, Never, final
+lazy from collections.abc import Callable
 
 import pytest
 from nodejs_wheel.executable import call_node
@@ -133,10 +135,12 @@ def test_a_record_built_by_position_fails_the_type_check(
     assert checked.stdout.count("Expected 0 positional arguments") == 2
 
 
+@final
 class _Shade(Enum):
     DARK = 1
 
 
+@final
 class _Counter:
     count: int = 0
 
@@ -144,78 +148,154 @@ class _Counter:
 type _Tags = FrozenList[str]
 
 
-def _record_holding(held: object) -> type:
-    return record(type("Holder", (), {"__annotations__": {"held": held}}))
+def test_a_record_holds_each_immutable_type() -> None:
+    @final
+    @record
+    class Immutable:
+        nothing: None
+        flag: bool
+        count: int
+        ratio: float
+        wave: complex
+        name: str
+        raw: bytes
+        span: range
+        pure: PurePath
+        path: Path
+        day: date
+        moment: time
+        stamp: datetime
+        gap: timedelta
+        price: Decimal
+        share: Fraction
+        shade: _Shade
+        point: Point
+        row: tuple[int, ...]
+        tags: frozenset[str]
+        table: frozendict[str, int]
+        points: FrozenList[Point]
+        names: FrozenOrderedSet[str]
+        groups: FrozenOrderedDict[str, FrozenList[int]]
+        maybe: int | None
+        mode: Literal["a", "b"]
+        sized: Annotated[int, "count"]
+        aliased: _Tags
+        problem: ValueError
+        outcome: Ok[int, Never] | Err[str, Never]
+
+    assert Immutable.__name__ == "Immutable"
+    assert _Shade.DARK.value == 1
+
+
+def _holding_a_namespace() -> type:
+    @final
+    @record
+    class Holder:
+        held: SimpleNamespace
+
+    return Holder
+
+
+def _holding_an_object() -> type:
+    @final
+    @record
+    class Holder:
+        held: object
+
+    return Holder
+
+
+def _holding_a_plain_class() -> type:
+    @final
+    @record
+    class Holder:
+        held: _Counter
+
+    return Holder
+
+
+def _holding_a_queue() -> type:
+    @final
+    @record
+    class Holder:
+        held: Queue[int]
+
+    return Holder
+
+
+def _holding_a_function() -> type:
+    @final
+    @record
+    class Holder:
+        held: Callable[[int], int]
+
+    return Holder
+
+
+def _holding_a_frozen_list_of_namespaces() -> type:
+    @final
+    @record
+    class Holder:
+        held: FrozenList[SimpleNamespace]
+
+    return Holder
+
+
+def _holding_a_union_with_a_namespace() -> type:
+    @final
+    @record
+    class Holder:
+        held: int | SimpleNamespace
+
+    return Holder
+
+
+def _holding_an_annotated_namespace() -> type:
+    @final
+    @record
+    class Holder:
+        held: Annotated[SimpleNamespace, "extra"]
+
+    return Holder
+
+
+def _holding_a_success_of_a_namespace() -> type:
+    @final
+    @record
+    class Holder:
+        held: Ok[SimpleNamespace, Never]
+
+    return Holder
 
 
 @pytest.mark.parametrize(
-    "held",
+    "defined",
     [
-        None,
-        bool,
-        int,
-        float,
-        complex,
-        str,
-        bytes,
-        range,
-        PurePath,
-        Path,
-        date,
-        time,
-        datetime,
-        timedelta,
-        Decimal,
-        Fraction,
-        _Shade,
-        Point,
-        tuple[int, ...],
-        frozenset[str],
-        frozendict[str, int],
-        FrozenList[Point],
-        FrozenOrderedSet[str],
-        FrozenOrderedDict[str, FrozenList[int]],
-        int | None,
-        Literal["a", "b"],
-        Annotated[int, "count"],
-        _Tags,
-        ValueError,
-        Ok[int, Never] | Err[str, Never],
+        _holding_a_namespace,
+        _holding_an_object,
+        _holding_a_plain_class,
+        _holding_a_queue,
+        _holding_a_function,
+        _holding_a_frozen_list_of_namespaces,
+        _holding_a_union_with_a_namespace,
+        _holding_an_annotated_namespace,
+        _holding_a_success_of_a_namespace,
     ],
-    ids=repr,
 )
-def test_a_record_holds_an_immutable_type(held: object) -> None:
-    assert _record_holding(held).__name__ == "Holder"
-
-
-@pytest.mark.parametrize(
-    "held",
-    [
-        list[int],
-        dict[str, int],
-        set[str],
-        SimpleNamespace,
-        object,
-        Any,
-        _Counter,
-        FrozenList[dict[str, int]],
-        int | list[int],
-        Annotated[list[int], "items"],
-        Ok[list[int], Never],
-    ],
-    ids=repr,
-)
-def test_a_record_refuses_a_type_that_can_change(held: object) -> None:
-    with pytest.raises(TypeError, match=r"record Holder field held holds"):
-        _ = _record_holding(held)
+def test_a_record_refuses_a_type_that_can_change(
+    defined: Callable[[], type],
+) -> None:
+    with pytest.raises(TypeError, match=r"Holder field held holds"):
+        _ = defined()
 
 
 def test_the_refusal_names_the_type_that_can_change() -> None:
-    with pytest.raises(TypeError, match=r"holds dict\[str, int\]"):
-        _ = _record_holding(FrozenList[dict[str, int]])
+    with pytest.raises(TypeError, match=r"holds SimpleNamespace, which"):
+        _ = _holding_a_frozen_list_of_namespaces()
 
 
 def test_a_generic_record_holds_its_type_parameters() -> None:
+    @final
     @record
     class Pair[T]:
         first: T
@@ -225,6 +305,7 @@ def test_a_generic_record_holds_its_type_parameters() -> None:
 
 
 def test_a_record_holds_itself() -> None:
+    @final
     @record
     class Tree:
         children: FrozenList[Tree]
@@ -233,20 +314,14 @@ def test_a_record_holds_itself() -> None:
 
 
 def test_a_record_holds_a_record_defined_after_it() -> None:
+    @final
     @record
     class Outer:
         inner: Inner | None
 
+    @final
     @record
     class Inner:
         size: int
 
     assert Outer(inner=Inner(size=1)).inner == Inner(size=1)
-
-
-def test_a_record_refuses_a_field_that_can_change() -> None:
-    with pytest.raises(TypeError, match=r"Loose field items holds list\[int\]"):
-
-        @record
-        class Loose:
-            items: list[int]
