@@ -27,7 +27,7 @@ from std.effect import (
     settled,
     threaded,
 )
-from std.record import error, record
+from std.record import error, record, stateful
 from std.result import Err, Ok, Result
 from std.runtime import TestClock, run
 from std.stream import Stream, file_lines, scoped, stream, streamed
@@ -722,12 +722,10 @@ def _handle(journal: Journal, name: str) -> _Handle:
 
 
 @final
+@stateful
 class _Handle:
-    __slots__: Sequence[str] = ("journal", "name")
-
-    def __init__(self, *, journal: Journal, name: str) -> None:
-        self.journal: Final = journal
-        self.name: Final = name
+    journal: Journal
+    name: str
 
     async def __aenter__(self) -> str:
         self.journal.put_nowait(f"open {self.name}")

@@ -1,3 +1,4 @@
+from asyncio import Queue
 from dataclasses import replace
 from importlib.resources import files
 from inspect import Parameter, signature
@@ -9,7 +10,7 @@ import pytest
 from nodejs_wheel.executable import call_node
 
 from std.collections import FrozenList, FrozenOrderedSet
-from std.record import error, record
+from std.record import error, record, stateful
 from std.result import Err, Ok
 
 TESTS: Final = Path(__file__).parent
@@ -42,6 +43,13 @@ class OrderedRefused:
 
 
 @final
+@stateful
+class Inbox:
+    owner: str
+    pending: Queue[int]
+
+
+@final
 @error
 class RefusedError(Exception):
     reason: str
@@ -63,6 +71,23 @@ def test_equal_records_hash_alike() -> None:
 
 def test_a_record_keeps_no_attribute_dictionary() -> None:
     assert not hasattr(Point(across=1, down=2), "__dict__")
+
+
+def test_a_stateful_class_takes_its_fields_by_keyword_and_keeps_no_dictionary() -> (
+    None
+):
+    inbox = Inbox(owner="a", pending=Queue[int]())
+    assert FrozenList(
+        parameter.kind for parameter in signature(Inbox).parameters.values()
+    ) == FrozenList((Parameter.KEYWORD_ONLY, Parameter.KEYWORD_ONLY))
+    assert not hasattr(inbox, "__dict__")
+
+
+def test_stateful_instances_over_the_same_queue_are_not_equal() -> None:
+    pending = Queue[int]()
+    assert Inbox(owner="a", pending=pending) != Inbox(
+        owner="a", pending=pending
+    )
 
 
 def test_an_error_takes_its_fields_by_keyword_only() -> None:

@@ -2,12 +2,11 @@ from typing import Annotated, final
 
 from std.collections import FrozenList
 from std.record import record
-from std.schema import Length, Pattern, Range, closed_record, kebab, keyed
+from std.schema import Length, Pattern, Range, kebab, keyed
 
 
 @final
 @keyed(kebab)
-@closed_record
 @record
 class Case:
     kind_name: Annotated[

@@ -2,10 +2,10 @@ from asyncio import Future, Queue, TaskGroup, get_running_loop, sleep
 from contextlib import AsyncExitStack
 from contextvars import ContextVar
 from typing import Final, Never, final
-lazy from collections.abc import Awaitable, Callable, Sequence
+lazy from collections.abc import Awaitable, Callable
 
 from std.collections import FrozenOrderedDict
-from std.record import error
+from std.record import error, stateful
 from std.result import Err, Result
 
 
@@ -16,23 +16,17 @@ class FailedError(Exception):
 
 
 @final
+@stateful
 class Opened:
-    __slots__: Sequence[str] = ("forks", "releases")
-
-    def __init__(
-        self, *, releases: AsyncExitStack[bool | None], forks: TaskGroup
-    ) -> None:
-        self.releases: Final = releases
-        self.forks: Final = forks
+    releases: AsyncExitStack[bool | None]
+    forks: TaskGroup
 
 
 @final
+@stateful
 class StartGate:
-    __slots__: Sequence[str] = ("earliest", "seconds")
-
-    def __init__(self, *, seconds: float, earliest: Queue[float]) -> None:
-        self.seconds: Final = seconds
-        self.earliest: Final = earliest
+    seconds: float
+    earliest: Queue[float]
 
 
 async def passed(gate: StartGate) -> None:

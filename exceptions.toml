@@ -29,6 +29,6 @@ rule = "keyword-only-tail"
 reason = "third-party-shape: pydantic calls __get_pydantic_core_schema__ with the source type and its schema handler as two positional arguments, so each frozen collection's schema hook and each constraint's schema hook takes both by position; an entry takes one glob with no list or brace form, so the path's character classes cover exactly collections.py and schema.py"
 
 [[exception]]
-path = "src/std/schema.py"
+path = "src/std/record.py"
 rule = "B010"
-reason = "third-party-shape: pydantic reads a class's config only from its __pydantic_config__ attribute, so keyed and closed_record must set it on the decorated class; B010's suggested assignment fails no-reflection and basedpyright"
+reason = "third-party-shape: pydantic reads a class's config only from its __pydantic_config__ attribute, so configured, which record and keyed share, must set it on the decorated class; B010's suggested assignment fails no-reflection and basedpyright"

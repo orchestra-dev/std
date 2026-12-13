@@ -30,7 +30,6 @@ from std.schema import (
     Range,
     TomlValue,
     camel,
-    closed_record,
     kebab,
     keyed,
     pascal,
@@ -52,9 +51,8 @@ class Entry(TypedDict, total=False, extra_items=TomlValue):
 
 
 @final
-@closed_record
 @record
-class Closed:
+class Owner:
     name: str
 
 
@@ -62,7 +60,7 @@ class Closed:
 @record
 class Tool:
     version: int
-    owner: Closed
+    owner: Owner
     built: datetime
 
 
@@ -85,14 +83,12 @@ class Right(TypedDict, closed=True):
 
 
 @final
-@closed_record
 @record
 class Fault:
     case: str
 
 
 @final
-@closed_record
 @record
 class Faults:
     fault: FrozenList[Fault]
@@ -395,21 +391,21 @@ def test_a_malformed_value_names_its_origin() -> None:
     )
 
 
-def test_a_closed_record_rejects_an_undeclared_key() -> None:
-    assert message(decoded_json('{"name": "a", "extra": 1}', Closed)) == (
-        "Invalid JSON for Closed: extra: unknown field"
+def test_a_record_rejects_an_undeclared_key() -> None:
+    assert message(decoded_json('{"name": "a", "extra": 1}', Owner)) == (
+        "Invalid JSON for Owner: extra: unknown field"
     )
 
 
-def test_a_closed_record_accepts_its_declared_keys() -> None:
-    assert decoded_json('{"name": "a"}', Closed) == Ok(Closed(name="a"))
+def test_a_record_accepts_its_declared_keys() -> None:
+    assert decoded_json('{"name": "a"}', Owner) == Ok(Owner(name="a"))
 
 
 BUILT: Final = datetime(2026, 12, 11, 9, 30, tzinfo=UTC)
 
 
 def test_json_toml_and_a_mapping_decode_the_same_record() -> None:
-    expected = Ok(Tool(version=1, owner=Closed(name="a"), built=BUILT))
+    expected = Ok(Tool(version=1, owner=Owner(name="a"), built=BUILT))
     assert (
         decoded_json(
             '{"version": 1, "owner": {"name": "a"}, "built": "2026-12-11T09:30Z"}',
@@ -583,33 +579,19 @@ def test_a_constraint_on_a_type_it_cannot_bound_is_malformed() -> None:
     )
 
 
-def test_a_closed_record_keeps_its_wire_keys_in_either_order() -> None:
-    @final
-    @closed_record
-    @keyed(kebab)
-    @record
-    class ClosedLast:
-        kind_name: str
-
+def test_a_record_refuses_an_undeclared_key_under_its_wire_keys() -> None:
     @final
     @keyed(kebab)
-    @closed_record
     @record
-    class ClosedFirst:
+    class Renamed:
         kind_name: str
 
-    assert decoded_json('{"kind-name": "a"}', ClosedLast) == Ok(
-        ClosedLast(kind_name="a")
-    )
-    assert decoded_json('{"kind-name": "a"}', ClosedFirst) == Ok(
-        ClosedFirst(kind_name="a")
+    assert decoded_json('{"kind-name": "a"}', Renamed) == Ok(
+        Renamed(kind_name="a")
     )
     extra = '{"kind-name": "a", "extra": 1}'
-    assert message(decoded_json(extra, ClosedLast)) == (
-        "Invalid JSON for ClosedLast: extra: unknown field"
-    )
-    assert message(decoded_json(extra, ClosedFirst)) == (
-        "Invalid JSON for ClosedFirst: extra: unknown field"
+    assert message(decoded_json(extra, Renamed)) == (
+        "Invalid JSON for Renamed: extra: unknown field"
     )
 
 

@@ -49,7 +49,7 @@ from std._scope import (
     within,
 )
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
-from std.record import record
+from std.record import record, stateful
 from std.result import Defect, Err, Ok, Partition, Result, failing, outcome
 from std.schedule import RandomPort, Schedule
 
@@ -994,11 +994,9 @@ def _cancelled_from_outside() -> bool:
 
 
 @final
+@stateful
 class _Exiting[T, E]:
-    __slots__: Sequence[str] = ("ended",)
-
-    def __init__(self, *, ended: Future[Exit[T, E]]) -> None:
-        self.ended: Final = ended
+    ended: Future[Exit[T, E]]
 
     async def __aenter__(self) -> None:
         return None
@@ -1428,17 +1426,10 @@ def _ending(raised: BaseException | None) -> Ending:
 
 
 @final
+@stateful
 class _Release:
-    __slots__: Sequence[str] = ("release", "services")
-
-    def __init__(
-        self,
-        *,
-        release: Callable[[Ending], Effect[object, Never, object]],
-        services: _Services,
-    ) -> None:
-        self.release: Final = release
-        self.services: Final = services
+    release: Callable[[Ending], Effect[object, Never, object]]
+    services: _Services
 
     async def __aenter__(self) -> None:
         return None
