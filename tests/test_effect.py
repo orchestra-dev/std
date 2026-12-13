@@ -547,6 +547,16 @@ def test_gathered_starts_no_more_tasks_than_its_bound() -> None:
     assert most_tasks_alive(40, at_once=2) == most_tasks_alive(2, at_once=2)
 
 
+def test_collected_refuses_a_bound_below_one() -> None:
+    with pytest.raises(ValueError, match=r"^0$"):
+        _ = collected(FrozenList[Result[int, str]](), at_once=0)
+
+
+def test_partitioned_refuses_a_bound_below_one() -> None:
+    with pytest.raises(ValueError, match=r"^0$"):
+        _ = partitioned(FrozenList[Result[int, str]](), at_once=0)
+
+
 def test_gathered_holds_every_value_in_order() -> None:
     assert run(collected(map(halved, (2, 8, 4)))) == Ok(FrozenList((1, 4, 2)))
 
