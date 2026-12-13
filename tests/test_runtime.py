@@ -31,6 +31,11 @@ from std.result import Err, Ok, Result
 from std.runtime import NestedRunError, SystemClock, TestClock, exit_status, run
 from std.schedule import RandomPort
 
+
+def empty_queue[T]() -> Queue[T]:
+    return Queue()
+
+
 type Counted = Ok[int]
 type Parsed = Result[int, str]
 
@@ -154,7 +159,7 @@ def gathered(arrived: Queue[None], *, crowd: int) -> bool:
 def test_run_with_threads_runs_that_much_threaded_work_at_once(
     clock: SystemClock | TestClock,
 ) -> None:
-    arrived = Queue[None]()
+    arrived: Queue[None] = empty_queue()
     job = threaded(partial(gathered, arrived, crowd=64))
     flow = settled(Ok(range(64))) >> each(lambda _: job, at_once=64)
     found = run(flow, clock=clock, threads=64)

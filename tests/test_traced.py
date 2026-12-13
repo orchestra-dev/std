@@ -25,6 +25,11 @@ from std.runtime import run
 from std.schedule import Times
 from std.stream import scoped
 
+
+def empty_queue[T]() -> Queue[T]:
+    return Queue()
+
+
 type Spans = Queue[Span]
 
 
@@ -208,7 +213,7 @@ async def replayed(outcomes: Queue[Result[int, str]]) -> Result[int, str]:
 
 
 def test_retried_exports_one_span_per_attempt() -> None:
-    outcomes = Queue[Result[int, str]]()
+    outcomes: Queue[Result[int, str]] = empty_queue()
     for outcome in (Err("busy"), Err("busy"), Ok(1)):
         outcomes.put_nowait(outcome)
     result, spans = recorded(
