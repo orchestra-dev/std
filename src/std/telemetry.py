@@ -1,10 +1,11 @@
 import sys
+from asyncio import sleep
 from functools import partial
 from json import dumps
 from math import isfinite
 from os import getpid
 from pathlib import Path
-from typing import Final
+from typing import Final, Never
 lazy from collections.abc import Mapping, Sequence
 lazy from typing import TextIO
 
@@ -18,9 +19,11 @@ from std.effect import (
     SpanEnding,
     Succeeded,
     TracerPort,
+    effect,
     entered,
     threaded,
 )
+from std.result import Ok, Result
 from std.schema import JsonValue
 
 TELEMETRY: Final = Path("~", ".local", "share", "telemetry")
@@ -90,8 +93,16 @@ def _line(span: Span, *, service: str) -> str:
     return dumps(request, separators=(",", ":")) + "\n"
 
 
-def _line_written(span: Span, *, file: TextIO, service: str) -> None:
-    _ = file.write(_line(span, service=service))
+@effect
+async def _wrote(text: str, *, file: TextIO | None) -> Result[None, Never]:
+    _ = (file if file is not None else sys.stderr).write(text)
+    return await sleep(0, Ok(None))
+
+
+def _line_written(
+    span: Span, *, file: TextIO, service: str
+) -> Effect[None, Never]:
+    return _wrote(_line(span, service=service), file=file)
 
 
 def _exporter(file: TextIO, *, service: str) -> TracerPort:
@@ -127,17 +138,21 @@ def _printed_line(span: Span) -> str:
     return f"{span.name} {seconds:.3f}s{_ended_as(span)}\n"
 
 
-def _printed_to(span: Span, *, file: TextIO | None) -> None:
-    _ = (file if file is not None else sys.stderr).write(_printed_line(span))
+def _printed_to(span: Span, *, file: TextIO | None) -> Effect[None, Never]:
+    return _wrote(_printed_line(span), file=file)
 
 
 def printed(file: TextIO | None = None, /) -> TracerPort:
     return partial(_printed_to, file=file)
 
 
-def _fanned(span: Span, *, ports: Sequence[TracerPort]) -> None:
+@effect
+async def _fanned(
+    span: Span, *, ports: Sequence[TracerPort]
+) -> Result[None, Never]:
     for port in ports:
-        port(span)
+        _ = await port(span)
+    return Ok(None)
 
 
 def exported_to(*ports: TracerPort) -> TracerPort:

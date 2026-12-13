@@ -172,6 +172,12 @@ def test_a_toml_file_reads_into_its_schema(tmp_path: Path) -> None:
     assert run(read_toml(path, Config)) == Ok(Config(name="lane"))
 
 
+def test_a_toml_file_reads_from_a_string_path(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    _ = path.write_text('name = "lane"')
+    assert run(read_toml(str(path), Config)) == Ok(Config(name="lane"))
+
+
 def test_a_toml_file_refusal_starts_with_its_path(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
     _ = path.write_text("name = 3")

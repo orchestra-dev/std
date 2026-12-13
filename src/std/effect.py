@@ -469,7 +469,7 @@ class Span:
     attributes: FrozenOrderedDict[str, Attribute]
 
 
-type TracerPort = Callable[[Span], None]
+type TracerPort = Callable[[Span], Effect[None, Never]]
 
 
 @final
@@ -574,11 +574,11 @@ async def _traced[T, E](
     try:
         result = await found
     except BaseException as raised:
-        exporter(opened.ended(_span_ending(_ending(raised))))
+        _ = await exporter(opened.ended(_span_ending(_ending(raised))))
         raise
     finally:
         _open_span.reset(token)
-    exporter(opened.ended(_span_ending(result)))
+    _ = await exporter(opened.ended(_span_ending(result)))
     return result
 
 
