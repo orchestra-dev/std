@@ -4,6 +4,7 @@ from functools import partial
 from typing import Final, TypeIs, final
 lazy from collections.abc import Callable, Sequence
 
+from std._pydantic import configured
 from std.collections import CoreSchema, FrozenOrderedSet, SchemaHandler
 from std.record import record
 
@@ -132,16 +133,6 @@ class Pattern:
     __get_pydantic_core_schema__ = _pattern_schema
 
 
-def _configured[T](cls: type[T], /, *, config: Mapping[str, object]) -> type[T]:
-    existing: Mapping[str, object] = getattr(cls, "__pydantic_config__", {})
-    setattr(cls, "__pydantic_config__", {**existing, **config})
-    return cls
-
-
-def closed_record[T](cls: type[T], /) -> type[T]:
-    return _configured(cls, config={"extra": "forbid"})
-
-
 def _listed(name: str, /, *, names: Mapping[str, str]) -> str:
     return names.get(name, name)
 
@@ -154,7 +145,7 @@ def keyed[T](
         if isinstance(convert, Mapping)
         else convert
     )
-    return partial(_configured, config={"alias_generator": generator})
+    return partial(configured, config={"alias_generator": generator})
 
 
 def kebab(name: str, /) -> str:

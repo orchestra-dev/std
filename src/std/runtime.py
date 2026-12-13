@@ -114,7 +114,7 @@ class _CountingExecutor(ThreadPoolExecutor):
     def submit[**P, T](
         self, fn: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs
     ) -> Future[T]:
-        relayed: Future[T] = Future()
+        relayed = Future[T]()
         running = super().submit(fn, *args, **kwargs)
         self._time.started()
         running.add_done_callback(partial(self._relay, relayed=relayed))

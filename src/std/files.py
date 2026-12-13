@@ -6,13 +6,14 @@ from pathlib import Path
 from shutil import rmtree
 from tempfile import mkdtemp
 from typing import Final, final
-lazy from collections.abc import Sequence
 lazy from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, flock
 lazy from os import PathLike
 
 from std.effect import Effect, Scope, effect, threaded
 from std.record import record
-from std.result import Defect, Err, Ok, Result, caught
+from std.result import Err, Ok, Result
+from std.schema import Malformed
+lazy from std.decode import decoded_toml
 
 _poll_seconds: Final = 0.05
 
@@ -53,7 +54,7 @@ def locked(
     path: str | PathLike[str], /, *, shared: bool = False, wait: bool = True
 ) -> Effect[None, Held | OSError, Scope]:
     opened = threaded(
-        partial(os.open, path, O_RDWR | O_CREAT, 0o644), catch=OSError
+        partial(os.open, path, O_RDWR | O_CREAT, 0o644), catching=OSError
     )
     taken = partial(_taken, path=Path(path), shared=shared, wait=wait)
     held = opened.released(
@@ -62,27 +63,24 @@ def locked(
     return held >> taken
 
 
-def _made(prefix: str) -> Path:
-    return Path(mkdtemp(prefix=prefix))
+def temp_directory(*, prefix: str = "std-") -> Effect[Path, OSError, Scope]:
+    made = threaded(partial(mkdtemp, prefix=prefix), catching=OSError) >> Path
+    return made.released(
+        by=lambda path, _: threaded(partial(rmtree, path, ignore_errors=True))
+    )
 
 
-def temp_directory(*, prefix: str = "std-") -> Result[Path, OSError]:
-    return caught(partial(_made, prefix), catch=OSError)
+def _decoded_at[T](
+    contents: bytes, *, path: Path, schema: type[T]
+) -> Result[T, Malformed]:
+    return decoded_toml(contents, schema).failing_as(
+        partial(Malformed.at, origin=str(path))
+    )
 
 
-def _removed_unless(
-    path: Path, /, *, ending: object, kept: Sequence[type]
-) -> None:
-    if isinstance(ending, tuple(kept)):
-        return
-    rmtree(path, ignore_errors=True)
-
-
-def removed(path: Path, /, *, ending: object) -> None:
-    _removed_unless(path, ending=ending, kept=())
-
-
-def removed_on_failure(
-    path: Path, /, *, ending: Result[object, object] | Defect
-) -> None:
-    _removed_unless(path, ending=ending, kept=(Ok,))
+def read_toml[T](
+    path: str | PathLike[str], schema: type[T], /
+) -> Effect[T, Malformed | OSError]:
+    found = Path(path)
+    read = threaded(found.read_bytes, catching=OSError)
+    return read >> partial(_decoded_at, path=found, schema=schema)

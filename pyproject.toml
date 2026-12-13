@@ -30,7 +30,7 @@ root_package = "std"
 name = "decoding builds on results and schemas, which build on records and the collections"
 type = "layers"
 containers = ["std"]
-layers = ["command", "files | runtime | telemetry | stream", "decode | effect", "_scope", "result | schema | schedule", "collections | record"]
+layers = ["command", "files | runtime | telemetry | stream", "decode | effect", "_scope", "result | schema | schedule", "record", "_pydantic", "collections"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]
@@ -54,4 +54,5 @@ branch = true
 source = ["src"]
 
 [tool.standards]
+pure = ["std.record", "std._pydantic"]
 interfaces = ["std.result", "std.record", "std.collections", "std.schema", "std.decode", "std.effect", "std.runtime", "std.schedule", "std.telemetry", "std.stream", "std.files", "std.command"]

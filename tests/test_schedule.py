@@ -26,6 +26,11 @@ from std.schedule import (
     Times,
 )
 
+
+def empty_queue[T]() -> Queue[T]:
+    return Queue()
+
+
 new_year: Final = datetime(2026, 1, 1, tzinfo=UTC)
 
 
@@ -39,7 +44,7 @@ class FixedRandom:
 
 
 def first(schedule: Schedule, count: int) -> FrozenList[float]:
-    delays = schedule.delays(random=FixedRandom(drawn=0.5))
+    delays = schedule.delays(FixedRandom(drawn=0.5))
     return FrozenList(islice(delays, count))
 
 
@@ -98,7 +103,7 @@ def test_jittered_scales_each_delay_by_eighty_to_a_hundred_twenty_percent() -> (
 ):
     jittered = Spaced(seconds=10).jittered()
     assert FrozenList(
-        round(next(jittered.delays(random=FixedRandom(drawn=drawn))), 9)
+        round(next(jittered.delays(FixedRandom(drawn=drawn))), 9)
         for drawn in (0, 0.5, 1)
     ) == FrozenList((8, 10, 12))
 
@@ -137,7 +142,7 @@ def test_retried_backs_off_on_virtual_time() -> None:
 def test_jitter_is_reproducible_with_a_seeded_random(seeded: Random) -> None:
     clock = TestClock()
     jittered = Spaced(seconds=10).jittered() & Times(count=3)
-    waited = sum(jittered.delays(random=copy(seeded)))
+    waited = sum(jittered.delays(copy(seeded)))
     assert run(refused().retried(jittered), clock=clock, random=seeded) == Err(
         "refused"
     )
@@ -149,7 +154,7 @@ def stamped(clock: ClockPort, *, stamps: Queue[datetime]) -> None:
 
 
 def test_repeated_runs_again_on_its_schedule() -> None:
-    stamps: Queue[datetime] = Queue()
+    stamps: Queue[datetime] = empty_queue()
     every_minute = Spaced(seconds=60) & Times(count=2)
     found = Clock.need() >> partial(stamped, stamps=stamps)
     assert run(found.repeated(every_minute), clock=TestClock()) == Ok(None)

@@ -1,7 +1,5 @@
 import re
 from functools import cache, partial
-from os import PathLike
-from pathlib import Path
 from tomllib import TOMLDecodeError, loads
 from typing import Annotated, Final, Never, TypeIs, final, get_args, get_origin
 lazy from collections.abc import Callable, Mapping, Sequence
@@ -24,7 +22,7 @@ from pydantic_core.core_schema import CoreSchema
 from tomli_w import dumps
 
 from std.collections import FrozenOrderedDict
-from std.record import record
+from std.record import stateful
 from std.result import Err, Ok, Result
 from std.schema import Malformed
 
@@ -160,7 +158,7 @@ def _is_core_schema(value: object) -> TypeIs[CoreSchema]:
 
 
 @final
-@record
+@stateful
 class _Decoder[T]:
     exact: SchemaValidator
     typed: TypeAdapter[T]
@@ -209,7 +207,7 @@ def _has_non_json_number(text: str) -> bool:
     )
 
 
-def decoded_json[T](text: str, *, schema: type[T]) -> Result[T, Malformed]:
+def decoded_json[T](text: str, schema: type[T], /) -> Result[T, Malformed]:
     if _has_non_json_number(text):
         return Err(Malformed(message="Invalid JSON number literal"))
     return _adapter(schema) >> partial(_json_decoded, text=text, schema=schema)
@@ -229,7 +227,7 @@ def _json_decoded[T](
         )
 
 
-def validated[T](value: object, *, schema: type[T]) -> Result[T, Malformed]:
+def validated[T](value: object, schema: type[T], /) -> Result[T, Malformed]:
     return _validated(value, schema=schema, origin="data")
 
 
@@ -263,7 +261,7 @@ def _validated_by[T](
 
 
 def decoded_toml[T](
-    text: str | bytes, *, schema: type[T]
+    text: str | bytes, schema: type[T], /
 ) -> Result[T, Malformed]:
     return _utf8(text) >> partial(_toml_decoded, schema=schema)
 
@@ -287,18 +285,6 @@ def _toml_decoded[T](text: str, *, schema: type[T]) -> Result[T, Malformed]:
             )
         )
     return _validated(contents, schema=schema, origin="TOML")
-
-
-def read_toml[T](
-    path: str | PathLike[str], /, *, schema: type[T]
-) -> Result[T, Malformed | OSError]:
-    try:
-        contents = Path(path).read_bytes()
-    except OSError as error:
-        return Err(error)
-    return decoded_toml(contents, schema=schema).failing_as(
-        partial(Malformed.at, origin=str(path))
-    )
 
 
 def _is_table(value: object) -> TypeIs[Mapping[str, object]]:

@@ -1,4 +1,5 @@
 from asyncio import Queue, sleep
+from functools import partial
 from string import hexdigits
 from typing import Never, assert_type, final
 
@@ -8,10 +9,12 @@ from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import (
     Cancelled,
     Effect,
+    Failed,
     Random,
     Scope,
     Span,
     Steps,
+    Succeeded,
     TimedOut,
     Tracer,
     annotated,
@@ -19,22 +22,24 @@ from std.effect import (
     do,
     effect,
 )
-from std.record import error, record
+from std.record import error
 from std.result import Defect, Err, Ok, Result
 from std.runtime import run
 from std.schedule import Times
 from std.stream import scoped
 
+
+def empty_queue[T]() -> Queue[T]:
+    return Queue()
+
+
 type Spans = Queue[Span]
 
 
-@final
-@record
-class Recording:
-    spans: Spans
-
-    def export(self, span: Span, /) -> None:
-        self.spans.put_nowait(span)
+@effect
+async def queued(span: Span, *, spans: Spans) -> Result[None, Never]:
+    spans.put_nowait(span)
+    return await sleep(0, Ok(None))
 
 
 @final
@@ -51,7 +56,9 @@ def recorded[T, E](
     found: Effect[T, E, Tracer | Random],
 ) -> tuple[Result[T, E], Spans]:
     spans: Spans = Queue()
-    return run(Tracer.provides(Recording(spans=spans)).provide(found)), spans
+    return run(
+        Tracer.provides(partial(queued, spans=spans)).provide(found)
+    ), spans
 
 
 @effect
@@ -84,7 +91,7 @@ def test_traced_exports_one_span_ending_in_success() -> None:
     assert (result, span.name, span.ending, span.parent_id) == (
         Ok(2),
         "halve",
-        Ok(None),
+        Succeeded(),
         None,
     )
     assert span.attributes == FrozenOrderedDict.of({"number": 4, "exact": True})
@@ -98,14 +105,14 @@ def test_a_failure_ends_its_span_failed_with_its_type() -> None:
     [span] = read(spans)
     assert (result, span.ending, span.attributes) == (
         Err("3 is odd"),
-        Err("3 is odd"),
+        Failed(error_type="str"),
         FrozenOrderedDict.of({"error.type": "str"}),
     )
 
 
 def test_an_exception_ends_its_span_as_a_defect_and_raises() -> None:
     spans: Spans = Queue()
-    traced = Tracer.provides(Recording(spans=spans)).provide(
+    traced = Tracer.provides(partial(queued, spans=spans)).provide(
         broken().traced("break")
     )
     with pytest.raises(BrokenError):
@@ -208,7 +215,8 @@ async def replayed(outcomes: Queue[Result[int, str]]) -> Result[int, str]:
 
 
 def test_retried_exports_one_span_per_attempt() -> None:
-    outcomes: Queue[Result[int, str]] = Queue()
+    busy = Failed(error_type="str")
+    outcomes: Queue[Result[int, str]] = empty_queue()
     for outcome in (Err("busy"), Err("busy"), Ok(1)):
         outcomes.put_nowait(outcome)
     result, spans = recorded(
@@ -216,7 +224,7 @@ def test_retried_exports_one_span_per_attempt() -> None:
     )
     assert (result, FrozenList(span.ending for span in read(spans))) == (
         Ok(1),
-        FrozenList((Err("busy"), Err("busy"), Ok(None))),
+        FrozenList((busy, busy, Succeeded())),
     )
 
 
@@ -239,7 +247,8 @@ type AnnotationNeedingTracer = Effect[None, Never, Tracer]
 
 def test_traced_requires_a_tracer_until_one_is_provided() -> None:
     traced = halved(4).traced("halve")
-    provided = Tracer.provides(Recording(spans=Queue())).provide(traced)
+    spans = Queue[Span]()
+    provided = Tracer.provides(partial(queued, spans=spans)).provide(traced)
     _ = assert_type(traced, HalfNeedingTracer)
     _ = assert_type(provided, HalfNeedingNothing)
     _ = assert_type(annotated({"lost": True}), AnnotationNeedingTracer)

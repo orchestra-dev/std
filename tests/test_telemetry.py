@@ -4,7 +4,7 @@ from io import StringIO
 from os import getpid
 from pathlib import Path
 from re import fullmatch
-from typing import Final, NotRequired, TypedDict, final
+from typing import Final, Never, NotRequired, TypedDict, final
 
 import pytest
 
@@ -13,14 +13,17 @@ from std.decode import decoded_json
 from std.effect import (
     Attribute,
     Cancelled,
-    Ending,
+    Failed,
     Span,
+    SpanEnding,
+    Succeeded,
     Tracer,
     TracerPort,
+    effect,
     settled,
 )
 from std.record import record
-from std.result import Defect, Err, Ok
+from std.result import Defect, Err, Ok, Result
 from std.runtime import run
 from std.schema import JsonValue
 from std.stream import scoped
@@ -42,7 +45,7 @@ def span(
     *,
     name: str,
     seconds: tuple[int, int],
-    ending: Ending,
+    ending: SpanEnding,
     attributes: Attributes,
 ) -> Span:
     started, ended = seconds
@@ -63,7 +66,7 @@ SPANS: Final = FrozenList((
         2,
         name="select",
         seconds=(1, 4),
-        ending=Ok(None),
+        ending=Succeeded(),
         attributes=FrozenOrderedDict.of({
             "path": "src",
             "exact": True,
@@ -76,7 +79,7 @@ SPANS: Final = FrozenList((
         3,
         name="lock",
         seconds=(4, 5),
-        ending=Err("held"),
+        ending=Failed(error_type="Held"),
         attributes=FrozenOrderedDict.of({"error.type": "Held"}),
     ),
     span(
@@ -96,9 +99,11 @@ SPANS: Final = FrozenList((
 ))
 
 
-def exported(exporter: TracerPort) -> None:
+@effect
+async def exported(exporter: TracerPort) -> Result[None, Never]:
     for each in SPANS:
-        exporter.export(each)
+        _ = await exporter(each)
+    return Ok(None)
 
 
 def traces_of(root: Path, service: str) -> Path:
@@ -139,7 +144,7 @@ class Request(TypedDict, closed=True):
 
 
 def linked(line: str) -> tuple[str, object]:
-    match decoded_json(line, schema=Request):
+    match decoded_json(line, Request):
         case Ok(
             {
                 "resourceSpans": [
@@ -173,13 +178,22 @@ def test_written_fails_when_its_directory_cannot_be_made(
 
 def test_printed_writes_each_span_with_its_seconds_and_ending() -> None:
     file = StringIO()
-    exported(printed(file))
+    assert run(exported(printed(file))) == Ok(None)
     assert file.getvalue().splitlines() == [
         "select 3.000s",
         "lock 1.000s failed (Held)",
         "wait 1.000s cancelled",
         "run 10.000s failed (OSError)",
     ]
+
+
+def test_printed_writes_nothing_until_its_effect_runs() -> None:
+    file = StringIO()
+    first, *_ = SPANS
+    exporting = printed(file)(first)
+    assert not file.getvalue()
+    assert run(exporting) == Ok(None)
+    assert file.getvalue() == "select 3.000s\n"
 
 
 def test_printed_and_written_both_take_a_traced_step(

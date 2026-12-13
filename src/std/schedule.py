@@ -14,85 +14,85 @@ class RandomPort(Protocol):
     def random(self) -> float: ...
 
 
-class Schedule(Protocol):
-    def delays(self, *, random: RandomPort) -> Iterator[float]: ...
+class Combinable(Protocol):
+    def delays(self, random: RandomPort, /) -> Iterator[float]: ...
 
-    def __and__(self, other: Schedule) -> Both:
+    def __and__(self: Schedule, other: Schedule) -> Both:
         return Both(left=self, right=other)
 
-    def __or__(self, other: Schedule) -> Either:
+    def __or__(self: Schedule, other: Schedule) -> Either:
         return Either(left=self, right=other)
 
-    def __rshift__(self, other: Schedule) -> Then:
+    def __rshift__(self: Schedule, other: Schedule) -> Then:
         return Then(first=self, then=other)
 
-    def capped(self, *, seconds: float) -> Capped:
+    def capped(self: Schedule, *, seconds: float) -> Capped:
         return Capped(schedule=self, seconds=seconds)
 
-    def jittered(self) -> Jittered:
+    def jittered(self: Schedule) -> Jittered:
         return Jittered(schedule=self)
 
 
 @final
 @record
-class Spaced(Schedule):
+class Spaced(Combinable):
     seconds: float
 
     @override
-    def delays(self, *, random: RandomPort) -> Iterator[float]:
+    def delays(self, random: RandomPort, /) -> Iterator[float]:
         return repeat(self.seconds)
 
 
 @final
 @record
-class Exponential(Schedule):
+class Exponential(Combinable):
     seconds: float
     factor: float = 2.0
 
     @override
-    def delays(self, *, random: RandomPort) -> Iterator[float]:
+    def delays(self, random: RandomPort, /) -> Iterator[float]:
         return accumulate(repeat(self.factor), mul, initial=self.seconds)
 
 
 @final
 @record
-class Times(Schedule):
+class Times(Combinable):
     count: int
 
     @override
-    def delays(self, *, random: RandomPort) -> Iterator[float]:
+    def delays(self, random: RandomPort, /) -> Iterator[float]:
         return repeat(0.0, self.count)
 
 
 @final
 @record
-class Both(Schedule):
+class Both(Combinable):
     left: Schedule
     right: Schedule
 
     @override
-    def delays(self, *, random: RandomPort) -> Iterator[float]:
+    def delays(self, random: RandomPort, /) -> Iterator[float]:
         return map(
             max,
-            self.left.delays(random=random),
-            self.right.delays(random=random),
+            self.left.delays(random),
+            self.right.delays(random),
             strict=False,
         )
 
 
 @final
 @record
-class Either(Schedule):
+class Either(Combinable):
     left: Schedule
     right: Schedule
 
     @override
-    def delays(self, *, random: RandomPort) -> Iterator[float]:
+    def delays(self, random: RandomPort, /) -> Iterator[float]:
         return map(
             min,
             zip_longest(
-                self.left.delays(random=random),
-                self.right.delays(random=random),
+                self.left.delays(random),
+                self.right.delays(random),
                 fillvalue=inf,
             ),
         )
@@ -100,28 +100,24 @@ class Either(Schedule):
 
 @final
 @record
-class Then(Schedule):
+class Then(Combinable):
     first: Schedule
     then: Schedule
 
     @override
-    def delays(self, *, random: RandomPort) -> Iterator[float]:
-        return chain(
-            self.first.delays(random=random), self.then.delays(random=random)
-        )
+    def delays(self, random: RandomPort, /) -> Iterator[float]:
+        return chain(self.first.delays(random), self.then.delays(random))
 
 
 @final
 @record
-class Capped(Schedule):
+class Capped(Combinable):
     schedule: Schedule
     seconds: float
 
     @override
-    def delays(self, *, random: RandomPort) -> Iterator[float]:
-        return map(
-            min, self.schedule.delays(random=random), repeat(self.seconds)
-        )
+    def delays(self, random: RandomPort, /) -> Iterator[float]:
+        return map(min, self.schedule.delays(random), repeat(self.seconds))
 
 
 def _jittered(delay: float, *, random: RandomPort) -> float:
@@ -130,12 +126,17 @@ def _jittered(delay: float, *, random: RandomPort) -> float:
 
 @final
 @record
-class Jittered(Schedule):
+class Jittered(Combinable):
     schedule: Schedule
 
     @override
-    def delays(self, *, random: RandomPort) -> Iterator[float]:
+    def delays(self, random: RandomPort, /) -> Iterator[float]:
         return (
             _jittered(delay, random=random)
-            for delay in self.schedule.delays(random=random)
+            for delay in self.schedule.delays(random)
         )
+
+
+type Schedule = (
+    Spaced | Exponential | Times | Both | Either | Then | Capped | Jittered
+)

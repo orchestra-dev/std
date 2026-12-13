@@ -18,7 +18,7 @@ lazy from os import PathLike
 
 import std.effect
 import std.result
-from std._scope import StartGate, no_attributes, start_gate
+from std._scope import StartGate, no_attributes, passed, start_gate
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 from std.effect import (
     Attribute,
@@ -27,13 +27,13 @@ from std.effect import (
     Scope,
     TimedOut,
     Tracer,
-    awaited,
+    catching,
     collected,
     entered,
     settled,
     threaded,
 )
-from std.record import record
+from std.record import record, stateful
 from std.result import Err, Ok, Result
 
 type _Operand[T, E, R] = Stream[T, E, R] | Effect[T, E, R] | Result[T, E]
@@ -121,10 +121,7 @@ class Stream[T, E = Never, R = Never]:
     def __add__[U, F = Never, S = Never](
         self, then: _Operand[U, F, S]
     ) -> Stream[T | U, E | F, R | S]:
-        parts: FrozenList[Stream[T | U, E | F, R | S]] = FrozenList((
-            self,
-            streamed(then),
-        ))
+        parts = FrozenList[Stream[T | U, E | F, R | S]]((self, streamed(then)))
         return Stream(
             partial(_bound, streamed(parts), success=streamed, failure=_failed)
         )
@@ -146,8 +143,7 @@ class Stream[T, E = Never, R = Never]:
         )
 
     def on_success[F = Never, S = Never](
-        self,
-        step: Callable[[T], Effect[object, F, S] | Result[object, F] | object],
+        self, step: Callable[[T], Effect[object, F, S] | Result[object, F]]
     ) -> Stream[T, E | F, R | S]:
         return Stream(
             partial(
@@ -159,8 +155,7 @@ class Stream[T, E = Never, R = Never]:
         )
 
     def on_failure[F = Never, S = Never](
-        self,
-        step: Callable[[E], Effect[object, F, S] | Result[object, F] | object],
+        self, step: Callable[[E], Effect[object, F, S] | Result[object, F]]
     ) -> Stream[T, E | F, R | S]:
         return Stream(
             partial(
@@ -244,6 +239,8 @@ class Stream[T, E = Never, R = Never]:
         ahead: int | None = None,
         spaced: float = 0,
     ) -> Stream[U, E | F, R | S]:
+        if at_once < 1:
+            raise ValueError(at_once)
         if ahead is not None and ahead < 1:
             raise ValueError(ahead)
         return Stream(
@@ -400,17 +397,13 @@ def _converted[E, F](
 
 
 def _succeeded[T, F, S](
-    value: T,
-    *,
-    step: Callable[[T], Effect[object, F, S] | Result[object, F] | object],
+    value: T, *, step: Callable[[T], Effect[object, F, S] | Result[object, F]]
 ) -> Stream[T, F, S]:
     return streamed(settled(Ok(value)).on_success(step))
 
 
 def _failed_after[E, F, S](
-    error: E,
-    *,
-    step: Callable[[E], Effect[object, F, S] | Result[object, F] | object],
+    error: E, *, step: Callable[[E], Effect[object, F, S] | Result[object, F]]
 ) -> Stream[Never, E | F, S]:
     return streamed(settled(Err(error)).on_failure(step))
 
@@ -448,6 +441,10 @@ async def _through_failure[T, E](
                 return
     finally:
         await pulled.aclose()
+
+
+def _handoff[T]() -> Queue[T]:
+    return Queue(maxsize=1)
 
 
 def _pulled[T, E](found: Stream[T, E, object]) -> AsyncGenerator[Result[T, E]]:
@@ -717,8 +714,8 @@ async def _let_go(
 async def _around[T, E](
     found: Stream[T, E, object], *, around: _Around
 ) -> AsyncGenerator[Result[T, E]]:
-    demand: Queue[_Pull | _Ended] = Queue(maxsize=1)
-    supply: Queue[Result[T, E] | _Ended] = Queue(maxsize=1)
+    demand = Queue[_Pull | _Ended](maxsize=1)
+    supply: Queue[Result[T, E] | _Ended] = _handoff()
     pumping = await _started(
         around(Effect(partial(_pumped, found, demand=demand, supply=supply)))
     )
@@ -772,7 +769,7 @@ type _Lane[U, F] = Queue[Result[U, F] | _Raised | _Done | _Ended]
 
 
 @final
-@record
+@stateful
 class _Job[A, U, F]:
     value: A
     into: _Lane[U, F]
@@ -805,6 +802,7 @@ async def _assigned[A, U, X](
             await lane.put(_done)
 
 
+@catching(Exception)
 async def _assigned_each[A, U, X](
     found: Stream[A, X, object],
     *,
@@ -824,11 +822,7 @@ async def _fed[A, U, X](
     workers: int,
 ) -> Result[None, Never]:
     if isinstance(
-        fed := await awaited(
-            partial(_assigned_each, found, work=work, opened=opened),
-            catch=Exception,
-        ),
-        Err,
+        fed := await _assigned_each(found, work=work, opened=opened), Err
     ):
         await (await opened()).put(_Raised(error=fed.error))
     for _ in range(workers):
@@ -836,6 +830,7 @@ async def _fed[A, U, X](
     return Ok(None)
 
 
+@catching(Exception)
 async def _ran_job[A, U, F](
     job: _Job[A, U, F], *, step: Callable[[A], Stream[U, F, object]]
 ) -> None:
@@ -859,8 +854,8 @@ async def _worked[A, U, F](
     gate: StartGate,
 ) -> Result[None, Never]:
     while isinstance(job := await work.get(), _Job):
-        await gate.passed()
-        ran = await awaited(partial(_ran_job, job, step=step), catch=Exception)
+        await passed(gate)
+        ran = await _ran_job(job, step=step)
         await job.into.put(_reported(ran))
     return Ok(None)
 
@@ -884,7 +879,7 @@ async def _sequenced[U, F](
 
 
 @final
-@record
+@stateful
 class _Lanes[A, U, F]:
     outputs: _Lane[U, F]
     order: Queue[_Lane[U, F] | _Ended]
@@ -958,7 +953,7 @@ async def _each_at_once[A, X, U, F](
     step: Callable[[A], Stream[U, F, object]],
     staffing: _Staffing,
 ) -> AsyncGenerator[Result[U, X | F]]:
-    lanes: _Lanes[A, U, X | F] = _Lanes(
+    lanes = _Lanes[A, U, X | F](
         outputs=Queue(maxsize=1),
         order=Queue(maxsize=staffing.ahead),
         work=Queue(maxsize=1),
@@ -991,7 +986,7 @@ async def _collected[T, E](
 async def _folded[A, T, E](
     found: Stream[T, E, object], *, start: A, step: Callable[[A, T], A]
 ) -> Result[A, E]:
-    held: Queue[Result[A, E]] = Queue(maxsize=1)
+    held: Queue[Result[A, E]] = _handoff()
     held.put_nowait(Ok(start))
     async with aclosing(_pulled(found)) as pulled:
         async for item in pulled:
@@ -1031,7 +1026,7 @@ async def _repeated[T, E](
 def _blocks(
     file: TextIOWrapper, *, block_size: int
 ) -> Stream[Sequence[str], OSError]:
-    read = threaded(partial(file.readlines, block_size), catch=OSError)
+    read = threaded(partial(file.readlines, block_size), catching=OSError)
     return Stream(partial(_repeated, read)).until(not_)
 
 
@@ -1042,6 +1037,6 @@ def _unterminated(block: Sequence[str]) -> Stream[str]:
 def file_lines(
     path: str | PathLike[str], /, *, block_size: int = _block_size
 ) -> Stream[str, OSError]:
-    opened = entered(partial(open, path, encoding="utf-8"), catch=OSError)
+    opened = entered(partial(open, path, encoding="utf-8"), catching=OSError)
     blocks = streamed(opened) >> partial(_blocks, block_size=block_size)
     return scoped(blocks) >> _unterminated

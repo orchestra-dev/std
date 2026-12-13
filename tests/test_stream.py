@@ -12,9 +12,11 @@ from std.collections import FrozenList
 from std.effect import (
     Clock,
     Effect,
+    Failed,
     Fork,
     Scope,
     Span,
+    Succeeded,
     TimedOut,
     Tracer,
     annotated,
@@ -24,7 +26,7 @@ from std.effect import (
     settled,
     threaded,
 )
-from std.record import error, record
+from std.record import error, record, stateful
 from std.result import Defect, Err, Ok, Result
 from std.runtime import TestClock, run
 from std.stream import Stream, file_lines, scoped, stream, streamed
@@ -401,8 +403,9 @@ def test_on_success_fails_with_the_failure_of_its_step() -> None:
     )
 
 
-def _noted(seen: Journal, value: object) -> None:
+def _noted(seen: Journal, value: object) -> Ok[None]:
     seen.put_nowait(f"{value}")
+    return Ok(None)
 
 
 def test_both_pair_values_until_the_shorter_stream_ends() -> None:
@@ -598,7 +601,7 @@ def most_at_once(found: Sequence[Event]) -> int:
 
 
 def test_each_keeps_input_order_and_runs_no_more_than_its_bound() -> None:
-    log: Queue[Event] = Queue()
+    log = Queue[Event]()
     flow = streamed((3, 1, 2, 1, 1)).each(partial(waited, log=log), at_once=2)
     assert run(flow.collected(), clock=TestClock()) == Ok(
         FrozenList((3, 1, 2, 1, 1))
@@ -617,7 +620,7 @@ def started_within(seconds: float, flow: Stream[int], log: Queue[Event]) -> int:
 
 
 def test_each_ahead_starts_jobs_past_a_slow_one_and_keeps_input_order() -> None:
-    log: Queue[Event] = Queue()
+    log = Queue[Event]()
     flow = streamed(slow_first).each(
         partial(waited, log=log), at_once=2, ahead=64
     )
@@ -626,7 +629,7 @@ def test_each_ahead_starts_jobs_past_a_slow_one_and_keeps_input_order() -> None:
 
 
 def test_each_without_ahead_looks_ahead_only_as_far_as_its_bound() -> None:
-    log: Queue[Event] = Queue()
+    log = Queue[Event]()
     flow = streamed(slow_first).each(partial(waited, log=log), at_once=2)
     assert started_within(50, flow, log) <= 3
 
@@ -640,7 +643,7 @@ async def started_then_slept(
 
 
 def test_each_spaced_starts_its_jobs_that_far_apart() -> None:
-    starts: Queue[float] = Queue()
+    starts = Queue[float]()
     flow = streamed((1, 1, 1, 1)).each(
         partial(started_then_slept, starts=starts), at_once=4, spaced=5
     )
@@ -655,13 +658,18 @@ def test_each_spaced_starts_its_jobs_that_far_apart() -> None:
     ))
 
 
+def test_each_rejects_running_less_than_one_at_once() -> None:
+    with pytest.raises(ValueError, match="0"):
+        _ = streamed((1,)).each(twice, at_once=0)
+
+
 def test_each_rejects_looking_ahead_less_than_one() -> None:
     with pytest.raises(ValueError, match="0"):
         _ = streamed((1,)).each(twice, at_once=1, ahead=0)
 
 
 def test_each_unordered_gives_values_as_they_finish() -> None:
-    log: Queue[Event] = Queue()
+    log = Queue[Event]()
     flow = streamed((3, 1, 2)).each(
         partial(waited, log=log), at_once=3, ordered=False
     )
@@ -687,7 +695,7 @@ def test_each_ends_at_the_first_failure_in_order() -> None:
 
 
 def test_an_early_stop_cancels_the_steps_in_flight() -> None:
-    log: Queue[Event] = Queue()
+    log = Queue[Event]()
     flow = streamed((1, 5, 5)).each(partial(waited, log=log), at_once=3)
     assert run(flow.taken(1).collected(), clock=TestClock()) == Ok(
         FrozenList((1,))
@@ -710,7 +718,7 @@ def test_each_raises_an_undeclared_exception_as_itself() -> None:
 
 
 def opened(journal: Journal, name: str) -> Effect[str, OSError, Scope]:
-    return entered(partial(_handle, journal, name), catch=OSError)
+    return entered(partial(_handle, journal, name), catching=OSError)
 
 
 def _handle(journal: Journal, name: str) -> _Handle:
@@ -718,7 +726,7 @@ def _handle(journal: Journal, name: str) -> _Handle:
 
 
 @final
-@record
+@stateful
 class _Handle:
     journal: Journal
     name: str
@@ -790,13 +798,10 @@ def test_forked_works_inside_a_scoped_stream() -> None:
 type Spans = Queue[Span]
 
 
-@final
-@record
-class Recording:
-    spans: Spans
-
-    def export(self, span: Span, /) -> None:
-        self.spans.put_nowait(span)
+@effect
+async def queued(span: Span, *, spans: Spans) -> Result[None, Never]:
+    spans.put_nowait(span)
+    return await sleep(0, Ok(None))
 
 
 def recorded[T, E](
@@ -804,7 +809,9 @@ def recorded[T, E](
 ) -> tuple[Result[T, E], FrozenList[Span]]:
     spans: Spans = Queue()
     result = run(
-        Tracer.provides(Recording(spans=spans)).provide(found.traced("outer"))
+        Tracer.provides(partial(queued, spans=spans)).provide(
+            found.traced("outer")
+        )
     )
     return result, FrozenList(spans.get_nowait() for _ in range(spans.qsize()))
 
@@ -827,7 +834,7 @@ def test_traced_is_the_parent_of_the_effects_inside_it() -> None:
     assert len(steps) == 3
     assert traced.parent_id == outer.span_id
     assert len({span.trace_id for span in spans}) == 1
-    assert traced.ending == Ok(None)
+    assert traced.ending == Succeeded()
     assert FrozenList(span.name for span in spans) == (
         FrozenList(("step", "step", "step", "stream", "outer"))
     )
@@ -843,7 +850,7 @@ def test_traced_is_exported_once_with_success_at_an_early_stop() -> None:
     result, spans = recorded(flow.taken(1).collected())
     (traced,), (outer,) = named(spans, "stream"), named(spans, "outer")
     assert result == Ok(FrozenList((0,)))
-    assert traced.ending == Ok(None)
+    assert traced.ending == Succeeded()
     assert "error.type" not in traced.attributes
     assert traced.ended_ns <= outer.ended_ns
 
@@ -855,13 +862,13 @@ def test_traced_ends_with_the_failure_of_the_stream() -> None:
     )
     (traced,) = named(spans, "stream")
     assert result == Err("five")
-    assert traced.ending == Err("five")
+    assert traced.ending == Failed(error_type="str")
     assert traced.attributes.get("error.type") == "str"
 
 
 def test_traced_ends_with_a_defect_when_the_stream_crashes() -> None:
     spans: Spans = Queue()
-    flow = Tracer.provides(Recording(spans=spans)).provide(
+    flow = Tracer.provides(partial(queued, spans=spans)).provide(
         crashing().traced("stream").collected()
     )
     with pytest.raises(BrokenError):
@@ -891,7 +898,7 @@ def test_traced_leaves_the_consumer_outside_the_span_between_pulls() -> None:
     assert probes <= outer.attributes.keys()
     assert not probes & traced.attributes.keys()
     assert consumer.parent_id == outer.span_id
-    assert traced.ending == Ok(None)
+    assert traced.ending == Succeeded()
 
 
 def test_cleanup_at_an_early_stop_runs_inside_the_span() -> None:
@@ -927,7 +934,7 @@ def test_a_traced_race_stopped_early_is_exported_once_with_success() -> None:
     result, spans = recorded(flow.taken(2).collected())
     (traced,) = named(spans, "stream")
     assert len(result.merged().value) == 2
-    assert traced.ending == Ok(None)
+    assert traced.ending == Succeeded()
 
 
 def test_traced_ends_cancelled_when_its_consumer_is_cancelled() -> None:
@@ -935,7 +942,10 @@ def test_traced_ends_cancelled_when_its_consumer_is_cancelled() -> None:
     spans: Spans = Queue()
     flow = ticks(journal, "t", every=10, total=2).traced("stream").collected()
     limited = (
-        Tracer.provides(Recording(spans=spans)).provide(flow).limited(seconds=1)
+        Tracer
+        .provides(partial(queued, spans=spans))
+        .provide(flow)
+        .limited(seconds=1)
     )
     assert run(limited, clock=TestClock()) == Err(TimedOut(seconds=1))
     (traced,) = named(FrozenList((spans.get_nowait(),)), "stream")

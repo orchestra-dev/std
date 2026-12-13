@@ -5,7 +5,7 @@ from typing import Final, Never, final
 lazy from collections.abc import Awaitable, Callable
 
 from std.collections import FrozenOrderedDict
-from std.record import error, record
+from std.record import error, stateful
 from std.result import Err, Result
 
 
@@ -16,27 +16,28 @@ class FailedError(Exception):
 
 
 @final
-@record
+@stateful
 class Opened:
     releases: AsyncExitStack[bool | None]
     forks: TaskGroup
 
 
 @final
-@record
+@stateful
 class StartGate:
     seconds: float
     earliest: Queue[float]
 
-    async def passed(self) -> None:
-        now = get_running_loop().time()
-        start = max(now, self.earliest.get_nowait())
-        self.earliest.put_nowait(start + self.seconds)
-        await sleep(start - now)
+
+async def passed(gate: StartGate) -> None:
+    now = get_running_loop().time()
+    start = max(now, gate.earliest.get_nowait())
+    gate.earliest.put_nowait(start + gate.seconds)
+    await sleep(start - now)
 
 
 def start_gate(seconds: float) -> StartGate:
-    earliest: Queue[float] = Queue(maxsize=1)
+    earliest = Queue[float](maxsize=1)
     earliest.put_nowait(get_running_loop().time())
     return StartGate(seconds=seconds, earliest=earliest)
 
@@ -84,7 +85,7 @@ async def _opened_and_released[T, E](
 async def released_after[T, E](
     work: Callable[[Opened], Awaitable[Result[T, E]]],
 ) -> Result[T, E]:
-    ended: Future[Result[T, E]] = Future()
+    ended: Future[Result[T, E]] = get_running_loop().create_future()
     if not isinstance(
         crash := await _opened_and_released(work, ended=ended),
         FailedError | None,
