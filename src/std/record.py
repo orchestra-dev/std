@@ -38,7 +38,11 @@ def _by_keyword[T: Exception](
     tuple[type[T], Mapping[str, object]],
 ]:
     held: Mapping[str, object] = (
-        {each.name: getattr(sent, each.name) for each in fields(sent)}
+        {
+            each.name: getattr(sent, each.name)
+            for each in fields(sent)
+            if each.init
+        }
         if is_dataclass(sent)
         else {}
     )

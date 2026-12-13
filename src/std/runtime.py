@@ -15,7 +15,7 @@ from typing import Final, Never, Protocol, final, overload, override
 lazy from collections.abc import Callable, Mapping, Sequence
 
 from std._cores import held_slots
-from std._scope import off_the_loop
+from std._scope import in_worker
 from std._workers import ran_on_cores
 from std.collections import FrozenOrderedDict
 from std.effect import Clock, Effect, Environment, Random, Scope
@@ -208,7 +208,7 @@ _system_random: Final = SystemRandom()
 
 
 def _refuse_nested_run() -> None:
-    if off_the_loop.get():
+    if in_worker.get():
         raise NestedRunError
     try:
         _ = get_running_loop()

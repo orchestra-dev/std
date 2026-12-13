@@ -1,8 +1,10 @@
 from asyncio import sleep
 from collections.abc import Callable
 from functools import partial
+from operator import ne
 from os import getpid, kill
 from pathlib import Path
+from signal import SIGKILL
 from sys import stdout
 from time import perf_counter
 from typing import Final, Never
@@ -21,12 +23,13 @@ from std.effect import (
     settled,
 )
 from std.result import Err, Ok, Result
-from std.runtime import TestClock, run
+from std.runtime import TestClock, reserved_cores, run
 from std.schedule import Spaced, Times
-from std.stream import streamed
+from std.stream import scoped, streamed
 from tests.moved_steps import (
     WORK,
     Cancelling,
+    Replaced,
     Where,
     made_later,
     moving,
@@ -129,6 +132,37 @@ def worker_gone(main: int) -> bool:
             return gone(pid)
         case _:
             return False
+
+
+@effect
+async def killed(pid: int) -> Result[int, Never]:
+    kill(pid, SIGKILL)
+    return await sleep(0, Ok(pid))
+
+
+@do
+def after_killing_an_idle_worker(main: int) -> Steps[Replaced, Never, Random]:
+    start = settled(Ok(main))
+    pid = yield from (start >> worker_pid).repeated(
+        WARMING, until=partial(ne, main)
+    )
+    _ = yield from killed(pid)
+    following = yield from start >> where
+    later = yield from (start >> where).repeated(WARMING, until=moved)
+    return Replaced(following=following, later=later, killed_gone=gone(pid))
+
+
+def replaced_after_killing(main: int) -> str:
+    found = run(after_killing_an_idle_worker(main), core_limit=2)
+    encoded = encoded_json(found.value, schema=Replaced)
+    assert isinstance(encoded, Ok)
+    return encoded.value
+
+
+def slots_left_beside_a_pool(*, core_limit: int | None) -> Result[int, Never]:
+    return run(
+        warmed(scoped(reserved_cores()), main=getpid()), core_limit=core_limit
+    )
 
 
 def first_batch(main: int) -> Result[FrozenList[tuple[Where, int]], Never]:
@@ -248,6 +282,15 @@ def placement_report() -> str:
             ("each over slow inputs", repr(batch)),
             ("core limit 1", repr(limited)),
             ("limited under TestClock", repr(limited_under_test_clock(main))),
+            ("killed idle worker", replaced_after_killing(main)),
+            (
+                "slots left beside core limit 2",
+                repr(slots_left_beside_a_pool(core_limit=2)),
+            ),
+            (
+                "slots left beside the default",
+                repr(slots_left_beside_a_pool(core_limit=None)),
+            ),
         ))
     )
     encoded = encoded_json(found, schema=FrozenOrderedDict[str, str])

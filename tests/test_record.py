@@ -2,7 +2,7 @@ from asyncio import Queue
 from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
 from copy import copy
-from dataclasses import replace
+from dataclasses import field, replace
 from importlib.resources import files
 from inspect import Parameter, signature
 from pathlib import Path
@@ -74,9 +74,17 @@ class CarriedError[T](Exception):
     carried: T
 
 
+@final
+@error
+class CountedError(Exception):
+    reason: str
+    count: int = field(init=False, default=0)
+
+
 ERRORS: Final = FrozenList((
     RefusedError(reason="closed"),
     LimitedError(reason="slow down"),
+    CountedError(reason="counted"),
 ))
 
 

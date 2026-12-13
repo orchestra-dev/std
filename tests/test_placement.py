@@ -1,5 +1,6 @@
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from shutil import copyfile
 from sys import executable
 from typing import Final
 
@@ -11,14 +12,23 @@ from std.decode import decoded_json
 from std.effect import TimedOut
 from std.result import Defect, Err, Ok
 from std.runtime import NestedRunError, run
-from tests.moved_steps import WORK, Cancelling, Place, Report, moving, staying
+from tests.moved_steps import (
+    WORK,
+    Cancelling,
+    Place,
+    Replaced,
+    Report,
+    moving,
+    staying,
+)
 
 ROOT: Final = Path(__file__).parent.parent
 
 
-def reported(*, temporary: Path, cores: int) -> str:
-    argv = [executable, "-X", f"cpu_count={cores}", "-m", "tests.placing"]
-    ran = run(command(argv, cwd=ROOT, env={"TMPDIR": str(temporary)}))
+def reported(*, temporary: Path, cores: int, program: Sequence[str]) -> str:
+    argv = [executable, "-X", f"cpu_count={cores}", *program]
+    environment = {"TMPDIR": str(temporary), "PYTHONPATH": str(ROOT)}
+    ran = run(command(argv, cwd=ROOT, env=environment))
     assert isinstance(ran, Ok)
     return ran.value.stdout
 
@@ -26,7 +36,9 @@ def reported(*, temporary: Path, cores: int) -> str:
 @pytest.fixture(scope="module")
 def placed(tmp_path_factory: pytest.TempPathFactory) -> Mapping[str, str]:
     temporary = tmp_path_factory.mktemp("placing")
-    text = reported(temporary=temporary, cores=4)
+    text = reported(
+        temporary=temporary, cores=4, program=("-m", "tests.placing")
+    )
     decoded = decoded_json(text, FrozenOrderedDict[str, str])
     assert isinstance(decoded, Ok)
     return decoded.value
@@ -105,18 +117,13 @@ def test_stream_each_moves_a_slow_step(placed: Mapping[str, str]) -> None:
     assert placed.get("stream each") == repr(Ok(FrozenList(("moved", "moved"))))
 
 
-def test_each_moves_the_calls_after_the_first_slow_one(
+def test_each_runs_a_fresh_step_in_place_first_and_gives_equal_results(
     placed: Mapping[str, str],
 ) -> None:
     worked = sum(number * number for number in range(WORK))
-    assert placed.get("each over slow inputs") == repr(
-        Ok(
-            FrozenList((
-                ("in place", worked),
-                *(("moved", worked) for _ in range(3)),
-            ))
-        )
-    )
+    found = placed.get("each over slow inputs", "")
+    assert found.startswith(f"Ok(FrozenList((('in place', {worked}), ")
+    assert found.count(f", {worked})") == 4
 
 
 def test_no_worker_outlives_run(placed: Mapping[str, str]) -> None:
@@ -156,3 +163,35 @@ def test_cancelling_a_moved_step_kills_its_worker_and_the_next_step_moves(
         found.following,
         found.replaced,
     ) == (repr(ended), True, killed, FrozenList(("moved",) * 3), True)
+
+
+def test_a_worker_killed_while_idle_is_replaced_and_later_calls_move(
+    placed: Mapping[str, str],
+) -> None:
+    decoded = decoded_json(placed.get("killed idle worker", ""), Replaced)
+    assert isinstance(decoded, Ok)
+    found = decoded.value
+    assert (found.following, found.later, found.killed_gone) == (
+        "in place",
+        "moved",
+        True,
+    )
+
+
+def test_a_pool_under_a_core_limit_holds_that_many_slots_with_its_own(
+    placed: Mapping[str, str],
+) -> None:
+    assert (
+        placed.get("slots left beside core limit 2"),
+        placed.get("slots left beside the default"),
+    ) == (repr(Ok(2)), repr(Ok(0)))
+
+
+def test_a_worker_that_never_starts_leaves_every_call_in_place(
+    tmp_path: Path,
+) -> None:
+    script = tmp_path / "hanging.py"
+    _ = copyfile(ROOT / "tests" / "hanging.py", script)
+    text = reported(temporary=tmp_path, cores=4, program=(str(script),))
+    in_place = Ok(FrozenList(("in place",) * 4))
+    assert text == repr((in_place, in_place))

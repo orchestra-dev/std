@@ -18,7 +18,7 @@ def _machine_cores() -> int:
     return process_cpu_count() or 1
 
 
-def _made(folder: Path) -> Effect[int, Never]:
+def _created_folder(folder: Path) -> Effect[int, Never]:
     made = partial(folder.mkdir, mode=0o700, parents=True, exist_ok=True)
     return threaded(made, catching=OSError) >> Ok(0) | Ok(0)
 
@@ -45,4 +45,4 @@ def held_slots(*, at_most: int | None) -> Effect[int, Never, Scope]:
     folder = _slot_folder()
     wanted = at_most if at_most is not None else _machine_cores()
     slots = (folder / str(index) for index in range(_machine_cores()))
-    return reduce(partial(_held, wanted=wanted), slots, _made(folder))
+    return reduce(partial(_held, wanted=wanted), slots, _created_folder(folder))

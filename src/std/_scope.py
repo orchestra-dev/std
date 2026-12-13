@@ -53,9 +53,7 @@ current_scope: Final[ContextVar[Opened]] = ContextVar("current_scope")
 placement: Final[ContextVar[Placing | None]] = ContextVar(
     "placement", default=None
 )
-off_the_loop: Final[ContextVar[bool]] = ContextVar(
-    "off_the_loop", default=False
-)
+in_worker: Final[ContextVar[bool]] = ContextVar("in_worker", default=False)
 
 
 def placed_call[A, T](

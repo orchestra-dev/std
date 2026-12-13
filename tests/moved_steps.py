@@ -39,6 +39,14 @@ class Cancelling:
     replaced: bool
 
 
+@final
+@record
+class Replaced:
+    following: str
+    later: str
+    killed_gone: bool
+
+
 def worked(size: int) -> int:
     return sum(number * number for number in range(size))
 
