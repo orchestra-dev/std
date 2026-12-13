@@ -18,8 +18,14 @@ from functools import partial, reduce
 from itertools import accumulate, count
 from re import escape
 from traceback import format_exception
-from typing import Final, Never, Protocol, assert_type, final
-lazy from collections.abc import AsyncGenerator, Callable, Generator, Iterator
+from typing import Final, Never, Protocol, assert_type, final, override
+lazy from collections.abc import (
+    AsyncGenerator,
+    Callable,
+    Generator,
+    Iterator,
+    Sequence,
+)
 
 import pytest
 
@@ -121,6 +127,22 @@ def length(reason: str) -> Effect[int, str]:
 
 def test_an_effect_succeeds_with_its_value_or_fails_with_its_error() -> None:
     assert (run(halved(2)), run(halved(3))) == (Ok(1), Err("3 is odd"))
+
+
+@final
+class Doubling:
+    __slots__: Sequence[str] = ()
+
+    @override
+    def __hash__(self) -> int:
+        raise TypeError(self)
+
+    def __call__(self, number: int) -> int:
+        return number * 2
+
+
+def test_a_step_that_cannot_be_hashed_runs_as_a_step() -> None:
+    assert run(settled(Ok(2)) >> Doubling()) == Ok(4)
 
 
 def test_an_effect_does_nothing_until_it_runs() -> None:
@@ -473,9 +495,9 @@ def test_each_runs_a_result_step_only_when_the_effect_runs() -> None:
     )
 
 
-def started_now(number: int, *, starts: Queue[float]) -> Result[int, Never]:
+def started_now(number: int, *, starts: Queue[float]) -> Effect[int, Never]:
     starts.put_nowait(get_running_loop().time())
-    return Ok(number)
+    return settled(Ok(number))
 
 
 def test_each_spaced_starts_its_result_steps_that_far_apart() -> None:

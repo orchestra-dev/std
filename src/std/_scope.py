@@ -1,7 +1,7 @@
 from asyncio import Future, Queue, TaskGroup, get_running_loop, sleep
 from contextlib import AsyncExitStack
 from contextvars import ContextVar
-from typing import Final, Never, final
+from typing import Final, Never, Protocol, final
 lazy from collections.abc import Awaitable, Callable
 
 from std.collections import FrozenOrderedDict
@@ -42,8 +42,27 @@ def start_gate(seconds: float) -> StartGate:
     return StartGate(seconds=seconds, earliest=earliest)
 
 
+class Placing(Protocol):
+    def placed[A, T](
+        self, given: A, /, *, step: Callable[[A], T]
+    ) -> Awaitable[T] | None: ...
+
+
 no_attributes: Final[FrozenOrderedDict[str, Never]] = FrozenOrderedDict()
 current_scope: Final[ContextVar[Opened]] = ContextVar("current_scope")
+placement: Final[ContextVar[Placing | None]] = ContextVar(
+    "placement", default=None
+)
+off_the_loop: Final[ContextVar[bool]] = ContextVar(
+    "off_the_loop", default=False
+)
+
+
+def placed_call[A, T](
+    given: A, /, *, step: Callable[[A], T]
+) -> Awaitable[T] | None:
+    placing = placement.get()
+    return placing.placed(given, step=step) if placing is not None else None
 
 
 def first_crash(crashed: BaseExceptionGroup[BaseException]) -> BaseException:

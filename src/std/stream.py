@@ -18,7 +18,7 @@ lazy from os import PathLike
 
 import std.effect
 import std.result
-from std._scope import StartGate, no_attributes, passed, start_gate
+from std._scope import StartGate, no_attributes, passed, placed_call, start_gate
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 from std.effect import (
     Attribute,
@@ -379,7 +379,21 @@ def _following[A, U, F, S](
 ) -> Stream[U, F, S]:
     if _given_operand(step):
         return streamed(step)
-    return _streaming(step(given))
+    placed = placed_call(given, step=step)
+    if placed is None:
+        return _streaming(step(given))
+    return Stream(partial(_placed_items, placed))
+
+
+async def _placed_items[U, F, S](
+    placed: Awaitable[_Operand[U, F, S] | U],
+) -> AsyncGenerator[Result[U, F]]:
+    items = _pulled(_streaming(await placed))
+    try:
+        async for item in items:
+            yield item
+    finally:
+        await items.aclose()
 
 
 def _passed[T](value: T) -> Stream[T]:
