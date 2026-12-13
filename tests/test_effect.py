@@ -145,6 +145,10 @@ def test_a_step_that_cannot_be_hashed_runs_as_a_step() -> None:
     assert run(settled(Ok(2)) >> Doubling()) == Ok(4)
 
 
+def test_a_partial_of_a_step_that_cannot_be_hashed_runs_as_a_step() -> None:
+    assert run(settled(Ok(2)) >> partial(Doubling())) == Ok(4)
+
+
 def test_an_effect_does_nothing_until_it_runs() -> None:
     numbers = iter((1, 2, 3))
     taken = threaded(partial(next, numbers), catching=StopIteration)

@@ -242,6 +242,7 @@ def named(found: Cancelling, *, name: str) -> tuple[str, str]:
 @do
 def cancellations(main: int) -> Steps[FrozenList[tuple[str, str]], Never]:
     _ = yield from settled(Ok(WORK)) >> worked
+    _ = yield from settled(Ok(main)) >> where_and_worked
     return (
         yield from collected(
             (

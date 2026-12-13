@@ -4,6 +4,7 @@ from contextvars import ContextVar
 from typing import Final, Never, Protocol, final
 lazy from collections.abc import Awaitable, Callable
 
+from std._placement import fast
 from std.collections import FrozenOrderedDict
 from std.record import error, stateful
 from std.result import Err, Result
@@ -60,7 +61,9 @@ def placed_call[A, T](
     given: A, /, *, step: Callable[[A], T]
 ) -> Awaitable[T] | None:
     placing = placement.get()
-    return placing.placed(given, step=step) if placing is not None else None
+    if placing is None or fast(step):
+        return None
+    return placing.placed(given, step=step)
 
 
 def first_crash(crashed: BaseExceptionGroup[BaseException]) -> BaseException:

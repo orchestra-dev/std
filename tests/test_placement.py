@@ -195,3 +195,13 @@ def test_a_worker_that_never_starts_leaves_every_call_in_place(
     text = reported(temporary=tmp_path, cores=4, program=(str(script),))
     in_place = Ok(FrozenList(("in place",) * 4))
     assert text == repr((in_place, in_place))
+
+
+def test_a_call_that_waited_out_a_slow_boot_leaves_later_calls_to_move(
+    tmp_path: Path,
+) -> None:
+    script = tmp_path / "booting.py"
+    _ = copyfile(ROOT / "tests" / "booting.py", script)
+    text = reported(temporary=tmp_path, cores=2, program=(str(script),))
+    assert text.startswith("Ok(FrozenList(('in place', 'in place', ")
+    assert "moved" in text
