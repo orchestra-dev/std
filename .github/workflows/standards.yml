@@ -29,8 +29,10 @@ jobs:
           path: .standards
           persist-credentials: false
 
+      - run: cp -a .standards "$RUNNER_TEMP/standards"
+
       - id: pins
-        run: grep -E '^[A-Z_]+=' .standards/tools.env >> "$GITHUB_OUTPUT"
+        run: grep -E '^[A-Z_]+=' "$RUNNER_TEMP/standards/tools.env" >> "$GITHUB_OUTPUT"
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
@@ -43,4 +45,4 @@ jobs:
 
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: uv run --frozen -q --all-packages --project .standards/checks python -I -m checks verify
+        run: uv run --frozen -q --all-packages --project "$RUNNER_TEMP/standards/checks" python -I -m checks verify
