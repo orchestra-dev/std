@@ -6,6 +6,7 @@ from asyncio import (
     TaskGroup,
     as_completed,
     current_task,
+    get_running_loop,
     sleep,
     timeout,
     to_thread,
@@ -13,9 +14,9 @@ from asyncio import (
 )
 from collections.abc import Mapping
 from contextlib import AbstractAsyncContextManager
-from contextvars import Context, ContextVar
+from contextvars import ContextVar
 from functools import partial, wraps
-from itertools import accumulate, chain, repeat, takewhile
+from itertools import chain
 from secrets import token_hex
 from time import time_ns
 from typing import Final, Never, Protocol, Self, TypeIs, final, overload
@@ -209,7 +210,7 @@ class Effect[T, E = Never, R = Never]:
         | Effect[U, F, S]
         | Result[U, F],
     ) -> Effect[U, E | F, R | S]:
-        return Effect(_chain(self._work).followed(partial(_next, step=step)))
+        return Effect(_Chain(self._work, partial(_next, _as_step(step))))
 
     @overload
     def __or__[U, F = Never, S = Never](
@@ -230,9 +231,7 @@ class Effect[T, E = Never, R = Never]:
         | Effect[U, F, S]
         | Result[U, F],
     ) -> Effect[T | U, F, R | S]:
-        return Effect(
-            _chain(self._work).followed(partial(_recovered, handle=handle))
-        )
+        return Effect(_Chain(self._work, partial(_recovered, _as_step(handle))))
 
     def __and__[U, F, S = Never](
         self, other: Effect[U, F, S] | Result[U, F]
@@ -245,23 +244,23 @@ class Effect[T, E = Never, R = Never]:
         return Effect(partial(_raced, self, other=_operand(other)))
 
     def on[X](self, kind: type[X]) -> _On[T, E, R, X]:
-        return _On(self, kind=kind)
+        return _On(self._work, kind=kind)
 
     def merged(self) -> Effect[T | E, Never, R]:
-        return Effect(partial(_merged, self))
+        return Effect(_Chain(self._work, _merged))
 
     def failing_as[F](self, convert: Callable[[E], F]) -> Effect[T, F, R]:
-        return Effect(partial(_failing_as, self, convert=convert))
+        return Effect(_Chain(self._work, partial(_failing_as, convert=convert)))
 
     def on_success[F = Never, S = Never](
         self, step: Callable[[T], Effect[object, F, S] | Result[object, F]]
     ) -> Effect[T, E | F, R | S]:
-        return Effect(partial(_on_success, self, step=step))
+        return Effect(_Chain(self._work, partial(_on_success, step=step)))
 
     def on_failure[F = Never, S = Never](
         self, step: Callable[[E], Effect[object, F, S] | Result[object, F]]
     ) -> Effect[T, E | F, R | S]:
-        return Effect(partial(_on_failure, self, step=step))
+        return Effect(_Chain(self._work, partial(_on_failure, step=step)))
 
     def exited(self) -> Effect[Exit[T, E], Never, R]:
         return Effect(partial(_exited, self))
@@ -313,10 +312,12 @@ class Effect[T, E = Never, R = Never]:
 
 @final
 class _On[T, E, R, X]:
-    __slots__: Sequence[str] = ("_found", "_kind")
+    __slots__: Sequence[str] = ("_kind", "_work")
 
-    def __init__(self, found: Effect[T, E, R], /, *, kind: type[X]) -> None:
-        self._found: Final[Effect[T, E, R]] = found
+    def __init__(
+        self, work: Callable[[], Awaitable[Result[T, E]]], /, *, kind: type[X]
+    ) -> None:
+        self._work: Final[Callable[[], Awaitable[Result[T, E]]]] = work
         self._kind: Final[type[X]] = kind
 
     @overload
@@ -353,9 +354,8 @@ class _On[T, E, R, X]:
         | Effect[U, F, S]
         | Result[U, F],
     ) -> Effect[T | U, F | Rest, R | S]:
-        return Effect(
-            partial(_caught, self._found, kind=self._kind, handle=handle)
-        )
+        caught = partial(_caught, kind=self._kind, handle=_as_step(handle))
+        return Effect(_Chain(self._work, caught))
 
 
 _no_services: Final[_Services] = FrozenOrderedDict()
@@ -768,34 +768,37 @@ def _running[T, E](
     return isinstance(found, Effect)
 
 
-def _resolved[T, E](
-    found: Effect[T, E, object] | Result[T, E] | T,
-) -> Awaitable[Result[T, E]]:
+def _applied[A, U, F](
+    given: A, *, step: Callable[[A], Effect[U, F, object] | Result[U, F] | U]
+) -> Awaitable[Result[U, F]]:
+    found = step(given)
     if _running(found):
         return found
     return outcome(found)
 
 
-def _applied[A, U, F](
-    given: A,
-    *,
-    step: Callable[[A], Effect[U, F, object] | Result[U, F] | U]
-    | Effect[U, F, object]
+def _applying[A, U, F](
+    given: A, *, step: Callable[[A], Effect[U, F, object] | Result[U, F] | U]
+) -> Effect[U, F]:
+    return Effect(partial(_applied, given, step=step))
+
+
+def _as_step[A, U, F, S](
+    step: Callable[[A], Effect[U, F, S] | Result[U, F] | U]
+    | Effect[U, F, S]
     | Result[U, F],
-) -> Awaitable[Result[U, F]]:
+) -> Callable[[A], Effect[U, F, S] | Result[U, F] | U]:
     match step:
-        case Effect() | Ok() | Err() as following:
-            return following
+        case Effect() | Ok() | Err():
+            return lambda _: step
         case _:
-            return _resolved(step(given))
+            return step
 
 
 def _next[T, U, E, F](
+    step: Callable[[T], Effect[U, F, object] | Result[U, F] | U],
     first: Result[T, E],
-    *,
-    step: Callable[[T], Effect[U, F, object] | Result[U, F] | U]
-    | Effect[U, F, object]
-    | Result[U, F],
+    /,
 ) -> Awaitable[Result[U, E | F]]:
     match first:
         case Ok(value):
@@ -805,11 +808,9 @@ def _next[T, U, E, F](
 
 
 def _recovered[T, U, E, F](
+    handle: Callable[[E], Effect[U, F, object] | Result[U, F] | U],
     first: Result[T, E],
-    *,
-    handle: Callable[[E], Effect[U, F, object] | Result[U, F] | U]
-    | Effect[U, F, object]
-    | Result[U, F],
+    /,
 ) -> Awaitable[Result[T | U, F]]:
     match first:
         case Err(error):
@@ -818,171 +819,99 @@ def _recovered[T, U, E, F](
             return Ok(success.value)
 
 
-class _Stage(Protocol):
-    @property
-    def previous(self) -> _Stage | None: ...
-
-    async def advanced(self, results: Context) -> None: ...
+type _Pending = Awaitable[_Pending | None]
 
 
-@final
-class _Started[T, E]:
-    __slots__: Sequence[str] = ("_ended", "_work")
+class _Fed[T, E](Protocol):
+    def set_result(self, result: Result[T, E], /) -> _Pending | None: ...
 
-    def __init__(
-        self,
-        work: Callable[[], Awaitable[Result[T, E]]],
-        /,
-        *,
-        ended: ContextVar[Result[T, E]],
-    ) -> None:
-        self._work: Final[Callable[[], Awaitable[Result[T, E]]]] = work
-        self._ended: Final[ContextVar[Result[T, E]]] = ended
 
-    @property
-    def previous(self) -> None:
-        return None
-
-    @property
-    def ended(self) -> ContextVar[Result[T, E]]:
-        return self._ended
-
-    async def advanced(self, results: Context) -> None:
-        _ = results.run(self._ended.set, await self._work())
+async def _delivered[T, E](
+    awaiting: Awaitable[Result[T, E]], to: _Fed[T, E], /
+) -> _Pending | None:
+    return to.set_result(await awaiting)
 
 
 @final
-class _Followed[T, E, U, F]:
-    __slots__: Sequence[str] = ("_ended", "_follow", "_given", "_previous")
+class _Begun:
+    __slots__: Sequence[str] = ("first",)
+
+    def __init__(self, first: _Pending, /) -> None:
+        self.first: Final[_Pending] = first
+
+
+@final
+class _Then[T, E, U, F]:
+    __slots__: Sequence[str] = ("_link", "_to")
+
+    def __init__(self, link: _Chain[T, E, U, F], to: _Fed[U, F], /) -> None:
+        self._link: Final[_Chain[T, E, U, F]] = link
+        self._to: Final[_Fed[U, F]] = to
+
+    def set_result(self, result: Result[T, E], /) -> _Pending:
+        return _delivered(self._link.follow(result), self._to)
+
+    def earlier(self) -> _Then[object, object, T, E] | _Begun:
+        previous = self._link.previous
+        if _chained(previous):
+            return _Then(previous, self)
+        return _Begun(_delivered(previous(), self))
+
+
+@final
+class _Chain[T, E, U, F]:
+    __slots__: Sequence[str] = ("follow", "previous")
 
     def __init__(
         self,
-        previous: _Stage,
-        /,
-        *,
-        given: ContextVar[Result[T, E]],
+        previous: Callable[[], Awaitable[Result[T, E]]],
         follow: Callable[[Result[T, E]], Awaitable[Result[U, F]]],
-        ended: ContextVar[Result[U, F]],
+        /,
     ) -> None:
-        self._previous: Final[_Stage] = previous
-        self._given: Final[ContextVar[Result[T, E]]] = given
-        self._follow: Final[
+        self.previous: Final[Callable[[], Awaitable[Result[T, E]]]] = previous
+        self.follow: Final[
             Callable[[Result[T, E]], Awaitable[Result[U, F]]]
         ] = follow
-        self._ended: Final[ContextVar[Result[U, F]]] = ended
 
-    @property
-    def previous(self) -> _Stage:
-        return self._previous
+    async def __call__(self) -> Result[U, F]:
+        ended: Future[Result[U, F]] = get_running_loop().create_future()
+        pending: _Pending | None = self.started(ended)
+        while (pending := await pending) is not None:
+            ...
+        return ended.result()
 
-    @property
-    def ended(self) -> ContextVar[Result[U, F]]:
-        return self._ended
-
-    async def advanced(self, results: Context) -> None:
-        followed = await self._follow(results.run(self._given.get))
-        _ = results.run(self._ended.set, followed)
-
-
-def _earlier(stage: _Stage | None, _: None) -> _Stage | None:
-    match stage:
-        case None:
-            return None
-        case _:
-            return stage.previous
-
-
-def _present(stage: _Stage | None) -> TypeIs[_Stage]:
-    return stage is not None
-
-
-def _stages_up_to(last: _Stage) -> Sequence[_Stage]:
-    walked = takewhile(
-        _present, accumulate(repeat(None), _earlier, initial=last)
-    )
-    return FrozenList(stage for stage in walked if _present(stage))[::-1]
-
-
-@final
-class _Chain[T, E]:
-    __slots__: Sequence[str] = ("_ended", "_last")
-
-    def __init__(
-        self, last: _Stage, /, *, ended: ContextVar[Result[T, E]]
-    ) -> None:
-        self._last: Final[_Stage] = last
-        self._ended: Final[ContextVar[Result[T, E]]] = ended
-
-    async def __call__(self) -> Result[T, E]:
-        results = Context()
-        for stage in _stages_up_to(self._last):
-            await stage.advanced(results)
-        return results.run(self._ended.get)
-
-    def followed[U, F](
-        self, follow: Callable[[Result[T, E]], Awaitable[Result[U, F]]]
-    ) -> _Chain[U, F]:
-        last = _Followed(
-            self._last,
-            given=self._ended,
-            follow=follow,
-            ended=ContextVar("ended"),
-        )
-        return _Chain(last, ended=last.ended)
+    def started(self, ended: _Fed[U, F], /) -> _Pending:
+        walked = _Then(self, ended)
+        while not isinstance(walked := walked.earlier(), _Begun):
+            ...
+        return walked.first
 
 
 def _chained[T, E](
     work: Callable[[], Awaitable[Result[T, E]]],
-) -> TypeIs[_Chain[T, E]]:
+) -> TypeIs[_Chain[object, object, T, E]]:
     return isinstance(work, _Chain)
 
 
-def _chain[T, E](work: Callable[[], Awaitable[Result[T, E]]]) -> _Chain[T, E]:
-    if _chained(work):
-        return work
-    first = _Started(work, ended=ContextVar("ended"))
-    return _Chain(first, ended=first.ended)
-
-
-async def _merged[T, E](found: Effect[T, E, object]) -> Ok[T | E]:
-    return (await found).merged()
-
-
-async def _handled[X, U, F](
-    caught: X,
-    *,
-    handle: Callable[[X], Effect[U, F, object] | Result[U, F] | U]
-    | Effect[U, F, object]
-    | Result[U, F],
-) -> Result[U, F]:
-    return await _applied(caught, step=handle)
-
-
-async def _handled_if_caught[U, F, Rest](
-    split: Result[Awaitable[Result[U, F]], Rest],
-) -> Result[U, F | Rest]:
-    match split:
-        case Ok(handled):
-            return await handled
-        case uncaught:
-            return Err(uncaught.error)
+def _merged[T, E](first: Result[T, E]) -> Ok[T | E]:
+    return first.merged()
 
 
 async def _caught[T, U, X, F, Rest](
-    first: Effect[T, X | Rest, object],
+    first: Result[T, X | Rest],
     *,
     kind: type[X],
-    handle: Callable[[X], Effect[U, F, object] | Result[U, F] | U]
-    | Effect[U, F, object]
-    | Result[U, F],
+    handle: Callable[[X], Effect[U, F, object] | Result[U, F] | U],
 ) -> Result[T | U, F | Rest]:
-    match await first:
+    match first:
         case Ok(value):
             return Ok(value)
         case failure:
-            return await _handled_if_caught(
-                Err(failure.error).on(kind) | partial(_handled, handle=handle)
-            )
+            match Err(failure.error).on(kind) | partial(_applying, step=handle):
+                case Ok(handled):
+                    return await handled
+                case uncaught:
+                    return Err(uncaught.error)
 
 
 def _cancelled_from_outside() -> bool:
@@ -1028,33 +957,38 @@ async def _exited[T, E](found: Effect[T, E, object]) -> Ok[Exit[T, E]]:
 
 
 async def _failing_as[T, E, F](
-    first: Effect[T, E, object], *, convert: Callable[[E], F]
+    first: Result[T, E], *, convert: Callable[[E], F]
 ) -> Result[T, F]:
-    return (await first).failing_as(convert)
+    match first:
+        case Err(error):
+            converted: Result[F, Never] = await _applied(error, step=convert)
+            return Err(converted.merged().value)
+        case success:
+            return Ok(success.value)
 
 
 async def _on_success[T, E, F](
-    first: Effect[T, E, object],
+    first: Result[T, E],
     *,
     step: Callable[[T], Effect[object, F, object] | Result[object, F]],
 ) -> Result[T, E | F]:
-    match result := await first:
+    match first:
         case Ok(value):
-            seen = await _resolved(step(value))
-            return result.on_success(lambda _: seen)
+            seen = await _applied(value, step=step)
+            return first.on_success(lambda _: seen)
         case failure:
             return failure
 
 
 async def _on_failure[T, E, F](
-    first: Effect[T, E, object],
+    first: Result[T, E],
     *,
     step: Callable[[E], Effect[object, F, object] | Result[object, F]],
 ) -> Result[T, E | F]:
-    match result := await first:
+    match first:
         case Err(error):
-            seen = await _resolved(step(error))
-            return result.on_failure(lambda _: seen)
+            seen = await _applied(error, step=step)
+            return first.on_failure(lambda _: seen)
         case success:
             return success
 
@@ -1255,7 +1189,7 @@ def _each[T, U, F, S](
     spaced: float,
 ) -> Effect[FrozenList[U], F, S]:
     return collected(
-        (settled(Ok(value)) >> step for value in values),
+        (_applying(value, step=step) for value in values),
         at_once=at_once,
         spaced=spaced,
     )
