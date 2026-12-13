@@ -175,6 +175,12 @@ def test_run_with_a_core_limit_of_one_gives_the_default_results(
     assert run(flow, clock=clock, core_limit=1) == run(flow, clock=clock)
 
 
+@pytest.mark.parametrize("limit", [0, -1])
+def test_run_refuses_a_core_limit_below_one(limit: int) -> None:
+    with pytest.raises(ValueError, match=rf"^{limit}$"):
+        _ = run(settled(Ok(1)), core_limit=limit)
+
+
 def test_run_provides_the_environment_it_is_given() -> None:
     found = run(variable("HOME"), environment={"HOME": "/x"})
     assert found == Ok("/x")

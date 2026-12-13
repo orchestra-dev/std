@@ -184,6 +184,11 @@ def _refuse_nested_run() -> None:
     raise NestedRunError
 
 
+def _refuse_core_limit_below_one(limit: int | None) -> None:
+    if limit is not None and limit < 1:
+        raise ValueError(limit)
+
+
 @overload
 def run[T](
     found: Effect[T, Never, Clock | Random | Environment],
@@ -214,6 +219,7 @@ def run[T, E](
     environment: Mapping[str, str] = environ,
     core_limit: int | None = None,
 ) -> Result[T, E]:
+    _refuse_core_limit_below_one(core_limit)
     _refuse_nested_run()
     services = (
         Clock.provides(clock)
