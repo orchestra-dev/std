@@ -445,13 +445,7 @@ class Failed:
     error_type: str
 
 
-@final
-@record
-class Crashed:
-    exception: BaseException
-
-
-type SpanEnding = Succeeded | Failed | Crashed | Cancelled
+type SpanEnding = Succeeded | Failed | Defect | Cancelled
 
 
 @final
@@ -540,7 +534,7 @@ def _ending_attributes(ending: SpanEnding) -> FrozenOrderedDict[str, Attribute]:
             return FrozenOrderedDict()
         case Failed(error_type=error_type):
             return FrozenOrderedDict.of({"error.type": error_type})
-        case Crashed(exception=exception):
+        case Defect(exception=exception):
             return FrozenOrderedDict.of({
                 "error.type": type(exception).__name__
             })
@@ -554,8 +548,6 @@ def _span_ending(ending: Exit[object, object]) -> SpanEnding:
             return Succeeded()
         case Err(error):
             return Failed(error_type=type(error).__name__)
-        case Defect(exception=exception):
-            return Crashed(exception=exception)
         case _:
             return ending
 

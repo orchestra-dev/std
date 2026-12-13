@@ -7,7 +7,6 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import (
     Cancelled,
-    Crashed,
     Effect,
     Failed,
     Random,
@@ -23,7 +22,7 @@ from std.effect import (
     effect,
 )
 from std.record import error
-from std.result import Err, Ok, Result
+from std.result import Defect, Err, Ok, Result
 from std.runtime import run
 from std.schedule import Times
 from std.stream import scoped
@@ -109,7 +108,7 @@ def test_an_exception_ends_its_span_as_a_defect_and_raises() -> None:
         _ = run(traced)
     [span] = read(spans)
     assert (span.ending, span.attributes) == (
-        Crashed(exception=BrokenError(reason="closed")),
+        Defect(exception=BrokenError(reason="closed")),
         FrozenOrderedDict.of({"error.type": "BrokenError"}),
     )
 

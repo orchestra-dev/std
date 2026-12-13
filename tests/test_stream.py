@@ -11,7 +11,6 @@ import pytest
 from std.collections import FrozenList
 from std.effect import (
     Clock,
-    Crashed,
     Effect,
     Failed,
     Fork,
@@ -28,7 +27,7 @@ from std.effect import (
     threaded,
 )
 from std.record import error, record
-from std.result import Err, Ok, Result
+from std.result import Defect, Err, Ok, Result
 from std.runtime import TestClock, run
 from std.stream import Stream, file_lines, scoped, stream, streamed
 
@@ -864,7 +863,7 @@ def test_traced_ends_with_a_defect_when_the_stream_crashes() -> None:
     with pytest.raises(BrokenError):
         _ = run(flow)
     (traced,) = named(FrozenList((spans.get_nowait(),)), "stream")
-    assert traced.ending == Crashed(exception=BrokenError(reason="crashed"))
+    assert traced.ending == Defect(exception=BrokenError(reason="crashed"))
 
 
 @effect
