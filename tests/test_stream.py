@@ -658,6 +658,11 @@ def test_each_spaced_starts_its_jobs_that_far_apart() -> None:
     ))
 
 
+def test_each_rejects_running_less_than_one_at_once() -> None:
+    with pytest.raises(ValueError, match="0"):
+        _ = streamed((1,)).each(twice, at_once=0)
+
+
 def test_each_rejects_looking_ahead_less_than_one() -> None:
     with pytest.raises(ValueError, match="0"):
         _ = streamed((1,)).each(twice, at_once=1, ahead=0)

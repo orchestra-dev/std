@@ -5,7 +5,8 @@ from typing import Final, TypeIs, final
 lazy from collections.abc import Callable, Sequence
 
 from std.collections import CoreSchema, FrozenOrderedSet, SchemaHandler
-from std.record import configured, record
+from std._pydantic import configured
+from std.record import record
 
 type JsonValue = (
     bool

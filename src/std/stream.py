@@ -239,6 +239,8 @@ class Stream[T, E = Never, R = Never]:
         ahead: int | None = None,
         spaced: float = 0,
     ) -> Stream[U, E | F, R | S]:
+        if at_once < 1:
+            raise ValueError(at_once)
         if ahead is not None and ahead < 1:
             raise ValueError(ahead)
         return Stream(
