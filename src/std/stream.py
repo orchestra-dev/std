@@ -772,10 +772,12 @@ type _Lane[U, F] = Queue[Result[U, F] | _Raised | _Done | _Ended]
 
 
 @final
-@record
 class _Job[A, U, F]:
-    value: A
-    into: _Lane[U, F]
+    __slots__: Sequence[str] = ("into", "value")
+
+    def __init__(self, *, value: A, into: _Lane[U, F]) -> None:
+        self.value: Final = value
+        self.into: Final = into
 
 
 async def _opened_in_order[U, F](
@@ -884,12 +886,21 @@ async def _sequenced[U, F](
 
 
 @final
-@record
 class _Lanes[A, U, F]:
-    outputs: _Lane[U, F]
-    order: Queue[_Lane[U, F] | _Ended]
-    work: Queue[_Job[A, U, F] | _Ended]
-    gate: StartGate
+    __slots__: Sequence[str] = ("gate", "order", "outputs", "work")
+
+    def __init__(
+        self,
+        *,
+        outputs: _Lane[U, F],
+        order: Queue[_Lane[U, F] | _Ended],
+        work: Queue[_Job[A, U, F] | _Ended],
+        gate: StartGate,
+    ) -> None:
+        self.outputs: Final = outputs
+        self.order: Final = order
+        self.work: Final = work
+        self.gate: Final = gate
 
 
 @final

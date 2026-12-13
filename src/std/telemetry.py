@@ -5,7 +5,7 @@ from math import isfinite
 from os import getpid
 from pathlib import Path
 from typing import Final, final
-lazy from collections.abc import Mapping
+lazy from collections.abc import Mapping, Sequence
 lazy from typing import TextIO
 
 from std.collections import FrozenList
@@ -13,15 +13,14 @@ from std.effect import (
     Attribute,
     Cancelled,
     Effect,
-    Ending,
     Scope,
     Span,
+    SpanEnding,
+    Succeeded,
     TracerPort,
     entered,
     threaded,
 )
-from std.record import record
-from std.result import Ok
 from std.schema import JsonValue
 
 TELEMETRY: Final = Path("~", ".local", "share", "telemetry")
@@ -52,9 +51,9 @@ def _attributes(attributes: Mapping[str, Attribute]) -> JsonValue:
     )
 
 
-def _code(ending: Ending) -> int:
+def _code(ending: SpanEnding) -> int:
     match ending:
-        case Ok():
+        case Succeeded():
             return _OK
         case Cancelled():
             return _UNSET
@@ -92,10 +91,12 @@ def _line(span: Span, *, service: str) -> str:
 
 
 @final
-@record
 class _Lines:
-    file: TextIO
-    service: str
+    __slots__: Sequence[str] = ("file", "service")
+
+    def __init__(self, *, file: TextIO, service: str) -> None:
+        self.file: Final = file
+        self.service: Final = service
 
     def export(self, span: Span, /) -> None:
         _ = self.file.write(_line(span, service=self.service))
@@ -120,7 +121,7 @@ def written(
 
 def _ended_as(span: Span) -> str:
     match span.ending:
-        case Ok():
+        case Succeeded():
             return ""
         case Cancelled():
             return " cancelled"
@@ -134,9 +135,11 @@ def _printed_line(span: Span) -> str:
 
 
 @final
-@record
 class _Printed:
-    file: TextIO | None
+    __slots__: Sequence[str] = ("file",)
+
+    def __init__(self, *, file: TextIO | None) -> None:
+        self.file: Final = file
 
     def export(self, span: Span, /) -> None:
         file = self.file if self.file is not None else sys.stderr
@@ -148,9 +151,11 @@ def printed(file: TextIO | None = None, /) -> TracerPort:
 
 
 @final
-@record
 class _Fanned:
-    ports: FrozenList[TracerPort]
+    __slots__: Sequence[str] = ("ports",)
+
+    def __init__(self, *, ports: FrozenList[TracerPort]) -> None:
+        self.ports: Final = ports
 
     def export(self, span: Span, /) -> None:
         for port in self.ports:

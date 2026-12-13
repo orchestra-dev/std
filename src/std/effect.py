@@ -410,6 +410,26 @@ type Attribute = str | bool | int | float
 
 @final
 @record
+class Succeeded: ...
+
+
+@final
+@record
+class Failed:
+    error_type: str
+
+
+@final
+@record
+class Crashed:
+    exception: BaseException
+
+
+type SpanEnding = Succeeded | Failed | Crashed | Cancelled
+
+
+@final
+@record
 class Span:
     trace_id: str
     span_id: str
@@ -417,7 +437,7 @@ class Span:
     name: str
     started_ns: int
     ended_ns: int
-    ending: Ending
+    ending: SpanEnding
     attributes: FrozenOrderedDict[str, Attribute]
 
 
@@ -471,7 +491,7 @@ class _Open:
     def annotate(self, attributes: OrderedMapping[str, Attribute]) -> None:
         self._attributes |= attributes
 
-    def ended(self, ending: Ending) -> Span:
+    def ended(self, ending: SpanEnding) -> Span:
         return Span(
             trace_id=self._trace_id,
             span_id=self._span_id,
@@ -489,26 +509,30 @@ _open_span: Final[ContextVar[_Open | None]] = ContextVar(
 )
 
 
-def _ending_attributes(ending: Ending) -> FrozenOrderedDict[str, Attribute]:
+def _ending_attributes(ending: SpanEnding) -> FrozenOrderedDict[str, Attribute]:
     match ending:
-        case Ok():
+        case Succeeded():
             return FrozenOrderedDict()
-        case Err(error):
-            return FrozenOrderedDict.of({"error.type": type(error).__name__})
-        case Defect(exception=exception):
+        case Failed(error_type=error_type):
+            return FrozenOrderedDict.of({"error.type": error_type})
+        case Crashed(exception=exception):
             return FrozenOrderedDict.of({
                 "error.type": type(exception).__name__
             })
-        case _:
+        case Cancelled():
             return FrozenOrderedDict.of({"std.cancelled": True})
 
 
-def _result_ending[T, E](result: Result[T, E]) -> Ending:
-    match result:
+def _span_ending(ending: Exit[object, object]) -> SpanEnding:
+    match ending:
+        case Ok():
+            return Succeeded()
         case Err(error):
-            return Err(error)
-        case _:
-            return Ok(None)
+            return Failed(error_type=type(error).__name__)
+        case Defect(exception=exception):
+            return Crashed(exception=exception)
+        case Cancelled():
+            return ending
 
 
 async def _traced[T, E](
@@ -523,11 +547,11 @@ async def _traced[T, E](
     try:
         result = await found
     except BaseException as raised:
-        exporter.export(opened.ended(_ending(raised)))
+        exporter.export(opened.ended(_span_ending(_ending(raised))))
         raise
     finally:
         _open_span.reset(token)
-    exporter.export(opened.ended(_result_ending(result)))
+    exporter.export(opened.ended(_span_ending(result)))
     return result
 
 
@@ -907,9 +931,11 @@ def _cancelled_from_outside() -> bool:
 
 
 @final
-@record
 class _Exiting[T, E]:
-    ended: Future[Exit[T, E]]
+    __slots__: Sequence[str] = ("ended",)
+
+    def __init__(self, *, ended: Future[Exit[T, E]]) -> None:
+        self.ended: Final = ended
 
     async def __aenter__(self) -> None:
         return None
@@ -1347,10 +1373,17 @@ def _ending(raised: BaseException | None) -> Ending:
 
 
 @final
-@record
 class _Release:
-    release: Callable[[Ending], Effect[object, Never, object]]
-    services: _Services
+    __slots__: Sequence[str] = ("release", "services")
+
+    def __init__(
+        self,
+        *,
+        release: Callable[[Ending], Effect[object, Never, object]],
+        services: _Services,
+    ) -> None:
+        self.release: Final = release
+        self.services: Final = services
 
     async def __aenter__(self) -> None:
         return None

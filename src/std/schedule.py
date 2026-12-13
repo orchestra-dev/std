@@ -14,28 +14,28 @@ class RandomPort(Protocol):
     def random(self) -> float: ...
 
 
-class Schedule(Protocol):
+class _Combinable(Protocol):
     def delays(self, *, random: RandomPort) -> Iterator[float]: ...
 
-    def __and__(self, other: Schedule) -> Both:
+    def __and__(self: Schedule, other: Schedule) -> Both:
         return Both(left=self, right=other)
 
-    def __or__(self, other: Schedule) -> Either:
+    def __or__(self: Schedule, other: Schedule) -> Either:
         return Either(left=self, right=other)
 
-    def __rshift__(self, other: Schedule) -> Then:
+    def __rshift__(self: Schedule, other: Schedule) -> Then:
         return Then(first=self, then=other)
 
-    def capped(self, *, seconds: float) -> Capped:
+    def capped(self: Schedule, *, seconds: float) -> Capped:
         return Capped(schedule=self, seconds=seconds)
 
-    def jittered(self) -> Jittered:
+    def jittered(self: Schedule) -> Jittered:
         return Jittered(schedule=self)
 
 
 @final
 @record
-class Spaced(Schedule):
+class Spaced(_Combinable):
     seconds: float
 
     @override
@@ -45,7 +45,7 @@ class Spaced(Schedule):
 
 @final
 @record
-class Exponential(Schedule):
+class Exponential(_Combinable):
     seconds: float
     factor: float = 2.0
 
@@ -56,7 +56,7 @@ class Exponential(Schedule):
 
 @final
 @record
-class Times(Schedule):
+class Times(_Combinable):
     count: int
 
     @override
@@ -66,7 +66,7 @@ class Times(Schedule):
 
 @final
 @record
-class Both(Schedule):
+class Both(_Combinable):
     left: Schedule
     right: Schedule
 
@@ -82,7 +82,7 @@ class Both(Schedule):
 
 @final
 @record
-class Either(Schedule):
+class Either(_Combinable):
     left: Schedule
     right: Schedule
 
@@ -100,7 +100,7 @@ class Either(Schedule):
 
 @final
 @record
-class Then(Schedule):
+class Then(_Combinable):
     first: Schedule
     then: Schedule
 
@@ -113,7 +113,7 @@ class Then(Schedule):
 
 @final
 @record
-class Capped(Schedule):
+class Capped(_Combinable):
     schedule: Schedule
     seconds: float
 
@@ -130,7 +130,7 @@ def _jittered(delay: float, *, random: RandomPort) -> float:
 
 @final
 @record
-class Jittered(Schedule):
+class Jittered(_Combinable):
     schedule: Schedule
 
     @override
@@ -139,3 +139,8 @@ class Jittered(Schedule):
             _jittered(delay, random=random)
             for delay in self.schedule.delays(random=random)
         )
+
+
+type Schedule = (
+    Spaced | Exponential | Times | Both | Either | Then | Capped | Jittered
+)

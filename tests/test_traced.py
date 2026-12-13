@@ -1,17 +1,21 @@
 from asyncio import Queue, sleep
 from string import hexdigits
-from typing import Never, assert_type, final
+from typing import Final, Never, assert_type, final
+lazy from collections.abc import Sequence
 
 import pytest
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import (
     Cancelled,
+    Crashed,
     Effect,
+    Failed,
     Random,
     Scope,
     Span,
     Steps,
+    Succeeded,
     TimedOut,
     Tracer,
     annotated,
@@ -19,8 +23,8 @@ from std.effect import (
     do,
     effect,
 )
-from std.record import error, record
-from std.result import Defect, Err, Ok, Result
+from std.record import error
+from std.result import Err, Ok, Result
 from std.runtime import run
 from std.schedule import Times
 from std.stream import scoped
@@ -29,9 +33,11 @@ type Spans = Queue[Span]
 
 
 @final
-@record
 class Recording:
-    spans: Spans
+    __slots__: Sequence[str] = ("spans",)
+
+    def __init__(self, *, spans: Spans) -> None:
+        self.spans: Final = spans
 
     def export(self, span: Span, /) -> None:
         self.spans.put_nowait(span)
@@ -84,7 +90,7 @@ def test_traced_exports_one_span_ending_in_success() -> None:
     assert (result, span.name, span.ending, span.parent_id) == (
         Ok(2),
         "halve",
-        Ok(None),
+        Succeeded(),
         None,
     )
     assert span.attributes == FrozenOrderedDict.of({"number": 4, "exact": True})
@@ -98,7 +104,7 @@ def test_a_failure_ends_its_span_failed_with_its_type() -> None:
     [span] = read(spans)
     assert (result, span.ending, span.attributes) == (
         Err("3 is odd"),
-        Err("3 is odd"),
+        Failed(error_type="str"),
         FrozenOrderedDict.of({"error.type": "str"}),
     )
 
@@ -112,7 +118,7 @@ def test_an_exception_ends_its_span_as_a_defect_and_raises() -> None:
         _ = run(traced)
     [span] = read(spans)
     assert (span.ending, span.attributes) == (
-        Defect(exception=BrokenError(reason="closed")),
+        Crashed(exception=BrokenError(reason="closed")),
         FrozenOrderedDict.of({"error.type": "BrokenError"}),
     )
 
@@ -208,6 +214,7 @@ async def replayed(outcomes: Queue[Result[int, str]]) -> Result[int, str]:
 
 
 def test_retried_exports_one_span_per_attempt() -> None:
+    busy = Failed(error_type="str")
     outcomes: Queue[Result[int, str]] = Queue()
     for outcome in (Err("busy"), Err("busy"), Ok(1)):
         outcomes.put_nowait(outcome)
@@ -216,7 +223,7 @@ def test_retried_exports_one_span_per_attempt() -> None:
     )
     assert (result, FrozenList(span.ending for span in read(spans))) == (
         Ok(1),
-        FrozenList((Err("busy"), Err("busy"), Ok(None))),
+        FrozenList((busy, busy, Succeeded())),
     )
 
 
