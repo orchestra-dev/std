@@ -149,7 +149,7 @@ def stamped(clock: ClockPort, *, stamps: Queue[datetime]) -> None:
 
 
 def test_repeated_runs_again_on_its_schedule() -> None:
-    stamps: Queue[datetime] = Queue()
+    stamps = Queue[datetime]()
     every_minute = Spaced(seconds=60) & Times(count=2)
     found = Clock.need() >> partial(stamped, stamps=stamps)
     assert run(found.repeated(every_minute), clock=TestClock()) == Ok(None)

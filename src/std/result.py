@@ -360,7 +360,7 @@ def _finishing[T, E](
 def do[**P, T, E](steps: Callable[P, Steps[T, E]]) -> Callable[P, Result[T, E]]:
     @wraps(steps)
     def made(*args: P.args, **kwargs: P.kwargs) -> Result[T, E]:
-        value: Future[T] = Future()
+        value = Future[T]()
         running = _finishing(steps(*args, **kwargs), value=value)
         match next(running, None):
             case Err(error):

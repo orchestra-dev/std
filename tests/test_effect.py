@@ -406,7 +406,7 @@ def most_at_once(log: Queue[Event]) -> int:
 
 
 def test_each_at_once_one_runs_its_steps_one_after_another_in_order() -> None:
-    log: Queue[Event] = Queue()
+    log = Queue[Event]()
     assert run(each(partial(logged, log=log), at_once=1)((2, 0))) == Ok(
         FrozenList((2, 0))
     )
@@ -419,7 +419,7 @@ def test_each_at_once_one_runs_its_steps_one_after_another_in_order() -> None:
 
 
 def test_each_runs_no_more_steps_at_once_than_its_bound() -> None:
-    log: Queue[Event] = Queue()
+    log = Queue[Event]()
     assert run(
         each(partial(logged, log=log), at_once=2)((1, 2, 0, 1, 2))
     ) == Ok(FrozenList((1, 2, 0, 1, 2)))
@@ -427,7 +427,7 @@ def test_each_runs_no_more_steps_at_once_than_its_bound() -> None:
 
 
 def test_each_starts_no_step_after_the_first_failure() -> None:
-    log: Queue[Event] = Queue()
+    log = Queue[Event]()
     assert run(each(partial(logged, log=log), at_once=1)((1, 3, 2))) == Err(3)
     assert tuple(
         number for kind, number in events(log) if kind == "started"
@@ -447,7 +447,7 @@ def start_times(starts: Queue[float]) -> tuple[float, ...]:
 
 
 def test_each_spaced_starts_its_steps_that_far_apart() -> None:
-    starts: Queue[float] = Queue()
+    starts = Queue[float]()
     spaced = each(
         partial(started_then_slept, starts=starts), at_once=4, spaced=5
     )
@@ -463,7 +463,7 @@ def called_with(number: int, *, calls: Queue[int]) -> Result[int, Never]:
 
 
 def test_each_runs_a_result_step_only_when_the_effect_runs() -> None:
-    calls: Queue[int] = Queue()
+    calls = Queue[int]()
     flow = each(partial(called_with, calls=calls), at_once=1)((1, 2, 3))
     assert calls.empty()
     assert (run(flow), run(flow)) == (Ok(FrozenList((1, 2, 3))),) * 2
@@ -478,7 +478,7 @@ def started_now(number: int, *, starts: Queue[float]) -> Result[int, Never]:
 
 
 def test_each_spaced_starts_its_result_steps_that_far_apart() -> None:
-    starts: Queue[float] = Queue()
+    starts = Queue[float]()
     spaced = each(partial(started_now, starts=starts), at_once=1, spaced=5)
     assert run(spaced((1, 2, 3)), clock=TestClock()) == Ok(
         FrozenList((1, 2, 3))
@@ -487,7 +487,7 @@ def test_each_spaced_starts_its_result_steps_that_far_apart() -> None:
 
 
 def test_each_spaced_waits_for_a_slot_when_the_bound_is_slower() -> None:
-    starts: Queue[float] = Queue()
+    starts = Queue[float]()
     spaced = each(
         partial(started_then_slept, starts=starts), at_once=1, spaced=5
     )
@@ -498,7 +498,7 @@ def test_each_spaced_waits_for_a_slot_when_the_bound_is_slower() -> None:
 
 
 def test_each_unspaced_starts_its_steps_at_once() -> None:
-    starts: Queue[float] = Queue()
+    starts = Queue[float]()
     unspaced = each(partial(started_then_slept, starts=starts), at_once=4)
     assert run(unspaced((1, 1, 1)), clock=TestClock()) == Ok(
         FrozenList((1, 1, 1))
@@ -507,7 +507,7 @@ def test_each_unspaced_starts_its_steps_at_once() -> None:
 
 
 def test_partitioned_spaced_starts_its_effects_that_far_apart() -> None:
-    starts: Queue[float] = Queue()
+    starts = Queue[float]()
     found = partitioned(
         map(partial(started_then_slept, starts=starts), (1, 1)), spaced=3
     )
@@ -518,7 +518,7 @@ def test_partitioned_spaced_starts_its_effects_that_far_apart() -> None:
 
 
 def test_gathered_runs_no_more_effects_at_once_than_its_bound() -> None:
-    log: Queue[Event] = Queue()
+    log = Queue[Event]()
     assert run(
         collected(map(partial(logged, log=log), (2, 0, 1)), at_once=1)
     ) == Ok(FrozenList((2, 0, 1)))
@@ -532,7 +532,7 @@ async def tasks_alive(_: int, *, alive: Queue[int]) -> Result[int, Never]:
 
 
 def most_tasks_alive(inputs: int, *, at_once: int) -> int:
-    alive: Queue[int] = Queue()
+    alive = Queue[int]()
     _ = run(
         collected(
             map(partial(tasks_alive, alive=alive), range(inputs)),
@@ -551,7 +551,7 @@ def test_gathered_holds_every_value_in_order() -> None:
 
 
 def test_gathered_of_nothing_is_empty() -> None:
-    nothing: FrozenList[Effect[int, str]] = FrozenList()
+    nothing = FrozenList[Effect[int, str]]()
     assert run(collected(nothing)) == Ok(FrozenList())
 
 
@@ -600,7 +600,7 @@ def test_partitioned_keeps_values_and_failures_in_order() -> None:
 
 
 def test_partitioned_runs_every_effect_past_a_failure() -> None:
-    log: Queue[Event] = Queue()
+    log = Queue[Event]()
     split = partitioned(map(partial(logged, log=log), (3, 1, 4)), at_once=1)
     assert run(split) == Ok(
         Partition(values=FrozenList((1,)), errors=FrozenList((3, 4)))
@@ -616,7 +616,7 @@ def test_partitioned_runs_every_effect_past_a_failure() -> None:
 
 
 def test_partitioned_runs_no_more_effects_at_once_than_its_bound() -> None:
-    log: Queue[Event] = Queue()
+    log = Queue[Event]()
     split = partitioned(map(partial(logged, log=log), (3, 1, 4, 2)), at_once=2)
     assert run(split) == Ok(
         Partition(values=FrozenList((1, 2)), errors=FrozenList((3, 4)))
@@ -1364,7 +1364,7 @@ def test_an_inner_service_holds_only_until_its_effect_ends() -> None:
 
 
 def test_services_hold_the_tags_they_provide() -> None:
-    unprovided: Provides[Clock] = Provides()
+    unprovided = Provides[Clock]()
     assert (
         Clock in both_services,
         Registry in both_services,
@@ -1373,7 +1373,7 @@ def test_services_hold_the_tags_they_provide() -> None:
 
 
 def test_a_missing_service_fails_with_a_lookup_error() -> None:
-    unprovided: Provides[Clock] = Provides()
+    unprovided = Provides[Clock]()
     with pytest.raises(LookupError):
         _ = run(unprovided.provide(Clock.need()))
 

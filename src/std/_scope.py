@@ -36,7 +36,7 @@ class StartGate:
 
 
 def start_gate(seconds: float) -> StartGate:
-    earliest: Queue[float] = Queue(maxsize=1)
+    earliest = Queue[float](maxsize=1)
     earliest.put_nowait(get_running_loop().time())
     return StartGate(seconds=seconds, earliest=earliest)
 
@@ -84,7 +84,7 @@ async def _opened_and_released[T, E](
 async def released_after[T, E](
     work: Callable[[Opened], Awaitable[Result[T, E]]],
 ) -> Result[T, E]:
-    ended: Future[Result[T, E]] = Future()
+    ended = Future[Result[T, E]]()
     if not isinstance(
         crash := await _opened_and_released(work, ended=ended),
         FailedError | None,

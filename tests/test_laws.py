@@ -345,8 +345,8 @@ inputs: Final[FrozenList[int]] = FrozenList((3, 1, 2, 1, 1))
 def test_each_on_effects_and_on_a_stream_run_alike(
     at_once: int, spaced: float, most_at_once: int
 ) -> None:
-    by_effect: Queue[Event] = Queue()
-    by_stream: Queue[Event] = Queue()
+    by_effect = Queue[Event]()
+    by_stream = Queue[Event]()
     step = each(partial(waited, log=by_effect), at_once=at_once, spaced=spaced)
     flow = streamed(inputs).each(
         partial(waited, log=by_stream), at_once=at_once, spaced=spaced

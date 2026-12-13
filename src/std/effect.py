@@ -187,7 +187,7 @@ class Effect[T, E = Never, R = Never]:
         return self._work().__await__()
 
     def __iter__(self) -> Generator[Effect[T, E, R], None, T]:
-        value: Future[T] = Future()
+        value = Future[T]()
         yield Effect(partial(_kept, self, value=value))
         return value.result()
 
@@ -995,7 +995,7 @@ class _Exiting[T, E]:
 
 
 async def _exited[T, E](found: Effect[T, E, object]) -> Ok[Exit[T, E]]:
-    ended: Future[Exit[T, E]] = Future()
+    ended = Future[Exit[T, E]]()
     async with _Exiting(ended=ended):
         ended.set_result(await found)
     return Ok(ended.result())
@@ -1265,7 +1265,7 @@ async def _raced[T, U, E, F](
 ) -> Result[T | U, E | F]:
     try:
         async with TaskGroup() as group:
-            sides: FrozenList[Task[Result[T | U, E | F]]] = FrozenList((
+            sides = FrozenList[Task[Result[T | U, E | F]]]((
                 group.create_task(ran(first)),
                 group.create_task(ran(other)),
             ))
@@ -1317,7 +1317,7 @@ def _finishing[T, E](
 
 
 async def _done[T, E](steps: Callable[[], Steps[T, E, object]]) -> Result[T, E]:
-    value: Future[T] = Future()
+    value = Future[T]()
     running = _finishing(steps(), value=value)
     for step in running:
         result = await step

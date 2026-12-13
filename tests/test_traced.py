@@ -208,7 +208,7 @@ async def replayed(outcomes: Queue[Result[int, str]]) -> Result[int, str]:
 
 
 def test_retried_exports_one_span_per_attempt() -> None:
-    outcomes: Queue[Result[int, str]] = Queue()
+    outcomes = Queue[Result[int, str]]()
     for outcome in (Err("busy"), Err("busy"), Ok(1)):
         outcomes.put_nowait(outcome)
     result, spans = recorded(

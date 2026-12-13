@@ -599,7 +599,7 @@ def most_at_once(found: Sequence[Event]) -> int:
 
 
 def test_each_keeps_input_order_and_runs_no_more_than_its_bound() -> None:
-    log: Queue[Event] = Queue()
+    log = Queue[Event]()
     flow = streamed((3, 1, 2, 1, 1)).each(partial(waited, log=log), at_once=2)
     assert run(flow.collected(), clock=TestClock()) == Ok(
         FrozenList((3, 1, 2, 1, 1))
@@ -618,7 +618,7 @@ def started_within(seconds: float, flow: Stream[int], log: Queue[Event]) -> int:
 
 
 def test_each_ahead_starts_jobs_past_a_slow_one_and_keeps_input_order() -> None:
-    log: Queue[Event] = Queue()
+    log = Queue[Event]()
     flow = streamed(slow_first).each(
         partial(waited, log=log), at_once=2, ahead=64
     )
@@ -627,7 +627,7 @@ def test_each_ahead_starts_jobs_past_a_slow_one_and_keeps_input_order() -> None:
 
 
 def test_each_without_ahead_looks_ahead_only_as_far_as_its_bound() -> None:
-    log: Queue[Event] = Queue()
+    log = Queue[Event]()
     flow = streamed(slow_first).each(partial(waited, log=log), at_once=2)
     assert started_within(50, flow, log) <= 3
 
@@ -641,7 +641,7 @@ async def started_then_slept(
 
 
 def test_each_spaced_starts_its_jobs_that_far_apart() -> None:
-    starts: Queue[float] = Queue()
+    starts = Queue[float]()
     flow = streamed((1, 1, 1, 1)).each(
         partial(started_then_slept, starts=starts), at_once=4, spaced=5
     )
@@ -662,7 +662,7 @@ def test_each_rejects_looking_ahead_less_than_one() -> None:
 
 
 def test_each_unordered_gives_values_as_they_finish() -> None:
-    log: Queue[Event] = Queue()
+    log = Queue[Event]()
     flow = streamed((3, 1, 2)).each(
         partial(waited, log=log), at_once=3, ordered=False
     )
@@ -688,7 +688,7 @@ def test_each_ends_at_the_first_failure_in_order() -> None:
 
 
 def test_an_early_stop_cancels_the_steps_in_flight() -> None:
-    log: Queue[Event] = Queue()
+    log = Queue[Event]()
     flow = streamed((1, 5, 5)).each(partial(waited, log=log), at_once=3)
     assert run(flow.taken(1).collected(), clock=TestClock()) == Ok(
         FrozenList((1,))

@@ -278,19 +278,33 @@ def f(d, a, b):
 Fails:
 
 ```python
-def applied(order, rate):
+from std.record import record
+
+
+@record
+class Order:
+    total: int
+
+
+def applied(order: Order, rate: int) -> None:
     order.total = order.total * rate
 ```
 
 Passes:
 
 ```python
-class Counted:
-    def __init__(self):
-        self._total = 0
+from dataclasses import replace
 
-    def add(self, amount):
-        self._total = self._total + amount
+from std.record import record
+
+
+@record
+class Order:
+    total: int
+
+
+def applied(order: Order, rate: int) -> Order:
+    return replace(order, total=order.total * rate)
 ```
 
 ## `return-concrete`
@@ -2032,6 +2046,24 @@ Rate = NewType("Rate", Decimal)
 
 def discounted(total: Money, *, rate: Rate) -> Money:
     return Money(total * (1 - rate))
+```
+
+## `specialise-the-call`
+
+Fails:
+
+```python
+def searched() -> object:
+    nothing: Jump[range] = Jump(found=(), resume=0)
+    return nothing
+```
+
+Passes:
+
+```python
+def searched() -> object:
+    nothing = Jump[range](found=(), resume=0)
+    return nothing
 ```
 
 ## `stream-is-an-iterator`

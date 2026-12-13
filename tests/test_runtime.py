@@ -154,7 +154,7 @@ def gathered(arrived: Queue[None], *, crowd: int) -> bool:
 def test_run_with_threads_runs_that_much_threaded_work_at_once(
     clock: SystemClock | TestClock,
 ) -> None:
-    arrived: Queue[None] = Queue()
+    arrived = Queue[None]()
     job = threaded(partial(gathered, arrived, crowd=64))
     flow = settled(Ok(range(64))) >> each(lambda _: job, at_once=64)
     found = run(flow, clock=clock, threads=64)

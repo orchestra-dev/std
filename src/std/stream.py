@@ -121,7 +121,7 @@ class Stream[T, E = Never, R = Never]:
     def __add__[U, F = Never, S = Never](
         self, then: _Operand[U, F, S]
     ) -> Stream[T | U, E | F, R | S]:
-        parts: FrozenList[Stream[T | U, E | F, R | S]] = FrozenList((
+        parts = FrozenList[Stream[T | U, E | F, R | S]]((
             self,
             streamed(then),
         ))
@@ -711,8 +711,8 @@ async def _let_go(
 async def _around[T, E](
     found: Stream[T, E, object], *, around: _Around
 ) -> AsyncGenerator[Result[T, E]]:
-    demand: Queue[_Pull | _Ended] = Queue(maxsize=1)
-    supply: Queue[Result[T, E] | _Ended] = Queue(maxsize=1)
+    demand = Queue[_Pull | _Ended](maxsize=1)
+    supply = Queue[Result[T, E] | _Ended](maxsize=1)
     pumping = await _started(
         around(Effect(partial(_pumped, found, demand=demand, supply=supply)))
     )
@@ -951,7 +951,7 @@ async def _each_at_once[A, X, U, F](
     step: Callable[[A], Stream[U, F, object]],
     staffing: _Staffing,
 ) -> AsyncGenerator[Result[U, X | F]]:
-    lanes: _Lanes[A, U, X | F] = _Lanes(
+    lanes = _Lanes[A, U, X | F](
         outputs=Queue(maxsize=1),
         order=Queue(maxsize=staffing.ahead),
         work=Queue(maxsize=1),
@@ -984,7 +984,7 @@ async def _collected[T, E](
 async def _folded[A, T, E](
     found: Stream[T, E, object], *, start: A, step: Callable[[A, T], A]
 ) -> Result[A, E]:
-    held: Queue[Result[A, E]] = Queue(maxsize=1)
+    held = Queue[Result[A, E]](maxsize=1)
     held.put_nowait(Ok(start))
     async with aclosing(_pulled(found)) as pulled:
         async for item in pulled:
