@@ -232,7 +232,7 @@ type AnnotationNeedingTracer = Effect[None, Never, Tracer]
 
 def test_traced_requires_a_tracer_until_one_is_provided() -> None:
     traced = halved(4).traced("halve")
-    spans: Spans = Queue()
+    spans = Queue[Span]()
     provided = Tracer.provides(spans.put_nowait).provide(traced)
     _ = assert_type(traced, HalfNeedingTracer)
     _ = assert_type(provided, HalfNeedingNothing)
