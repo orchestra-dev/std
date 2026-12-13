@@ -2,10 +2,12 @@ from pathlib import Path
 from sys import executable
 from typing import Final
 
+import pytest
+
 from std.collections import FrozenList
 from std.command import command
 from std.result import Ok
-from std.runtime import run
+from std.runtime import reserved_cores, run
 from tests.reserving import AllHeld
 
 ROOT: Final = Path(__file__).parent.parent
@@ -37,3 +39,9 @@ def test_with_every_slot_held_the_program_still_completes(
     squares = FrozenList((0, 1, 4, 9))
     expected = Ok(AllHeld(held=16, left=0, squares=squares))
     assert reported("all-held", temporary=tmp_path) == repr(expected)
+
+
+@pytest.mark.parametrize("at_most", [0, -1])
+def test_reserved_cores_refuses_a_bound_below_one(at_most: int) -> None:
+    with pytest.raises(ValueError, match=rf"^{at_most}$"):
+        _ = reserved_cores(at_most=at_most)
