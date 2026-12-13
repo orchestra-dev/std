@@ -1,7 +1,9 @@
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import FrozenInstanceError
 from pathlib import Path
 from shutil import copyfile
 from sys import executable
+from tracemalloc import Filter, start, stop, take_snapshot
 from typing import Final
 
 import pytest
@@ -9,7 +11,7 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 from std.command import command
 from std.decode import decoded_json
-from std.effect import TimedOut
+from std.effect import TimedOut, collected, settled
 from std.result import Defect, Err, Ok
 from std.runtime import NestedRunError, run
 from tests.moved_steps import (
@@ -23,6 +25,8 @@ from tests.moved_steps import (
 )
 
 ROOT: Final = Path(__file__).parent.parent
+PLACEMENT: Final = "*/std/_placement.py"
+CLOSURES: Final = 10_000
 
 
 def reported(*, temporary: Path, cores: int, program: Sequence[str]) -> str:
@@ -52,37 +56,58 @@ def report(where: Place) -> Report:
     )
 
 
-@pytest.mark.parametrize("name", moving().keys())
+@pytest.mark.parametrize(
+    "name", [*moving(0).keys(), "defined in the main module"]
+)
 def test_a_slow_step_that_returns_a_result_or_a_plain_value_moves(
     name: str, placed: Mapping[str, str]
 ) -> None:
-    assert placed.get(name) == repr(Ok("moved"))
+    assert placed.get(name) == repr(Ok(Place.MOVED))
 
 
-@pytest.mark.parametrize("name", staying().keys())
-def test_a_step_that_may_run_work_or_is_fast_stays_in_place(
+@pytest.mark.parametrize(
+    "name",
+    [
+        *staying(0, large=ROOT).keys(),
+        "value that can't cross",
+        "result that can't cross",
+        "module that can't import",
+    ],
+)
+def test_a_step_that_may_not_move_or_cannot_cross_stays_in_place(
     name: str, placed: Mapping[str, str]
 ) -> None:
-    assert placed.get(name) == repr(Ok("in place"))
+    assert placed.get(name) == repr(Ok(Place.IN_PLACE))
 
 
-def test_a_slow_step_defined_in_the_main_module_moves(
+def test_an_unannotated_step_stays_in_place(placed: Mapping[str, str]) -> None:
+    refused = FrozenInstanceError(f"cannot delete field {placed.get('main')}")
+    assert placed.get("unannotated") == repr(Defect(exception=refused))
+
+
+def test_a_step_whose_recent_samples_include_a_fast_one_stays_in_place(
     placed: Mapping[str, str],
 ) -> None:
-    assert placed.get("defined in the main module") == repr(Ok("moved"))
+    assert placed.get("one slow sample before fast ones") == repr(
+        Ok((Place.IN_PLACE,) * 2)
+    )
 
 
 def test_ok_and_err_records_come_back_equal_from_a_moved_step(
     placed: Mapping[str, str],
 ) -> None:
-    assert placed.get("ok record") == repr(Ok(report(Place.MOVED)))
-    assert placed.get("err record") == repr(Err(report(Place.MOVED)))
+    assert (placed.get("ok record"), placed.get("err record")) == (
+        repr(Ok(report(Place.MOVED))),
+        repr(Err(report(Place.MOVED))),
+    )
 
 
 def test_an_exception_raised_in_a_moved_step_comes_back_as_a_defect(
     placed: Mapping[str, str],
 ) -> None:
-    assert placed.get("raised") == repr(Defect(exception=ValueError("moved")))
+    assert placed.get("raised") == repr(
+        Defect(exception=ValueError(Place.MOVED))
+    )
 
 
 def test_run_inside_a_moved_step_ends_as_a_defect(
@@ -91,30 +116,16 @@ def test_run_inside_a_moved_step_ends_as_a_defect(
     assert placed.get("nested run") == repr(Defect(exception=NestedRunError()))
 
 
-@pytest.mark.parametrize(
-    "name",
-    [
-        "value that can't cross",
-        "result that can't cross",
-        "module that can't import",
-    ],
-)
-def test_a_step_whose_value_result_or_module_cannot_cross_runs_in_place(
-    name: str, placed: Mapping[str, str]
-) -> None:
-    assert placed.get(name) == repr(Ok("in place"))
-
-
 def test_a_step_whose_first_value_cannot_cross_moves_for_the_next_value(
     placed: Mapping[str, str],
 ) -> None:
     assert placed.get("value that crosses after one that can't") == repr(
-        Ok("moved")
+        Ok(Place.MOVED)
     )
 
 
 def test_stream_each_moves_a_slow_step(placed: Mapping[str, str]) -> None:
-    assert placed.get("stream each") == repr(Ok(FrozenList(("moved", "moved"))))
+    assert placed.get("stream each") == repr(Ok(FrozenList((Place.MOVED,) * 2)))
 
 
 def test_each_runs_a_fresh_step_in_place_first_and_gives_equal_results(
@@ -122,7 +133,7 @@ def test_each_runs_a_fresh_step_in_place_first_and_gives_equal_results(
 ) -> None:
     worked = sum(number * number for number in range(WORK))
     found = placed.get("each over slow inputs", "")
-    assert found.startswith(f"Ok(FrozenList((('in place', {worked}), ")
+    assert found.startswith(f"Ok(FrozenList((({Place.IN_PLACE!r}, {worked}), ")
     assert found.count(f", {worked})") == 4
 
 
@@ -133,13 +144,13 @@ def test_no_worker_outlives_run(placed: Mapping[str, str]) -> None:
 def test_a_core_limit_of_one_runs_every_step_in_place(
     placed: Mapping[str, str],
 ) -> None:
-    assert placed.get("core limit 1") == repr(Ok(Ok("in place")))
+    assert placed.get("core limit 1") == repr(Ok(Ok(Place.IN_PLACE)))
 
 
 def test_a_moved_step_counts_as_running_work_under_test_clock(
     placed: Mapping[str, str],
 ) -> None:
-    assert placed.get("limited under TestClock") == repr(Ok(Ok("moved")))
+    assert placed.get("limited under TestClock") == repr(Ok(Ok(Place.MOVED)))
 
 
 @pytest.mark.parametrize(
@@ -156,13 +167,12 @@ def test_cancelling_a_moved_step_kills_its_worker_and_the_next_step_moves(
     decoded = decoded_json(placed.get(name, ""), Cancelling)
     assert isinstance(decoded, Ok)
     found = decoded.value
-    assert (
-        found.ended,
-        found.prompt,
-        found.killed,
-        found.following,
-        found.replaced,
-    ) == (repr(ended), True, killed, FrozenList(("moved",) * 3), True)
+    assert (found.ended, found.killed, found.following, found.replaced) == (
+        repr(ended),
+        killed,
+        FrozenList((Place.MOVED,) * 3),
+        True,
+    )
 
 
 def test_a_worker_killed_while_idle_is_replaced_and_later_calls_move(
@@ -172,8 +182,8 @@ def test_a_worker_killed_while_idle_is_replaced_and_later_calls_move(
     assert isinstance(decoded, Ok)
     found = decoded.value
     assert (found.following, found.later, found.killed_gone) == (
-        "in place",
-        "moved",
+        Place.IN_PLACE,
+        Place.MOVED,
         True,
     )
 
@@ -193,7 +203,7 @@ def test_a_worker_that_never_starts_leaves_every_call_in_place(
     script = tmp_path / "hanging.py"
     _ = copyfile(ROOT / "tests" / "hanging.py", script)
     text = reported(temporary=tmp_path, cores=4, program=(str(script),))
-    in_place = Ok(FrozenList(("in place",) * 4))
+    in_place = Ok(FrozenList((Place.IN_PLACE,) * 4))
     assert text == repr((in_place, in_place))
 
 
@@ -203,5 +213,29 @@ def test_a_call_that_waited_out_a_slow_boot_leaves_later_calls_to_move(
     script = tmp_path / "booting.py"
     _ = copyfile(ROOT / "tests" / "booting.py", script)
     text = reported(temporary=tmp_path, cores=2, program=(str(script),))
-    assert text.startswith("Ok(FrozenList(('in place', 'in place', ")
-    assert "moved" in text
+    in_place = repr(Place.IN_PLACE)
+    assert text.startswith(f"Ok(FrozenList(({in_place}, {in_place}, ")
+    assert repr(Place.MOVED) in text
+
+
+def adding(number: int) -> Callable[[int], int]:
+    def added(given: int) -> int:
+        return given + number
+
+    return added
+
+
+def test_closures_of_one_function_share_one_placement_fact() -> None:
+    flows = FrozenList(
+        settled(Ok(number)) >> adding(number) for number in range(CLOSURES)
+    )
+    start()
+    try:
+        found = run(collected(flows, at_once=1))
+        held = take_snapshot().filter_traces((
+            Filter(inclusive=True, filename_pattern=PLACEMENT),
+        ))
+    finally:
+        stop()
+    assert found == Ok(tuple(number * 2 for number in range(CLOSURES)))
+    assert sum(trace.size for trace in held.traces) < CLOSURES

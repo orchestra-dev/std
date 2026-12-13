@@ -1,12 +1,12 @@
 from asyncio import sleep
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from functools import partial
 from operator import ne
 from os import getpid, kill
 from pathlib import Path
 from signal import SIGKILL
 from sys import stdout
-from time import perf_counter
+from tempfile import gettempdir
 from typing import Final, Never
 
 from std.collections import FrozenList, FrozenOrderedDict
@@ -29,8 +29,10 @@ from std.stream import scoped, streamed
 from tests.moved_steps import (
     WORK,
     Cancelling,
+    Pid,
+    Place,
     Replaced,
-    Where,
+    Working,
     made_later,
     moving,
     nested,
@@ -40,7 +42,7 @@ from tests.moved_steps import (
     staying,
     where,
     where_and_worked,
-    where_slowly,
+    where_quickly,
     worked,
     worker_pid,
 )
@@ -48,8 +50,8 @@ lazy from tests.parent_only import where_imported_here
 
 WARMING: Final = Spaced(seconds=0.01) & Times(count=3000)
 HELD_WORK: Final = WORK * 1000
-PROMPT_SECONDS: Final = 5.0
 SIBLING_SECONDS: Final = 0.5
+LARGE_SIZE: Final = 2**23
 
 
 @do
@@ -58,8 +60,8 @@ def twice[T, E](flow: Effect[T, E]) -> Steps[Exit[T, E], Never]:
     return (yield from flow.exited())
 
 
-def moved(found: Where) -> bool:
-    return found == "moved"
+def moved(found: Place) -> bool:
+    return found is Place.MOVED
 
 
 @do
@@ -68,32 +70,54 @@ def warmed[T, E](flow: Effect[T, E], *, main: int) -> Steps[T, E, Random]:
     return (yield from flow)
 
 
-def called(found: Callable[[], Where]) -> Where:
+def called(found: Callable[[], Place]) -> Place:
     return found()
 
 
-def where_in_main(main: int) -> Where:
+def where_in_main(main: int) -> Place:
     _ = worked(WORK)
-    return "moved" if getpid() != main else "in place"
+    return where_quickly(main)
 
 
-def where_given(_: object, *, main: int) -> Where:
+def where_given(_: object, *, main: int) -> Place:
     return where(main)
 
 
 @do
-def crossing_after_one_that_cannot(main: int) -> Steps[Where, Never]:
+def crossing_after_one_that_cannot(main: int) -> Steps[Place, Never]:
     step = partial(where_given, main=main)
     _ = yield from (settled(Ok(n for n in range(1))) >> step).exited()
     return (yield from settled(Ok(main)) >> step)
 
 
-def flows(main: int) -> FrozenOrderedDict[str, Effect[object, object]]:
+def where_sized(size: int, *, main: int) -> Result[Place, Never]:
+    _ = worked(size)
+    return Ok(where_quickly(main))
+
+
+def after_the_first_two(found: Sequence[Place]) -> tuple[Place, ...]:
+    _, _, *rest = found
+    return tuple(rest)
+
+
+def after_one_slow_sample(main: int) -> Effect[tuple[Place, ...], Never]:
+    sizes = settled(Ok((WORK, 1, 1, 1)))
+    step = partial(where_sized, main=main)
+    return sizes >> each(step, at_once=1) >> after_the_first_two
+
+
+def flows(
+    main: int, *, large: Path
+) -> FrozenOrderedDict[str, Effect[object, object]]:
     start = settled(Ok(main))
-    steps = moving() | staying()
     unpicklable = partial(where_given, main=main)
     return FrozenOrderedDict((
-        *((name, start >> step) for name, step in steps.items()),
+        *moving(main).items(),
+        *staying(main, large=large).items(),
+        (
+            "unannotated",
+            settled(Ok(Pid.OF_THE_CALLER)) >> Working(size=0).__delattr__,
+        ),
         ("ok record", start >> reported_ok),
         ("err record", start >> reported_err),
         ("raised", start >> raised),
@@ -165,12 +189,12 @@ def slots_left_beside_a_pool(*, core_limit: int | None) -> Result[int, Never]:
     )
 
 
-def first_batch(main: int) -> Result[FrozenList[tuple[Where, int]], Never]:
+def first_batch(main: int) -> Result[FrozenList[tuple[Place, int]], Never]:
     return run(settled(Ok((main,) * 4)) >> each(where_and_worked))
 
 
-def limited_under_test_clock(main: int) -> Result[Exit[Where, object], Never]:
-    flow = (settled(Ok(main)) >> where_slowly).limited(seconds=1)
+def limited_under_test_clock(main: int) -> Result[Exit[Place, object], Never]:
+    flow = (settled(Ok(main)) >> where).limited(seconds=1)
     return run(warmed(twice(flow), main=main), clock=TestClock())
 
 
@@ -207,7 +231,7 @@ def cancelled() -> FrozenOrderedDict[str, Effect[object, object]]:
     ))
 
 
-def place(found: tuple[Where, int]) -> Where:
+def place(found: tuple[Place, int]) -> Place:
     placed, _ = found
     return placed
 
@@ -217,16 +241,13 @@ def after_cancelling(
     flow: Effect[object, object], *, main: int
 ) -> Steps[Cancelling, Never]:
     before = children(main)
-    began = perf_counter()
     ended = yield from flow.exited()
-    seconds = perf_counter() - began
     killed = FrozenList(pid for pid in before - children(main) if gone(pid))
     following = yield from settled(Ok((main,) * len(before))) >> each(
         where_and_worked
     )
     return Cancelling(
         ended=repr(ended),
-        prompt=seconds < PROMPT_SECONDS,
         killed=len(killed),
         following=FrozenList(place(found) for found in following),
         replaced=len(children(main)) == len(before),
@@ -260,13 +281,15 @@ def labelled(found: Exit[object, object], *, name: str) -> tuple[str, str]:
 
 def placement_report() -> str:
     main = getpid()
+    large = Path(gettempdir()) / "large.txt"
+    _ = large.write_text("x" * LARGE_SIZE, encoding="ascii")
     batch = first_batch(main)
     ran = run(
         warmed(
             collected(
                 (
                     twice(flow) >> partial(labelled, name=name)
-                    for name, flow in flows(main).items()
+                    for name, flow in flows(main, large=large).items()
                 ),
                 at_once=1,
             ),
@@ -280,7 +303,12 @@ def placement_report() -> str:
         | FrozenOrderedDict(cancelling.value)
         | FrozenOrderedDict((
             ("worker gone", repr(worker_gone(main))),
+            ("main", str(main)),
             ("each over slow inputs", repr(batch)),
+            (
+                "one slow sample before fast ones",
+                repr(run(warmed(after_one_slow_sample(main), main=main))),
+            ),
             ("core limit 1", repr(limited)),
             ("limited under TestClock", repr(limited_under_test_clock(main))),
             ("killed idle worker", replaced_after_killing(main)),

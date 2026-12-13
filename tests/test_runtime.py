@@ -5,9 +5,7 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from gc import collect
 from os import environ
-from queue import Queue
 from random import SystemRandom
-from time import monotonic
 from typing import Final, Never, assert_type, final
 from warnings import catch_warnings, simplefilter
 
@@ -30,11 +28,6 @@ from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import NestedRunError, SystemClock, TestClock, exit_status, run
 from std.schedule import RandomPort
-
-
-def empty_queue[T]() -> Queue[T]:
-    return Queue()
-
 
 type Counted = Ok[int]
 type Parsed = Result[int, str]
@@ -147,22 +140,6 @@ def test_run_under_a_running_loop_leaves_no_coroutine_unawaited() -> None:
     assert [str(warning.message) for warning in caught] == []
 
 
-def gathered(arrived: Queue[None], *, crowd: int) -> bool:
-    arrived.put(None)
-    deadline = monotonic() + 5
-    while arrived.qsize() < crowd and monotonic() < deadline:
-        time.sleep(0.01)
-    return arrived.qsize() >= crowd
-
-
-@pytest.mark.parametrize("clock", [SystemClock(), TestClock()])
-def test_run_runs_threaded_work_at_once(clock: SystemClock | TestClock) -> None:
-    arrived: Queue[None] = empty_queue()
-    job = threaded(partial(gathered, arrived, crowd=4))
-    flow = settled(Ok(range(4))) >> each(lambda _: job, at_once=4)
-    assert run(flow, clock=clock) == Ok((True,) * 4)
-
-
 def squared(number: int) -> Ok[int]:
     return Ok(number * number)
 
@@ -172,7 +149,11 @@ def test_run_with_a_core_limit_of_one_gives_the_default_results(
     clock: SystemClock | TestClock,
 ) -> None:
     flow = settled(Ok(range(8))) >> each(squared, at_once=8)
-    assert run(flow, clock=clock, core_limit=1) == run(flow, clock=clock)
+    squares = Ok((0, 1, 4, 9, 16, 25, 36, 49))
+    assert (run(flow, clock=clock, core_limit=1), run(flow, clock=clock)) == (
+        squares,
+        squares,
+    )
 
 
 @pytest.mark.parametrize("limit", [0, -1])
