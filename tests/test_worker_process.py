@@ -7,7 +7,7 @@ import pytest
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import CommandFailed, Finished
-from std.effect import Cancelled, Span, TimedOut, Unset
+from std.effect import Cancelled, Span, Succeeded, TimedOut, Unset
 from std.result import Defect, Err, Ok, Partition
 from std.schema import Length, Malformed, Pattern, Range
 
@@ -32,7 +32,7 @@ VALUES: Final = FrozenList((
         name="step",
         started_ns=1,
         ended_ns=2,
-        ending=Ok(None),
+        ending=Succeeded(),
         attributes=FrozenOrderedDict((("k", "v"),)),
     ),
     Finished(argv=FrozenList(("echo",)), stdout="hi", stderr=""),
