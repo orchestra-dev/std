@@ -32,10 +32,6 @@ def worked(size: int) -> int:
     return sum(number * number for number in range(size))
 
 
-def worked_out(size: int) -> Result[int, Never]:
-    return Ok(worked(size))
-
-
 def where(main: int) -> Where:
     _ = worked(WORK)
     return "moved" if getpid() != main else "in place"

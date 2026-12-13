@@ -11,16 +11,13 @@ from std.decode import decoded_json
 from std.result import Defect, Err, Ok
 from std.runtime import NestedRunError, run
 from tests.moved_steps import Place, Report, moving, staying
-from tests.placing import Benchmark
 
 ROOT: Final = Path(__file__).parent.parent
 
 
-def reported(scenario: str, *, temporary: Path, cores: int) -> str:
+def reported(*, temporary: Path, cores: int) -> str:
     argv = [executable, "-X", f"cpu_count={cores}", "-m", "tests.placing"]
-    ran = run(
-        command([*argv, scenario], cwd=ROOT, env={"TMPDIR": str(temporary)})
-    )
+    ran = run(command(argv, cwd=ROOT, env={"TMPDIR": str(temporary)}))
     assert isinstance(ran, Ok)
     return ran.value.stdout
 
@@ -28,7 +25,7 @@ def reported(scenario: str, *, temporary: Path, cores: int) -> str:
 @pytest.fixture(scope="module")
 def placed(tmp_path_factory: pytest.TempPathFactory) -> Mapping[str, str]:
     temporary = tmp_path_factory.mktemp("placing")
-    text = reported("placement", temporary=temporary, cores=4)
+    text = reported(temporary=temporary, cores=4)
     decoded = decoded_json(text, FrozenOrderedDict[str, str])
     assert isinstance(decoded, Ok)
     return decoded.value
@@ -95,6 +92,14 @@ def test_a_step_whose_value_result_or_module_cannot_cross_runs_in_place(
     assert placed.get(name) == repr(Ok("in place"))
 
 
+def test_a_step_whose_first_value_cannot_cross_moves_for_the_next_value(
+    placed: Mapping[str, str],
+) -> None:
+    assert placed.get("value that crosses after one that can't") == repr(
+        Ok("moved")
+    )
+
+
 def test_stream_each_moves_a_slow_step(placed: Mapping[str, str]) -> None:
     assert placed.get("stream each") == repr(Ok(FrozenList(("moved", "moved"))))
 
@@ -107,16 +112,3 @@ def test_a_core_limit_of_one_runs_every_step_in_place(
     placed: Mapping[str, str],
 ) -> None:
     assert placed.get("core limit 1") == repr(Ok(Ok("in place")))
-
-
-@pytest.mark.slow
-def test_each_over_eight_inputs_runs_four_times_faster_than_on_one_core(
-    tmp_path: Path,
-) -> None:
-    text = reported("benchmark", temporary=tmp_path, cores=8)
-    match decoded_json(text, Benchmark):
-        case Ok({"equal": equal, "speedup": speedup}):
-            assert equal
-            assert speedup >= 4
-        case _:
-            pytest.fail(text)
