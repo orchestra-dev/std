@@ -65,8 +65,8 @@ _records: Final[WeakSet[type]] = WeakSet()
 _unresolved: Final[WeakSet[type]] = WeakSet()
 
 
-def _parameter_kinds[T, **P, *Ts]() -> tuple[object, ...]:
-    return (T, P, Ts)
+def _parameter_kinds[T, **P, *Ts]() -> FrozenList[object]:
+    return FrozenList((T, P, Ts))
 
 
 _type_parameter_kinds: Final = tuple(type(each) for each in _parameter_kinds())
