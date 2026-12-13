@@ -14,7 +14,7 @@ from collections.abc import (
     ValuesView,
 )
 from itertools import accumulate
-from types import GenericAlias, MappingProxyType
+from types import GenericAlias
 from typing import (
     Final,
     Never,
@@ -200,8 +200,8 @@ class FrozenOrderedSet[T](OrderedSet[T]):
     __slots__: Sequence[str] = ("_items",)
 
     def __init__(self, items: Iterable[T] = ()) -> None:
-        self._items: Final[MappingProxyType[T, None]] = MappingProxyType(
-            dict.fromkeys(items)
+        self._items: Final[frozendict[T, None]] = frozendict() | dict.fromkeys(
+            items, None
         )
 
     @override
@@ -236,9 +236,7 @@ class FrozenOrderedDict[K, V](OrderedMapping[K, V]):
     __slots__: Sequence[str] = ("_items",)
 
     def __init__(self, items: Iterable[tuple[K, V]] = ()) -> None:
-        self._items: Final[MappingProxyType[K, V]] = MappingProxyType(
-            dict(items)
-        )
+        self._items: Final[frozendict[K, V]] = frozendict() | dict(items)
 
     @staticmethod
     def of[L, W](mapping: Mapping[L, W], /) -> FrozenOrderedDict[L, W]:
