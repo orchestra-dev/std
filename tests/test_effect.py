@@ -13,7 +13,7 @@ from contextlib import (
     contextmanager,
 )
 from datetime import UTC, datetime, timedelta
-from functools import partial
+from functools import partial, reduce
 from itertools import accumulate, count
 from re import escape
 from traceback import format_exception
@@ -1984,3 +1984,20 @@ def test_variable_reads_the_provided_environment() -> None:
 def test_variable_fails_with_unset_when_the_name_is_missing() -> None:
     found = Environment.provides({}).provide(variable("MISSING"))
     assert run(found) == Err(Unset(name="MISSING"))
+
+
+def failed_with(number: int) -> Result[int, int]:
+    return Err(number)
+
+
+def recovered_past(number: int) -> Result[int, int]:
+    return Ok(number + 1)
+
+
+def failed_then_recovered(chain: Effect[int, int], _: int) -> Effect[int, int]:
+    return chain >> failed_with | recovered_past
+
+
+def test_a_chain_of_ten_thousand_steps_runs() -> None:
+    chain = reduce(failed_then_recovered, range(5_000), settled(Ok(0)))
+    assert run(chain) == Ok(5_000)
