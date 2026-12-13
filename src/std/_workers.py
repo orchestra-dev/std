@@ -13,27 +13,18 @@ from os import (
     waitpid,
 )
 from signal import SIGKILL
-from sys import executable, getprofile, gettrace, monitoring, path
+from sys import executable, path
 from time import perf_counter, thread_time
 from typing import Final, Never, TypeIs, final
 lazy from collections.abc import Awaitable, Callable, Mapping, Sequence
 
 from std._cores import held_slots
-from std._placement import (
-    RECENT_SAMPLES,
-    SampleKey,
-    may_move,
-    sample_key,
-    should_move,
-    stay,
-)
+from std._placement import InPlace, Move, Placement, Stay, observed
 from std._scope import Opened, off_the_loop, placement, released_after, within
 from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import Effect, threaded
 from std.result import Err, Ok, Result, catching
 
-FIRST_CROSSING_SECONDS: Final = 0.0002
-_MONITORING_TOOLS: Final = range(6)
 _WORKER_MODULE: Final = "std._worker"
 
 type _Connection = Connection[object, object]
@@ -115,14 +106,6 @@ def served(arguments: Sequence[str]) -> None:
     while (answer := _next_answer(requests)) is not None:
         if not _sent(replies, answer):
             replies.send(_Refused())
-
-
-def _observed() -> bool:
-    return (
-        gettrace() is not None
-        or getprofile() is not None
-        or any(monitoring.get_tool(tool) for tool in _MONITORING_TOOLS)
-    )
 
 
 @final
@@ -248,57 +231,6 @@ def _woken(ready: Future[None]) -> None:
         ready.set_result(None)
 
 
-@final
-class _Timed:
-    __slots__: Sequence[str] = ("moves", "recent")
-
-    def __init__(self, *, moves: bool) -> None:
-        self.moves: Final = moves
-        self.recent: FrozenList[float] = FrozenList()
-
-    def sampled(self, seconds: float) -> None:
-        self.recent = FrozenList((*self.recent[-2:], seconds))
-
-    def measured[A, T](self, given: A, /, *, step: Callable[[A], T]) -> T:
-        began = thread_time()
-        try:
-            return step(given)
-        finally:
-            self.sampled(thread_time() - began)
-
-    def slow(self) -> bool:
-        return not _observed() and should_move(
-            self.recent, crossing=_known.crossing
-        )
-
-    def settled(self) -> bool:
-        return not self.moves or (
-            len(self.recent) >= RECENT_SAMPLES
-            and not should_move(self.recent, crossing=_known.crossing)
-        )
-
-
-@final
-class _Known:
-    __slots__: Sequence[str] = ("crossing", "steps")
-
-    def __init__(self) -> None:
-        self.steps: FrozenOrderedDict[SampleKey, _Timed] = FrozenOrderedDict()
-        self.crossing: float = FIRST_CROSSING_SECONDS
-
-
-_known: Final = _Known()
-
-
-def _timed(key: SampleKey, *, step: object) -> _Timed:
-    found = _known.steps.get(key)
-    if found is not None:
-        return found
-    made = _Timed(moves=may_move(step))
-    _known.steps |= FrozenOrderedDict(((key, made),))
-    return made
-
-
 def _no_workers() -> Queue[_Worker | None]:
     return Queue()
 
@@ -329,6 +261,7 @@ class Workers:
         "_idle",
         "_limit",
         "_opened",
+        "_placement",
         "_scope",
         "_started",
         "_starting",
@@ -343,37 +276,39 @@ class Workers:
         self._starting: bool = False
         self._opened: Final = Event()
         self._first: _Worker | None = None
+        self._placement: Final = Placement()
 
     def placed[A, T](
         self, given: A, /, *, step: Callable[[A], T]
     ) -> Awaitable[T] | None:
-        match sample_key(step):
-            case None:
-                stay(step)
+        match self._placement.decided(step):
+            case Stay():
                 return None
-            case key:
-                timed = _timed(key, step=step)
-        if timed.settled():
-            stay(step)
-            return None
-        return self._running(given, step=step, timed=timed)
+            case decision:
+                return self._running(given, step=step, decision=decision)
 
     async def _running[A, T](
-        self, given: A, /, *, step: Callable[[A], T], timed: _Timed
+        self, given: A, /, *, step: Callable[[A], T], decision: InPlace | Move
     ) -> T:
-        if timed.slow():
-            await self._open()
-            match self._idle:
-                case Queue() as idle if self._capacity > 0 and timed.slow():
-                    return await self._moved(
-                        given, step=step, timed=timed, idle=idle
-                    )
-                case _:
-                    return timed.measured(given, step=step)
-        found = timed.measured(given, step=step)
-        if timed.slow() and not self._starting:
-            await self._start()
-        return found
+        placement = self._placement
+        match decision:
+            case Move(key=key):
+                await self._open()
+                match self._idle:
+                    case Queue() as idle if (
+                        self._capacity > 0 and placement.moves(key)
+                    ):
+                        return await self._moved(
+                            given, step=step, key=key, idle=idle
+                        )
+                    case _:
+                        return placement.measured(given, step=step, key=key)
+            case _:
+                key = decision.key
+                found = placement.measured(given, step=step, key=key)
+                if placement.moves(key) and not self._starting:
+                    await self._start()
+                return found
 
     async def _open(self) -> None:
         if not self._starting:
@@ -410,7 +345,7 @@ class Workers:
                 return
         match crossing:
             case Ok(seconds):
-                _known.crossing = seconds
+                self._placement.crossing = seconds
             case _:
                 self._capacity = 0
         self._filled()
@@ -430,25 +365,25 @@ class Workers:
         /,
         *,
         step: Callable[[A], T],
-        timed: _Timed,
+        key: object,
         idle: Queue[_Worker | None],
     ) -> T:
         match await self._hired(idle):
             case None:
-                return timed.measured(given, step=step)
+                return self._placement.measured(given, step=step, key=key)
             case worker:
                 answer = await self._asked(worker, call=partial(step, given))
         match answer:
             case _Returned(found=found, seconds=seconds) if _returned_by(
                 found, step=step
             ):
-                timed.sampled(seconds)
+                self._placement.sampled(key, seconds)
                 return found
             case _Raised(raised=raised, seconds=seconds):
-                timed.sampled(seconds)
+                self._placement.sampled(key, seconds)
                 raise raised
             case _:
-                return timed.measured(given, step=step)
+                return self._placement.measured(given, step=step, key=key)
 
     async def _asked(
         self, worker: _Worker, *, call: Callable[[], object]
@@ -544,7 +479,7 @@ async def _with_workers[T, E](
 async def ran_on_cores[T, E](
     found: Awaitable[Result[T, E]], *, limit: int | None
 ) -> Result[T, E]:
-    if limit == 1 or _observed():
+    if limit == 1 or observed():
         return await found
     return await released_after(
         partial(_with_workers, found=found, limit=limit)
