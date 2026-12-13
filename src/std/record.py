@@ -19,7 +19,6 @@ from typing import (
     Literal,
     Never,
     TypeAliasType,
-    TypeVar,
     dataclass_transform,
     final,
     get_args,
@@ -90,55 +89,58 @@ def _accepted(cls: type) -> bool:
     )
 
 
-def _verdict_of_all(
-    held: Iterable[object],
-    *,
-    known: Mapping[str, type],
-    aliases: OrderedSet[TypeAliasType],
-) -> _Verdict:
+@final
+class _Scope:
+    __slots__: Final = ("aliases", "known", "parameters")
+
+    def __init__(
+        self,
+        *,
+        known: Mapping[str, type],
+        aliases: OrderedSet[TypeAliasType],
+        parameters: OrderedSet[object],
+    ) -> None:
+        self.known: Final = known
+        self.aliases: Final = aliases
+        self.parameters: Final = parameters
+
+
+def _within(scope: _Scope, *, alias: TypeAliasType) -> _Scope:
+    return _Scope(
+        known=scope.known,
+        aliases=scope.aliases | FrozenOrderedSet((alias,)),
+        parameters=scope.parameters | FrozenOrderedSet(alias.__type_params__),
+    )
+
+
+def _verdict_of_all(held: Iterable[object], *, scope: _Scope) -> _Verdict:
     verdicts = FrozenList(
-        _verdict(each, known=known, aliases=aliases)
-        for each in held
-        if each is not Ellipsis
+        _verdict(each, scope=scope) for each in held if each is not Ellipsis
     )
     refused = (each for each in verdicts if isinstance(each, _Refused))
     waiting = _Waiting.UNRESOLVED if _Waiting.UNRESOLVED in verdicts else None
     return next(refused, waiting)
 
 
-def _resolved(
-    reference: ForwardRef,
-    *,
-    known: Mapping[str, type],
-    aliases: OrderedSet[TypeAliasType],
-) -> _Verdict:
-    held: object = reference.evaluate(locals=known, format=Format.FORWARDREF)
+def _resolved(reference: ForwardRef, *, scope: _Scope) -> _Verdict:
+    held: object = reference.evaluate(
+        locals=scope.known, format=Format.FORWARDREF
+    )
     if isinstance(held, ForwardRef):
         return _Waiting.UNRESOLVED
-    return _verdict(held, known=known, aliases=aliases)
+    return _verdict(held, scope=scope)
 
 
-def _aliased(
-    alias: TypeAliasType,
-    *,
-    known: Mapping[str, type],
-    aliases: OrderedSet[TypeAliasType],
-) -> _Verdict:
-    if alias in aliases:
+def _aliased(alias: TypeAliasType, *, scope: _Scope) -> _Verdict:
+    if alias in scope.aliases:
         return None
     value: object = call_evaluate_function(
         alias.evaluate_value, Format.FORWARDREF
     )
-    within = aliases | FrozenOrderedSet((alias,))
-    return _verdict(value, known=known, aliases=within)
+    return _verdict(value, scope=_within(scope, alias=alias))
 
 
-def _parameterized(
-    held: object,
-    *,
-    known: Mapping[str, type],
-    aliases: OrderedSet[TypeAliasType],
-) -> _Verdict:
+def _parameterized(held: object, *, scope: _Scope) -> _Verdict:
     origin: object = get_origin(held)
     arguments: tuple[object, ...] = get_args(held)
     match origin:
@@ -146,39 +148,32 @@ def _parameterized(
             held_class = isinstance(held, type) and _accepted(held)
             return None if held_class else _Refused(held)
         case TypeAliasType():
-            return _verdict_of_all(
-                chain((origin,), arguments), known=known, aliases=aliases
-            )
+            return _verdict_of_all(chain((origin,), arguments), scope=scope)
         case _ if origin is Annotated:
             first, *_ = arguments
-            return _verdict(first, known=known, aliases=aliases)
+            return _verdict(first, scope=scope)
         case _ if origin is Literal:
             return None
         case _ if origin is UnionType or (
             isinstance(origin, type) and _accepted(origin)
         ):
-            return _verdict_of_all(arguments, known=known, aliases=aliases)
+            return _verdict_of_all(arguments, scope=scope)
         case _:
             return _Refused(held)
 
 
-def _verdict(
-    held: object,
-    *,
-    known: Mapping[str, type],
-    aliases: OrderedSet[TypeAliasType],
-) -> _Verdict:
+def _verdict(held: object, *, scope: _Scope) -> _Verdict:
     match held:
         case ForwardRef():
-            return _resolved(held, known=known, aliases=aliases)
+            return _resolved(held, scope=scope)
         case TypeAliasType():
-            return _aliased(held, known=known, aliases=aliases)
-        case TypeVar():
-            return None
+            return _aliased(held, scope=scope)
         case _ if held is None or held is Never:
             return None
+        case _ if any(held is each for each in scope.parameters):
+            return None
         case _:
-            return _parameterized(held, known=known, aliases=aliases)
+            return _parameterized(held, scope=scope)
 
 
 def _shown(held: object) -> str:
@@ -196,8 +191,13 @@ def _refusal(cls: type, *, name: str, verdict: _Refused) -> TypeError:
 
 def _checked(cls: type, *, known: Mapping[str, type]) -> bool:
     declared = FrozenOrderedSet(each.name for each in fields(cls))
+    scope = _Scope(
+        known=known,
+        aliases=FrozenOrderedSet(),
+        parameters=FrozenOrderedSet(cls.__type_params__),
+    )
     verdicts = FrozenList(
-        (name, _verdict(held, known=known, aliases=FrozenOrderedSet()))
+        (name, _verdict(held, scope=scope))
         for name, held in get_annotations(cls, format=Format.FORWARDREF).items()
         if name in declared
     )
