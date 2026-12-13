@@ -38,6 +38,7 @@ from std.effect import (
     Steps,
     TimedOut,
     Unset,
+    catching,
     collected,
     do,
     each,
@@ -181,7 +182,7 @@ def test_threaded_raises_what_the_work_raises_off_the_event_loop() -> None:
 type RestedOrBroken = Effect[str, OSError]
 
 
-@effect(catching=OSError)
+@catching(OSError)
 async def rested(text: str) -> str:
     return await sleep(0, text)
 
@@ -192,7 +193,7 @@ def test_effect_catching_succeeds_with_what_the_coroutine_gives() -> None:
     assert run(slept) == Ok("rested")
 
 
-@effect(catching=RefusedError)
+@catching(RefusedError)
 async def refused_on_call() -> int:
     return await refuse()
 
@@ -201,7 +202,7 @@ def test_effect_catching_returns_the_exception_it_declares() -> None:
     assert run(refused_on_call()) == Err(RefusedError(reason="closed"))
 
 
-@effect(catching=LookupError)
+@catching(LookupError)
 async def numbered(key: str) -> int:
     await sleep(0)
     raise KeyError(key)
@@ -214,7 +215,7 @@ def test_effect_catching_returns_a_subclass_of_a_declared_exception() -> None:
 type RefusedOrBroken = Effect[int, OSError | RefusedError]
 
 
-@effect(catching=(OSError, RefusedError))
+@catching(OSError, RefusedError)
 async def refused_twice() -> int:
     return await refuse()
 
@@ -224,7 +225,7 @@ def test_effect_catching_several_kinds_fails_as_their_union() -> None:
     assert run(refused_twice()) == Err(RefusedError(reason="closed"))
 
 
-@effect(catching=OSError)
+@catching(OSError)
 async def refused_unlisted() -> int:
     return await refuse()
 
@@ -240,7 +241,7 @@ def test_effect_catching_ends_as_a_defect_on_an_undeclared_exception() -> None:
 type HalfOrBroken = Effect[int, str | OSError]
 
 
-@effect(catching=OSError)
+@catching(OSError)
 async def caught_half(number: int) -> Result[int, str]:
     return await sleep(0, checked_half(number))
 
@@ -367,7 +368,7 @@ def test_both_nest_to_hold_more_than_two() -> None:
 
 def test_both_run_their_effects_together() -> None:
     barrier = Barrier(2)
-    waited = effect(catching=BrokenBarrierError)(barrier.wait)()
+    waited = catching(BrokenBarrierError)(barrier.wait)()
     assert run((waited & waited) >> sorted) == Ok([0, 1])
 
 
@@ -557,7 +558,7 @@ def test_gathered_of_nothing_is_empty() -> None:
 
 def test_gathered_runs_its_effects_together() -> None:
     barrier = Barrier(2)
-    waited = effect(catching=BrokenBarrierError)(barrier.wait)()
+    waited = catching(BrokenBarrierError)(barrier.wait)()
     assert run(collected((waited, waited)) >> sorted) == Ok([0, 1])
 
 
@@ -630,7 +631,7 @@ async def refuse_with(reason: str) -> int:
 
 
 def crashed(reason: str) -> Effect[int, OSError]:
-    return effect(catching=OSError)(refuse_with)(reason)
+    return catching(OSError)(refuse_with)(reason)
 
 
 def test_both_raise_an_undeclared_exception_as_itself() -> None:
@@ -1713,7 +1714,7 @@ async def cancelled_elsewhere() -> int:
 
 
 def test_exited_gives_cancelled_when_an_awaited_future_is_cancelled() -> None:
-    abandoned = effect(catching=OSError)(cancelled_elsewhere)().exited()
+    abandoned = catching(OSError)(cancelled_elsewhere)().exited()
     assert run(abandoned).value == Cancelled()
 
 

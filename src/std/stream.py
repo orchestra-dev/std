@@ -27,8 +27,8 @@ from std.effect import (
     Scope,
     TimedOut,
     Tracer,
+    catching,
     collected,
-    effect,
     entered,
     settled,
     threaded,
@@ -802,6 +802,7 @@ async def _assigned[A, U, X](
             await lane.put(_done)
 
 
+@catching(Exception)
 async def _assigned_each[A, U, X](
     found: Stream[A, X, object],
     *,
@@ -821,10 +822,7 @@ async def _fed[A, U, X](
     workers: int,
 ) -> Result[None, Never]:
     if isinstance(
-        fed := await effect(catching=Exception)(_assigned_each)(
-            found, work=work, opened=opened
-        ),
-        Err,
+        fed := await _assigned_each(found, work=work, opened=opened), Err
     ):
         await (await opened()).put(_Raised(error=fed.error))
     for _ in range(workers):
@@ -832,6 +830,7 @@ async def _fed[A, U, X](
     return Ok(None)
 
 
+@catching(Exception)
 async def _ran_job[A, U, F](
     job: _Job[A, U, F], *, step: Callable[[A], Stream[U, F, object]]
 ) -> None:
@@ -856,7 +855,7 @@ async def _worked[A, U, F](
 ) -> Result[None, Never]:
     while isinstance(job := await work.get(), _Job):
         await passed(gate)
-        ran = await effect(catching=Exception)(_ran_job)(job, step=step)
+        ran = await _ran_job(job, step=step)
         await job.into.put(_reported(ran))
     return Ok(None)
 
