@@ -472,9 +472,9 @@ def test_each_runs_a_result_step_only_when_the_effect_runs() -> None:
     )
 
 
-def started_now(number: int, *, starts: Queue[float]) -> Result[int, Never]:
+def started_now(number: int, *, starts: Queue[float]) -> Effect[int, Never]:
     starts.put_nowait(get_running_loop().time())
-    return Ok(number)
+    return settled(Ok(number))
 
 
 def test_each_spaced_starts_its_result_steps_that_far_apart() -> None:

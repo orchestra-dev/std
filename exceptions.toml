@@ -32,13 +32,3 @@ reason = "third-party-shape: pydantic calls __get_pydantic_core_schema__ with th
 path = "src/std/schema.py"
 rule = "B010"
 reason = "third-party-shape: pydantic reads a class's config only from its __pydantic_config__ attribute, so keyed and closed_record must set it on the decorated class; B010's suggested assignment fails no-reflection and basedpyright"
-
-[[exception]]
-path = "src/std/placement.py"
-rule = "no-reflection"
-reason = "third-party-shape: Python gives a bound method's function only as its __func__ and a function's code object only as its __code__; placement keys a step's samples by code object, through bound methods, so closures of one function share a key"
-
-[[exception]]
-path = "src/std/placement.py"
-rule = "namespaces-are-declared"
-reason = "third-party-shape: functools.wraps records the wrapped function only as __wrapped__ in the wrapper's __dict__, and inspect.unwrap returns it typed as Any; placement reads every layer a decorator wraps, to see an async def or an Effect under a wrapper whose annotations were copied"

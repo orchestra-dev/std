@@ -4,12 +4,18 @@ from annotationlib import (
     call_evaluate_function,
     get_annotations,
 )
-from collections.abc import AsyncIterable, Awaitable, Mapping, Sequence
+from collections.abc import (
+    AsyncIterable,
+    Awaitable,
+    Callable,
+    Mapping,
+    Sequence,
+)
 from functools import partial
-from inspect import isasyncgenfunction, iscoroutinefunction
+from inspect import isasyncgenfunction, iscoroutinefunction, unwrap
 from itertools import islice
 from sys import stdlib_module_names
-from types import CodeType, FunctionType, MethodType
+from types import FunctionType, MethodType
 from typing import (
     Annotated,
     Final,
@@ -25,6 +31,8 @@ from std.result import Err, Ok
 
 RECENT_SAMPLES: Final = 3
 
+type SampleKey = tuple[str, str]
+
 
 @final
 class _Undeclared: ...
@@ -32,17 +40,20 @@ class _Undeclared: ...
 
 def may_move(step: object) -> bool:
     match _function(step):
-        case FunctionType() as function:
-            return all(_pure(layer) for layer in _layers(function))
+        case FunctionType() | MethodType() as function:
+            return _pure(function) and _pure(_through(unwrap, function))
         case _:
             return False
 
 
-def sample_key(step: object) -> CodeType | None:
+def _through[A](read: Callable[[A], object], given: A, /) -> object:
+    return read(given)
+
+
+def sample_key(step: object) -> SampleKey | None:
     match _function(step):
-        case FunctionType() as function:
-            *_, innermost = _layers(function)
-            return innermost.__code__
+        case FunctionType() | MethodType() as function:
+            return (str(function.__module__), function.__qualname__)
         case _:
             return None
 
@@ -52,39 +63,32 @@ def should_move(samples: Sequence[float], *, crossing: float) -> bool:
     return min(recent, default=crossing) > crossing
 
 
-def _function(step: object) -> FunctionType | None:
+def _function(step: object) -> FunctionType | MethodType | None:
     match step:
         case partial():
             return _function(step.func)
-        case MethodType():
-            return _function(step.__func__)
-        case FunctionType():
+        case FunctionType() | MethodType():
             return step
         case _:
             return None
 
 
-def _layers(function: FunctionType) -> tuple[FunctionType, ...]:
-    attributes: Mapping[str, object] = function.__dict__
-    match attributes.get("__wrapped__"):
-        case FunctionType() as inner:
-            return (function, *_layers(inner))
+def _pure(function: object) -> bool:
+    match function:
+        case FunctionType() | MethodType():
+            package, _, _ = str(function.__module__).partition(".")
+            return not (
+                iscoroutinefunction(function)
+                or isasyncgenfunction(function)
+                or "<lambda>" in function.__qualname__
+                or "<locals>" in function.__qualname__
+                or package in stdlib_module_names
+            ) and _plain(_declared_return(function), seen=FrozenOrderedSet())
         case _:
-            return (function,)
+            return False
 
 
-def _pure(function: FunctionType) -> bool:
-    package, _, _ = str(function.__module__).partition(".")
-    return not (
-        iscoroutinefunction(function)
-        or isasyncgenfunction(function)
-        or "<lambda>" in function.__qualname__
-        or "<locals>" in function.__qualname__
-        or package in stdlib_module_names
-    ) and _plain(_declared_return(function), seen=FrozenOrderedSet())
-
-
-def _declared_return(function: FunctionType) -> object:
+def _declared_return(function: FunctionType | MethodType) -> object:
     declared: Mapping[str, object] = get_annotations(
         function, format=Format.FORWARDREF
     )

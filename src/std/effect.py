@@ -44,6 +44,7 @@ from std._scope import (
     first_crash,
     no_attributes,
     passed,
+    placed_call,
     ran,
     released_after,
     start_gate,
@@ -771,9 +772,21 @@ def _running[T, E](
 def _applied[A, U, F](
     given: A, *, step: Callable[[A], Effect[U, F, object] | Result[U, F] | U]
 ) -> Awaitable[Result[U, F]]:
+    placed = placed_call(given, step=step)
+    if placed is not None:
+        return _settled_after(placed)
     found = step(given)
     if _running(found):
         return found
+    return outcome(found)
+
+
+async def _settled_after[U, F](
+    placed: Awaitable[Effect[U, F, object] | Result[U, F] | U],
+) -> Result[U, F]:
+    found = await placed
+    if _running(found):
+        return await found
     return outcome(found)
 
 
