@@ -3,7 +3,6 @@ from asyncio import (
     CancelledError,
     Event,
     Future,
-    Semaphore,
     TaskGroup,
     as_completed,
     current_task,
@@ -891,48 +890,75 @@ def _kept_on(_: Result[object, object]) -> bool:
     return False
 
 
-async def _stopped[T, E](
-    tasks: Sequence[Task[Result[T, E]]],
+type _Numbered[T, E] = tuple[int, Effect[T, E, object] | Result[T, E]]
+type _Finished[T, E] = FrozenList[tuple[int, Result[T, E]]]
+
+
+async def _worked[T, E](
+    queued: Iterator[_Numbered[T, E]],
     *,
-    slots: Semaphore,
+    gate: StartGate,
+    stops: Callable[[Result[T, E]], bool],
+) -> _Finished[T, E]:
+    finished = list[tuple[int, Result[T, E]]]()
+    for index, item in queued:
+        await gate.passed()
+        finished.append((index, result := await item))
+        if stops(result):
+            break
+    return FrozenList(finished)
+
+
+def _stopping[T, E](
+    finished: _Finished[T, E], *, stops: Callable[[Result[T, E]], bool]
+) -> bool:
+    return any(stops(result) for _, result in finished[-1:])
+
+
+async def _stopped[T, E](
+    workers: Sequence[Task[_Finished[T, E]]],
+    *,
     stops: Callable[[Result[T, E]], bool],
 ) -> None:
-    async for done in as_completed(tasks):
-        if stops(done.result()):
-            for task in tasks:
-                _ = task.cancel()
+    async for done in as_completed(workers):
+        if _stopping(done.result(), stops=stops):
+            for worker in workers:
+                _ = worker.cancel()
             return
-        slots.release()
-
-
-async def _slotted[T, E](
-    found: Effect[T, E, object] | Result[T, E],
-    *,
-    slots: Semaphore,
-    gate: StartGate,
-) -> Result[T, E]:
-    _ = await slots.acquire()
-    await gate.passed()
-    return await found
 
 
 async def _together[T, E](
     found: Sequence[Effect[T, E, object] | Result[T, E]],
     *,
-    slots: Semaphore,
+    at_once: int,
     gate: StartGate,
     stops: Callable[[Result[T, E]], bool],
-) -> Sequence[Task[Result[T, E]]] | BaseException:
+) -> Sequence[Task[_Finished[T, E]]] | BaseException:
+    queued = enumerate(found)
     try:
         async with TaskGroup() as group:
-            tasks = FrozenList(
-                group.create_task(_slotted(item, slots=slots, gate=gate))
-                for item in found
+            workers = FrozenList(
+                group.create_task(_worked(queued, gate=gate, stops=stops))
+                for _ in range(min(at_once, len(found)))
             )
-            await _stopped(tasks, slots=slots, stops=stops)
+            await _stopped(workers, stops=stops)
     except BaseExceptionGroup as crashed:
         return first_crash(crashed)
-    return tasks
+    return workers
+
+
+def _index[T, E](finished: tuple[int, Result[T, E]]) -> int:
+    index, _ = finished
+    return index
+
+
+def _in_order[T, E](
+    workers: Sequence[Task[_Finished[T, E]]],
+) -> Iterator[Result[T, E]]:
+    kept = chain.from_iterable(
+        worker.result() for worker in workers if not worker.cancelled()
+    )
+    return (result for _, result in sorted(kept, key=_index))
 
 
 async def _finished_together[T, E](
@@ -942,14 +968,16 @@ async def _finished_together[T, E](
     spaced: float,
     stops: Callable[[Result[T, E]], bool],
 ) -> Iterator[Result[T, E]]:
-    slots = Semaphore(at_once if at_once is not None else len(found))
     match await _together(
-        found, slots=slots, gate=start_gate(spaced), stops=stops
+        found,
+        at_once=at_once if at_once is not None else len(found),
+        gate=start_gate(spaced),
+        stops=stops,
     ):
         case BaseException() as crash:
             raise crash
-        case tasks:
-            return (task.result() for task in tasks if not task.cancelled())
+        case workers:
+            return _in_order(workers)
 
 
 async def _collected[T, E](
