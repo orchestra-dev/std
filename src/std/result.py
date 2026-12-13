@@ -78,12 +78,12 @@ class Ok[T, E = Never]:
         return Ok(self._value)
 
     def on_success[F = Never](
-        self, step: Callable[[T], Result[object, F] | object]
+        self, step: Callable[[T], Result[object, F]]
     ) -> Result[T, E | F]:
-        return _unless_failed(outcome(step(self._value)), kept=self)
+        return _unless_failed(step(self._value), kept=self)
 
     def on_failure[F = Never](
-        self, _: Callable[[E], Result[object, F] | object]
+        self, _: Callable[[E], Result[object, F]]
     ) -> Result[T, E | F]:
         return self
 
@@ -160,14 +160,14 @@ class Err[E, T = Never]:
         return Err(convert(self._error))
 
     def on_success[F = Never](
-        self, _: Callable[[T], Result[object, F] | object]
+        self, _: Callable[[T], Result[object, F]]
     ) -> Result[T, E | F]:
         return self
 
     def on_failure[F = Never](
-        self, step: Callable[[E], Result[object, F] | object]
+        self, step: Callable[[E], Result[object, F]]
     ) -> Result[T, E | F]:
-        return _unless_failed(outcome(step(self._error)), kept=self)
+        return _unless_failed(step(self._error), kept=self)
 
 
 def _continued[A, U, F](
@@ -341,21 +341,28 @@ def raised[T, E](found: Result[T, E], /) -> T:
             raise FailureError(error=found.error)
 
 
-type Catch[X] = type[X] | Sequence[type[X]]
+@final
+class Catching[X: Exception]:
+    __slots__: Sequence[str] = ("_kinds",)
+
+    def __init__(self, kinds: tuple[type[X], ...], /) -> None:
+        self._kinds: Final = kinds
+
+    def __call__[**P, T, E = Never](
+        self, work: Callable[P, Result[T, E] | T], /
+    ) -> Callable[P, Result[T, E | X]]:
+        @wraps(work)
+        def made(*args: P.args, **kwargs: P.kwargs) -> Result[T, E | X]:
+            try:
+                return outcome(work(*args, **kwargs))
+            except self._kinds as error:
+                return Err(error)
+
+        return made
 
 
-def kinds[X](catch: Catch[X]) -> tuple[type[X], ...]:
-    return tuple(catch) if isinstance(catch, Sequence) else (catch,)
-
-
-def caught[T, X: Exception, E = Never](
-    work: Callable[[], Result[T, E] | T], /, *, catch: Catch[X]
-) -> Result[T, E | X]:
-    listed = kinds(catch)
-    try:
-        return outcome(work())
-    except listed as error:
-        return Err(error)
+def catching[X: Exception](*kinds: type[X]) -> Catching[X]:
+    return Catching(kinds)
 
 
 class _Failing[X](Protocol):

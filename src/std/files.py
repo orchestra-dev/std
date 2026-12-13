@@ -12,7 +12,7 @@ lazy from os import PathLike
 
 from std.effect import Effect, Scope, effect, threaded
 from std.record import record
-from std.result import Defect, Err, Ok, Result, caught
+from std.result import Defect, Err, Ok, Result, catching
 
 _poll_seconds: Final = 0.05
 
@@ -53,7 +53,7 @@ def locked(
     path: str | PathLike[str], /, *, shared: bool = False, wait: bool = True
 ) -> Effect[None, Held | OSError, Scope]:
     opened = threaded(
-        partial(os.open, path, O_RDWR | O_CREAT, 0o644), catch=OSError
+        partial(os.open, path, O_RDWR | O_CREAT, 0o644), catching=OSError
     )
     taken = partial(_taken, path=Path(path), shared=shared, wait=wait)
     held = opened.released(
@@ -67,7 +67,7 @@ def _made(prefix: str) -> Path:
 
 
 def temp_directory(*, prefix: str = "std-") -> Result[Path, OSError]:
-    return caught(partial(_made, prefix), catch=OSError)
+    return catching(OSError)(_made)(prefix)
 
 
 def _removed_unless(

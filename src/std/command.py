@@ -122,7 +122,7 @@ def command_lines(
     cwd: Path | None = None,
     env: Mapping[str, str] | None = None,
 ) -> Stream[str, CommandFailed | OSError]:
-    errors = entered(TemporaryFile, catch=OSError)
+    errors = entered(TemporaryFile, catching=OSError)
     lines = partial(_lines, argv=argv, cwd=cwd, env=env)
     return scoped(streamed(errors) >> lines)
 
