@@ -16,11 +16,13 @@ from contextlib import AbstractAsyncContextManager
 from contextvars import Context, ContextVar
 from functools import partial, wraps
 from itertools import accumulate, chain, repeat, takewhile
+from operator import attrgetter
 from secrets import token_hex
 from time import time_ns
 from typing import Final, Never, Protocol, Self, TypeIs, final, overload
 lazy from asyncio import Task
 lazy from collections.abc import (
+    AsyncGenerator,
     Awaitable,
     Callable,
     Generator,
@@ -1106,7 +1108,13 @@ def _kept_on(_: Result[object, object]) -> bool:
 
 
 type _Numbered[T, E] = tuple[int, Effect[T, E, object] | Result[T, E]]
-type _Finished[T, E] = FrozenList[tuple[int, Result[T, E]]]
+
+
+@final
+@record
+class _Done[T, E]:
+    index: int
+    result: Result[T, E]
 
 
 async def _worked[T, E](
@@ -1114,31 +1122,34 @@ async def _worked[T, E](
     *,
     gate: StartGate,
     stops: Callable[[Result[T, E]], bool],
-) -> _Finished[T, E]:
-    finished = list[tuple[int, Result[T, E]]]()
+) -> AsyncGenerator[_Done[T, E]]:
     for index, item in queued:
         await passed(gate)
-        finished.append((index, result := await item))
+        yield _Done(index=index, result=(result := await item))
         if stops(result):
-            break
-    return FrozenList(finished)
+            return
 
 
-def _stopping[T, E](
-    finished: _Finished[T, E], *, stops: Callable[[Result[T, E]], bool]
-) -> bool:
-    return any(stops(result) for _, result in finished[-1:])
+async def _worker[T, E](
+    queued: Iterator[_Numbered[T, E]],
+    *,
+    gate: StartGate,
+    stops: Callable[[Result[T, E]], bool],
+) -> FrozenList[_Done[T, E]]:
+    return FrozenList([
+        done async for done in _worked(queued, gate=gate, stops=stops)
+    ])
 
 
 async def _stopped[T, E](
-    workers: Sequence[Task[_Finished[T, E]]],
+    workers: Sequence[Task[FrozenList[_Done[T, E]]]],
     *,
     stops: Callable[[Result[T, E]], bool],
 ) -> None:
-    async for done in as_completed(workers):
-        if _stopping(done.result(), stops=stops):
-            for worker in workers:
-                _ = worker.cancel()
+    async for worker in as_completed(workers):
+        if any(stops(done.result) for done in worker.result()):
+            for each in workers:
+                _ = each.cancel()
             return
 
 
@@ -1148,12 +1159,12 @@ async def _together[T, E](
     at_once: int,
     gate: StartGate,
     stops: Callable[[Result[T, E]], bool],
-) -> Sequence[Task[_Finished[T, E]]] | BaseException:
+) -> Sequence[Task[FrozenList[_Done[T, E]]]] | BaseException:
     queued = enumerate(found)
     try:
         async with TaskGroup() as group:
             workers = FrozenList(
-                group.create_task(_worked(queued, gate=gate, stops=stops))
+                group.create_task(_worker(queued, gate=gate, stops=stops))
                 for _ in range(min(at_once, len(found)))
             )
             await _stopped(workers, stops=stops)
@@ -1162,18 +1173,19 @@ async def _together[T, E](
     return workers
 
 
-def _index[T, E](finished: tuple[int, Result[T, E]]) -> int:
-    index, _ = finished
-    return index
-
-
 def _in_order[T, E](
-    workers: Sequence[Task[_Finished[T, E]]],
+    workers: Sequence[Task[FrozenList[_Done[T, E]]]],
 ) -> Iterator[Result[T, E]]:
     kept = chain.from_iterable(
         worker.result() for worker in workers if not worker.cancelled()
     )
-    return (result for _, result in sorted(kept, key=_index))
+    return (done.result for done in sorted(kept, key=attrgetter("index")))
+
+
+def _bounded(at_once: int | None) -> int | None:
+    if at_once is not None and at_once < 1:
+        raise ValueError(at_once)
+    return at_once
 
 
 async def _finished_together[T, E](
@@ -1216,7 +1228,12 @@ def collected[T, E, R = Never](
     spaced: float = 0,
 ) -> Effect[FrozenList[T], E, R]:
     return Effect(
-        partial(_collected, FrozenList(found), at_once=at_once, spaced=spaced)
+        partial(
+            _collected,
+            FrozenList(found),
+            at_once=_bounded(at_once),
+            spaced=spaced,
+        )
     )
 
 
@@ -1243,7 +1260,12 @@ def partitioned[T, E, R = Never](
     spaced: float = 0,
 ) -> Effect[Partition[T, E], Never, R]:
     return Effect(
-        partial(_partitioned, FrozenList(found), at_once=at_once, spaced=spaced)
+        partial(
+            _partitioned,
+            FrozenList(found),
+            at_once=_bounded(at_once),
+            spaced=spaced,
+        )
     )
 
 
