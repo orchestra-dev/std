@@ -1,18 +1,32 @@
+from asyncio import sleep
 from collections.abc import Callable
 from functools import partial
 from os import getpid, kill
+from pathlib import Path
 from sys import stdout
+from time import perf_counter
 from typing import Final, Never
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.decode import encoded_json
-from std.effect import Effect, Exit, Random, Steps, collected, do, each, settled
-from std.result import Ok, Result
+from std.effect import (
+    Effect,
+    Exit,
+    Random,
+    Steps,
+    collected,
+    do,
+    each,
+    effect,
+    settled,
+)
+from std.result import Err, Ok, Result
 from std.runtime import run
 from std.schedule import Spaced, Times
 from std.stream import streamed
 from tests.moved_steps import (
     WORK,
+    Cancelling,
     Where,
     made_later,
     moving,
@@ -29,6 +43,9 @@ from tests.moved_steps import (
 lazy from tests.parent_only import where_imported_here
 
 WARMING: Final = Spaced(seconds=0.01) & Times(count=3000)
+HELD_WORK: Final = WORK * 1000
+PROMPT_SECONDS: Final = 5.0
+SIBLING_SECONDS: Final = 0.5
 
 
 @do
@@ -117,6 +134,85 @@ def first_batch(main: int) -> Result[FrozenList[tuple[Where, int]], Never]:
     return run(settled(Ok((main,) * 4)) >> each(where_and_worked))
 
 
+def children(main: int) -> frozenset[int]:
+    listed = (
+        found.read_text(encoding="ascii").split()
+        for found in Path(f"/proc/{main}/task").glob("*/children")
+    )
+    return frozenset(int(pid) for pids in listed for pid in pids)
+
+
+def held() -> Effect[int, Never]:
+    return settled(Ok(HELD_WORK)) >> worked
+
+
+@effect
+async def failed_after(seconds: float) -> Result[int, str]:
+    return await sleep(seconds, Err("failed"))
+
+
+@effect
+async def won_after(seconds: float) -> Result[int, Never]:
+    return await sleep(seconds, Ok(-1))
+
+
+def cancelled() -> FrozenOrderedDict[str, Effect[object, object]]:
+    return FrozenOrderedDict((
+        ("limited on a moved step", held().limited(seconds=0.05)),
+        (
+            "failing sibling in collected",
+            collected((held(), held(), failed_after(SIBLING_SECONDS))),
+        ),
+        ("lost race", held() ^ won_after(SIBLING_SECONDS)),
+    ))
+
+
+def place(found: tuple[Where, int]) -> Where:
+    placed, _ = found
+    return placed
+
+
+@do
+def after_cancelling(
+    flow: Effect[object, object], *, main: int
+) -> Steps[Cancelling, Never]:
+    before = children(main)
+    began = perf_counter()
+    ended = yield from flow.exited()
+    seconds = perf_counter() - began
+    killed = FrozenList(pid for pid in before - children(main) if gone(pid))
+    following = yield from settled(Ok((main,) * len(before))) >> each(
+        where_and_worked
+    )
+    return Cancelling(
+        ended=repr(ended),
+        prompt=seconds < PROMPT_SECONDS,
+        killed=len(killed),
+        following=FrozenList(place(found) for found in following),
+        replaced=len(children(main)) == len(before),
+    )
+
+
+def named(found: Cancelling, *, name: str) -> tuple[str, str]:
+    encoded = encoded_json(found, schema=Cancelling)
+    assert isinstance(encoded, Ok)
+    return name, encoded.value
+
+
+@do
+def cancellations(main: int) -> Steps[FrozenList[tuple[str, str]], Never]:
+    _ = yield from settled(Ok(WORK)) >> worked
+    return (
+        yield from collected(
+            (
+                after_cancelling(flow, main=main) >> partial(named, name=name)
+                for name, flow in cancelled().items()
+            ),
+            at_once=1,
+        )
+    )
+
+
 def labelled(found: Exit[object, object], *, name: str) -> tuple[str, str]:
     return name, repr(found)
 
@@ -137,11 +233,16 @@ def placement_report() -> str:
         )
     )
     limited = run(twice(settled(Ok(main)) >> where), core_limit=1)
-    found = FrozenOrderedDict(ran.value) | FrozenOrderedDict((
-        ("worker gone", repr(worker_gone(main))),
-        ("each over slow inputs", repr(batch)),
-        ("core limit 1", repr(limited)),
-    ))
+    cancelling = run(warmed(cancellations(main), main=main))
+    found = (
+        FrozenOrderedDict(ran.value)
+        | FrozenOrderedDict(cancelling.value)
+        | FrozenOrderedDict((
+            ("worker gone", repr(worker_gone(main))),
+            ("each over slow inputs", repr(batch)),
+            ("core limit 1", repr(limited)),
+        ))
+    )
     encoded = encoded_json(found, schema=FrozenOrderedDict[str, str])
     assert isinstance(encoded, Ok)
     return encoded.value
