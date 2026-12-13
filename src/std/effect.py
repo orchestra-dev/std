@@ -801,7 +801,7 @@ def _present(stage: _Stage | None) -> TypeIs[_Stage]:
     return stage is not None
 
 
-def _in_order(last: _Stage) -> Sequence[_Stage]:
+def _stages_up_to(last: _Stage) -> Sequence[_Stage]:
     walked = takewhile(
         _present, accumulate(repeat(None), _earlier, initial=last)
     )
@@ -820,7 +820,7 @@ class _Chain[T, E]:
 
     async def __call__(self) -> Result[T, E]:
         results = Context()
-        for stage in _in_order(self._last):
+        for stage in _stages_up_to(self._last):
             await stage.advanced(results)
         return results[self._ended]
 
@@ -853,6 +853,26 @@ async def _merged[T, E](found: Effect[T, E, object]) -> Ok[T | E]:
     return (await found).merged()
 
 
+async def _handled[X, U, F](
+    caught: X,
+    *,
+    handle: Callable[[X], Effect[U, F, object] | Result[U, F] | U]
+    | Effect[U, F, object]
+    | Result[U, F],
+) -> Result[U, F]:
+    return await _applied(caught, step=handle)
+
+
+async def _handled_if_caught[U, F, Rest](
+    split: Result[Awaitable[Result[U, F]], Rest],
+) -> Result[U, F | Rest]:
+    match split:
+        case Ok(handled):
+            return await handled
+        case uncaught:
+            return Err(uncaught.error)
+
+
 async def _caught[T, U, X, F, Rest](
     first: Effect[T, X | Rest, object],
     *,
@@ -865,7 +885,9 @@ async def _caught[T, U, X, F, Rest](
         case Ok(value):
             return Ok(value)
         case failure:
-            return await _next(Err(failure.error).on(kind) | Ok, step=handle)
+            return await _handled_if_caught(
+                Err(failure.error).on(kind) | partial(_handled, handle=handle)
+            )
 
 
 def _cancelled_from_outside() -> bool:
