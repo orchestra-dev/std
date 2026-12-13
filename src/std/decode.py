@@ -207,7 +207,7 @@ def _has_non_json_number(text: str) -> bool:
     )
 
 
-def decoded_json[T](text: str, *, schema: type[T]) -> Result[T, Malformed]:
+def decoded_json[T](text: str, schema: type[T], /) -> Result[T, Malformed]:
     if _has_non_json_number(text):
         return Err(Malformed(message="Invalid JSON number literal"))
     return _adapter(schema) >> partial(_json_decoded, text=text, schema=schema)
@@ -227,7 +227,7 @@ def _json_decoded[T](
         )
 
 
-def validated[T](value: object, *, schema: type[T]) -> Result[T, Malformed]:
+def validated[T](value: object, schema: type[T], /) -> Result[T, Malformed]:
     return _validated(value, schema=schema, origin="data")
 
 
@@ -261,7 +261,7 @@ def _validated_by[T](
 
 
 def decoded_toml[T](
-    text: str | bytes, *, schema: type[T]
+    text: str | bytes, schema: type[T], /
 ) -> Result[T, Malformed]:
     return _utf8(text) >> partial(_toml_decoded, schema=schema)
 

@@ -15,7 +15,7 @@ class RandomPort(Protocol):
 
 
 class Schedule(Protocol):
-    def delays(self, *, random: RandomPort) -> Iterator[float]: ...
+    def delays(self, random: RandomPort, /) -> Iterator[float]: ...
 
     def __and__(self, other: Schedule) -> Both:
         return Both(left=self, right=other)
@@ -39,7 +39,7 @@ class Spaced(Schedule):
     seconds: float
 
     @override
-    def delays(self, *, random: RandomPort) -> Iterator[float]:
+    def delays(self, random: RandomPort, /) -> Iterator[float]:
         return repeat(self.seconds)
 
 
@@ -50,7 +50,7 @@ class Exponential(Schedule):
     factor: float = 2.0
 
     @override
-    def delays(self, *, random: RandomPort) -> Iterator[float]:
+    def delays(self, random: RandomPort, /) -> Iterator[float]:
         return accumulate(repeat(self.factor), mul, initial=self.seconds)
 
 
@@ -60,7 +60,7 @@ class Times(Schedule):
     count: int
 
     @override
-    def delays(self, *, random: RandomPort) -> Iterator[float]:
+    def delays(self, random: RandomPort, /) -> Iterator[float]:
         return repeat(0.0, self.count)
 
 
@@ -71,11 +71,11 @@ class Both(Schedule):
     right: Schedule
 
     @override
-    def delays(self, *, random: RandomPort) -> Iterator[float]:
+    def delays(self, random: RandomPort, /) -> Iterator[float]:
         return map(
             max,
-            self.left.delays(random=random),
-            self.right.delays(random=random),
+            self.left.delays(random),
+            self.right.delays(random),
             strict=False,
         )
 
@@ -87,12 +87,12 @@ class Either(Schedule):
     right: Schedule
 
     @override
-    def delays(self, *, random: RandomPort) -> Iterator[float]:
+    def delays(self, random: RandomPort, /) -> Iterator[float]:
         return map(
             min,
             zip_longest(
-                self.left.delays(random=random),
-                self.right.delays(random=random),
+                self.left.delays(random),
+                self.right.delays(random),
                 fillvalue=inf,
             ),
         )
@@ -105,10 +105,8 @@ class Then(Schedule):
     then: Schedule
 
     @override
-    def delays(self, *, random: RandomPort) -> Iterator[float]:
-        return chain(
-            self.first.delays(random=random), self.then.delays(random=random)
-        )
+    def delays(self, random: RandomPort, /) -> Iterator[float]:
+        return chain(self.first.delays(random), self.then.delays(random))
 
 
 @final
@@ -118,10 +116,8 @@ class Capped(Schedule):
     seconds: float
 
     @override
-    def delays(self, *, random: RandomPort) -> Iterator[float]:
-        return map(
-            min, self.schedule.delays(random=random), repeat(self.seconds)
-        )
+    def delays(self, random: RandomPort, /) -> Iterator[float]:
+        return map(min, self.schedule.delays(random), repeat(self.seconds))
 
 
 def _jittered(delay: float, *, random: RandomPort) -> float:
@@ -134,8 +130,8 @@ class Jittered(Schedule):
     schedule: Schedule
 
     @override
-    def delays(self, *, random: RandomPort) -> Iterator[float]:
+    def delays(self, random: RandomPort, /) -> Iterator[float]:
         return (
             _jittered(delay, random=random)
-            for delay in self.schedule.delays(random=random)
+            for delay in self.schedule.delays(random)
         )
