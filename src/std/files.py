@@ -79,7 +79,8 @@ def _decoded_at[T](
 
 
 def read_toml[T](
-    path: Path, schema: type[T], /
+    path: str | PathLike[str], schema: type[T], /
 ) -> Effect[T, Malformed | OSError]:
-    read = threaded(path.read_bytes, catching=OSError)
-    return read >> partial(_decoded_at, path=path, schema=schema)
+    found = Path(path)
+    read = threaded(found.read_bytes, catching=OSError)
+    return read >> partial(_decoded_at, path=found, schema=schema)
