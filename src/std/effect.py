@@ -68,7 +68,7 @@ class Cancelled: ...
 
 type Exit[T, E] = Result[T, E] | Defect | Cancelled
 type Ending = Exit[None, object]
-type Catch[X] = type[X] | Sequence[type[X]]
+type Catch[X] = type[X] | tuple[type[X], ...]
 
 
 @final
@@ -707,13 +707,13 @@ async def _caught_by[T, E, X: Exception](
     return (await _awaited(work, catching=catching)) >> outcome
 
 
-class _Catching[X](Protocol):
+class Catching[X](Protocol):
     def __call__[**P, T, E = Never](
         self, work: Callable[P, Awaitable[Result[T, E] | T]]
     ) -> Callable[P, Effect[T, E | X]]: ...
 
 
-def _catching_effects[X: Exception](catching: Catch[X]) -> _Catching[X]:
+def catching[X: Exception](*kinds: type[X]) -> Catching[X]:
     def decorate[**P, T, E = Never](
         work: Callable[P, Awaitable[Result[T, E] | T]],
     ) -> Callable[P, Effect[T, E | X]]:
@@ -721,9 +721,7 @@ def _catching_effects[X: Exception](catching: Catch[X]) -> _Catching[X]:
         def made(*args: P.args, **kwargs: P.kwargs) -> Effect[T, E | X]:
             return Effect(
                 partial(
-                    _caught_by,
-                    partial(work, *args, **kwargs),
-                    catching=catching,
+                    _caught_by, partial(work, *args, **kwargs), catching=kinds
                 )
             )
 
@@ -742,21 +740,14 @@ def effect[**P, T, E](
 def effect[X: DataclassInstance](*, failing: type[X]) -> _Effecting[X]: ...
 
 
-@overload
-def effect[X: Exception](*, catching: Catch[X]) -> _Catching[X]: ...
-
-
-def effect[**P, T, E, X: DataclassInstance, C: Exception](
+def effect[**P, T, E, X: DataclassInstance](
     work: Callable[P, Awaitable[Result[T, E]]] | None = None,
     /,
     *,
     failing: type[X] | None = None,
-    catching: Catch[C] | None = None,
 ) -> object:
     if failing is not None:
         return _failing_effects(failing)
-    if catching is not None:
-        return _catching_effects(catching)
     if work is not None:
         return _effects(work)
     return _effects
@@ -1015,17 +1006,12 @@ def threaded[T, E, X: Exception](
     return Effect(partial(_threaded, work, catching=catching))
 
 
-def _kinds[X](catching: Catch[X]) -> tuple[type[X], ...]:
-    return tuple(catching) if isinstance(catching, Sequence) else (catching,)
-
-
 async def _awaited[T, X: Exception](
     work: Callable[[], Awaitable[T]], *, catching: Catch[X]
 ) -> Result[T, X]:
-    listed = _kinds(catching)
     try:
         return Ok(await work())
-    except listed as error:
+    except catching as error:
         return Err(error)
 
 
