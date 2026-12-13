@@ -4,6 +4,7 @@ from asyncio import (
     CancelledError,
     Future,
     Queue,
+    all_tasks,
     get_running_loop,
     sleep,
 )
@@ -456,6 +457,27 @@ def test_gathered_runs_no_more_effects_at_once_than_its_bound() -> None:
         collected(map(partial(logged, log=log), (2, 0, 1)), at_once=1)
     ) == Ok(FrozenList((2, 0, 1)))
     assert most_at_once(log) == 1
+
+
+@effect
+async def tasks_alive(_: int, *, alive: Queue[int]) -> Result[int, Never]:
+    alive.put_nowait(len(all_tasks()))
+    return await sleep(0, Ok(0))
+
+
+def most_tasks_alive(inputs: int, *, at_once: int) -> int:
+    alive: Queue[int] = Queue()
+    _ = run(
+        collected(
+            map(partial(tasks_alive, alive=alive), range(inputs)),
+            at_once=at_once,
+        )
+    )
+    return max(alive.get_nowait() for _ in range(alive.qsize()))
+
+
+def test_gathered_starts_no_more_tasks_than_its_bound() -> None:
+    assert most_tasks_alive(40, at_once=2) == most_tasks_alive(2, at_once=2)
 
 
 def test_gathered_holds_every_value_in_order() -> None:
