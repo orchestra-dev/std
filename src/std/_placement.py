@@ -15,7 +15,7 @@ from functools import partial
 from inspect import isasyncgenfunction, iscoroutinefunction, unwrap
 from itertools import islice
 from sys import stdlib_module_names
-from types import FunctionType, MethodType
+from types import BuiltinFunctionType, FunctionType, MethodType
 from typing import (
     Annotated,
     Final,
@@ -36,6 +36,27 @@ type SampleKey = tuple[str, str]
 
 @final
 class _Undeclared: ...
+
+
+@final
+class Staying:
+    __slots__: Sequence[str] = ("steps",)
+
+    def __init__(self) -> None:
+        self.steps: frozendict[object, None] = frozendict()
+
+
+staying: Final = Staying()
+
+
+def stay(step: object) -> None:
+    match step:
+        case BuiltinFunctionType() | type():
+            staying.steps |= {step: None}
+        case FunctionType() if "<locals>" not in step.__qualname__:
+            staying.steps |= {step: None}
+        case _:
+            pass
 
 
 def may_move(step: object) -> bool:

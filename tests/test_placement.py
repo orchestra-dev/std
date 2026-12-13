@@ -56,6 +56,12 @@ def test_a_step_that_may_run_work_or_is_fast_stays_in_place(
     assert placed.get(name) == repr(Ok("in place"))
 
 
+def test_a_slow_step_defined_in_the_main_module_moves(
+    placed: Mapping[str, str],
+) -> None:
+    assert placed.get("defined in the main module") == repr(Ok("moved"))
+
+
 def test_ok_and_err_records_come_back_equal_from_a_moved_step(
     placed: Mapping[str, str],
 ) -> None:

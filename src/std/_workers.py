@@ -8,26 +8,42 @@ from asyncio import (
     wait,
 )
 from functools import partial
-from multiprocessing import get_context
 from multiprocessing.connection import Connection
-from socket import socketpair
-from sys import getprofile, gettrace, monitoring
-from time import thread_time
+from multiprocessing.spawn import get_preparation_data, prepare
+from os import (
+    POSIX_SPAWN_DUP2,
+    close,
+    environ,
+    kill,
+    pathsep,
+    pipe,
+    posix_spawn,
+    waitpid,
+)
+from signal import SIGKILL
+from sys import executable, getprofile, gettrace, monitoring, path
+from time import perf_counter, thread_time
 from typing import Final, Never, TypeIs, final
-lazy from collections.abc import Awaitable, Callable, Sequence
-lazy from multiprocessing.context import ForkServerProcess
+lazy from collections.abc import Awaitable, Callable, Mapping, Sequence
 
 from std._cores import held_slots
-from std._placement import SampleKey, may_move, sample_key, should_move
+from std._placement import (
+    RECENT_SAMPLES,
+    SampleKey,
+    may_move,
+    sample_key,
+    should_move,
+    stay,
+)
 from std._scope import Opened, off_the_loop, placement, released_after, within
 from std.collections import FrozenList, FrozenOrderedDict
-from std.effect import Effect
+from std.effect import Effect, threaded
 from std.result import Err, Ok, Result, catching
 
-CROSSING_SECONDS: Final = 0.0002
 FIRST_SAMPLE_SECONDS: Final = 0.005
+READY_SECONDS: Final = 30.0
 _MONITORING_TOOLS: Final = range(6)
-_context: Final = get_context("forkserver")
+_WORKER_MODULE: Final = "std._worker"
 
 type _Connection = Connection[object, object]
 
@@ -91,11 +107,23 @@ def _sent(connection: _Connection, answer: object) -> bool:
     return isinstance(catching(Exception)(connection.send)(answer), Ok)
 
 
-def served(connection: _Connection) -> None:
+def _prepared(requests: _Connection) -> None:
+    match requests.recv():
+        case _Preparation() as preparation:
+            prepare(preparation.data)
+        case _:
+            pass
+
+
+def served(arguments: Sequence[str]) -> None:
     _ = off_the_loop.set(True)
-    while (answer := _next_answer(connection)) is not None:
-        if not _sent(connection, answer):
-            connection.send(_Refused())
+    _, reading, writing = arguments
+    requests: _Connection = Connection(int(reading), writable=False)
+    replies: _Connection = Connection(int(writing), readable=False)
+    _ = catching(Exception)(_prepared)(requests)
+    while (answer := _next_answer(requests)) is not None:
+        if not _sent(replies, answer):
+            replies.send(_Refused())
 
 
 def _observed() -> bool:
@@ -108,20 +136,152 @@ def _observed() -> bool:
 
 @final
 class _Worker:
-    __slots__: Sequence[str] = ("connection", "process")
+    __slots__: Sequence[str] = ("pid", "replies", "requests")
 
     def __init__(
-        self, *, process: ForkServerProcess, connection: _Connection
+        self, *, pid: int, requests: _Connection, replies: _Connection
     ) -> None:
-        self.process: Final = process
-        self.connection: Final = connection
+        self.pid: Final = pid
+        self.requests: Final = requests
+        self.replies: Final = replies
+
+
+def _killed(pid: int) -> None:
+    kill(pid, SIGKILL)
+
+
+def _reaped(pid: int) -> None:
+    _ = waitpid(pid, 0)
 
 
 def _stopped(worker: _Worker) -> None:
-    worker.connection.close()
-    worker.process.kill()
-    worker.process.join()
-    worker.process.close()
+    worker.requests.close()
+    worker.replies.close()
+    _ = catching(ProcessLookupError)(partial(_killed, worker.pid))()
+    _ = catching(ChildProcessError)(partial(_reaped, worker.pid))()
+
+
+def _all_stopped(workers: Sequence[_Worker]) -> None:
+    for worker in workers:
+        _stopped(worker)
+
+
+def _worker_environment() -> Mapping[str, str]:
+    found = pathsep.join(folder for folder in path if folder)
+    return environ | {"PYTHONPATH": found}
+
+
+def _spawned(*, reading: int, writing: int) -> int:
+    return posix_spawn(
+        executable,
+        (executable, "-m", _WORKER_MODULE, str(reading), str(writing)),
+        _worker_environment(),
+        file_actions=(
+            (POSIX_SPAWN_DUP2, reading, reading),
+            (POSIX_SPAWN_DUP2, writing, writing),
+        ),
+    )
+
+
+def _one_started(preparation: _Preparation) -> _Worker | None:
+    their_requests, our_requests = pipe()
+    our_replies, their_replies = pipe()
+    spawned = catching(OSError)(
+        partial(_spawned, reading=their_requests, writing=their_replies)
+    )()
+    close(their_requests)
+    close(their_replies)
+    match spawned:
+        case Ok(pid):
+            worker = _Worker(
+                pid=pid,
+                requests=Connection(our_requests, readable=False),
+                replies=Connection(our_replies, writable=False),
+            )
+            _ = _sent(worker.requests, preparation)
+            return worker
+        case _:
+            close(our_requests)
+            close(our_replies)
+            return None
+
+
+@final
+class _Preparation:
+    __slots__: Sequence[str] = ("data",)
+
+    def __init__(self, data: Mapping[str, object], /) -> None:
+        self.data: Final = data
+
+
+def _preparation_data() -> Mapping[str, object]:
+    return get_preparation_data("std-worker")
+
+
+def _preparation() -> _Preparation:
+    found = _preparation_data()
+    return _Preparation(
+        FrozenOrderedDict(
+            (name, value) for name, value in found.items() if name != "authkey"
+        )
+    )
+
+
+def _started(count: int) -> FrozenList[_Worker]:
+    preparation = _preparation()
+    started = (_one_started(preparation) for _ in range(count))
+    return FrozenList(worker for worker in started if worker is not None)
+
+
+def _round_trip(worker: _Worker) -> float | None:
+    began = perf_counter()
+    worker.requests.send(int)
+    if not worker.replies.poll(READY_SECONDS):
+        return None
+    _ = worker.replies.recv()
+    return perf_counter() - began
+
+
+def _crossing(worker: _Worker) -> float | None:
+    return _round_trip(worker) if _round_trip(worker) is not None else None
+
+
+@final
+class _Pool:
+    __slots__: Sequence[str] = ("capacity", "crossing", "workers")
+
+    def __init__(
+        self,
+        *,
+        workers: Sequence[_Worker],
+        crossing: float | None,
+        capacity: int,
+    ) -> None:
+        self.workers: Final = FrozenList(workers)
+        self.crossing: Final = crossing
+        self.capacity: Final = capacity
+
+
+_no_pool: Final = _Pool(workers=FrozenList(), crossing=None, capacity=0)
+
+
+def _spawned_pool(count: int) -> _Pool:
+    match workers := _started(count):
+        case (first, *_):
+            measured = catching(OSError, EOFError)(partial(_crossing, first))()
+        case _:
+            return _Pool(workers=workers, crossing=None, capacity=count)
+    match measured:
+        case Ok(float() as crossing):
+            return _Pool(workers=workers, crossing=crossing, capacity=count)
+        case _:
+            _all_stopped(workers)
+            return _no_pool
+
+
+def _woken(ready: Future[None]) -> None:
+    if not ready.done():
+        ready.set_result(None)
 
 
 def _ready[T](found: T) -> Future[T]:
@@ -130,19 +290,13 @@ def _ready[T](found: T) -> Future[T]:
     return ready
 
 
-def _woken(ready: Future[None]) -> None:
-    if not ready.done():
-        ready.set_result(None)
-
-
 @final
 class _Timed:
-    __slots__: Sequence[str] = ("first", "moves", "recent")
+    __slots__: Sequence[str] = ("moves", "recent")
 
     def __init__(self, *, moves: bool) -> None:
         self.moves: bool = moves
         self.recent: FrozenList[float] = FrozenList()
-        self.first: Future[None] | None = None
 
     def sampled(self, seconds: float) -> None:
         self.recent = FrozenList((*self.recent[-2:], seconds))
@@ -161,13 +315,36 @@ class _Timed:
         self.moves = False
         return self.measured(given, step=step)
 
-    def slow(self) -> bool:
-        return not _observed() and should_move(
-            self.recent, crossing=CROSSING_SECONDS
+    def slow(self, crossing: float) -> bool:
+        return not _observed() and should_move(self.recent, crossing=crossing)
+
+    def settled(self, crossing: float | None) -> bool:
+        return not self.moves or (
+            crossing is not None
+            and len(self.recent) >= RECENT_SAMPLES
+            and not should_move(self.recent, crossing=crossing)
         )
 
-    def worth_moving(self) -> bool:
-        return self.moves and (self.slow() or not (self.recent or _observed()))
+
+@final
+class _Known:
+    __slots__: Sequence[str] = ("crossing", "steps")
+
+    def __init__(self) -> None:
+        self.steps: FrozenOrderedDict[SampleKey, _Timed] = FrozenOrderedDict()
+        self.crossing: float | None = None
+
+
+_known: Final = _Known()
+
+
+def _timed(key: SampleKey, *, step: object) -> _Timed:
+    found = _known.steps.get(key)
+    if found is not None:
+        return found
+    made = _Timed(moves=may_move(step))
+    _known.steps |= FrozenOrderedDict(((key, made),))
+    return made
 
 
 def _timed_here[A, T](given: A, *, step: Callable[[A], T], timed: _Timed) -> T:
@@ -175,36 +352,11 @@ def _timed_here[A, T](given: A, *, step: Callable[[A], T], timed: _Timed) -> T:
     return timed.measured(given, step=step)
 
 
-async def _sampled_first[A, T](
-    given: A, /, *, step: Callable[[A], T], timed: _Timed
-) -> T:
-    sampled: Future[None] = get_running_loop().create_future()
-    timed.first = sampled
-    try:
-        return await to_thread(_timed_here, given, step=step, timed=timed)
-    finally:
-        _woken(sampled)
-
-
-def _one_started() -> _Worker | None:
-    mine_end, their_end = socketpair()
-    mine: _Connection = Connection(mine_end.detach())
-    theirs: _Connection = Connection(their_end.detach())
-    process = _context.Process(target=served, args=(theirs,), daemon=True)
-    try:
-        process.start()
-    except OSError:
-        mine.close()
-        return None
-    finally:
-        theirs.close()
-    return _Worker(process=process, connection=mine)
-
-
-def _started(count: int) -> FrozenList[_Worker]:
-    _context.set_forkserver_preload(["std._workers"])
-    started = (_one_started() for _ in range(count))
-    return FrozenList(worker for worker in started if worker is not None)
+def _in_place[A, T](given: A, /, *, step: Callable[[A], T], timed: _Timed) -> T:
+    found = timed.measured(given, step=step)
+    if timed.settled(_known.crossing):
+        stay(step)
+    return found
 
 
 def _no_workers() -> Queue[_Worker | None]:
@@ -214,13 +366,13 @@ def _no_workers() -> Queue[_Worker | None]:
 async def _replied(worker: _Worker) -> Result[object, Exception]:
     loop = get_running_loop()
     ready: Future[None] = loop.create_future()
-    descriptor = worker.connection.fileno()
+    descriptor = worker.replies.fileno()
     loop.add_reader(descriptor, _woken, ready)
     try:
         await ready
     finally:
         _ = loop.remove_reader(descriptor)
-    return catching(Exception)(worker.connection.recv)()
+    return catching(Exception)(worker.replies.recv)()
 
 
 def _returned_by[T](
@@ -236,9 +388,9 @@ class Workers:
         "_granting",
         "_idle",
         "_limit",
+        "_sampling",
         "_scope",
         "_started",
-        "_steps",
     )
 
     def __init__(self, *, scope: Opened, limit: int | None) -> None:
@@ -248,42 +400,88 @@ class Workers:
         self._idle: Queue[_Worker | None] | None = None
         self._capacity: int = 0
         self._started: FrozenList[_Worker] = FrozenList()
-        self._steps: FrozenOrderedDict[SampleKey, _Timed] = FrozenOrderedDict()
+        self._sampling: FrozenOrderedDict[SampleKey, Future[None]] = (
+            FrozenOrderedDict()
+        )
 
     def placed[A, T](
         self, given: A, /, *, step: Callable[[A], T]
     ) -> Awaitable[T] | None:
-        key = sample_key(step)
-        if key is None:
+        match sample_key(step):
+            case None:
+                stay(step)
+                return None
+            case key:
+                timed = _timed(key, step=step)
+        if timed.settled(_known.crossing):
+            stay(step)
             return None
-        timed = self._timed(key, step=step)
-        if not timed.moves:
+        if self._idle is not None and self._capacity == 0:
             return None
-        if not timed.recent:
-            return self._first(given, step=step, timed=timed)
-        if timed.slow():
-            return self._moved(given, step=step, timed=timed)
-        return _ready(timed.measured(given, step=step))
+        return self._placing(given, step=step, key=key, timed=timed)
 
-    def _timed(self, key: SampleKey, *, step: object) -> _Timed:
-        found = self._steps.get(key)
-        if found is not None:
-            return found
-        made = _Timed(moves=may_move(step))
-        self._steps |= FrozenOrderedDict(((key, made),))
-        return made
+    def _placing[A, T](
+        self,
+        given: A,
+        /,
+        *,
+        step: Callable[[A], T],
+        key: SampleKey,
+        timed: _Timed,
+    ) -> Awaitable[T]:
+        crossing = _known.crossing
+        if not timed.recent:
+            return self._first(given, step=step, key=key, timed=timed)
+        if crossing is None:
+            return self._decided(given, step=step, timed=timed)
+        if timed.slow(crossing):
+            return self._moved(given, step=step, timed=timed)
+        return _ready(_in_place(given, step=step, timed=timed))
 
     async def _first[A, T](
-        self, given: A, /, *, step: Callable[[A], T], timed: _Timed
+        self,
+        given: A,
+        /,
+        *,
+        step: Callable[[A], T],
+        key: SampleKey,
+        timed: _Timed,
     ) -> T:
-        match timed.first:
+        match self._sampling.get(key):
             case None:
-                return await _sampled_first(given, step=step, timed=timed)
+                return await self._sampled_first(
+                    given, step=step, key=key, timed=timed
+                )
             case running:
                 _ = await wait((running,), timeout=FIRST_SAMPLE_SECONDS)
-        if timed.worth_moving():
+        return await self._decided(given, step=step, timed=timed)
+
+    async def _sampled_first[A, T](
+        self,
+        given: A,
+        /,
+        *,
+        step: Callable[[A], T],
+        key: SampleKey,
+        timed: _Timed,
+    ) -> T:
+        sampled: Future[None] = get_running_loop().create_future()
+        self._sampling |= FrozenOrderedDict(((key, sampled),))
+        try:
+            return await to_thread(_timed_here, given, step=step, timed=timed)
+        finally:
+            _woken(sampled)
+
+    async def _decided[A, T](
+        self, given: A, /, *, step: Callable[[A], T], timed: _Timed
+    ) -> T:
+        if timed.moves and not (timed.recent or _observed()):
             return await self._moved(given, step=step, timed=timed)
-        return timed.measured(given, step=step)
+        _ = await self._opened()
+        crossing = _known.crossing
+        if crossing is not None and timed.moves and timed.slow(crossing):
+            return await self._moved(given, step=step, timed=timed)
+        return _in_place(given, step=step, timed=timed)
 
     async def _moved[A, T](
         self, given: A, /, *, step: Callable[[A], T], timed: _Timed
@@ -308,7 +506,7 @@ class Workers:
     async def _asked(
         self, worker: _Worker, *, call: Callable[[], object]
     ) -> object:
-        if not _sent(worker.connection, call):
+        if not _sent(worker.requests, call):
             self._returned(worker)
             return _Refused()
         try:
@@ -338,8 +536,8 @@ class Workers:
                 return worker
 
     async def _hired_new(self, idle: Queue[_Worker | None]) -> _Worker | None:
-        match await to_thread(_started, 1):
-            case (worker,):
+        match await threaded(partial(_started, 1), catching=OSError):
+            case Ok((worker,)):
                 self._started = FrozenList((*self._started, worker))
                 return worker
             case _:
@@ -370,17 +568,28 @@ class Workers:
                 case Queue() as idle:
                     return idle
                 case None:
-                    count = max(await self._granted(), 0)
-                    started = await to_thread(_started, count)
-                    self._started = started
-                    self._capacity = count
-                    idle = _no_workers()
-                    for worker in started:
-                        idle.put_nowait(worker)
-                    for _ in range(count - len(started)):
-                        idle.put_nowait(None)
-                    self._idle = idle
-                    return idle
+                    return self._filled(await self._pool())
+
+    async def _pool(self) -> _Pool:
+        count = max(await self._granted(), 0)
+        match await threaded(partial(_spawned_pool, count), catching=OSError):
+            case Ok(pool):
+                return pool
+            case _:
+                return _no_pool
+
+    def _filled(self, pool: _Pool) -> Queue[_Worker | None]:
+        self._started = pool.workers
+        self._capacity = pool.capacity
+        if pool.crossing is not None:
+            _known.crossing = pool.crossing
+        idle = _no_workers()
+        for worker in pool.workers:
+            idle.put_nowait(worker)
+        for _ in range(pool.capacity - len(pool.workers)):
+            idle.put_nowait(None)
+        self._idle = idle
+        return idle
 
     async def _granted(self) -> int:
         at_most = self._limit - 1 if self._limit is not None else None
@@ -392,10 +601,11 @@ class Workers:
             case _:
                 return 0
 
-    def stopped(self) -> None:
-        for worker in self._started:
-            _stopped(worker)
+    async def stopped(self) -> None:
+        started = self._started
         self._started = FrozenList()
+        if started:
+            _ = await threaded(partial(_all_stopped, started))
 
 
 async def _with_workers[T, E](
@@ -407,7 +617,7 @@ async def _with_workers[T, E](
         return await found
     finally:
         placement.reset(token)
-        await to_thread(workers.stopped)
+        await workers.stopped()
 
 
 async def ran_on_cores[T, E](

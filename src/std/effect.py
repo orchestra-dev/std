@@ -36,6 +36,7 @@ lazy from types import TracebackType
 lazy from _typeshed import DataclassInstance
 
 import std.result
+from std._placement import staying
 from std._scope import (
     FailedError,
     Opened,
@@ -769,12 +770,26 @@ def _running[T, E](
     return isinstance(found, Effect)
 
 
+def _called[A, U, F](
+    given: A, *, step: Callable[[A], Effect[U, F, object] | Result[U, F] | U]
+) -> Awaitable[Result[U, F]]:
+    found = step(given)
+    if _running(found):
+        return found
+    return outcome(found)
+
+
 def _applied[A, U, F](
     given: A, *, step: Callable[[A], Effect[U, F, object] | Result[U, F] | U]
 ) -> Awaitable[Result[U, F]]:
-    placed = placed_call(given, step=step)
-    if placed is not None:
-        return _settled_after(placed)
+    try:
+        stays = step in staying.steps
+    except TypeError:
+        return _called(given, step=step)
+    if not stays:
+        placed = placed_call(given, step=step)
+        if placed is not None:
+            return _settled_after(placed)
     found = step(given)
     if _running(found):
         return found

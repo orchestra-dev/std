@@ -12,6 +12,7 @@ from std.result import Ok
 from std.runtime import run
 from std.stream import streamed
 from tests.moved_steps import (
+    WORK,
     Where,
     made_later,
     moving,
@@ -21,6 +22,7 @@ from tests.moved_steps import (
     reported_ok,
     staying,
     where,
+    worked,
     worked_out,
     worker_pid,
 )
@@ -44,6 +46,11 @@ def called(found: Callable[[], Where]) -> Where:
     return found()
 
 
+def where_in_main(main: int) -> Where:
+    _ = worked(WORK)
+    return "moved" if getpid() != main else "in place"
+
+
 def where_given(_: object, *, main: int) -> Where:
     return where(main)
 
@@ -57,6 +64,7 @@ def flows(main: int) -> FrozenOrderedDict[str, Effect[object, object]]:
         ("ok record", start >> reported_ok),
         ("err record", start >> reported_err),
         ("raised", start >> raised),
+        ("defined in the main module", start >> where_in_main),
         ("nested run", start >> nested),
         (
             "value that can't cross",
