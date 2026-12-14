@@ -26,6 +26,7 @@ from tests.placing import CLOSURES, QUEUED
 
 ROOT: Final = Path(__file__).parent.parent
 BOOTING: Final = 8
+FEWER_CORES: Final = 3
 
 
 def reported(*, temporary: Path, cores: int, program: Sequence[str]) -> str:
@@ -206,12 +207,13 @@ def test_a_worker_that_never_starts_leaves_every_call_in_place(
     assert text == repr((in_place, in_place))
 
 
+@pytest.mark.parametrize("cores", [BOOTING, FEWER_CORES])
 def test_each_moves_every_call_after_the_first_when_the_boot_is_quicker(
-    tmp_path: Path,
+    cores: int, tmp_path: Path
 ) -> None:
     script = tmp_path / "booting.py"
     _ = copyfile(ROOT / "tests" / "booting.py", script)
-    text = reported(temporary=tmp_path, cores=BOOTING, program=(str(script),))
+    text = reported(temporary=tmp_path, cores=cores, program=(str(script),))
     moved = (Place.MOVED,) * (BOOTING - 1)
     assert text == repr(Ok(FrozenList((Place.IN_PLACE, *moved))))
 

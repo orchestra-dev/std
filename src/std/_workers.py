@@ -6,6 +6,7 @@ from asyncio import (
     get_running_loop,
     timeout_at,
 )
+from contextvars import ContextVar
 from functools import partial
 from multiprocessing.connection import Connection
 from multiprocessing.spawn import get_preparation_data
@@ -47,6 +48,7 @@ _SERVING: Final = (
     f"from sys import argv; from {served.__module__} import"
     f" {served.__qualname__}; {served.__qualname__}(argv)"
 )
+uncounted: Final[ContextVar[bool]] = ContextVar("uncounted", default=False)
 
 
 @final
@@ -70,6 +72,7 @@ def _reaped(pid: int) -> None:
 
 
 def _stopped(worker: _Worker) -> None:
+    _ = get_running_loop().remove_reader(worker.replies.fileno())
     worker.requests.close()
     worker.replies.close()
     _ = catching(ProcessLookupError)(partial(_killed, worker.pid))()
@@ -241,25 +244,19 @@ def _offered(state: _State) -> _Worker | _Busy | _Booting | None:
             return None
 
 
-def _joined(opened: _Open, *, placement: Placement) -> _Open:
-    replied = FrozenList(
-        worker for worker in opened.booting if worker.replies.poll()
+def _joined(opened: _Open, worker: _Worker, *, placement: Placement) -> _Open:
+    answered = _answered(worker) and _crossing_measured(
+        worker, placement=placement
     )
-    answered = FrozenList(
-        worker
-        for worker in replied
-        if _answered(worker) and _crossing_measured(worker, placement=placement)
-    )
-    for worker in replied:
-        if worker in answered:
-            opened.idle.put_nowait(worker)
-        else:
-            _stopped(worker)
+    if answered:
+        opened.idle.put_nowait(worker)
+    else:
+        _stopped(worker)
     return _Open(
         idle=opened.idle,
-        capacity=opened.capacity - len(replied) + len(answered),
+        capacity=opened.capacity if answered else opened.capacity - 1,
         booting=FrozenList(
-            worker for worker in opened.booting if worker not in replied
+            booting for booting in opened.booting if booting is not worker
         ),
     )
 
@@ -349,19 +346,29 @@ class Workers:
 
     async def _hired(self, bound: float) -> _Worker | None:
         deadline = get_running_loop().time() + bound
-        while isinstance(hiring := self._hiring(), _Busy | _Booting):
+        while isinstance(hiring := _offered(self._state), _Busy | _Booting):
             waited = None if isinstance(hiring, _Busy) else deadline
             if not await self._changed_by(waited):
-                return _hired_now(self._hiring())
+                return _hired_now(_offered(self._state))
         return hiring
 
-    def _hiring(self) -> _Worker | _Busy | _Booting | None:
+    def _booted(self, worker: _Worker) -> None:
+        _ = get_running_loop().remove_reader(worker.replies.fileno())
         match self._state:
-            case _Open(booting=booting) as opened if booting:
-                self._state = _joined(opened, placement=self._placement)
+            case _Open() as opened:
+                self._state = _joined(opened, worker, placement=self._placement)
+                self._notified()
             case _:
                 pass
-        return _offered(self._state)
+
+    def _watched(self, booting: Sequence[_Worker]) -> None:
+        loop = get_running_loop()
+        token = uncounted.set(True)
+        try:
+            for worker in booting:
+                loop.add_reader(worker.replies.fileno(), self._booted, worker)
+        finally:
+            uncounted.reset(token)
 
     async def _changed_by(self, deadline: float | None) -> bool:
         changed = self._changed
@@ -388,6 +395,7 @@ class Workers:
             self._closed()
             raise
         booting = _started(capacity)
+        self._watched(booting)
         self._state = _Open(
             idle=_idle_queue(), capacity=len(booting), booting=booting
         )
@@ -441,6 +449,7 @@ class Workers:
         match self._state:
             case _Open(idle=idle, capacity=capacity, booting=booting):
                 replacement = _started(1)
+                self._watched(replacement)
                 self._state = _Open(
                     idle=idle,
                     capacity=capacity - 1 + len(replacement),
