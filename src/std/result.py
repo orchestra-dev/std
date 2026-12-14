@@ -295,6 +295,10 @@ class FailureError(Exception):
     error: object
 
 
+def value[T](found: Result[T, Never], /) -> T:
+    return raised(found)
+
+
 def raised[T, E](found: Result[T, E], /) -> T:
     match found:
         case Ok(value):

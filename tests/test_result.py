@@ -23,6 +23,7 @@ from std.result import (
     partitioned,
     raised,
     refused,
+    value,
 )
 
 
@@ -101,8 +102,9 @@ def test_a_handler_recovers_a_failure_and_keeps_a_value() -> None:
 
 
 def test_a_handler_may_return_a_plain_value() -> None:
-    measured: Result[int, Never] = halved(3) | len
-    assert measured == Ok(8)
+    recovered = value(halved(3) | len)
+    _ = assert_type(recovered, int)
+    assert (recovered, value(halved(8) | len)) == (8, 4)
 
 
 type Fallback = Result[int, Never]
