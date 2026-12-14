@@ -1,5 +1,6 @@
 from collections.abc import Mapping, Sequence
 from dataclasses import FrozenInstanceError
+from errno import ENOENT
 from pathlib import Path
 from shutil import copytree, ignore_patterns
 from sys import executable
@@ -12,7 +13,7 @@ from std.command import command
 from std.decode import decoded_json
 from std.result import Defect, Err, Ok
 from std.runtime import NestedRunError, run
-from tests.losing import Lost, Raising
+from tests.losing import GeneratedReport, Lost, MissingModuleRecovery, Raising
 from tests.moved_steps import WORK, Place, Replaced, Report, moving, staying
 from tests.placing import CLOSURES, QUEUED, SLOW_WORK
 
@@ -36,10 +37,16 @@ def reported(
 @pytest.fixture(scope="module")
 def lost(tmp_path_factory: pytest.TempPathFactory) -> Mapping[str, str]:
     temporary = tmp_path_factory.mktemp("losing")
+    _ = copytree(
+        ROOT / "tests",
+        temporary / "tests",
+        ignore=ignore_patterns("__pycache__"),
+    )
     text = reported(
         temporary=temporary,
         cores=4,
         program=("-m", "tests.losing", str(temporary)),
+        root=temporary,
     )
     decoded = decoded_json(text, FrozenOrderedDict[str, str])
     assert isinstance(decoded, Ok)
@@ -152,6 +159,24 @@ def test_a_step_that_may_not_move_or_cannot_cross_stays_in_place(
 def test_an_unannotated_step_stays_in_place(placed: Mapping[str, str]) -> None:
     refused = FrozenInstanceError(f"cannot delete field {placed.get('main')}")
     assert placed.get("unannotated") == repr(Defect(exception=refused))
+
+
+@pytest.mark.parametrize(
+    ("mode", "where"),
+    [
+        ("control", Place.MOVED),
+        ("profile", Place.IN_PLACE),
+        ("trace", Place.IN_PLACE),
+        ("monitoring", Place.IN_PLACE),
+    ],
+)
+def test_observation_keeps_an_eligible_step_in_the_caller(
+    mode: str, where: Place, tmp_path: Path
+) -> None:
+    found = reported(
+        temporary=tmp_path, cores=4, program=("-m", "tests.placing", mode)
+    )
+    assert found == repr(Ok(Ok(where)))
 
 
 def test_ok_and_err_records_come_back_equal_from_a_moved_step(
@@ -302,7 +327,6 @@ RAN_IN_A_WORKER: Final = FrozenList(((0, Place.IN_PLACE), (1, Place.MOVED)))
         ("exiting_after", lost_in("exiting_after"), RAN_IN_A_WORKER),
         ("unencodable", lost_in("unencodable"), RAN_IN_A_WORKER),
         ("malformed", lost_in("malformed"), RAN_IN_A_WORKER),
-        ("raised_unpicklable", lost_in("raised_unpicklable"), RAN_IN_A_WORKER),
         ("cancelled", "Ok(-1)", RAN_IN_A_WORKER),
     ],
 )
@@ -338,11 +362,8 @@ def test_a_worker_lost_during_each_never_replays_its_call(
 @pytest.mark.parametrize(
     ("step", "raised"),
     [
-        ("refusing", repr(("refusing refused with 1", "refusing", 1))),
-        (
-            "missing",
-            repr(("FileNotFoundError", "[Errno 2] missing: 'missing'")),
-        ),
+        ("missing", repr((ENOENT, "missing", "missing", "1"))),
+        ("declared", repr(("declared", 1))),
     ],
 )
 def test_a_moved_step_ends_in_the_exception_it_raises_as_in_place(
@@ -358,3 +379,102 @@ def test_a_moved_step_ends_in_the_exception_it_raises_as_in_place(
         found.workers_kept,
         found.later,
     ) == (raised, raised, RAN_IN_A_WORKER, True, Place.MOVED)
+
+
+def test_a_missing_worker_module_leaves_healthy_steps_movable(
+    lost: Mapping[str, str],
+) -> None:
+    assert lost.get("missing module") == repr(
+        Ok(
+            MissingModuleRecovery(
+                module="tests.parent_only_steps",
+                first=Place.MOVED,
+                second=Place.MOVED,
+            )
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    ("step", "qualified_type", "message", "cause"),
+    [
+        (
+            "refusing",
+            "tests.lost_steps.RefusedError",
+            "refusing refused with 1",
+            None,
+        ),
+        ("reduced", "tests.lost_steps.ReducedError", "failure 1", None),
+        (
+            "unprintable",
+            "tests.lost_steps.UnprintableError",
+            "<message unavailable>",
+            None,
+        ),
+        (
+            "slotted_declared",
+            "tests.lost_steps.SlottedDeclaredError",
+            "slotted input.csv",
+            None,
+        ),
+        (
+            "mutated_missing",
+            "builtins.FileNotFoundError",
+            "updated: 'input.csv'",
+            None,
+        ),
+        (
+            "mutated_import",
+            "builtins.ModuleNotFoundError",
+            "updated import diagnostics",
+            None,
+        ),
+        (
+            "raised_unpicklable",
+            "builtins.ValueError",
+            "generator object",
+            "FileNotFoundError: missing input",
+        ),
+    ],
+)
+def test_unsupported_worker_exceptions_keep_diagnostics_and_the_worker(
+    step: str,
+    qualified_type: str,
+    message: str,
+    cause: str | None,
+    lost: Mapping[str, str],
+) -> None:
+    decoded = decoded_json(lost.get(f"raising {step}", ""), Raising)
+    assert isinstance(decoded, Ok)
+    found = decoded.value
+    assert qualified_type in found.raised
+    assert message in found.raised
+    assert "Traceback (most recent call last)" in found.raised
+    if cause is not None:
+        assert cause in found.raised
+    assert (found.journal, found.workers_kept, found.later) == (
+        RAN_IN_A_WORKER,
+        True,
+        Place.MOVED,
+    )
+
+
+def test_generated_declared_exception_fields_match_local_and_moved_observations(
+    lost: Mapping[str, str],
+) -> None:
+    decoded = decoded_json(
+        lost.get("generated declared fields", ""), GeneratedReport
+    )
+    assert isinstance(decoded, Ok)
+    found = decoded.value
+    assert found.local == found.expected
+    assert found.moved == found.expected
+    assert found.local_journal == FrozenList(
+        (number, found.main) for number in range(len(found.expected) + 1)
+    )
+    (worker,) = frozenset(pid for number, pid in found.moved_journal if number)
+    assert worker != found.main
+    assert found.moved_journal == FrozenList((
+        (0, found.main),
+        *((number, worker) for number in range(1, len(found.expected) + 1)),
+    ))

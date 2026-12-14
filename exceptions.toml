@@ -53,3 +53,18 @@ reason = "interpreter-only: Python invokes a consumer's reflected caret after th
 path = "src/std/_scope.py"
 rule = "guarded-vendor-calls"
 reason = "third-party-shape: the execution scope constructs AnyIO task groups, zero-buffer channels and cancellation shields. Runtime setup and cleanup failures propagate as defects."
+
+[[exception]]
+path = "src/std/_workers.py"
+rule = "S403"
+reason = "third-party-shape: workers use AnyIO's private child-process channel with pickle framing. The call's pickle must decode inside that frame to isolate import failures."
+
+[[exception]]
+path = "src/std/_workers.py"
+rule = "S301"
+reason = "third-party-shape: the decoder reads the caller's own request and its dedicated AnyIO child's reply. The process protocol needs to carry arbitrary Python callables and supported exceptions."
+
+[[exception]]
+path = "tests/test_command.py"
+rule = "PLC2701"
+reason = "test-only: the framing property feeds exact byte partitions directly into the private framer. Real command pipes choose their own partitions, and command_lines need not expose a byte source to callers."

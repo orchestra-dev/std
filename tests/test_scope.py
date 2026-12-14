@@ -1,12 +1,14 @@
 from asyncio import Event, Queue, sleep
+from contextlib import asynccontextmanager, contextmanager, suppress
 from functools import partial
 from typing import Final, Never, final
-lazy from collections.abc import Sequence
+lazy from collections.abc import AsyncGenerator, Generator, Sequence
+lazy from types import TracebackType
 
 import pytest
 from hypothesis import given, strategies
 
-from std.collections import FrozenList
+from std.collections import FrozenList, FrozenOrderedSet
 from std.effect import (
     Effect,
     Ending,
@@ -15,10 +17,11 @@ from std.effect import (
     TimedOut,
     collected,
     effect,
+    entered,
     scoped,
 )
 from std.record import error, record, stateful
-from std.result import Defect, Err, Ok, Result
+from std.result import Defect, Err, FailureError, Ok, Result
 from std.runtime import TestClock, run
 
 
@@ -169,6 +172,21 @@ acquisitions: Final = strategies.lists(
 )
 
 
+def assert_closed(
+    closed: Closed, *, failures: Sequence[ReleaseFailedError]
+) -> None:
+    match closed:
+        case Ok(answers):
+            assert not failures
+            assert all(expected(answer) for answer in answers)
+        case Defect(exception=ReleaseFailedError() as failure):
+            assert (failure,) == failures
+        case Defect(exception=ExceptionGroup() as failure):
+            assert failure.exceptions == failures
+        case other:
+            pytest.fail(f"expected a closed scope, got {other!r}")
+
+
 @given(cases=acquisitions, data=strategies.data())
 def test_a_scope_releases_every_acquisition_once_in_reverse_completion(
     cases: Sequence[Acquisition], data: strategies.DataObject
@@ -178,17 +196,15 @@ def test_a_scope_releases_every_acquisition_once_in_reverse_completion(
     history = History(owned=Queue(), released=Queue())
     closed = run(histories(history, slots, order=order)).value
     owned = drained(history.owned)
-    failing = any(
-        slot.case.release_fails for slot in slots if slot.index in owned
+    failing = FrozenOrderedSet(
+        slot.index for slot in slots if slot.case.release_fails
     )
-    match closed:
-        case Ok(answers):
-            assert not failing
-            assert all(expected(answer) for answer in answers)
-        case Defect(exception=ReleaseFailedError()):
-            assert failing
-        case other:
-            pytest.fail(f"expected a closed scope, got {other!r}")
+    failures = tuple(
+        ReleaseFailedError(index=index)
+        for index in reversed(owned)
+        if index in failing
+    )
+    assert_closed(closed, failures=failures)
     required = {
         slot.index
         for slot in slots
@@ -227,3 +243,157 @@ def test_a_defect_during_acquisition_reaches_its_caller() -> None:
         Defect(exception=AcquireCrashedError(index=0))
     )
     assert drained(history.released) == FrozenList()
+
+
+def test_a_scope_keeps_a_failed_result_alongside_a_release_failure() -> None:
+    case = Acquisition(
+        fails=False, abandoned=False, release_fails=True, ticks=0
+    )
+    slot = Slot(index=0, case=case, opened=Event())
+    slot.opened.set()
+    history = History(owned=Queue(), released=Queue())
+    found = held(history, slot) >> Err("body")
+    match run(scoped(found).exited()).value:
+        case Defect(exception=ExceptionGroup() as failure):
+            assert failure.exceptions == (
+                FailureError(error="body"),
+                ReleaseFailedError(index=0),
+            )
+        case other:
+            pytest.fail(f"expected a combined defect, got {other!r}")
+
+
+@contextmanager
+def sync_release_failure() -> Generator[None]:
+    try:
+        yield
+    finally:
+        raise ReleaseFailedError(index=0)
+
+
+@asynccontextmanager
+async def suppress_release_failure(
+    seen: Queue[ReleaseFailedError],
+) -> AsyncGenerator[None]:
+    try:
+        yield
+    except ReleaseFailedError as failure:
+        seen.put_nowait(failure)
+
+
+@effect
+async def propagate_release_failure(
+    _: None, ending: Ending
+) -> Result[None, Never]:
+    if isinstance(ending, Defect):
+        raise ending.exception
+    return await sleep(0, Ok(None))
+
+
+def test_a_scope_keeps_release_failures_across_entered_managers() -> None:
+    case = Acquisition(
+        fails=False, abandoned=False, release_fails=True, ticks=0
+    )
+    slot = Slot(index=1, case=case, opened=Event())
+    slot.opened.set()
+    history = History(owned=Queue(), released=Queue())
+    seen = Queue[ReleaseFailedError]()
+    first = entered(sync_release_failure, catching=OSError)
+    second = entered(
+        partial(suppress_release_failure, seen), catching=OSError
+    ).released(by=propagate_release_failure)
+    match run(scoped(first >> second >> held(history, slot)).exited()).value:
+        case Defect(exception=ExceptionGroup() as failure):
+            assert failure.exceptions == (
+                ReleaseFailedError(index=1),
+                ReleaseFailedError(index=0),
+            )
+        case other:
+            pytest.fail(f"expected a combined defect, got {other!r}")
+    assert seen.get_nowait() == ReleaseFailedError(index=1)
+
+
+@pytest.mark.parametrize(
+    ("body", "failures"),
+    [
+        (Ok(None), (ReleaseFailedError(index=0),)),
+        (
+            Err("body"),
+            (FailureError(error="body"), ReleaseFailedError(index=0)),
+        ),
+    ],
+)
+def test_a_scope_reports_a_suppressed_release_failure(
+    body: Result[None, str], failures: Sequence[BaseException]
+) -> None:
+    case = Acquisition(
+        fails=False, abandoned=False, release_fails=True, ticks=0
+    )
+    slot = Slot(index=0, case=case, opened=Event())
+    slot.opened.set()
+    history = History(owned=Queue(), released=Queue())
+    seen = Queue[ReleaseFailedError]()
+    outside = entered(partial(suppress_release_failure, seen), catching=OSError)
+    found = scoped(outside >> held(history, slot) >> body)
+    match run(found.exited()).value:
+        case Defect(exception=ExceptionGroup() as failure):
+            assert failure.exceptions == failures
+        case Defect(exception=failure):
+            assert (failure,) == failures
+        case other:
+            pytest.fail(f"expected a release defect, got {other!r}")
+    assert seen.get_nowait() == ReleaseFailedError(index=0)
+
+
+def test_a_scope_keeps_a_body_exception_when_its_release_suppresses_it() -> (
+    None
+):
+    case = Acquisition(
+        fails=False, abandoned=False, release_fails=False, ticks=0
+    )
+    slot = Slot(index=0, case=case, opened=Event())
+    slot.opened.set()
+    outside = entered(partial(suppress, AcquireCrashedError), catching=OSError)
+    assert run(scoped(outside >> crashing(slot)).exited()) == Ok(
+        Defect(exception=AcquireCrashedError(index=0))
+    )
+
+
+def test_a_scope_keeps_a_body_failure_when_its_release_suppresses_it() -> None:
+    outside = entered(partial(suppress, Exception), catching=OSError)
+    assert run(scoped(outside >> Err("body"))) == Err("body")
+
+
+@final
+class StopOnRelease:
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(
+        self,
+        _kind: type[BaseException] | None,
+        _raised: BaseException | None,
+        _trace: TracebackType | None,
+    ) -> None:
+        raise StopIteration
+
+
+@asynccontextmanager
+async def suppress_stop(seen: Queue[object]) -> AsyncGenerator[None]:
+    try:
+        yield
+    except StopIteration as failure:
+        seen.put_nowait(failure)
+
+
+def test_a_scope_passes_the_original_release_exception_to_outer_managers() -> (
+    None
+):
+    seen = Queue[object]()
+    outside = entered(partial(suppress_stop, seen), catching=OSError)
+    inside = entered(StopOnRelease, catching=OSError)
+    match run(scoped(outside >> inside).exited()).value:
+        case Defect(exception=ExceptionGroup() as failure):
+            assert failure.exceptions == (seen.get_nowait(),)
+        case other:
+            pytest.fail(f"expected the original release defect, got {other!r}")

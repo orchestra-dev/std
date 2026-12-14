@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from os import getpid
 from pathlib import Path
 from sys import argv, stdout
@@ -6,28 +6,50 @@ from typing import Final, Never, final
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.decode import encoded_json
-from std.effect import Effect, Exit, Random, Steps, do, each, race, settled
+from std.effect import (
+    Effect,
+    Exit,
+    Random,
+    Steps,
+    collected,
+    do,
+    each,
+    race,
+    settled,
+)
 from std.record import record
 from std.result import Defect, Ok
-from std.runtime import run
+from std.runtime import RemoteStepError, run
 from tests import lost_steps
 from tests.lost_steps import (
     Call,
+    DeclaredCall,
+    DeclaredError,
+    DeclaredFields,
     RefusedError,
+    UnprintableError,
     calls,
     children,
+    declared,
     exiting_after,
     exiting_before,
+    generated_declared,
     held,
     journal_entries,
     malformed,
     missing,
+    mutated_import,
+    mutated_missing,
     raised_unpicklable,
+    reduced,
     refusing,
+    slotted_declared,
     unencodable,
+    unprintable,
 )
-from tests.moved_steps import Place, where
+from tests.moved_steps import Place, where, worker_pid
 from tests.placing import WARMING, moved, warmed
+lazy from tests.parent_only_steps import work
 
 CORE_LIMIT: Final = 2
 INPUTS: Final = 3
@@ -48,6 +70,83 @@ class Raising:
     journal: FrozenList[tuple[int, Place]]
     workers_kept: bool
     later: Place
+
+
+@final
+@record
+class GeneratedReport:
+    expected: FrozenList[DeclaredFields]
+    local: FrozenList[DeclaredFields]
+    moved: FrozenList[DeclaredFields]
+    main: int
+    local_journal: FrozenList[tuple[int, int]]
+    moved_journal: FrozenList[tuple[int, int]]
+
+
+def failure_fields(ended: Exit[int, Never]) -> DeclaredFields:
+    match ended:
+        case Defect(exception=DeclaredError(path=path, code=code)):
+            return DeclaredFields(path=path, code=code)
+        case _:
+            raise AssertionError(repr(ended))
+
+
+@do
+def generated_observations(
+    expected: Sequence[DeclaredFields], *, journal: Path
+) -> Steps[FrozenList[DeclaredFields], Never]:
+    sample = DeclaredCall(
+        call=call(0, journal=journal), fields=DeclaredFields(path="", code=0)
+    )
+    _ = yield from settled(Ok(sample)) >> generated_declared
+    return (
+        yield from collected(
+            (
+                (
+                    settled(
+                        Ok(
+                            DeclaredCall(
+                                call=call(number, journal=journal),
+                                fields=fields,
+                            )
+                        )
+                    )
+                    >> generated_declared
+                ).exited()
+                >> failure_fields
+                for number, fields in enumerate(expected, start=1)
+            ),
+            at_once=1,
+        )
+    )
+
+
+def generated_report(folder: Path) -> str:
+    expected = FrozenList(
+        DeclaredFields(
+            path=f"input-{number * number}.csv", code=100 - number * 31
+        )
+        for number in range(12)
+    )
+    local_journal = folder / "generated-local"
+    moved_journal = folder / "generated-moved"
+    main = getpid()
+    local = run(
+        generated_observations(expected, journal=local_journal), core_limit=1
+    ).value
+    flow = warmed(
+        generated_observations(expected, journal=moved_journal), main=main
+    )
+    moved = run(flow, core_limit=CORE_LIMIT).value
+    report = GeneratedReport(
+        expected=expected,
+        local=local,
+        moved=moved,
+        main=main,
+        local_journal=calls(call(0, journal=local_journal)),
+        moved_journal=calls(call(0, journal=moved_journal)),
+    )
+    return encoded(report, schema=GeneratedReport)
 
 
 def call(number: int, *, journal: Path) -> Call:
@@ -124,8 +223,26 @@ def described(ended: Exit[int, Never]) -> str:
     match ended:
         case Defect(exception=RefusedError(path=path, code=code) as refused):
             return repr((str(refused), path, code))
+        case Defect(exception=RemoteStepError() as remote):
+            return str(remote)
+        case Defect(exception=DeclaredError(path=path, code=code)):
+            return repr((path, code))
+        case Defect(
+            exception=FileNotFoundError(
+                errno=number,
+                strerror=detail,
+                filename=str() as name,
+                filename2=str() as other,
+            )
+        ):
+            return repr((number, detail, name, other))
         case Defect(exception=exception):
-            return repr((type(exception).__name__, str(exception)))
+            message = (
+                repr(exception)
+                if isinstance(exception, UnprintableError)
+                else str(exception)
+            )
+            return repr((type(exception).__name__, message))
         case _:
             return repr(ended)
 
@@ -137,10 +254,16 @@ def raised_after(
     _ = yield from settled(Ok(first)) >> step
     before = children(first.main)
     ended = yield from (settled(Ok(second)) >> step).exited()
-    kept = children(first.main) == before
-    later = yield from (settled(Ok(first.main)) >> where).repeated(
-        WARMING, until=moved
+    after = children(first.main)
+    healthy = settled(Ok(first.main)) >> worker_pid
+    pid = yield from healthy.repeated(
+        WARMING, until=lambda pid: pid != first.main
     )
+    (raised_in,) = (
+        process for number, process in calls(first) if number == second.number
+    )
+    kept = after == before and pid == raised_in
+    later = Place.IN_PLACE if pid == first.main else Place.MOVED
     return Raising(
         raised=described(ended),
         journal=journal_entries(first),
@@ -163,30 +286,68 @@ def raising_in_place(step: Callable[[Call], int], *, folder: Path) -> str:
     return described(run(flow, core_limit=1).value)
 
 
+@final
+@record
+class MissingModuleRecovery:
+    module: str | None
+    first: Place
+    second: Place
+
+
+@do
+def after_missing_module(
+    step: Callable[[int], int], *, main: int
+) -> Steps[MissingModuleRecovery, Never, Random]:
+    unavailable = settled(Ok(main)) >> step
+    _ = yield from unavailable
+    match (yield from unavailable.exited()):
+        case Defect(
+            exception=Exception(__cause__=ModuleNotFoundError(name=module))
+        ):
+            observed = module
+        case _:
+            observed = None
+    healthy = settled(Ok(main)) >> where
+    first = yield from healthy
+    second = yield from healthy
+    return MissingModuleRecovery(module=observed, first=first, second=second)
+
+
+def missing_module_report(folder: Path, *, step: Callable[[int], int]) -> str:
+    (folder / "tests" / "parent_only_steps.py").unlink()
+    main = getpid()
+    flow = warmed(after_missing_module(step, main=main), main=main)
+    return repr(run(flow.exited(), core_limit=CORE_LIMIT).value)
+
+
 def encoded[T](found: T, *, schema: type[T]) -> str:
     text = encoded_json(found, schema=schema)
     assert isinstance(text, Ok)
     return text.value
 
 
-def losing_report(folder: Path) -> str:
+def losing_report(folder: Path, *, parent_only: Callable[[int], int]) -> str:
     cancelled_call, reaped = cancelled(folder)
     found = FrozenOrderedDict((
         *(
             (step.__name__, encoded(stepped(step, folder=folder), schema=Lost))
-            for step in (
-                exiting_before,
-                exiting_after,
-                unencodable,
-                malformed,
-                raised_unpicklable,
-            )
+            for step in (exiting_before, exiting_after, unencodable, malformed)
         ),
         ("cancelled", encoded(cancelled_call, schema=Lost)),
         ("cancelled worker reaped", repr(reaped)),
         *(
             entry
-            for step in (refusing, missing)
+            for step in (
+                refusing,
+                missing,
+                mutated_import,
+                mutated_missing,
+                slotted_declared,
+                declared,
+                reduced,
+                raised_unpicklable,
+                unprintable,
+            )
             for entry in (
                 (f"raising {step.__name__}", raising(step, folder=folder)),
                 (
@@ -195,6 +356,8 @@ def losing_report(folder: Path) -> str:
                 ),
             )
         ),
+        ("missing module", missing_module_report(folder, step=parent_only)),
+        ("generated declared fields", generated_report(folder)),
         ("each", each_over_three(folder)),
     ))
     text = encoded_json(found, schema=FrozenOrderedDict[str, str])
@@ -204,4 +367,4 @@ def losing_report(folder: Path) -> str:
 
 if __name__ == "__main__":
     _, folder = argv
-    _ = stdout.write(losing_report(Path(folder)))
+    _ = stdout.write(losing_report(Path(folder), parent_only=work))

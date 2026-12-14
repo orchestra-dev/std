@@ -13,16 +13,18 @@ from selectors import DefaultSelector, SelectorKey
 from typing import Final, Never, Protocol, final, overload, override
 lazy from collections.abc import Generator, Mapping, Sequence
 
+from std import _workers
 from std._cores import held_slots
 from std._placement import in_worker
 from std._reads import with_read_budget
 from std._scope import clock_work, run_with_clock
-from std._workers import ran_on_cores
 from std.collections import FrozenOrderedDict
 from std.effect import Clock, Effect, Environment, Random, Scope
 from std.record import error
 from std.result import Ok, Result
 from std.schedule import RandomPort
+
+RemoteStepError: Final = _workers.RemoteStepError
 
 
 @final
@@ -182,7 +184,7 @@ def run[T, E](
         & Random.provides(random)
         & Environment.provides(environment)
     )
-    work = ran_on_cores(services.provide(found), limit=core_limit)
+    work = _workers.ran_on_cores(services.provide(found), limit=core_limit)
     with clock_work.set(
         clock.real_work if isinstance(clock, TestClock) else nullcontext
     ):

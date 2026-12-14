@@ -4,7 +4,7 @@ from functools import partial
 from operator import ne
 from os import getpid, kill
 from pathlib import Path
-from sys import stdout
+from sys import argv, monitoring, setprofile, settrace, stdout
 from tracemalloc import Filter, start, stop, take_snapshot
 from typing import Final, Never
 
@@ -355,5 +355,32 @@ def placement_report() -> str:
     return encoded.value
 
 
+def ignore_event(*_: object) -> None:
+    return None
+
+
+def observation_report(mode: str) -> str:
+    match mode:
+        case "profile":
+            setprofile(ignore_event)
+        case "trace":
+            settrace(ignore_event)
+        case "monitoring":
+            tool = monitoring.COVERAGE_ID
+            monitoring.use_tool_id(tool, "placement test")
+            _ = monitoring.register_callback(
+                tool, monitoring.events.LINE, ignore_event
+            )
+            monitoring.set_events(tool, monitoring.events.LINE)
+        case _:
+            pass
+    flow = settled(Ok(getpid())) >> where
+    return repr(run(twice(flow), core_limit=2))
+
+
 if __name__ == "__main__":
-    _ = stdout.write(placement_report())
+    match argv:
+        case [_, mode]:
+            _ = stdout.write(observation_report(mode))
+        case _:
+            _ = stdout.write(placement_report())
