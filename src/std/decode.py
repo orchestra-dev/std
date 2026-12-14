@@ -138,7 +138,9 @@ def _exact_literals(value: object) -> object:
         rebuilt = {key: _exact_literals(item) for key, item in value.items()}
         expected = value.get("expected")
         if value.get("type") == "literal" and _is_sequence(expected):
+            definition = {"ref": rebuilt.pop("ref")} if "ref" in rebuilt else {}
             return {
+                **definition,
                 "type": "function-before",
                 "function": {
                     "type": "no-info",
