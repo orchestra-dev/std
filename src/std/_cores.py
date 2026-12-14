@@ -6,8 +6,8 @@ from tempfile import gettempdir
 from typing import Never
 
 from std.effect import Effect, Scope, settled, threaded
-from std.files import locked
-from std.result import Ok
+from std.files import Held, locked
+from std.result import Err, Ok, raised
 
 
 def _slot_folder() -> Path:
@@ -20,11 +20,17 @@ def _machine_cores() -> int:
 
 def _created_folder(folder: Path) -> Effect[int, Never]:
     made = partial(folder.mkdir, mode=0o700, parents=True, exist_ok=True)
-    return threaded(made, catching=OSError) >> Ok(0) | Ok(0)
+    return threaded(made) >> Ok(0)
+
+
+def _available_count(error: Held | OSError) -> int:
+    if isinstance(error, Held):
+        return 0
+    return raised(Err(error))
 
 
 def _taken(slot: Path) -> Effect[int, Never, Scope]:
-    return locked(slot, wait=False) >> Ok(1) | Ok(0)
+    return locked(slot, wait=False) >> Ok(1) | _available_count
 
 
 def _one_more(

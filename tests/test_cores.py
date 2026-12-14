@@ -1,3 +1,5 @@
+from errno import EEXIST, EISDIR
+from os import getuid, strerror
 from pathlib import Path
 from sys import executable
 from typing import Final
@@ -6,7 +8,7 @@ import pytest
 
 from std.collections import FrozenList
 from std.command import command
-from std.result import Ok
+from std.result import Defect, Ok
 from std.runtime import reserved_cores, run
 from tests.reserving import AllHeld
 
@@ -45,3 +47,17 @@ def test_with_every_slot_held_the_program_still_completes(
 def test_reserved_cores_refuses_a_bound_below_one(at_most: int) -> None:
     with pytest.raises(ValueError, match=rf"^{at_most}$"):
         _ = reserved_cores(at_most=at_most)
+
+
+@pytest.mark.parametrize("number", [EEXIST, EISDIR])
+def test_core_reservations_surface_filesystem_errors(
+    tmp_path: Path, number: int
+) -> None:
+    slots = tmp_path / f"std-cores-{getuid()}"
+    if number == EISDIR:
+        (slots / "0").mkdir(parents=True)
+    else:
+        slots.touch()
+
+    expected = Ok(Defect(exception=OSError(number, strerror(number))))
+    assert reported("reservation-defect", temporary=tmp_path) == repr(expected)
