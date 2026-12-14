@@ -1,15 +1,17 @@
-from asyncio import CancelledError, Queue, get_running_loop, sleep
+from asyncio import CancelledError, LifoQueue, Queue, get_running_loop, sleep
 from contextlib import (
     AsyncExitStack,
+    ExitStack,
     asynccontextmanager,
     nullcontext,
-    suppress,
 )
 from contextvars import ContextVar
+from functools import partial
 from typing import Final, Never, final
 lazy from asyncio import AbstractEventLoop
-lazy from collections.abc import AsyncGenerator, Awaitable, Callable
-lazy from contextlib import AbstractContextManager
+lazy from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+lazy from contextlib import AbstractAsyncContextManager, AbstractContextManager
+lazy from types import TracebackType
 
 import anyio
 import anyio.abc
@@ -20,7 +22,7 @@ lazy from anyio.streams.memory import (
 
 from std.collections import FrozenOrderedDict
 from std.record import error, stateful
-from std.result import Err, Result, value
+from std.result import Err, FailureError, Result, value
 
 
 @final
@@ -29,10 +31,111 @@ class FailedError(Exception):
     error: object
 
 
+type Release = Callable[[BaseException | None], Awaitable[None] | None]
+
+
+@final
+class _ReleaseJournal:
+    __slots__: Sequence[str] = ("active", "failures")
+
+    def __init__(self) -> None:
+        self.active: BaseException | None = None
+        self.failures: Final[Queue[BaseException]] = Queue()
+
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(
+        self,
+        _kind: type[BaseException] | None,
+        raised: BaseException | None,
+        _trace: TracebackType | None,
+    ) -> bool:
+        if raised is not None and raised is not self.active:
+            self.failures.put_nowait(raised)
+        self.active = raised
+        return True
+
+
+@final
+@stateful
+class Releases:
+    pending: LifoQueue[Release]
+    journal: _ReleaseJournal
+
+    def enter_context[T](self, manager: AbstractContextManager[T]) -> T:
+        stack = ExitStack()
+        _ = stack.enter_context(self.journal)
+        acquired = stack.enter_context(manager)
+        self.pending.put_nowait(partial(_sync_ending, stack))
+        return acquired
+
+    async def enter_async_context[T](
+        self, manager: AbstractAsyncContextManager[T]
+    ) -> T:
+        stack = AsyncExitStack()
+        _ = stack.enter_context(self.journal)
+        acquired = await stack.enter_async_context(manager)
+        self.pending.put_nowait(partial(_async_ending, stack))
+        return acquired
+
+    async def close(self, cause: BaseException | None) -> None:
+        self.journal.active = cause
+        while not self.pending.empty():
+            release = self.pending.get_nowait()
+            closing = release(self.journal.active)
+            if closing is not None:
+                await closing
+        self._closed(cause)
+
+    def _closed(self, cause: BaseException | None) -> None:
+        raised = self.journal.active
+        match failures := tuple(
+            self.journal.failures.get_nowait()
+            for _ in range(self.journal.failures.qsize())
+        ):
+            case ():
+                if raised is not None and not (
+                    raised is cause and isinstance(cause, FailedError)
+                ):
+                    raise raised
+            case _ if isinstance(cause, FailedError):
+                raise _release_failure((
+                    FailureError(error=cause.error),
+                    *failures,
+                )) from None
+            case (only,) if not isinstance(only, StopIteration):
+                raise only
+            case _:
+                raise _release_failure(failures) from None
+
+
+def _sync_ending(
+    stack: ExitStack[bool | None], cause: BaseException | None
+) -> None:
+    with stack:
+        if cause is not None:
+            raise cause
+
+
+async def _async_ending(
+    stack: AsyncExitStack[bool | None], cause: BaseException | None
+) -> None:
+    async with stack:
+        if cause is not None:
+            raise cause
+
+
+def _release_failure(
+    failures: Sequence[BaseException],
+) -> BaseExceptionGroup[BaseException]:
+    return BaseExceptionGroup("scope releases failed", failures)
+
+
 @final
 @stateful
 class Opened:
-    releases: AsyncExitStack[bool | None]
+    releases: Releases
     forks: anyio.abc.TaskGroup
 
 
@@ -128,9 +231,7 @@ async def task_group() -> AsyncGenerator[anyio.abc.TaskGroup]:
 
 
 async def _running[T, E](
-    work: Callable[[Opened], Awaitable[Result[T, E]]],
-    *,
-    releases: AsyncExitStack[bool | None],
+    work: Callable[[Opened], Awaitable[Result[T, E]]], *, releases: Releases
 ) -> Result[T, E]:
     async with task_group() as forks:
         result = await work(Opened(releases=releases, forks=forks))
@@ -138,27 +239,17 @@ async def _running[T, E](
         return result
 
 
-async def _unwind(
-    releases: AsyncExitStack[bool | None], cause: BaseException
-) -> None:
-    async with releases:
-        raise cause
-
-
 async def released_after[T, E](
     work: Callable[[Opened], Awaitable[Result[T, E]]],
 ) -> Result[T, E]:
-    releases = AsyncExitStack[bool | None]()
+    releases = Releases(pending=LifoQueue(), journal=_ReleaseJournal())
     try:
         found = await _running(work, releases=releases)
     except BaseException as crash:
-        await finalized(_unwind(releases, crash))
+        await finalized(releases.close(crash))
         raise
-    if isinstance(found, Err):
-        with suppress(FailedError):
-            await finalized(_unwind(releases, FailedError(error=found.error)))
-    else:
-        await finalized(releases.aclose())
+    cause = FailedError(error=found.error) if isinstance(found, Err) else None
+    await finalized(releases.close(cause))
     return found
 
 

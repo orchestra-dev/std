@@ -1390,7 +1390,7 @@ async def _released_on_close[T, E](
 ) -> Result[T, E]:
     result = await found
     if isinstance(result, Ok):
-        _ = current_scope.get().releases.push_async_exit(
+        _ = await current_scope.get().releases.enter_async_context(
             _Release(
                 release=partial(release, result.value),
                 services=_provided_services.get(),
