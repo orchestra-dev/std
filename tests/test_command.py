@@ -1,20 +1,28 @@
+import asyncio
+from collections.abc import AsyncGenerator, Iterator, Sequence
+from contextlib import suppress
+from itertools import accumulate, pairwise
 from os import kill
 from pathlib import Path
-from sys import executable
+from sys import executable, platform
 
 import pytest
+from anyio.lowlevel import checkpoint
+from hypothesis import given, strategies
 
+from std._line_framing import framed
 from std.collections import FrozenList
 from std.command import (
     CommandFailed,
     Finished,
+    LineTooLong,
     command,
     command_lines,
     command_logged,
 )
 from std.consumers import collect
 from std.effect import TimedOut
-from std.result import Err, Ok
+from std.result import Err, Ok, Result
 from std.runtime import run
 
 
@@ -105,6 +113,84 @@ def test_command_lines_reads_a_line_longer_than_asyncio_default() -> None:
     assert run(command_lines(argv) ^ collect()) == Ok(
         FrozenList(("x" * 100_000,))
     )
+
+
+def test_command_lines_accepts_exactly_the_byte_limit() -> None:
+    line = "é" * 524_288
+    script = (
+        "import sys; sys.stdout.buffer.write(b'\\xc3\\xa9' * 524_288 + b'\\n')"
+    )
+    argv = FrozenList((executable, "-c", script))
+    assert run(command_lines(argv) ^ collect()) == Ok(FrozenList((line,)))
+
+
+def _whole_lines(data: bytes, limit: int) -> Iterator[Result[str, LineTooLong]]:
+    payloads = data.split(b"\n")
+    if not data or data.endswith(b"\n"):
+        _ = payloads.pop()
+    for payload in payloads:
+        if len(payload) > limit:
+            yield Err(LineTooLong(limit=limit))
+            return
+        yield Ok(payload.decode(errors="replace"))
+
+
+@given(
+    parts=strategies.lists(strategies.binary(max_size=12), max_size=10),
+    sizes=strategies.lists(strategies.integers(0, 8), max_size=18),
+    limit=strategies.integers(0, 16),
+)
+def test_command_line_framing_is_independent_of_chunk_boundaries(
+    parts: Sequence[bytes], sizes: Sequence[int], *, limit: int
+) -> None:
+    data = b"\n".join(parts)
+    cuts = FrozenList((0, *accumulate(sizes)))
+
+    async def chunks() -> AsyncGenerator[bytes]:
+        await checkpoint()
+        for start, end in pairwise(cuts):
+            yield data[start:end]
+        yield data[sum(sizes) :]
+
+    async def read() -> FrozenList[Result[str, LineTooLong]]:
+        return FrozenList([
+            line
+            async for line in framed(
+                chunks(), limit, overlong=LineTooLong(limit=limit)
+            )
+        ])
+
+    assert asyncio.run(read()) == FrozenList(_whole_lines(data, limit))
+
+
+@pytest.mark.skipif(platform != "linux", reason="checks Linux pipe descriptors")
+def test_command_lines_releases_a_child_after_oversized_output(
+    tmp_path: Path,
+) -> None:
+    pid_file = tmp_path / "pid"
+    script = (
+        "import os, pathlib, sys, time; "
+        f"pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid())); "
+        "print(os.readlink('/proc/self/fd/1'), flush=True); "
+        "sys.stdout.write('x' * 1_048_577); sys.stdout.flush(); "
+        "time.sleep(60)"
+    )
+    lines = (
+        command_lines(FrozenList((executable, "-c", script))).merged()
+        ^ collect()
+    )
+    match run(lines.limited(seconds=5)):
+        case Ok(FrozenList([str() as pipe, failure])):
+            assert failure == LineTooLong(limit=1_048_576)
+        case other:
+            pytest.fail(
+                f"expected the pipe name and line failure, got {other!r}"
+            )
+    with pytest.raises(ProcessLookupError):
+        kill(int(pid_file.read_text()), 0)
+    for fd in Path("/proc/self/fd").iterdir():
+        with suppress(FileNotFoundError):
+            assert str(fd.readlink()) != pipe
 
 
 def test_command_logged_appends_stdout_and_stderr(tmp_path: Path) -> None:

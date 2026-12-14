@@ -1,13 +1,18 @@
 from asyncio import create_subprocess_exec
 from asyncio.subprocess import DEVNULL, PIPE, STDOUT
+from contextlib import AsyncExitStack
 from functools import partial
 from tempfile import TemporaryFile
-from typing import Final, final
+from typing import Final, cast, final
 lazy from asyncio.subprocess import Process
 lazy from collections.abc import AsyncGenerator, Mapping, Sequence
 lazy from pathlib import Path
 lazy from typing import IO
 
+from anyio import EndOfStream, open_process
+lazy import anyio.abc
+
+from std._line_framing import framed
 from std._scope import finalized
 from std.collections import FrozenList
 from std.effect import effect, entered
@@ -32,6 +37,20 @@ class CommandFailed:
     argv: FrozenList[str]
     status: int
     stderr: str
+
+
+@final
+@record
+class LineTooLong:
+    limit: int
+
+
+async def _chunks(output: anyio.abc.ByteReceiveStream) -> AsyncGenerator[bytes]:
+    while True:
+        try:
+            yield await output.receive(64 * 1024)
+        except EndOfStream:
+            return
 
 
 def _text(output: bytes) -> str:
@@ -77,6 +96,23 @@ async def command(
     return Ok(Finished(argv=ran, stdout=_text(stdout), stderr=_text(stderr)))
 
 
+async def _closed(process: anyio.abc.Process) -> None:
+    if process.returncode is None:
+        process.kill()
+    await finalized(process.aclose())
+
+
+def _failed(
+    errors: IO[bytes], argv: Sequence[str], *, status: int
+) -> Err[CommandFailed]:
+    _ = errors.seek(0)
+    return Err(
+        CommandFailed(
+            argv=FrozenList(argv), status=status, stderr=_text(errors.read())
+        )
+    )
+
+
 @stream
 async def _lines(
     errors: IO[bytes],
@@ -85,35 +121,37 @@ async def _lines(
     argv: Sequence[str],
     cwd: Path | None,
     env: Mapping[str, str] | None,
-) -> AsyncGenerator[Result[str, CommandFailed | OSError]]:
+) -> AsyncGenerator[Result[str, CommandFailed | LineTooLong | OSError]]:
     try:
-        process = await create_subprocess_exec(
-            *argv,
+        process = await open_process(
+            FrozenList(argv),
             cwd=cwd,
             env=env,
             stdin=DEVNULL,
             stdout=PIPE,
             stderr=errors,
-            limit=_line_limit,
         )
     except OSError as error:
         yield Err(error)
         return
+    resources = AsyncExitStack()
+    _ = resources.push_async_callback(_closed, process)
     try:
-        output = process.stdout
-        if output is not None:
-            async for line in output:
-                yield Ok(_text(line).removesuffix("\n"))
+        output = cast("anyio.abc.ByteReceiveStream", process.stdout)
+        overlong = LineTooLong(limit=_line_limit)
+        async for line in framed(
+            _chunks(output), _line_limit, overlong=overlong
+        ):
+            if isinstance(line, Err):
+                await resources.aclose()
+                yield line
+                return
+            yield line
         status = await process.wait()
     finally:
-        await _ended(process)
-    if status == 0:
-        return
-    _ = errors.seek(0)
-    failed = CommandFailed(
-        argv=FrozenList(argv), status=status, stderr=_text(errors.read())
-    )
-    yield Err(failed)
+        await resources.aclose()
+    if status != 0:
+        yield _failed(errors, argv, status=status)
 
 
 def command_lines(
@@ -122,7 +160,7 @@ def command_lines(
     *,
     cwd: Path | None = None,
     env: Mapping[str, str] | None = None,
-) -> Stream[str, CommandFailed | OSError]:
+) -> Stream[str, CommandFailed | LineTooLong | OSError]:
     errors = entered(TemporaryFile, catching=OSError)
     lines = partial(_lines, argv=argv, cwd=cwd, env=env)
     return scoped(streamed(errors) >> lines)
