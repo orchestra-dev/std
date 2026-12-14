@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: orchestra-dev/standards
-          ref: 757da7c2d318fbac5ad836c9a053f76d24b81956
+          ref: bd3b3b5777718fc098bd90f5675b46478979a4f9
           path: .standards
           persist-credentials: false
 
