@@ -186,8 +186,8 @@ def test_custom_fold_creates_state_at_run_time() -> None:
     assert test_effect.read(starts) == (1, 1)
 
 
-def sorted_unique(values: Sequence[int]) -> FrozenList[int]:
-    return FrozenList(sorted(frozenset(values)))
+def sorted_values(values: Sequence[int]) -> FrozenList[int]:
+    return FrozenList(sorted(values))
 
 
 @given(
@@ -199,15 +199,15 @@ def test_union_can_manifest_an_explicit_order(
 ) -> None:
     selected = (
         streamed(tuple(left)) + streamed(tuple(right)) >> doubled
-        ^ sorted_unique
+        ^ sorted_values
     )
     assert run(selected) == Ok(
-        FrozenList(sorted(frozenset(map(doubled, (*left, *right)))))
+        FrozenList(sorted(map(doubled, (*left, *right))))
     )
 
 
 def test_effect_manifests_one_value() -> None:
-    assert run(settled(Ok(4)) ^ sorted_unique) == Ok(FrozenList((4,)))
+    assert run(settled(Ok(4)) ^ sorted_values) == Ok(FrozenList((4,)))
 
 
 def test_empty_collection_is_delivered_and_its_failure_can_be_recovered() -> (
@@ -242,3 +242,4 @@ def test_invalid_consumers_are_rejected(tmp_path: Path) -> None:
     )
     assert isinstance(checked.stdout, str)
     assert checked.stdout.count('Operator "^" not supported') == 4
+    assert 'in function "value"' in checked.stdout

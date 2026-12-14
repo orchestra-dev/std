@@ -2,6 +2,7 @@ from collections.abc import Sequence
 
 from std.consumers import find_where
 from std.effect import Effect
+from std.result import Result, value
 from std.stream import Stream
 
 
@@ -23,3 +24,7 @@ def rejected(source: Stream[int], one: Effect[int]) -> None:
     _ = one ^ text
     _ = source ^ Unrelated()
     _ = source ^ find_where(long_text)
+
+
+def still_fallible(found: Result[int, str]) -> int:
+    return value(found)

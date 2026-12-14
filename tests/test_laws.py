@@ -5,6 +5,7 @@ import pytest
 
 import std.effect
 import std.result
+from std.collections import FrozenList
 from std.consumers import collect
 from std.effect import Effect, settled
 from std.record import record
