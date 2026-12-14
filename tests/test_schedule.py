@@ -26,11 +26,6 @@ from std.schedule import (
     Times,
 )
 
-
-def empty_queue[T]() -> Queue[T]:
-    return Queue()
-
-
 new_year: Final = datetime(2026, 1, 1, tzinfo=UTC)
 
 
@@ -154,7 +149,7 @@ def stamped(clock: ClockPort, *, stamps: Queue[datetime]) -> None:
 
 
 def test_repeated_runs_again_on_its_schedule() -> None:
-    stamps: Queue[datetime] = empty_queue()
+    stamps = Queue[datetime]()
     every_minute = Spaced(seconds=60) & Times(count=2)
     found = Clock.need() >> partial(stamped, stamps=stamps)
     assert run(found.repeated(every_minute), clock=TestClock()) == Ok(None)

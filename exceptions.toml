@@ -63,3 +63,9 @@ reason = "third-party-shape: workers use AnyIO's private child-process channel w
 path = "src/std/_workers.py"
 rule = "S301"
 reason = "third-party-shape: the decoder reads the caller's own request and its dedicated AnyIO child's reply. The process protocol needs to carry arbitrary Python callables and supported exceptions."
+
+[[exception]]
+path = "tests/losing.py"
+rule = "record-tagged-union-discriminator"
+names = ["MissingModuleRecovery"]
+reason = "test-only: the missing module name and the execution locations of two later calls are independent observations. Either call can execute locally or in a worker for any module name."
