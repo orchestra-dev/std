@@ -109,7 +109,7 @@ def cancelled(folder: Path) -> Lost:
     first = call(0, journal=folder / "held")
     second = call(1, journal=folder / "held")
     flow = lost(
-        (settled(Ok(second)) >> held) ^ won_once_journaled(first),
+        (settled(Ok(second)) >> held).race_with(won_once_journaled(first)),
         first=settled(Ok(first)) >> held,
         given=first,
     )

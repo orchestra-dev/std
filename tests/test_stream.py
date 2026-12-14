@@ -165,9 +165,9 @@ def test_steps_join_the_failures_and_services_of_each_part() -> None:
     _ = assert_type(flow.on(str) | zero, UnreadableOnly)
     _ = assert_type(flow.on(Unreadable) | none_left, TextFailing)
     _ = assert_type(flow & lines(journal, 3), Paired)
-    _ = assert_type(flow ^ lines(journal, 3), Merged)
+    _ = assert_type(flow.interleave_with(lines(journal, 3)), Merged)
     _ = assert_type(flow & halved(2), PairedHalves)
-    _ = assert_type(flow ^ parsed("1"), Numbers)
+    _ = assert_type(flow.interleave_with(parsed("1")), Numbers)
     _ = assert_type(flow | repr, Shown)
     _ = assert_type(flow + lines(journal, 3), Merged)
 
@@ -425,8 +425,8 @@ def test_both_end_at_the_failure_of_either_side() -> None:
 
 def test_race_gives_each_value_as_soon_as_either_side_produces_it() -> None:
     journal: Journal = Queue()
-    merged = ticks(journal, "a", every=1, total=3) ^ ticks(
-        journal, "b", every=1.4, total=2
+    merged = ticks(journal, "a", every=1, total=3).interleave_with(
+        ticks(journal, "b", every=1.4, total=2)
     )
     assert run(merged.collected(), clock=TestClock()) == Ok(
         FrozenList(("a0", "b0", "a1", "b1", "a2"))
@@ -435,7 +435,7 @@ def test_race_gives_each_value_as_soon_as_either_side_produces_it() -> None:
 
 def test_race_stops_reading_both_sides_when_the_consumer_stops() -> None:
     journal: Journal = Queue()
-    merged = endless(journal, "left") ^ endless(journal, "right")
+    merged = endless(journal, "left").interleave_with(endless(journal, "right"))
     assert len(run(merged.taken(3).collected()).value) == 3
     seen = read(journal)
     assert {"closed left", "closed right"} <= set(seen)
@@ -444,15 +444,17 @@ def test_race_stops_reading_both_sides_when_the_consumer_stops() -> None:
 
 def test_race_ends_at_the_first_failure() -> None:
     journal: Journal = Queue()
-    merged = (lines(journal, 10) >> parsed) ^ endless(journal, "right")
+    merged = (lines(journal, 10) >> parsed).interleave_with(
+        endless(journal, "right")
+    )
     assert run(merged.collected()) == Err("five")
     assert "closed right" in read(journal)
 
 
 def test_race_keeps_the_cancellation_of_its_consumer() -> None:
     journal: Journal = Queue()
-    merged = ticks(journal, "a", every=10, total=3) ^ ticks(
-        journal, "b", every=10, total=3
+    merged = ticks(journal, "a", every=10, total=3).interleave_with(
+        ticks(journal, "b", every=10, total=3)
     )
     limited = merged.collected().limited(seconds=1)
     assert run(limited, clock=TestClock()) == Err(TimedOut(seconds=1))
@@ -461,7 +463,7 @@ def test_race_keeps_the_cancellation_of_its_consumer() -> None:
 
 def test_race_raises_an_undeclared_exception_as_itself() -> None:
     with pytest.raises(BrokenError) as raised:
-        _ = run((crashing() ^ streamed((5,))).collected())
+        _ = run((crashing().interleave_with(streamed((5,)))).collected())
     assert raised.value == BrokenError(reason="crashed")
 
 
@@ -920,7 +922,9 @@ def test_steps_after_traced_are_outside_its_span() -> None:
 
 def test_race_runs_both_sides_inside_the_span() -> None:
     left = streamed(range(2)) >> step_doubled
-    flow = (left ^ (streamed(range(2, 4)) >> step_doubled)).traced("stream")
+    flow = (left.interleave_with(streamed(range(2, 4)) >> step_doubled)).traced(
+        "stream"
+    )
     _, spans = recorded(flow.collected())
     (traced,) = named(spans, "stream")
     steps = named(spans, "step")
@@ -930,7 +934,9 @@ def test_race_runs_both_sides_inside_the_span() -> None:
 
 def test_a_traced_race_stopped_early_is_exported_once_with_success() -> None:
     left = streamed(range(50)) >> step_doubled
-    flow = (left ^ (streamed(range(50, 100)) >> step_doubled)).traced("stream")
+    flow = (
+        left.interleave_with(streamed(range(50, 100)) >> step_doubled)
+    ).traced("stream")
     result, spans = recorded(flow.taken(2).collected())
     (traced,) = named(spans, "stream")
     assert len(result.merged().value) == 2

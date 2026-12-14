@@ -1,4 +1,4 @@
-from asyncio import Queue, get_running_loop, sleep, timeout_at
+from asyncio import Queue, get_running_loop, sleep, timeout_at, wait
 from contextlib import AsyncExitStack, aclosing
 from functools import partial, wraps
 from operator import not_
@@ -19,19 +19,23 @@ lazy from os import PathLike
 import std.effect
 import std.result
 from std._placement import placed_call
+from std._reads import take_read_lane
 from std._scope import StartGate, no_attributes, passed, start_gate
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 from std.effect import (
     Attribute,
     Effect,
     Fork,
+    IndependentRead,
     Scope,
+    ScopedTask,
     TimedOut,
     Tracer,
     catching,
     collected,
     entered,
     settled,
+    started_in_scope,
     threaded,
 )
 from std.record import record, stateful
@@ -50,13 +54,18 @@ _block_size: Final = 1 << 16
 
 @final
 class Stream[T, E = Never, R = Never]:
-    __slots__: Sequence[str] = ("pulled",)
+    __slots__: Sequence[str] = ("_read_ahead", "pulled")
     pulled: Final[Callable[[], AsyncGenerator[Result[T, E]]]]
 
     def __init__(
-        self, pulled: Callable[[], AsyncGenerator[Result[T, E]]], /
+        self,
+        pulled: Callable[[], AsyncGenerator[Result[T, E]]],
+        /,
+        *,
+        _read_ahead: bool = False,
     ) -> None:
         self.pulled = pulled
+        self._read_ahead: Final = _read_ahead
 
     @overload
     def __rshift__[U, F = Never, S = Never](
@@ -71,6 +80,10 @@ class Stream[T, E = Never, R = Never]:
     def __rshift__[U, F, S](
         self, step: Callable[[T], _Operand[U, F, S] | U] | _Operand[U, F, S]
     ) -> Stream[U, E | F, R | S]:
+        if self._read_ahead and _independent(step):
+            return Stream(
+                partial(_read_items, self, step=step), _read_ahead=True
+            )
         return Stream(
             partial(
                 _bound,
@@ -107,7 +120,7 @@ class Stream[T, E = Never, R = Never]:
     ) -> Stream[tuple[T, U], E | F, R | S]:
         return Stream(partial(_zipped, self, other=streamed(other)))
 
-    def __xor__[U, F = Never, S = Never](
+    def interleave_with[U, F = Never, S = Never](
         self, other: _Operand[U, F, S]
     ) -> Stream[T | U, E | F, R | S]:
         return Stream(
@@ -314,6 +327,85 @@ class _Ended: ...
 _ended: Final = _Ended()
 
 
+def _independent[A, T, E, R](
+    step: _Step[A, T, E, R],
+) -> TypeIs[IndependentRead[A, T, E, R]]:
+    return isinstance(step, IndependentRead)
+
+
+async def _read_one[A, T, X, E, R](
+    item: Result[A, X], *, step: IndependentRead[A, T, E, R]
+) -> Result[T, X | E]:
+    if isinstance(item, Err):
+        return Err(item.error)
+    return await step(item.value)
+
+
+async def _read_items[A, X, U, F, S](
+    source: Stream[A, X, object], *, step: IndependentRead[A, U, F, S]
+) -> AsyncGenerator[Result[U, X | F]]:
+    lane = take_read_lane()
+    if lane is None:
+        sequential = _pulled(source)
+        try:
+            async for item in sequential:
+                yield await _read_one(item, step=step)
+        finally:
+            await sequential.aclose()
+        return
+    overlapping = _overlapping_reads(source, step=step)
+    try:
+        async for item in overlapping:
+            yield item
+    finally:
+        try:
+            await overlapping.aclose()
+        finally:
+            lane.clear()
+
+
+async def _overlapping_reads[A, X, U, F, S](
+    source: Stream[A, X, object], *, step: IndependentRead[A, U, F, S]
+) -> AsyncGenerator[Result[U, X | F]]:
+    items = _pulled(source)
+    reads: Queue[ScopedTask[U, X | F]] = _read_window()
+    try:
+        async for item in items:
+            reads.put_nowait(
+                started_in_scope(Effect(partial(_read_one, item, step=step)))
+            )
+            if reads.full():
+                yield _read_result(await reads.get_nowait())
+        while not reads.empty():
+            yield _read_result(await reads.get_nowait())
+    finally:
+        try:
+            await _finish_reads(reads)
+        finally:
+            await items.aclose()
+
+
+def _read_window[T, E]() -> Queue[ScopedTask[T, E]]:
+    return Queue(maxsize=2)
+
+
+def _read_result[T, E](
+    finished: Result[Result[T, E], Exception],
+) -> Result[T, E]:
+    if isinstance(finished, Err):
+        raise finished.error
+    return finished.value
+
+
+async def _finish_reads[T, E](reads: Queue[ScopedTask[T, E]]) -> None:
+    while not reads.empty():
+        pending = reads.get_nowait()
+        _ = pending.cancel()
+        _ = await wait((pending,))
+        if not pending.cancelled():
+            _ = _read_result(pending.result())
+
+
 def _given_operand[A, U, F, S](
     step: _Step[A, U, F, S],
 ) -> TypeIs[_Operand[U, F, S]]:
@@ -356,7 +448,11 @@ def streamed[T, E, R](
         case Effect() | Ok() | Err():
             return Stream(partial(_once, found))
         case _:
-            return Stream(partial(_values, found))
+            return Stream(
+                partial(_values, found),
+                _read_ahead=isinstance(found, FrozenList | range)
+                or type(found) is tuple,
+            )
 
 
 def stream[**P, T, E](

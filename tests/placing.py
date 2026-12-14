@@ -250,7 +250,9 @@ def unpicklable_beside_a_busy_worker(main: int) -> Steps[Place | int, Never]:
     _ = yield from settled(Ok(WORK)) >> worked
     _ = yield from start >> step
     _ = yield from start >> step
-    return (yield from (settled(Ok(BUSY_WORK)) >> worked) ^ (start >> step))
+    return (
+        yield from (settled(Ok(BUSY_WORK)) >> worked).race_with(start >> step)
+    )
 
 
 def raced_beside_a_busy_worker(main: int) -> Result[Place | int, Never]:
@@ -347,7 +349,7 @@ def cancelled() -> FrozenOrderedDict[str, Effect[object, object]]:
             "failing sibling in collected",
             collected((held(), held(), failed_after(SIBLING_SECONDS))),
         ),
-        ("lost race", held() ^ won_after(SIBLING_SECONDS)),
+        ("lost race", held().race_with(won_after(SIBLING_SECONDS))),
     ))
 
 

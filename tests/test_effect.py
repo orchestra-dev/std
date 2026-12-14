@@ -352,7 +352,7 @@ def test_a_result_is_a_step_or_a_handler() -> None:
 
 def test_both_and_a_race_take_a_result() -> None:
     paired = halved(8) & Ok("a")
-    raced = small(3) ^ Ok(5)
+    raced = small(3).race_with(Ok(5))
     _ = assert_type(paired, PairedWithResult)
     _ = assert_type(raced, RacedWithResult)
     assert (run(paired), run(raced), run(halved(8) & Err("b"))) == (
@@ -705,51 +705,54 @@ async def after(rounds: int, result: Result[int, str]) -> Result[int, str]:
 
 
 def test_a_race_gives_the_first_success() -> None:
-    raced: Effect[int, str | int] = after(5, Ok(1)) ^ small(2)
-    assert (run(raced), run(halved(4) ^ after(5, Ok(1)))) == (Ok(2), Ok(2))
+    raced: Effect[int, str | int] = after(5, Ok(1)).race_with(small(2))
+    assert (run(raced), run(halved(4).race_with(after(5, Ok(1))))) == (
+        Ok(2),
+        Ok(2),
+    )
 
 
 def test_a_race_waits_past_a_failure_for_a_success() -> None:
     assert (
-        run(halved(3) ^ after(5, Ok(1))),
-        run(after(5, Ok(1)) ^ small(3)),
+        run(halved(3).race_with(after(5, Ok(1)))),
+        run(after(5, Ok(1)).race_with(small(3))),
     ) == (Ok(1), Ok(1))
 
 
 def test_a_race_of_two_failures_gives_the_last() -> None:
     assert (
-        run(after(5, Err("slow")) ^ halved(3)),
-        run(halved(3) ^ after(5, Err("slow"))),
+        run(after(5, Err("slow")).race_with(halved(3))),
+        run(halved(3).race_with(after(5, Err("slow")))),
     ) == (Err("slow"), Err("slow"))
 
 
 def test_a_race_of_failures_in_one_round_gives_the_left() -> None:
-    assert (run(halved(3) ^ small(3)), run(small(3) ^ halved(3))) == (
-        Err("3 is odd"),
-        Err(3),
-    )
+    assert (
+        run(halved(3).race_with(small(3))),
+        run(small(3).race_with(halved(3))),
+    ) == (Err("3 is odd"), Err(3))
 
 
 def test_a_race_of_successes_in_one_round_gives_the_left() -> None:
-    assert (run(halved(4) ^ small(1)), run(small(1) ^ halved(4))) == (
-        Ok(2),
-        Ok(1),
-    )
+    assert (
+        run(halved(4).race_with(small(1))),
+        run(small(1).race_with(halved(4))),
+    ) == (Ok(2), Ok(1))
 
 
 def test_a_race_groups_either_way() -> None:
     slow = after(3, Err("slow"))
     slower = after(6, Err("slower"))
     assert (
-        run((slower ^ halved(3)) ^ slow),
-        run(slower ^ (halved(3) ^ slow)),
+        run(slower.race_with(halved(3)).race_with(slow)),
+        run(slower.race_with(halved(3).race_with(slow))),
     ) == (Err("slower"), Err("slower"))
 
 
 def test_a_race_ends_the_loser_before_it_returns() -> None:
     journal: Journal = Queue()
     assert (
-        run(stalled().ensuring(noted(journal, "cleaned")) ^ small(1)),
+        run(stalled().ensuring(noted(journal, "cleaned")).race_with(small(1))),
         read(journal),
     ) == (Ok(1), FrozenList(("cleaned",)))
 
@@ -757,7 +760,7 @@ def test_a_race_ends_the_loser_before_it_returns() -> None:
 def test_a_race_releases_the_losers_scope() -> None:
     journal: Journal = Queue()
     holding = resource(journal, "first") >> stalling
-    assert (run(scoped(holding) ^ after(5, Ok(1))), read(journal)) == (
+    assert (run(scoped(holding).race_with(after(5, Ok(1)))), read(journal)) == (
         Ok(1),
         FrozenList(("open first", "close first")),
     )
@@ -766,7 +769,7 @@ def test_a_race_releases_the_losers_scope() -> None:
 def test_a_limited_race_cancels_both() -> None:
     journal: Journal = Queue()
     cleanup = noted(journal, "cleaned")
-    raced = stalled().ensuring(cleanup) ^ stalled().ensuring(cleanup)
+    raced = stalled().ensuring(cleanup).race_with(stalled().ensuring(cleanup))
     assert (run(raced.limited(seconds=0.01)), read(journal)) == (
         Err(TimedOut(seconds=0.01)),
         FrozenList(("cleaned", "cleaned")),
@@ -777,7 +780,9 @@ def test_a_race_raises_an_undeclared_exception_and_cancels_the_other() -> None:
     journal: Journal = Queue()
     with pytest.raises(RefusedError) as raised:
         _ = run(
-            stalled().ensuring(noted(journal, "cleaned")) ^ crashed("closed")
+            stalled()
+            .ensuring(noted(journal, "cleaned"))
+            .race_with(crashed("closed"))
         )
     assert (raised.value, read(journal)) == (
         RefusedError(reason="closed"),
@@ -786,7 +791,7 @@ def test_a_race_raises_an_undeclared_exception_and_cancels_the_other() -> None:
 
 
 def test_a_race_binds_between_both_and_a_handler() -> None:
-    raced = halved(3) ^ halved(4) & small(1) | str
+    raced = halved(3).race_with(halved(4) & small(1)) | str
     assert run(raced) == Ok((2, 1))
 
 

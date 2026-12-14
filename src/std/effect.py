@@ -241,7 +241,7 @@ class Effect[T, E = Never, R = Never]:
     ) -> Effect[tuple[T, U], E | F, R | S]:
         return collected((self >> _left, _operand(other) >> _right)) >> _pair
 
-    def __xor__[U, F, S = Never](
+    def race_with[U, F, S = Never](
         self, other: Effect[U, F, S] | Result[U, F]
     ) -> Effect[T | U, E | F, R | S]:
         return Effect(partial(_raced, self, other=_operand(other)))
@@ -313,6 +313,15 @@ class Effect[T, E = Never, R = Never]:
                 attributes=FrozenOrderedDict.of(attributes),
             )
         )
+
+
+@final
+@stateful
+class IndependentRead[A, T, E, R]:
+    build: Callable[[A], Effect[T, E, R]]
+
+    def __call__(self, item: A, /) -> Effect[T, E, R]:
+        return self.build(item)
 
 
 @final
@@ -1524,13 +1533,20 @@ async def _fork_ended[T](
         raise ended.error
 
 
+type ScopedTask[T, E] = Task[Result[Result[T, E], Exception]]
+
+
+def started_in_scope[T, E](found: Effect[T, E, object], /) -> ScopedTask[T, E]:
+    return current_scope.get().forks.create_task(
+        _awaited(partial(ran, found), catching=Exception)
+    )
+
+
 async def _forked[T, E](
     found: Effect[T, E, object],
 ) -> Result[Fork[T, E], Never]:
     scope = current_scope.get()
-    task = scope.forks.create_task(
-        _awaited(partial(scoped, found), catching=Exception)
-    )
+    task = started_in_scope(scoped(found))
     joined = Event()
     _ = scope.releases.push_async_callback(
         partial(_fork_ended, task, joined=joined)

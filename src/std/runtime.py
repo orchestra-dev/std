@@ -16,6 +16,7 @@ lazy from collections.abc import Callable, Mapping, Sequence
 
 from std._cores import held_slots
 from std._placement import counted, in_worker
+from std._reads import with_read_budget
 from std._workers import ran_on_cores
 from std.collections import FrozenOrderedDict
 from std.effect import Clock, Effect, Environment, Random, Scope
@@ -261,7 +262,9 @@ def run[T, E](
         & Environment.provides(environment)
     )
     return asyncio.run(
-        ran_on_cores(services.provide(found), limit=core_limit),
+        with_read_budget(
+            ran_on_cores(services.provide(found), limit=core_limit)
+        ),
         loop_factory=clock.loop,
     )
 

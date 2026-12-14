@@ -392,13 +392,13 @@ type HalvedOrSmall = Result[int, str | int]
 
 
 def test_xor_gives_the_first_success_else_the_left_failure() -> None:
-    raced = halved(3) ^ small(2)
+    raced = halved(3).race_with(small(2))
     _ = assert_type(raced, HalvedOrSmall)
-    assert (raced, halved(8) ^ small(2), halved(3) ^ small(4)) == (
-        Ok(2),
-        Ok(4),
-        Err("3 is odd"),
-    )
+    assert (
+        raced,
+        halved(8).race_with(small(2)),
+        halved(3).race_with(small(4)),
+    ) == (Ok(2), Ok(4), Err("3 is odd"))
 
 
 type ParsedNumber = Result[int, ValueError]
