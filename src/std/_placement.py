@@ -29,15 +29,11 @@ from typing import (
 )
 
 from std.collections import FrozenList, FrozenOrderedSet, OrderedSet
-from std.result import Err, Ok
+from std.result import Err, Ok, catching
 
 FIRST_CROSSING_SECONDS: Final = 0.0002
 RECENT_SAMPLES: Final = 3
 _MONITORING_TOOLS: Final = range(6)
-
-
-@final
-class _Undeclared: ...
 
 
 @final
@@ -221,39 +217,90 @@ def _pure(function: object) -> bool:
                 or isasyncgenfunction(function)
                 or "<locals>" in function.__qualname__
                 or package in stdlib_module_names
-            ) and _plain(_declared_return(function), seen=FrozenOrderedSet())
+            ) and _returns_plain(function)
         case _:
             return False
 
 
-def _declared_return(function: FunctionType | MethodType) -> object:
-    declared: Mapping[str, object] = get_annotations(
-        function, format=Format.FORWARDREF
-    )
-    return declared.get("return", _Undeclared())
-
-
-def _plain(annotation: object, *, seen: OrderedSet[TypeAliasType]) -> bool:
-    match annotation:
-        case _Undeclared() | str() | ForwardRef():
-            return False
-        case TypeAliasType() if annotation in seen:
+def _returns_plain(function: FunctionType | MethodType) -> bool:
+    match catching(Exception)(partial(_plain_return, function))():
+        case Ok(True):
             return True
-        case TypeAliasType():
-            value: object = call_evaluate_function(
-                annotation.evaluate_value, Format.FORWARDREF
+        case _:
+            return False
+
+
+def _plain_return(function: FunctionType | MethodType) -> bool:
+    declared: Mapping[str, object] = get_annotations(
+        function, format=Format.STRING
+    )
+    match declared.get("return"):
+        case str() as spelled:
+            return _plain(spelled, seen=FrozenOrderedSet(), owner=function)
+        case _:
+            return False
+
+
+def _plain(
+    annotation: object,
+    *,
+    seen: OrderedSet[TypeAliasType],
+    owner: FunctionType | MethodType,
+) -> bool:
+    match annotation:
+        case str():
+            module = str(owner.__module__)
+            spelled = ForwardRef(annotation, module=module, owner=owner)
+            return _plain(spelled, seen=seen, owner=owner)
+        case ForwardRef():
+            return _plain_resolved(
+                annotation.evaluate(owner=owner, format=Format.FORWARDREF),
+                seen=seen,
+                owner=owner,
             )
-            return _plain(value, seen=seen | FrozenOrderedSet((annotation,)))
+        case TypeAliasType():
+            return annotation in seen or _plain_alias(
+                annotation, seen=seen, owner=owner
+            )
         case type() if issubclass(annotation, Ok | Err):
             return True
         case type():
             return not issubclass(annotation, Awaitable | AsyncIterable)
         case _:
-            return _plain_generic(annotation, seen=seen)
+            return _plain_generic(annotation, seen=seen, owner=owner)
+
+
+def _plain_alias(
+    alias: TypeAliasType,
+    *,
+    seen: OrderedSet[TypeAliasType],
+    owner: FunctionType | MethodType,
+) -> bool:
+    value: object = call_evaluate_function(
+        alias.evaluate_value, Format.FORWARDREF
+    )
+    aliased = seen | FrozenOrderedSet((alias,))
+    return _plain(value, seen=aliased, owner=owner)
+
+
+def _plain_resolved(
+    resolved: object,
+    *,
+    seen: OrderedSet[TypeAliasType],
+    owner: FunctionType | MethodType,
+) -> bool:
+    match resolved:
+        case ForwardRef():
+            return False
+        case _:
+            return _plain(resolved, seen=seen, owner=owner)
 
 
 def _plain_generic(
-    annotation: object, *, seen: OrderedSet[TypeAliasType]
+    annotation: object,
+    *,
+    seen: OrderedSet[TypeAliasType],
+    owner: FunctionType | MethodType,
 ) -> bool:
     origin: object = get_origin(annotation)
     arguments: tuple[object, ...] = get_args(annotation)
@@ -261,8 +308,11 @@ def _plain_generic(
         case _ if origin is Literal:
             return True
         case (declared, *_) if origin is Annotated:
-            return _plain(declared, seen=seen)
+            return _plain(declared, seen=seen, owner=owner)
         case _:
-            return (origin is None or _plain(origin, seen=seen)) and all(
-                _plain(argument, seen=seen) for argument in arguments
+            return (
+                origin is None or _plain(origin, seen=seen, owner=owner)
+            ) and all(
+                _plain(argument, seen=seen, owner=owner)
+                for argument in arguments
             )

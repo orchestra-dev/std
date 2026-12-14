@@ -1,7 +1,7 @@
 from collections.abc import Mapping, Sequence
 from dataclasses import FrozenInstanceError
 from pathlib import Path
-from shutil import copyfile
+from shutil import copyfile, copytree, ignore_patterns
 from signal import SIGKILL
 from sys import executable
 from typing import Final
@@ -34,11 +34,13 @@ LIMITED_FREE: Final = 2
 CHILD_SECONDS: Final = 120
 
 
-def reported(*, temporary: Path, cores: int, program: Sequence[str]) -> str:
+def reported(
+    *, temporary: Path, cores: int, program: Sequence[str], root: Path = ROOT
+) -> str:
     argv = [executable, "-X", f"cpu_count={cores}", *program]
-    environment = {"TMPDIR": str(temporary), "PYTHONPATH": str(ROOT)}
+    environment = {"TMPDIR": str(temporary), "PYTHONPATH": str(root)}
     ran = run(
-        command(argv, cwd=ROOT, env=environment).limited(seconds=CHILD_SECONDS)
+        command(argv, cwd=root, env=environment).limited(seconds=CHILD_SECONDS)
     )
     assert isinstance(ran, Ok), ran
     return ran.value.stdout
@@ -66,6 +68,74 @@ def placed(tmp_path_factory: pytest.TempPathFactory) -> Mapping[str, str]:
     decoded = decoded_json(text, FrozenOrderedDict[str, str])
     assert isinstance(decoded, Ok)
     return decoded.value
+
+
+def declaring_report(*, temporary: Path, root: Path) -> Mapping[str, str]:
+    text = reported(
+        temporary=temporary,
+        cores=4,
+        program=("-m", "tests.declaring"),
+        root=root,
+    )
+    decoded = decoded_json(text, FrozenOrderedDict[str, str])
+    assert isinstance(decoded, Ok)
+    return decoded.value
+
+
+@pytest.fixture(scope="module")
+def declared(tmp_path_factory: pytest.TempPathFactory) -> Mapping[str, str]:
+    return declaring_report(
+        temporary=tmp_path_factory.mktemp("declared"), root=ROOT
+    )
+
+
+@pytest.fixture(scope="module")
+def deferred(tmp_path_factory: pytest.TempPathFactory) -> Mapping[str, str]:
+    temporary = tmp_path_factory.mktemp("deferred")
+    tests = copytree(
+        ROOT / "tests",
+        temporary / "tests",
+        ignore=ignore_patterns("__pycache__"),
+    )
+    steps = tests / "declared_steps.py"
+    source = steps.read_text(encoding="utf-8")
+    _ = steps.write_text(
+        f"from __future__ import annotations\n{source}", encoding="utf-8"
+    )
+    return declaring_report(temporary=temporary, root=temporary)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "plain",
+        "result",
+        "union",
+        "alias",
+        "wrapped",
+        "bound method",
+        "unresolved parameter",
+    ],
+)
+def test_a_step_moves_whether_its_return_is_written_plainly_or_deferred(
+    name: str, declared: Mapping[str, str], deferred: Mapping[str, str]
+) -> None:
+    assert (declared.get(name), deferred.get(name)) == ("Ok(True)",) * 2
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "effect",
+        "result or effect",
+        "unresolved return",
+        "return that raises while resolving",
+    ],
+)
+def test_a_step_stays_whether_its_return_is_written_plainly_or_deferred(
+    name: str, declared: Mapping[str, str], deferred: Mapping[str, str]
+) -> None:
+    assert (declared.get(name), deferred.get(name)) == ("Ok(False)",) * 2
 
 
 def report(where: Place) -> Report:
