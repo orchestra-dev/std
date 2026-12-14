@@ -41,7 +41,9 @@ jobs:
 
       - env:
           PYTHON: ${{ steps.pins.outputs.PYTHON }}
-        run: uv python install "$PYTHON"
+        run: |
+          uv python install "$PYTHON"
+          uv sync --frozen --python "$PYTHON"
 
       - env:
           GH_TOKEN: ${{ github.token }}
