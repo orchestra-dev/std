@@ -1038,17 +1038,15 @@ async def _blocking[T, X: Exception](
         worker = group.create_task(
             _awaited(partial(to_thread, work), catching=BaseException)
         )
-        interrupted: CancelledError | None = None
-        try:
-            await _settled(worker)
-        except CancelledError as cancelled:
-            interrupted = cancelled
+        joined = await _awaited(
+            partial(_settled, worker), catching=CancelledError
+        )
 
     result = worker.result()
     if isinstance(result, Err) and not isinstance(result.error, catching):
         raise result.error
-    if interrupted is not None:
-        raise interrupted
+    if isinstance(joined, Err):
+        raise joined.error
     match result:
         case Ok(value):
             return value
@@ -1470,14 +1468,12 @@ class _Release:
 
 
 async def _settled[T](task: Future[T]) -> None:
-    cancelled: CancelledError | None = None
-    while not task.done():
-        try:
-            _ = await wait((task,))
-        except CancelledError as interrupted:
-            cancelled = interrupted
-    if cancelled is not None:
-        raise cancelled
+    try:
+        _ = await wait((task,))
+    except CancelledError:
+        while not task.done():
+            _ = await _awaited(partial(wait, (task,)), catching=CancelledError)
+        raise
 
 
 async def _acquisition_joined[T](

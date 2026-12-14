@@ -1,3 +1,5 @@
+import asyncio
+import concurrent.futures
 from asyncio import (
     Barrier,
     BrokenBarrierError,
@@ -9,8 +11,6 @@ from asyncio import (
     get_running_loop,
     sleep,
 )
-from asyncio import Event as AsyncEvent
-from concurrent.futures import Future as ThreadFuture
 from contextlib import (
     AbstractContextManager,
     asynccontextmanager,
@@ -217,27 +217,27 @@ async def ran[T, E](work: Effect[T, E]) -> Result[T, E]:
 def blocked_worker(
     loop: AbstractEventLoop,
     *,
-    started: AsyncEvent,
-    proceed: ThreadFuture[None],
-    crash: bool,
+    started: asyncio.Event,
+    proceed: concurrent.futures.Future[None],
+    problem: Exception | None,
 ) -> None:
     _ = loop.call_soon_threadsafe(started.set)
     proceed.result(timeout=5)
-    if crash:
-        raise RefusedError(reason="worker refused")
+    if problem is not None:
+        raise problem
 
 
 @effect
-async def cancelled_thread(*, crash: bool) -> Result[None, Never]:
-    started = AsyncEvent()
-    proceed = ThreadFuture[None]()
+async def cancelled_thread(*, problem: Exception | None) -> Result[None, Never]:
+    started = asyncio.Event()
+    proceed = concurrent.futures.Future[None]()
     work = threaded(
         partial(
             blocked_worker,
             get_running_loop(),
             started=started,
             proceed=proceed,
-            crash=crash,
+            problem=problem,
         )
     )
     async with TaskGroup() as group:
@@ -258,14 +258,14 @@ async def cancelled_thread(*, crash: bool) -> Result[None, Never]:
 def test_threaded_joins_blocking_work_before_finishing_repeated_cancellation() -> (
     None
 ):
-    assert run(cancelled_thread(crash=False)) == Ok(None)
+    assert run(cancelled_thread(problem=None)) == Ok(None)
 
 
 def test_threaded_observes_an_undeclared_worker_error_during_cancellation() -> (
     None
 ):
     with pytest.raises(RefusedError) as refusal:
-        _ = run(cancelled_thread(crash=True))
+        _ = run(cancelled_thread(problem=RefusedError(reason="worker refused")))
     assert refusal.value.reason == "worker refused"
 
 
