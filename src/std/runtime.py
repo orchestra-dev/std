@@ -15,7 +15,7 @@ from typing import Final, Never, Protocol, final, overload, override
 lazy from collections.abc import Callable, Mapping, Sequence
 
 from std._cores import held_slots
-from std._scope import in_worker
+from std._placement import in_worker
 from std._workers import ran_on_cores
 from std.collections import FrozenOrderedDict
 from std.effect import Clock, Effect, Environment, Random, Scope

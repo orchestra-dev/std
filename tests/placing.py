@@ -6,7 +6,7 @@ from os import getpid, kill
 from pathlib import Path
 from signal import SIGKILL
 from sys import stdout
-from tempfile import gettempdir
+from tracemalloc import Filter, start, stop, take_snapshot
 from typing import Final, Never
 
 from std.collections import FrozenList, FrozenOrderedDict
@@ -33,6 +33,7 @@ from tests.moved_steps import (
     Place,
     Replaced,
     Working,
+    logged,
     made_later,
     moving,
     nested,
@@ -50,8 +51,11 @@ lazy from tests.parent_only import where_imported_here
 
 WARMING: Final = Spaced(seconds=0.01) & Times(count=3000)
 HELD_WORK: Final = WORK * 1000
+BUSY_WORK: Final = WORK * 40
+QUEUED: Final = 5
+CLOSURES: Final = 10_000
 SIBLING_SECONDS: Final = 0.5
-LARGE_SIZE: Final = 2**23
+PLACEMENT: Final = "*/std/_placement.py"
 
 
 @do
@@ -106,14 +110,12 @@ def after_one_slow_sample(main: int) -> Effect[tuple[Place, ...], Never]:
     return sizes >> each(step, at_once=1) >> after_the_first_two
 
 
-def flows(
-    main: int, *, large: Path
-) -> FrozenOrderedDict[str, Effect[object, object]]:
+def flows(main: int) -> FrozenOrderedDict[str, Effect[object, object]]:
     start = settled(Ok(main))
     unpicklable = partial(where_given, main=main)
     return FrozenOrderedDict((
         *moving(main).items(),
-        *staying(main, large=large).items(),
+        *staying(main).items(),
         (
             "unannotated",
             settled(Ok(Pid.OF_THE_CALLER)) >> Working(size=0).__delattr__,
@@ -191,6 +193,50 @@ def slots_left_beside_a_pool(*, core_limit: int | None) -> Result[int, Never]:
 
 def first_batch(main: int) -> Result[FrozenList[tuple[Place, int]], Never]:
     return run(settled(Ok((main,) * 4)) >> each(where_and_worked))
+
+
+def where_busily(main: int) -> Result[Place, Never]:
+    _ = worked(BUSY_WORK)
+    return Ok(where_quickly(main))
+
+
+def waited_for_a_busy_worker(main: int) -> Result[FrozenList[Place], Never]:
+    flow = settled(Ok((main,) * QUEUED)) >> each(where_busily)
+    return run(warmed(flow, main=main), core_limit=2)
+
+
+@do
+def after_a_cancelled_start(main: int) -> Steps[Place, Never, Random]:
+    start = settled(Ok(main))
+    _ = yield from (start >> where).limited(seconds=0.01).exited()
+    return (yield from (start >> where).repeated(WARMING, until=moved))
+
+
+def adding(number: int) -> Callable[[int], int]:
+    def added(given: int) -> int:
+        return given + number
+
+    return added
+
+
+def added_one(given: int) -> int:
+    return given + 1
+
+
+def bytes_held(steps: Sequence[Callable[[int], int]]) -> int:
+    flows = FrozenList(
+        settled(Ok(number)) >> step for number, step in enumerate(steps)
+    )
+    start()
+    try:
+        found = run(collected(flows, at_once=1))
+        held = take_snapshot().filter_traces((
+            Filter(inclusive=True, filename_pattern=PLACEMENT),
+        ))
+    finally:
+        stop()
+    assert isinstance(found, Ok)
+    return sum(trace.size for trace in held.traces)
 
 
 def limited_under_test_clock(main: int) -> Result[Exit[Place, object], Never]:
@@ -281,15 +327,13 @@ def labelled(found: Exit[object, object], *, name: str) -> tuple[str, str]:
 
 def placement_report() -> str:
     main = getpid()
-    large = Path(gettempdir()) / "large.txt"
-    _ = large.write_text("x" * LARGE_SIZE, encoding="ascii")
     batch = first_batch(main)
     ran = run(
         warmed(
             collected(
                 (
                     twice(flow) >> partial(labelled, name=name)
-                    for name, flow in flows(main, large=large).items()
+                    for name, flow in flows(main).items()
                 ),
                 at_once=1,
             ),
@@ -312,6 +356,23 @@ def placement_report() -> str:
             ("core limit 1", repr(limited)),
             ("limited under TestClock", repr(limited_under_test_clock(main))),
             ("killed idle worker", replaced_after_killing(main)),
+            ("waited for a busy worker", repr(waited_for_a_busy_worker(main))),
+            (
+                "after a cancelled start",
+                repr(run(after_a_cancelled_start(main))),
+            ),
+            (
+                "bytes held for closures",
+                str(bytes_held(FrozenList(adding(n) for n in range(CLOSURES)))),
+            ),
+            (
+                "bytes held for wrapped closures",
+                str(
+                    bytes_held(
+                        FrozenList(logged(added_one) for _ in range(CLOSURES))
+                    )
+                ),
+            ),
             (
                 "slots left beside core limit 2",
                 repr(slots_left_beside_a_pool(core_limit=2)),

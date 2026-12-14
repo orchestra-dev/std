@@ -1,10 +1,10 @@
 from asyncio import (
     CancelledError,
+    Event,
     Future,
     Queue,
     get_running_loop,
-    sleep,
-    wait_for,
+    timeout_at,
 )
 from functools import partial
 from multiprocessing.connection import Connection
@@ -26,8 +26,8 @@ from typing import Final, Never, TypeIs, final
 lazy from collections.abc import Awaitable, Callable, Mapping, Sequence
 
 from std._cores import held_slots
-from std._placement import InPlace, Move, Placement, Stay, observed
-from std._scope import Opened, placement, released_after, within
+from std._placement import Move, Placement, Sampled, Stay, observed, placing
+from std._scope import Opened, released_after, within
 from std._worker import (
     Channel,
     Preparation,
@@ -42,8 +42,7 @@ from std.effect import Effect
 from std.record import stateful
 from std.result import Err, Ok, Result, catching
 
-START_WAIT_SECONDS: Final = 0.05
-START_POLL_SECONDS: Final = 0.005
+_PROBE: Final = int
 _SERVING: Final = (
     f"from sys import argv; from {served.__module__} import"
     f" {served.__qualname__}; {served.__qualname__}(argv)"
@@ -115,7 +114,7 @@ def _one_started(preparation: Preparation) -> _Worker | None:
                 replies=Connection(our_replies, writable=False),
             )
             if sent(worker.requests, preparation) and sent(
-                worker.requests, int
+                worker.requests, _PROBE
             ):
                 return worker
             _stopped(worker)
@@ -154,7 +153,7 @@ def _started(count: int) -> FrozenList[_Worker]:
 
 def _round_trip(worker: _Worker) -> float:
     began = perf_counter()
-    worker.requests.send(int)
+    worker.requests.send(_PROBE)
     _ = worker.replies.recv()
     return perf_counter() - began
 
@@ -193,10 +192,8 @@ async def _replied(worker: _Worker) -> Result[object, Exception]:
     return catching(Exception)(worker.replies.recv)()
 
 
-def _returned_by[T](
-    found: object, /, *, step: Callable[[Never], T]
-) -> TypeIs[T]:
-    return callable(step) and not isinstance(found, Effect)
+def _returned_by[T](found: object, _step: Callable[[Never], T], /) -> TypeIs[T]:
+    return not isinstance(found, Effect)
 
 
 @final
@@ -211,30 +208,48 @@ class _Starting: ...
 
 @final
 @stateful
-class _Probing:
-    waiting: FrozenList[_Worker]
-
-
-@final
-@stateful
 class _Open:
     idle: Queue[_Worker]
     capacity: int
-    waiting: FrozenList[_Worker]
+    booting: FrozenList[_Worker]
 
 
-type _State = _Closed | _Starting | _Probing | _Open
+type _State = _Closed | _Starting | _Open
 
 
-def _busy(opened: _Open) -> int:
-    return opened.capacity - opened.idle.qsize() - len(opened.waiting)
+@final
+class _Busy: ...
 
 
-def _joined(opened: _Open) -> _Open:
+@final
+class _Booting: ...
+
+
+def _offered(state: _State) -> _Worker | _Busy | _Booting | None:
+    match state:
+        case _Open(idle=idle) if not idle.empty():
+            return idle.get_nowait()
+        case _Open(capacity=capacity, booting=booting) if capacity > len(
+            booting
+        ):
+            return _Busy()
+        case _Open(booting=booting) if booting:
+            return _Booting()
+        case _Starting():
+            return _Booting()
+        case _:
+            return None
+
+
+def _joined(opened: _Open, *, placement: Placement) -> _Open:
     replied = FrozenList(
-        worker for worker in opened.waiting if worker.replies.poll()
+        worker for worker in opened.booting if worker.replies.poll()
     )
-    answered = FrozenList(worker for worker in replied if _answered(worker))
+    answered = FrozenList(
+        worker
+        for worker in replied
+        if _answered(worker) and _crossing_measured(worker, placement=placement)
+    )
     for worker in replied:
         if worker in answered:
             opened.idle.put_nowait(worker)
@@ -243,42 +258,26 @@ def _joined(opened: _Open) -> _Open:
     return _Open(
         idle=opened.idle,
         capacity=opened.capacity - len(replied) + len(answered),
-        waiting=FrozenList(
-            worker for worker in opened.waiting if worker not in replied
+        booting=FrozenList(
+            worker for worker in opened.booting if worker not in replied
         ),
     )
 
 
-def _opened(
-    waiting: Sequence[_Worker], *, placement: Placement
-) -> _Probing | _Open:
-    joined = _joined(
-        _Open(
-            idle=_idle_queue(),
-            capacity=len(waiting),
-            waiting=FrozenList(waiting),
-        )
-    )
-    if joined.idle.empty():
-        return _Probing(waiting=joined.waiting) if joined.waiting else joined
-    first = joined.idle.get_nowait()
-    if _crossing_measured(first, placement=placement):
-        joined.idle.put_nowait(first)
-        return joined
-    _stopped(first)
-    return _Open(
-        idle=joined.idle, capacity=joined.capacity - 1, waiting=joined.waiting
-    )
+def _hired_now(hiring: _Worker | _Busy | _Booting | None) -> _Worker | None:
+    match hiring:
+        case _Worker():
+            return hiring
+        case _:
+            return None
 
 
-def _held(state: _State) -> FrozenList[_Worker]:
+def _drained(state: _State) -> FrozenList[_Worker]:
     match state:
-        case _Probing(waiting=waiting):
-            return waiting
-        case _Open(idle=idle, waiting=waiting):
+        case _Open(idle=idle, booting=booting):
             return FrozenList((
                 *(idle.get_nowait() for _ in range(idle.qsize())),
-                *waiting,
+                *booting,
             ))
         case _:
             return FrozenList()
@@ -286,30 +285,36 @@ def _held(state: _State) -> FrozenList[_Worker]:
 
 @final
 class Workers:
-    __slots__: Sequence[str] = ("_limit", "_placement", "_scope", "_state")
+    __slots__: Sequence[str] = (
+        "_changed",
+        "_limit",
+        "_placement",
+        "_scope",
+        "_state",
+    )
 
     def __init__(self, *, scope: Opened, limit: int | None) -> None:
         self._scope: Final = scope
         self._limit: Final = limit
         self._state: _State = _Closed()
         self._placement: Final = Placement()
+        self._changed: Event = Event()
 
     def placed[A, T](
-        self, given: A, /, *, step: Callable[[A], T]
+        self, given: A, /, *, step: Callable[[A], T], key: object
     ) -> Awaitable[T] | None:
-        match self._placement.decided(step):
+        match self._placement.decided(step, key=key):
             case Stay():
                 return None
             case decision:
                 return self._running(given, step=step, decision=decision)
 
     async def _running[A, T](
-        self, given: A, /, *, step: Callable[[A], T], decision: InPlace | Move
+        self, given: A, /, *, step: Callable[[A], T], decision: Sampled | Move
     ) -> T:
         placement = self._placement
         match decision:
             case Move(key=key):
-                await self._ready()
                 return await self._moved(given, step=step, key=key)
             case _:
                 key = decision.key
@@ -318,61 +323,21 @@ class Workers:
                     await self._start()
                 return found
 
-    async def _ready(self) -> None:
-        if isinstance(self._state, _Closed):
-            await self._start()
-        await self._opened_by(get_running_loop().time() + START_WAIT_SECONDS)
-
-    async def _opened_by(self, deadline: float) -> None:
-        state = self._polled()
-        if isinstance(state, _Open) or get_running_loop().time() >= deadline:
-            return
-        await sleep(START_POLL_SECONDS)
-        await self._opened_by(deadline)
-
-    def _polled(self) -> _State:
-        match self._state:
-            case _Probing(waiting=waiting):
-                self._state = _opened(waiting, placement=self._placement)
-            case _Open(waiting=waiting) as opened if waiting:
-                self._state = _joined(opened)
-            case _:
-                pass
-        return self._state
-
-    async def _start(self) -> None:
-        self._state = _Starting()
-        try:
-            capacity = await self._granted()
-        except CancelledError:
-            self._emptied()
-            raise
-        self._state = _Probing(waiting=_started(capacity))
-
-    def _emptied(self) -> None:
-        self._state = _Open(
-            idle=_idle_queue(), capacity=0, waiting=FrozenList()
-        )
-
-    async def _granted(self) -> int:
-        match await within(self._scope, found=held_slots(at_most=self._limit)):
-            case Ok(held):
-                return max(held - 1, 0)
-            case _:
-                return 0
-
     async def _moved[A, T](
         self, given: A, /, *, step: Callable[[A], T], key: object
     ) -> T:
         placement = self._placement
-        match await self._hired() if placement.moves(key) else None:
+        if isinstance(self._state, _Closed):
+            await self._start()
+        bound = placement.last(key)
+        match await self._hired(bound) if placement.moves(key) else None:
             case None:
                 return placement.measured(given, step=step, key=key)
             case worker:
                 answer = await self._asked(worker, call=partial(step, given))
         match answer:
             case Returned(found=found, seconds=seconds) if _returned_by(
-                found, step=step
+                found, step
             ):
                 placement.sampled(key, seconds)
                 return found
@@ -382,20 +347,58 @@ class Workers:
             case _:
                 return placement.measured(given, step=step, key=key)
 
-    async def _hired(self) -> _Worker | None:
-        match self._polled():
-            case _Open(idle=idle) if not idle.empty():
-                return idle.get_nowait()
-            case _Open(idle=idle) as opened if _busy(opened) > 0:
-                return await self._hired_when_free(idle)
-            case _:
-                return None
+    async def _hired(self, bound: float) -> _Worker | None:
+        deadline = get_running_loop().time() + bound
+        while isinstance(hiring := self._hiring(), _Busy | _Booting):
+            waited = None if isinstance(hiring, _Busy) else deadline
+            if not await self._changed_by(waited):
+                return _hired_now(self._hiring())
+        return hiring
 
-    async def _hired_when_free(self, idle: Queue[_Worker]) -> _Worker | None:
+    def _hiring(self) -> _Worker | _Busy | _Booting | None:
+        match self._state:
+            case _Open(booting=booting) as opened if booting:
+                self._state = _joined(opened, placement=self._placement)
+            case _:
+                pass
+        return _offered(self._state)
+
+    async def _changed_by(self, deadline: float | None) -> bool:
+        changed = self._changed
         try:
-            return await wait_for(idle.get(), START_POLL_SECONDS)
+            async with timeout_at(deadline):
+                _ = await changed.wait()
         except TimeoutError:
-            return await self._hired()
+            return False
+        return True
+
+    def _closed(self) -> None:
+        self._state = _Closed()
+        self._notified()
+
+    def _notified(self) -> None:
+        self._changed.set()
+        self._changed = Event()
+
+    async def _start(self) -> None:
+        self._state = _Starting()
+        try:
+            capacity = await self._granted()
+        except CancelledError:
+            self._closed()
+            raise
+        booting = _started(capacity)
+        self._state = _Open(
+            idle=_idle_queue(), capacity=len(booting), booting=booting
+        )
+        self._notified()
+
+    async def _granted(self) -> int:
+        match await within(self._scope, found=held_slots(at_most=self._limit)):
+            case Ok(held):
+                return max(held - 1, 0)
+            case _:
+                return 0
 
     async def _asked(
         self, worker: _Worker, *, call: Callable[[], object]
@@ -429,24 +432,26 @@ class Workers:
         match self._state:
             case _Open(idle=idle):
                 idle.put_nowait(worker)
+                self._notified()
             case _:
                 _stopped(worker)
 
     def _retired(self, worker: _Worker) -> None:
         _stopped(worker)
         match self._state:
-            case _Open(idle=idle, capacity=capacity, waiting=waiting):
+            case _Open(idle=idle, capacity=capacity, booting=booting):
                 replacement = _started(1)
                 self._state = _Open(
                     idle=idle,
                     capacity=capacity - 1 + len(replacement),
-                    waiting=FrozenList((*waiting, *replacement)),
+                    booting=FrozenList((*booting, *replacement)),
                 )
+                self._notified()
             case _:
                 pass
 
     def stopped(self) -> None:
-        held = _held(self._state)
+        held = _drained(self._state)
         self._state = _Closed()
         _all_stopped(held)
 
@@ -455,11 +460,11 @@ async def _with_workers[T, E](
     scope: Opened, /, *, found: Awaitable[Result[T, E]], limit: int | None
 ) -> Result[T, E]:
     workers = Workers(scope=scope, limit=limit)
-    token = placement.set(workers)
+    token = placing.set(workers)
     try:
         return await found
     finally:
-        placement.reset(token)
+        placing.reset(token)
         workers.stopped()
 
 

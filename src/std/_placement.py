@@ -11,6 +11,7 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
+from contextvars import ContextVar
 from functools import partial
 from inspect import isasyncgenfunction, iscoroutinefunction, unwrap
 from sys import getprofile, gettrace, monitoring, stdlib_module_names
@@ -20,6 +21,7 @@ from typing import (
     Annotated,
     Final,
     Literal,
+    Protocol,
     TypeAliasType,
     final,
     get_args,
@@ -43,7 +45,7 @@ class Stay: ...
 
 
 @final
-class InPlace:
+class Sampled:
     __slots__: Sequence[str] = ("key",)
 
     def __init__(self, *, key: object) -> None:
@@ -58,43 +60,60 @@ class Move:
         self.key: Final = key
 
 
-type Decision = Stay | InPlace | Move
+type Decision = Stay | Sampled | Move
 
 
 @final
 class _Known:
-    __slots__: Sequence[str] = ("fast", "movable")
+    __slots__: Sequence[str] = ("movable", "staying")
 
     def __init__(self) -> None:
-        self.fast: frozenset[object] = frozenset()
+        self.staying: frozenset[object] = frozenset()
         self.movable: frozenset[object] = frozenset()
 
 
 _known: Final = _Known()
 
 
+class Placing(Protocol):
+    def placed[A, T](
+        self, given: A, /, *, step: Callable[[A], T], key: object
+    ) -> Awaitable[T] | None: ...
+
+
+placing: Final[ContextVar[Placing | None]] = ContextVar("placing", default=None)
+in_worker: Final[ContextVar[bool]] = ContextVar("in_worker", default=False)
+
+
+def placed_call[A, T](
+    given: A, /, *, step: Callable[[A], T]
+) -> Awaitable[T] | None:
+    found = placing.get()
+    if found is None:
+        return None
+    key = step_key(step)
+    if key in _known.staying:
+        return None
+    return found.placed(given, step=step, key=key)
+
+
+@final
+class _Recent:
+    __slots__: Sequence[str] = ("seconds",)
+
+    def __init__(self) -> None:
+        self.seconds: FrozenList[float] = FrozenList()
+
+
 def step_key(step: object) -> object:
     match step:
-        case FunctionType():
+        case FunctionType() | MethodType():
             name = step.__qualname__
-            return name if "<locals>" in name else step
+            return name if "<locals>" in name else (step.__module__, name)
         case partial():
             return step_key(step.func)
-        case MethodType():
-            return (step.__module__, step.__qualname__)
         case _:
             return type(step)
-
-
-def fast(step: object) -> bool:
-    known = _known.fast
-    match step:
-        case FunctionType():
-            return step in known or step.__qualname__ in known
-        case partial():
-            return fast(step.func)
-        case _:
-            return step_key(step) in known
 
 
 def observed() -> bool:
@@ -111,33 +130,49 @@ class Placement:
 
     def __init__(self) -> None:
         self.crossing: float = FIRST_CROSSING_SECONDS
-        self.samples: frozendict[object, FrozenList[float]] = frozendict()
+        self.samples: frozendict[object, _Recent] = frozendict()
 
-    def decided(self, step: object) -> Decision:
-        key = step_key(step)
-        if key in _known.fast or observed():
-            return Stay()
+    def decided(self, step: object, *, key: object) -> Decision:
         if key not in _known.movable:
             if not may_move(step):
-                _known.fast |= {key}
+                _known.staying |= {key}
                 return Stay()
             _known.movable |= {key}
-        recent = self.samples.get(key, FrozenList())
+        recent = self.recent(key)
         if should_move(recent, crossing=self.crossing):
             return Move(key=key)
         if len(recent) >= RECENT_SAMPLES:
-            _known.fast |= {key}
+            _known.staying |= {key}
             return Stay()
-        return InPlace(key=key)
+        return Sampled(key=key)
 
     def moves(self, key: object) -> bool:
-        return not observed() and should_move(
-            self.samples.get(key, FrozenList()), crossing=self.crossing
-        )
+        return should_move(self.recent(key), crossing=self.crossing)
+
+    def recent(self, key: object) -> FrozenList[float]:
+        match self.samples.get(key):
+            case _Recent(seconds=seconds):
+                return seconds
+            case _:
+                return FrozenList()
+
+    def last(self, key: object) -> float:
+        *_, found = (self.crossing, *self.recent(key))
+        return found
 
     def sampled(self, key: object, seconds: float) -> None:
-        recent = (*self.samples.get(key, FrozenList()), seconds)
-        self.samples |= {key: FrozenList(recent[-RECENT_SAMPLES:])}
+        held = self._held(key)
+        recent = (*held.seconds, seconds)
+        held.seconds = FrozenList(recent[-RECENT_SAMPLES:])
+
+    def _held(self, key: object) -> _Recent:
+        match self.samples.get(key):
+            case _Recent() as found:
+                return found
+            case _:
+                made = _Recent()
+                self.samples |= {key: made}
+                return made
 
     def measured[A, T](
         self, given: A, /, *, step: Callable[[A], T], key: object
@@ -149,14 +184,10 @@ class Placement:
             self.sampled(key, thread_time() - began)
 
 
-def may_move(
-    step: object,
-    *,
-    unwrapping: Callable[[FunctionType | MethodType], object] = unwrap,
-) -> bool:
+def may_move(step: object) -> bool:
     match _function(step):
         case FunctionType() | MethodType() as function:
-            return _pure(function) and _pure(unwrapping(function))
+            return all(map(_pure, (function, unwrap(function))))
         case _:
             return False
 
@@ -183,7 +214,6 @@ def _pure(function: object) -> bool:
             return not (
                 iscoroutinefunction(function)
                 or isasyncgenfunction(function)
-                or "<lambda>" in function.__qualname__
                 or "<locals>" in function.__qualname__
                 or package in stdlib_module_names
             ) and _plain(_declared_return(function), seen=FrozenOrderedSet())

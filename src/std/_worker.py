@@ -5,7 +5,7 @@ from time import thread_time
 from typing import Final, final
 lazy from collections.abc import Callable, Mapping, Sequence
 
-from std._scope import in_worker
+from std._placement import in_worker
 from std.effect import Effect
 from std.result import Err, Ok, catching
 

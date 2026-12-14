@@ -18,7 +18,8 @@ lazy from os import PathLike
 
 import std.effect
 import std.result
-from std._scope import StartGate, no_attributes, passed, placed_call, start_gate
+from std._placement import placed_call
+from std._scope import StartGate, no_attributes, passed, start_gate
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 from std.effect import (
     Attribute,

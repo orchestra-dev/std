@@ -1,9 +1,8 @@
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 from shutil import copyfile
 from sys import executable
-from tracemalloc import Filter, start, stop, take_snapshot
 from typing import Final
 
 import pytest
@@ -11,7 +10,7 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 from std.command import command
 from std.decode import decoded_json
-from std.effect import TimedOut, collected, settled
+from std.effect import TimedOut
 from std.result import Defect, Err, Ok
 from std.runtime import NestedRunError, run
 from tests.moved_steps import (
@@ -23,10 +22,10 @@ from tests.moved_steps import (
     moving,
     staying,
 )
+from tests.placing import CLOSURES, QUEUED
 
 ROOT: Final = Path(__file__).parent.parent
-PLACEMENT: Final = "*/std/_placement.py"
-CLOSURES: Final = 10_000
+BOOTING: Final = 8
 
 
 def reported(*, temporary: Path, cores: int, program: Sequence[str]) -> str:
@@ -68,7 +67,7 @@ def test_a_slow_step_that_returns_a_result_or_a_plain_value_moves(
 @pytest.mark.parametrize(
     "name",
     [
-        *staying(0, large=ROOT).keys(),
+        *staying(0).keys(),
         "value that can't cross",
         "result that can't cross",
         "module that can't import",
@@ -207,35 +206,35 @@ def test_a_worker_that_never_starts_leaves_every_call_in_place(
     assert text == repr((in_place, in_place))
 
 
-def test_a_call_that_waited_out_a_slow_boot_leaves_later_calls_to_move(
+def test_each_moves_every_call_after_the_first_when_the_boot_is_quicker(
     tmp_path: Path,
 ) -> None:
     script = tmp_path / "booting.py"
     _ = copyfile(ROOT / "tests" / "booting.py", script)
-    text = reported(temporary=tmp_path, cores=2, program=(str(script),))
-    in_place = repr(Place.IN_PLACE)
-    assert text.startswith(f"Ok(FrozenList(({in_place}, {in_place}, ")
-    assert repr(Place.MOVED) in text
+    text = reported(temporary=tmp_path, cores=BOOTING, program=(str(script),))
+    moved = (Place.MOVED,) * (BOOTING - 1)
+    assert text == repr(Ok(FrozenList((Place.IN_PLACE, *moved))))
 
 
-def adding(number: int) -> Callable[[int], int]:
-    def added(given: int) -> int:
-        return given + number
+@pytest.mark.parametrize(
+    "name", ["bytes held for closures", "bytes held for wrapped closures"]
+)
+def test_closures_of_one_function_share_one_placement_fact(
+    name: str, placed: Mapping[str, str]
+) -> None:
+    assert int(placed.get(name, "")) < CLOSURES
 
-    return added
 
-
-def test_closures_of_one_function_share_one_placement_fact() -> None:
-    flows = FrozenList(
-        settled(Ok(number)) >> adding(number) for number in range(CLOSURES)
+def test_a_call_waiting_long_for_a_busy_worker_moves_when_it_frees(
+    placed: Mapping[str, str],
+) -> None:
+    queued = (Place.IN_PLACE, *(Place.MOVED,) * (QUEUED - 1))
+    assert placed.get("waited for a busy worker") == repr(
+        Ok(FrozenList(queued))
     )
-    start()
-    try:
-        found = run(collected(flows, at_once=1))
-        held = take_snapshot().filter_traces((
-            Filter(inclusive=True, filename_pattern=PLACEMENT),
-        ))
-    finally:
-        stop()
-    assert found == Ok(tuple(number * 2 for number in range(CLOSURES)))
-    assert sum(trace.size for trace in held.traces) < CLOSURES
+
+
+def test_a_cancel_during_the_pool_start_leaves_later_steps_free_to_move(
+    placed: Mapping[str, str],
+) -> None:
+    assert placed.get("after a cancelled start") == repr(Ok(Place.MOVED))

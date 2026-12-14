@@ -2,17 +2,15 @@ from collections.abc import Callable
 from enum import Enum, StrEnum, auto
 from functools import partial, wraps
 from os import getpid
-from pathlib import Path
 from typing import Final, Never, final, override
 
 from std.collections import FrozenList, FrozenOrderedDict
-from std.effect import Effect, Steps, collected, do, effect, settled
+from std.effect import Effect, Steps, do, effect, settled
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import run
 
 WORK: Final = 500_000
-PROC_STAT: Final = Path("/proc/self/stat")
 
 
 class Place(Enum):
@@ -182,18 +180,6 @@ class Pid(StrEnum):
         return str(getpid())
 
 
-def stat_pid(stat: str) -> int:
-    pid, *_ = stat.split()
-    return int(pid)
-
-
-@do
-def pid_after_reading(large: Path) -> Steps[int, Never]:
-    reading = settled(Ok(large)) >> Path.read_text
-    _ = yield from collected((reading,) * 3, at_once=1)
-    return (yield from settled(Ok(PROC_STAT)) >> Path.read_text >> stat_pid)
-
-
 def moving(main: int) -> FrozenOrderedDict[str, Effect[object, object]]:
     start = settled(Ok(main))
     return FrozenOrderedDict(
@@ -209,9 +195,7 @@ def moving(main: int) -> FrozenOrderedDict[str, Effect[object, object]]:
     )
 
 
-def staying(
-    main: int, *, large: Path
-) -> FrozenOrderedDict[str, Effect[object, object]]:
+def staying(main: int) -> FrozenOrderedDict[str, Effect[object, object]]:
     start = settled(Ok(main))
     working = Working(size=WORK)
     steps = FrozenOrderedDict[str, Callable[[int], object]]((
@@ -228,8 +212,4 @@ def staying(
     return FrozenOrderedDict((
         *((name, start >> step) for name, step in steps.items()),
         ("builtin", settled(Ok(working)) >> len >> partial(placed, main=main)),
-        (
-            "standard library",
-            pid_after_reading(large) >> partial(placed, main=main),
-        ),
     ))

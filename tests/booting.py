@@ -7,7 +7,8 @@ from std.result import Ok, Result
 from std.runtime import run
 from tests.moved_steps import Place, where_quickly, worked
 
-SLOW_WORK: Final = 6_000_000
+SLOW_WORK: Final = 12_000_000
+INPUTS: Final = 8
 
 
 def where_slowly(main: int) -> Result[Place, Never]:
@@ -16,6 +17,6 @@ def where_slowly(main: int) -> Result[Place, Never]:
 
 
 if __name__ == "__main__":
-    given = (getpid(),) * 6
+    given = (getpid(),) * INPUTS
     found = run(settled(Ok(given)) >> each(where_slowly))
     _ = stdout.write(repr(found))

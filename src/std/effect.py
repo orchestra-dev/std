@@ -38,6 +38,7 @@ lazy from types import TracebackType
 lazy from _typeshed import DataclassInstance
 
 import std.result
+from std._placement import placed_call
 from std._scope import (
     FailedError,
     Opened,
@@ -46,7 +47,6 @@ from std._scope import (
     first_crash,
     no_attributes,
     passed,
-    placed_call,
     ran,
     released_after,
     start_gate,
