@@ -61,14 +61,13 @@ def _constrained(
 ) -> CoreSchema:
     match schema:
         case {"type": str() as kind} if kind in kinds:
-            constrained = {**schema, **keys}
-            match schema.get("min_length"), keys.get("min_length"):
-                case int() as existing, int() as added:
-                    constrained["min_length"] = max(existing, added)
-            match schema.get("max_length"), keys.get("max_length"):
-                case int() as existing, int() as added:
-                    constrained["max_length"] = min(existing, added)
-            return constrained
+            return {
+                **schema,
+                **{
+                    key: _combined_bound(key, schema.get(key), added)
+                    for key, added in keys.items()
+                },
+            }
         case {"schema": inner} if _is_schema(inner):
             return {
                 **schema,
@@ -76,6 +75,16 @@ def _constrained(
             }
         case _:
             return {"type": "invalid"}
+
+
+def _combined_bound(key: str, existing: object, added: object) -> object:
+    match key, existing, added:
+        case "min_length", int() as lower, int() as bound:
+            return max(lower, bound)
+        case "max_length", int() as upper, int() as bound:
+            return min(upper, bound)
+        case _:
+            return added
 
 
 def _bounds(
