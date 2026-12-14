@@ -63,6 +63,13 @@ def check_consumer_types(
     def report(values: Sequence[str]) -> Effect[int, LookupError, Random]:
         return settled(Ok(len(values)))
 
+    def optional_report(
+        values: Sequence[str],
+    ) -> int | Effect[int, LookupError, Random]:
+        return report(values) if values else 0
+
+    _ = assert_type(many ^ optional_report, Counted)
+    _ = assert_type(one ^ optional_report, Counted)
     _ = assert_type(many ^ report, Counted)
     _ = assert_type(one ^ report, Counted)
     _ = assert_type(many ^ nonempty_count, Validated)

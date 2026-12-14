@@ -87,9 +87,11 @@ class Stream[T, E = Never, R = Never]:
     ) -> Effect[U, E | F, R | S]: ...
 
     @overload
-    def __xor__[U, F = Never](
-        self, finish: Callable[[FrozenList[T]], Result[U, F] | U], /
-    ) -> Effect[U, E | F, R]: ...
+    def __xor__[U, F = Never, S = Never](
+        self,
+        finish: Callable[[FrozenList[T]], Effect[U, F, S] | Result[U, F] | U],
+        /,
+    ) -> Effect[U, E | F, R | S]: ...
 
     def __xor__(
         self,
