@@ -1,4 +1,5 @@
 from asyncio import print_call_graph
+from collections.abc import Sequence
 from functools import partial
 
 import pytest
@@ -92,7 +93,7 @@ def test_return_annotation_controls_eligibility(
     ],
 )
 def test_placement_uses_the_minimum_of_the_three_latest_samples(
-    samples: tuple[float, ...], expected: Decision
+    samples: Sequence[float], expected: Decision
 ) -> None:
     placement = Placement(known=KnownSteps())
     key = step_key(where)
