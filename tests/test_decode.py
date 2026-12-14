@@ -20,7 +20,7 @@ from std.decode import (
 )
 from std.effect import effect
 from std.record import record
-from std.result import Err, Ok, Result
+from std.result import Err, Ok, Result, raised
 from std.runtime import run
 from std.schema import (
     JsonValue,
@@ -419,6 +419,33 @@ def test_a_malformed_value_names_its_origin() -> None:
 def test_a_record_rejects_an_undeclared_key() -> None:
     assert message(decoded_json('{"name": "a", "extra": 1}', Owner)) == (
         "Invalid JSON for Owner: extra: unknown field"
+    )
+
+
+def test_a_report_reads_only_its_declared_fields() -> None:
+    @final
+    @record(unknown="ignore")
+    class Finding:
+        rule_id: str
+
+    @final
+    @record(unknown="ignore")
+    @keyed(kebab)
+    class Report:
+        main_finding: Finding
+        owner: Owner
+
+    report = '{"main-finding": {"rule_id": "a", "line": 3}, "owner": {"name": "b"}, "version": 1}'
+    read = raised(decoded_json(report, Report))
+    assert read == Report(main_finding=Finding(rule_id="a"), owner=Owner(name="b"))
+    assert not hasattr(read, "version")
+    assert not hasattr(read.main_finding, "line")
+    bad_fields = (
+        '{"main-finding": {"rule_id": 3}, "owner": {"name": "b", "typo": 1}}'
+    )
+    assert message(decoded_json(bad_fields, Report)) == (
+        "Invalid JSON for Report: main-finding.rule_id: expected a valid string"
+        "; owner.typo: unknown field"
     )
 
 
