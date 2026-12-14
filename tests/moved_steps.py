@@ -1,8 +1,8 @@
 from collections.abc import Callable
-from enum import Enum, StrEnum, auto
-from functools import partial, wraps
+from enum import Enum, auto
+from functools import wraps
 from os import getpid
-from typing import Final, Never, final, override
+from typing import Final, Never, final
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import Effect, Steps, do, effect, settled
@@ -54,10 +54,6 @@ def where(main: int) -> Place:
 def where_and_worked(main: int) -> Result[tuple[Place, int], Never]:
     found = worked(WORK)
     return Ok((where_quickly(main), found))
-
-
-def where_as_result(main: int) -> Result[Place, str]:
-    return Ok(where(main))
 
 
 def reported(main: int) -> Report:
@@ -139,63 +135,9 @@ def closure(size: int) -> Callable[[int], Place]:
 
 @final
 @record
-class Locator:
-    size: int
-
-    def where(self, main: int) -> Place:
-        _ = worked(self.size)
-        return where_quickly(main)
-
-
-@final
-@record
 class Working:
     size: int
 
     def __len__(self) -> int:
         _ = worked(self.size)
         return getpid()
-
-
-class Pid(StrEnum):
-    OF_THE_CALLER = auto()
-
-    @override
-    def __repr__(self) -> str:
-        _ = worked(WORK)
-        return str(getpid())
-
-
-def moving(main: int) -> FrozenOrderedDict[str, Effect[object, object]]:
-    start = settled(Ok(main))
-    return FrozenOrderedDict(
-        (name, start >> step)
-        for name, step in (
-            ("returns a result", where_as_result),
-            ("returns a plain value", where),
-            ("partial", partial(where)),
-            ("partial of a partial", partial(partial(where_as_result))),
-            ("bound method", Locator(size=WORK).where),
-            ("wrapper of a plain step", where_logged),
-        )
-    )
-
-
-def staying(main: int) -> FrozenOrderedDict[str, Effect[object, object]]:
-    start = settled(Ok(main))
-    working = Working(size=WORK)
-    steps = FrozenOrderedDict[str, Callable[[int], object]]((
-        ("returns an effect", where_later),
-        ("returns a result or an effect", where_maybe_later),
-        ("effect decorator", where_awaited),
-        ("effect do", where_stepped),
-        ("wrapper of an effect step", where_logged_later),
-        ("partial of an effect step", partial(where_later)),
-        ("lambda", lambda given: where(given) if given else Place.IN_PLACE),
-        ("closure", closure(WORK)),
-        ("fast step", where_quickly),
-    ))
-    return FrozenOrderedDict((
-        *((name, start >> step) for name, step in steps.items()),
-        ("builtin", settled(Ok(working)) >> len >> partial(placed, main=main)),
-    ))

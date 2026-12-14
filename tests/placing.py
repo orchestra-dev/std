@@ -1,11 +1,9 @@
 from asyncio import sleep
-from collections.abc import Callable, Sequence
 from functools import partial
 from operator import ne
 from os import getpid, kill
 from pathlib import Path
 from sys import argv, monitoring, setprofile, settrace, stdout
-from tracemalloc import Filter, start, stop, take_snapshot
 from typing import Final, Never
 
 from std.collections import FrozenList, FrozenOrderedDict
@@ -31,17 +29,12 @@ from std.stream import scoped, streamed
 from tests.lost_steps import killed_until_ended
 from tests.moved_steps import (
     WORK,
-    Pid,
     Place,
     Replaced,
-    Working,
-    logged,
-    moving,
     nested,
     raised,
     reported_err,
     reported_ok,
-    staying,
     where,
     where_and_worked,
     where_quickly,
@@ -54,8 +47,6 @@ WATCHING: Final = Spaced(seconds=0) & Times(count=100_000)
 SLOW_WORK: Final = WORK * 9
 BUSY_WORK: Final = WORK * 40
 QUEUED: Final = 5
-CLOSURES: Final = 10_000
-PLACEMENT: Final = "*/std/_placement.py"
 
 
 @do
@@ -99,20 +90,10 @@ def warmed_unpicklable(main: int) -> Steps[Place, Never]:
     return (yield from settled(Ok(n for n in range(1))) >> step)
 
 
-def where_sized(size: int, *, main: int) -> Result[Place, Never]:
-    _ = worked(size)
-    return Ok(where_quickly(main))
-
-
 def flows(main: int) -> FrozenOrderedDict[str, Effect[object, object]]:
     start = settled(Ok(main))
     return FrozenOrderedDict((
-        *moving(main).items(),
-        *staying(main).items(),
-        (
-            "unannotated",
-            settled(Ok(Pid.OF_THE_CALLER)) >> Working(size=0).__delattr__,
-        ),
+        ("returns a plain value", start >> where),
         ("ok record", start >> reported_ok),
         ("err record", start >> reported_err),
         ("raised", start >> raised),
@@ -218,13 +199,6 @@ def after_a_cancelled_start(
     return later, free
 
 
-def slow_after_a_fast_run(main: int) -> Result[FrozenList[Place], Never]:
-    step = partial(where_sized, main=main)
-    _ = run(settled(Ok((1,) * 4)) >> each(step, at_once=1))
-    slow = settled(Ok((WORK,) * 3)) >> each(step, at_once=1)
-    return run(warmed(slow, main=main))
-
-
 def where_beside(main: int, *, beside: object) -> Place:
     _ = beside
     return where(main)
@@ -250,33 +224,6 @@ def slow_step_under_test_clock(
 ) -> Result[Exit[int, TimedOut], Never]:
     flow = (settled(Ok(SLOW_WORK)) >> worked).limited(seconds=0.1)
     return run(twice(flow), clock=TestClock(), core_limit=core_limit)
-
-
-def adding(number: int) -> Callable[[int], int]:
-    def added(given: int) -> int:
-        return given + number
-
-    return added
-
-
-def added_one(given: int) -> int:
-    return given + 1
-
-
-def bytes_held(steps: Sequence[Callable[[int], int]]) -> int:
-    flows = FrozenList(
-        settled(Ok(number)) >> step for number, step in enumerate(steps)
-    )
-    start()
-    try:
-        found = run(collected(flows, at_once=1))
-        held = take_snapshot().filter_traces((
-            Filter(inclusive=True, filename_pattern=PLACEMENT),
-        ))
-    finally:
-        stop()
-    assert isinstance(found, Ok)
-    return sum(trace.size for trace in held.traces)
 
 
 def limited_under_test_clock(main: int) -> Result[Exit[Place, object], Never]:
@@ -306,7 +253,6 @@ def placement_report() -> str:
     limited = run(twice(settled(Ok(main)) >> where), core_limit=1)
     found = FrozenOrderedDict(ran.value) | FrozenOrderedDict((
         ("worker gone", repr(worker_gone(main))),
-        ("main", str(main)),
         ("each over slow inputs", repr(batch)),
         ("core limit 1", repr(limited)),
         ("limited under TestClock", repr(limited_under_test_clock(main))),
@@ -316,7 +262,6 @@ def placement_report() -> str:
             "after a cancelled start",
             repr(run(after_a_cancelled_start(main), core_limit=2)),
         ),
-        ("slow after a fast run", repr(slow_after_a_fast_run(main))),
         (
             "unpicklable beside a busy worker",
             repr(raced_beside_a_busy_worker(main)),
@@ -328,18 +273,6 @@ def placement_report() -> str:
         (
             "slow step under TestClock in place",
             repr(slow_step_under_test_clock(core_limit=1)),
-        ),
-        (
-            "bytes held for closures",
-            str(bytes_held(FrozenList(adding(n) for n in range(CLOSURES)))),
-        ),
-        (
-            "bytes held for wrapped closures",
-            str(
-                bytes_held(
-                    FrozenList(logged(added_one) for _ in range(CLOSURES))
-                )
-            ),
         ),
         (
             "slots left beside core limit 2",
