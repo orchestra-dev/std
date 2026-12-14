@@ -561,6 +561,41 @@ def test_a_length_and_a_pattern_bound_a_string() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (Length(least=2, most=5), Length(most=3)),
+        (Length(most=3), Length(least=2, most=5)),
+    ],
+)
+def test_repeated_lengths_keep_both_stricter_bounds(
+    first: Length, second: Length
+) -> None:
+    @final
+    @record
+    class Bounded:
+        text: Annotated[str, first, second]
+        items: Annotated[FrozenList[int], first, second]
+
+    assert decoded_json('{"text":"ab","items":[1,2,3]}', Bounded) == Ok(
+        Bounded(text="ab", items=FrozenList((1, 2, 3)))
+    )
+    assert isinstance(decoded_json('{"text":"a","items":[1,2]}', Bounded), Err)
+    assert isinstance(
+        decoded_json('{"text":"ab","items":[1,2,3,4]}', Bounded), Err
+    )
+
+
+def test_contradictory_lengths_admit_no_value() -> None:
+    @final
+    @record
+    class Bounded:
+        text: Annotated[str, Length(least=2), Length(most=1)]
+
+    assert isinstance(decoded_json('{"text":"a"}', Bounded), Err)
+    assert isinstance(decoded_json('{"text":"ab"}', Bounded), Err)
+
+
 def test_a_range_leaves_out_the_bound_it_does_not_set() -> None:
     assert TypeAdapter(Annotated[int, Range(least=0)]).core_schema == {
         "type": "int",

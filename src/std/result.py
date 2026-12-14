@@ -254,26 +254,6 @@ def _error(found: Err[object, object]) -> object:
 type Result[T, E] = Ok[T, E] | Err[E, T]
 
 
-@overload
-def race[T, E, F](
-    left: Ok[T, E], right: Result[object, F], /
-) -> Ok[T, E | F]: ...
-
-
-@overload
-def race[E, U, F](
-    left: Err[E, object], right: Result[U, F], /
-) -> Result[U, E | F]: ...
-
-
-def race[T, E, U, F](
-    left: Result[T, E], right: Result[U, F], /
-) -> Result[T | U, E | F]:
-    if isinstance(left, Ok):
-        return left
-    return right if isinstance(right, Ok) else left
-
-
 def _settled(found: object) -> TypeIs[Result[object, object]]:
     return isinstance(found, Ok | Err)
 

@@ -21,7 +21,6 @@ from std.result import (
     failing,
     outcome,
     partitioned,
-    race,
     raised,
     refused,
     value,
@@ -388,19 +387,6 @@ def test_outcome_with_a_failure_steps_after_a_result() -> None:
     assert (Ok(TOOLS.get("uv")) >> located, Ok(None) >> located) == (
         Ok(3),
         Err(Unknown(name="pip")),
-    )
-
-
-type HalvedOrSmall = Result[int, str | int]
-
-
-def test_race_gives_the_first_success_else_the_left_failure() -> None:
-    raced = race(halved(3), small(2))
-    _ = assert_type(raced, HalvedOrSmall)
-    assert (raced, race(halved(8), small(2)), race(halved(3), small(4))) == (
-        Ok(2),
-        Ok(4),
-        Err("3 is odd"),
     )
 
 

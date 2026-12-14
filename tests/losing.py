@@ -10,11 +10,12 @@ from std.effect import (
     Effect,
     Exit,
     Random,
+    Scope,
     Steps,
     collected,
     do,
     each,
-    race,
+    scoped,
     settled,
 )
 from std.record import record
@@ -48,7 +49,7 @@ from tests.lost_steps import (
     unprintable,
 )
 from tests.moved_steps import Place, where, worker_pid
-from tests.placing import WARMING, moved, warmed
+from tests.placing import WARMING, held_worker, moved, warmed
 lazy from tests.parent_only_steps import work
 
 CORE_LIMIT: Final = 2
@@ -153,17 +154,11 @@ def call(number: int, *, journal: Path) -> Call:
     return Call(number=number, main=getpid(), journal=str(journal))
 
 
-def journaled_by_a_worker(first: Call) -> int:
-    return journal_entries(first).count((1, Place.MOVED))
-
-
-def won(_: int) -> int:
+@do
+def cancelled_after_start(call: Call) -> Steps[int, Never, Random | Scope]:
+    worker = yield from held_worker(call)
+    yield from worker.interrupted()
     return -1
-
-
-def won_once_journaled(first: Call) -> Effect[int, Never, Random]:
-    journaled = settled(Ok(first)) >> journaled_by_a_worker
-    return journaled.repeated(WARMING, until=bool) >> won
 
 
 @do
@@ -196,7 +191,7 @@ def cancelled(folder: Path) -> tuple[Lost, bool]:
     first = call(0, journal=folder / "held")
     second = call(1, journal=folder / "held")
     flow = lost(
-        race(settled(Ok(second)) >> held, won_once_journaled(first)),
+        scoped(cancelled_after_start(second)),
         first=settled(Ok(first)) >> held,
         given=first,
     )
