@@ -26,7 +26,7 @@ lazy from io import TextIOWrapper
 lazy from os import PathLike
 
 import std.effect
-from std._consume import FindWhere, NoMatch, Reflected, matching, materialized
+from std._consume import FindWhere, Reflected, materialized
 from std._placement import placed_call
 from std._reads import take_read_lane
 from std._scope import first_crash, no_attributes
@@ -77,7 +77,7 @@ class Stream[T, E = Never, R = Never]:
         self._reads: Final = _reads
 
     @overload
-    def __xor__(self, finish: FindWhere[T], /) -> Effect[T, E | NoMatch, R]: ...
+    def __xor__[F](self, finish: FindWhere[T, F], /) -> Effect[T, E | F, R]: ...
 
     @overload
     def __xor__[U, F = Never, S = Never](
@@ -93,14 +93,14 @@ class Stream[T, E = Never, R = Never]:
         /,
     ) -> Effect[U, E | F, R | S]: ...
 
-    def __xor__(
+    def __xor__[F](
         self,
-        finish: Callable[[FrozenList[T]], object] | FindWhere[T] | Reflected,
+        finish: FindWhere[T, F] | Callable[[FrozenList[T]], object] | Reflected,
         /,
     ) -> NotImplementedType | Effect[object, object, object]:
         if isinstance(finish, FindWhere):
             return std.effect.scoped(
-                Effect(partial(matching, self.pulled, accepts=finish.accepts))
+                Effect(partial(finish.matching, self.pulled))
             )
         if not callable(finish):
             return NotImplemented

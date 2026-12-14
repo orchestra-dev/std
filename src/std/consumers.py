@@ -1,24 +1,19 @@
 from collections.abc import Callable
 from contextlib import aclosing
 from functools import partial
-from typing import Final, Protocol, Self, final, overload
+from typing import Protocol, Self, final, overload
 
-from std._consume import FindWhere, NoMatch, materialized
+from std._consume import FindWhere, materialized
 from std.collections import FrozenList
 from std.effect import Effect, scoped
 from std.record import record, stateful
 from std.result import Err, Ok, Result, outcome
 from std.stream import Stream, streamed
 
-__all__: Final = (
-    "Empty",
-    "NoMatch",
-    "collect",
-    "drain",
-    "find_where",
-    "fold",
-    "maximum",
-)
+
+@final
+@record
+class NoMatch: ...
 
 
 class Comparable(Protocol):
@@ -76,8 +71,8 @@ def maximum() -> Maximum:
     return Maximum()
 
 
-def find_where[T](accepts: Callable[[T], bool], /) -> FindWhere[T]:
-    return FindWhere(accepts)
+def find_where[T](accepts: Callable[[T], bool], /) -> FindWhere[T, NoMatch]:
+    return FindWhere(accepts, missing=NoMatch)
 
 
 @final

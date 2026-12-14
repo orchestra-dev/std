@@ -88,6 +88,7 @@ def present(value: object) -> bool:
     return value is not None
 
 
+type MissingFile = Effect[FileNotFoundError, NoMatch]
 type Match = Effect[int, NoMatch]
 
 
@@ -100,10 +101,10 @@ def test_general_predicate_preserves_the_source_element_type() -> None:
 def test_specific_predicate_preserves_a_subtype() -> None:
     error = FileNotFoundError("gone")
     found = streamed((error,)) ^ find_where(found_error)
-    _ = assert_type(found, Effect[FileNotFoundError, NoMatch])
+    _ = assert_type(found, MissingFile)
     assert run(found) == Ok(error)
     one = settled(Ok(error)) ^ find_where(found_error)
-    _ = assert_type(one, Effect[FileNotFoundError, NoMatch])
+    _ = assert_type(one, MissingFile)
     assert run(one) == Ok(error)
 
 

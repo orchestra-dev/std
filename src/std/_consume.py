@@ -1,9 +1,8 @@
 from contextlib import aclosing
 from typing import Final, Never, Protocol, final
-lazy from collections.abc import AsyncGenerator, Callable, Sequence
+lazy from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 
 from std.collections import FrozenList
-from std.record import record
 from std.result import Err, Ok, Result
 
 
@@ -24,34 +23,32 @@ async def materialized[T, E](
 
 
 @final
-@record
-class NoMatch: ...
+class FindWhere[T, F]:
+    __slots__: Sequence[str] = ("_accepts", "_missing")
 
-
-@final
-class FindWhere[T]:
-    __slots__: Sequence[str] = ("_accepts",)
-
-    def __init__(self, accepts: Callable[[T], bool], /) -> None:
+    def __init__(
+        self, accepts: Callable[[T], bool], /, *, missing: Callable[[], F]
+    ) -> None:
         self._accepts: Final = accepts
+        self._missing: Final = missing
 
-    def accepts(self, value: T, /) -> bool:
-        return self._accepts(value)
+    async def chosen[U, E](
+        self: FindWhere[U, F], source: Awaitable[Result[U, E]], /
+    ) -> Result[U, E | F]:
+        found = await source
+        if isinstance(found, Err) or self._accepts(found.value):
+            return found
+        return Err(self._missing())
 
-
-def chosen[T](value: T, *, accepts: Callable[[T], bool]) -> Result[T, NoMatch]:
-    return Ok(value) if accepts(value) else Err(NoMatch())
-
-
-async def matching[T, E](
-    pull: Callable[[], AsyncGenerator[Result[T, E]]],
-    *,
-    accepts: Callable[[T], bool],
-) -> Result[T, E | NoMatch]:
-    async with aclosing(pull()) as pulled:
-        async for item in pulled:
-            if isinstance(item, Err):
-                return Err(item.error)
-            if accepts(item.value):
-                return Ok(item.value)
-    return Err(NoMatch())
+    async def matching[U, E](
+        self: FindWhere[U, F],
+        pull: Callable[[], AsyncGenerator[Result[U, E]]],
+        /,
+    ) -> Result[U, E | F]:
+        async with aclosing(pull()) as pulled:
+            async for item in pulled:
+                if isinstance(item, Err):
+                    return Err(item.error)
+                if self._accepts(item.value):
+                    return Ok(item.value)
+        return Err(self._missing())

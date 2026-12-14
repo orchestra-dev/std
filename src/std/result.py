@@ -270,10 +270,8 @@ def race[T, E, U, F](
     left: Result[T, E], right: Result[U, F], /
 ) -> Result[T | U, E | F]:
     if isinstance(left, Ok):
-        return Ok(left.value)
-    if isinstance(right, Ok):
-        return Ok(right.value)
-    return Err(left.error)
+        return left
+    return right if isinstance(right, Ok) else left
 
 
 def _settled(found: object) -> TypeIs[Result[object, object]]:

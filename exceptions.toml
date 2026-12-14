@@ -37,3 +37,14 @@ reason = "third-party-shape: rebuilt makes an exception whose __init__ doesn't t
 path = "src/std/_error_parts.py"
 rule = "namespaces-are-declared"
 reason = "third-party-shape: a step may raise any exception class, whose attributes std can't declare, so error_parts copies the instance's whole __dict__ and rebuilt restores it, as pickle does for an exception"
+
+[[exception]]
+path = "src/std/consumers.py"
+rule = "name-each-value"
+reason = "shell-effect: _folded retains one accumulator across asynchronous stream pulls and replaces it with the step result on each success. Python's synchronous reduce cannot pull the source or close it on failure."
+
+[[exception]]
+path = "src/std/_consume.py"
+rule = "unused"
+names = ["Reflected.__rxor__"]
+reason = "interpreter-only: Python invokes a consumer's reflected caret after the source returns NotImplemented. Reflected declares that operand in the type checker without duplicating interpreter dispatch."

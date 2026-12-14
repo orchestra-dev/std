@@ -39,7 +39,7 @@ lazy from types import TracebackType
 lazy from _typeshed import DataclassInstance
 
 import std.result
-from std._consume import FindWhere, NoMatch, Reflected, chosen
+from std._consume import FindWhere, Reflected
 from std._placement import placed_call
 from std._scope import (
     FailedError,
@@ -203,7 +203,7 @@ class Effect[T, E = Never, R = Never]:
         return value.result()
 
     @overload
-    def __xor__(self, finish: FindWhere[T], /) -> Effect[T, E | NoMatch, R]: ...
+    def __xor__[F](self, finish: FindWhere[T, F], /) -> Effect[T, E | F, R]: ...
 
     @overload
     def __xor__[U, F = Never, S = Never](
@@ -219,13 +219,13 @@ class Effect[T, E = Never, R = Never]:
         /,
     ) -> Effect[U, E | F, R | S]: ...
 
-    def __xor__(
+    def __xor__[F](
         self,
-        finish: Callable[[FrozenList[T]], object] | FindWhere[T] | Reflected,
+        finish: FindWhere[T, F] | Callable[[FrozenList[T]], object] | Reflected,
         /,
     ) -> NotImplementedType | Effect[object, object, object]:
         if isinstance(finish, FindWhere):
-            return self >> partial(chosen, accepts=finish.accepts)
+            return Effect(partial(finish.chosen, self))
         if not callable(finish):
             return NotImplemented
         return scoped(self >> _singleton >> finish)
