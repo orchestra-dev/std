@@ -11,7 +11,7 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 from std.command import command
 from std.decode import decoded_json
-from std.effect import Loss, MovedStepError, TimedOut
+from std.effect import TimedOut
 from std.result import Defect, Err, Ok
 from std.runtime import NestedRunError, run
 from tests.losing import Lost
@@ -291,11 +291,12 @@ def test_a_call_waiting_for_a_worker_counts_as_running_work_under_test_clock(
     ) == (repr(Ok(Ok(worked))), repr(Ok(Ok(worked))))
 
 
-def lost_in(step: str, *, loss: Loss, status: int) -> Defect:
-    failed = MovedStepError(
-        step=f"tests.lost_steps.{step}", loss=loss, status=status
+def lost_in(step: str, *, loss: str, status: int) -> str:
+    return (
+        "Defect(exception=MovedStepError("
+        f"step='tests.lost_steps.{step}', loss=<Loss.{loss.upper()}: '{loss}'>,"
+        f" status={status}))"
     )
-    return Defect(exception=failed)
 
 
 IN_PLACE_ONLY: Final = FrozenList(((0, Place.IN_PLACE),))
@@ -307,42 +308,40 @@ RAN_IN_A_WORKER: Final = FrozenList(((0, Place.IN_PLACE), (1, Place.MOVED)))
     [
         (
             "refused_here",
-            Ok(1),
+            "Ok(1)",
             FrozenList(((0, Place.IN_PLACE), (1, Place.IN_PLACE))),
         ),
         (
             "sent_partly",
-            lost_in("sent_partly", loss=Loss.PARTIAL_SEND, status=-SIGKILL),
+            lost_in("sent_partly", loss="partial_send", status=-SIGKILL),
             IN_PLACE_ONLY,
         ),
         (
             "exiting_before",
-            lost_in("exiting_before", loss=Loss.NO_REPLY, status=EXIT_STATUS),
+            lost_in("exiting_before", loss="no_reply", status=EXIT_STATUS),
             IN_PLACE_ONLY,
         ),
         (
             "exiting_after",
-            lost_in("exiting_after", loss=Loss.NO_REPLY, status=EXIT_STATUS),
+            lost_in("exiting_after", loss="no_reply", status=EXIT_STATUS),
             RAN_IN_A_WORKER,
         ),
         (
             "unencodable",
-            lost_in(
-                "unencodable", loss=Loss.UNENCODABLE_RESULT, status=-SIGKILL
-            ),
+            lost_in("unencodable", loss="unencodable_result", status=-SIGKILL),
             RAN_IN_A_WORKER,
         ),
         (
             "malformed",
-            lost_in("malformed", loss=Loss.MALFORMED_REPLY, status=-SIGKILL),
+            lost_in("malformed", loss="malformed_reply", status=-SIGKILL),
             RAN_IN_A_WORKER,
         ),
-        ("cancelled", Ok(-1), RAN_IN_A_WORKER),
+        ("cancelled", "Ok(-1)", RAN_IN_A_WORKER),
     ],
 )
 def test_a_moved_call_runs_in_place_only_after_the_worker_refuses_it(
     name: str,
-    ended: object,
+    ended: str,
     journal: Sequence[tuple[int, Place]],
     lost: Mapping[str, str],
 ) -> None:
@@ -350,7 +349,7 @@ def test_a_moved_call_runs_in_place_only_after_the_worker_refuses_it(
     assert isinstance(decoded, Ok)
     found = decoded.value
     assert (found.ended, found.journal, found.later) == (
-        repr(ended),
+        ended,
         journal,
         Place.MOVED,
     )
@@ -359,5 +358,5 @@ def test_a_moved_call_runs_in_place_only_after_the_worker_refuses_it(
 def test_a_worker_lost_during_each_ends_the_run_with_its_exit_status(
     lost: Mapping[str, str],
 ) -> None:
-    ended = lost_in("exiting_after", loss=Loss.NO_REPLY, status=EXIT_STATUS)
-    assert lost.get("each") == repr((Ok(ended), True))
+    ended = lost_in("exiting_after", loss="no_reply", status=EXIT_STATUS)
+    assert lost.get("each") == f"(Ok({ended}), True)"

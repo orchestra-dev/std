@@ -48,6 +48,8 @@ from std._placement import (
 from std._scope import Opened, released_after, within
 from std._worker import (
     Channel,
+    Loss,
+    MovedStepError,
     Preparation,
     Raised,
     Refused,
@@ -57,7 +59,7 @@ from std._worker import (
     served,
 )
 from std.collections import FrozenList, FrozenOrderedDict
-from std.effect import Effect, Loss, MovedStepError
+from std.effect import Effect
 from std.record import stateful
 from std.result import Err, Ok, Result, catching
 

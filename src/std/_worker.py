@@ -1,15 +1,40 @@
+from enum import StrEnum, auto
 from functools import partial
 from multiprocessing.connection import Connection
 from multiprocessing.spawn import prepare
 from time import thread_time
-from typing import Final, final
+from typing import Final, final, override
 lazy from collections.abc import Callable, Mapping, Sequence
 
 from std._placement import in_worker
 from std.effect import Effect
+from std.record import error
 from std.result import Err, Ok, catching
 
 type Channel = Connection[object, object]
+
+
+class Loss(StrEnum):
+    PARTIAL_SEND = auto()
+    NO_REPLY = auto()
+    MALFORMED_REPLY = auto()
+    UNENCODABLE_RESULT = auto()
+
+
+@final
+@error
+class MovedStepError(Exception):
+    step: str
+    loss: Loss
+    status: int | None
+
+    @override
+    def __str__(self) -> str:
+        return (
+            f"{self.step} ran on another core and its outcome is lost"
+            f" ({self.loss}, worker exit status {self.status}); it is not run"
+            " again, since it may already have run"
+        )
 
 
 @final
