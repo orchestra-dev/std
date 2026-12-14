@@ -1,8 +1,8 @@
 from asyncio import Future, Queue, TaskGroup, get_running_loop, sleep
 from contextlib import AsyncExitStack
 from contextvars import ContextVar
-from typing import Final, Never, final
-lazy from collections.abc import Awaitable, Callable
+from typing import Final, Never, TypeIs, final
+lazy from collections.abc import Awaitable, Callable, Iterator
 
 from std.collections import FrozenOrderedDict
 from std.record import error, stateful
@@ -20,6 +20,8 @@ class FailedError(Exception):
 class Opened:
     releases: AsyncExitStack[bool | None]
     forks: TaskGroup
+    acquiring: TaskGroup
+    joins: AsyncExitStack[bool | None]
 
 
 @final
@@ -46,8 +48,24 @@ no_attributes: Final[FrozenOrderedDict[str, Never]] = FrozenOrderedDict()
 current_scope: Final[ContextVar[Opened]] = ContextVar("current_scope")
 
 
+def _grouped(
+    raised: BaseException,
+) -> TypeIs[BaseExceptionGroup[BaseException]]:
+    return isinstance(raised, BaseExceptionGroup)
+
+
+def _leaves(
+    crashed: BaseExceptionGroup[BaseException],
+) -> Iterator[BaseException]:
+    for raised in crashed.exceptions:
+        if _grouped(raised):
+            yield from _leaves(raised)
+        else:
+            yield raised
+
+
 def first_crash(crashed: BaseExceptionGroup[BaseException]) -> BaseException:
-    first, *others = crashed.exceptions
+    first, *others = _leaves(crashed)
     for other in others:
         first.add_note(f"raised alongside {other!r}")
     return first
@@ -73,8 +91,22 @@ async def _opened_and_released[T, E](
     ended: Future[Result[T, E]],
 ) -> BaseException | None:
     try:
-        async with TaskGroup() as forks, AsyncExitStack() as releases:
-            ended.set_result(await work(Opened(releases=releases, forks=forks)))
+        async with (
+            TaskGroup() as forks,
+            TaskGroup() as acquiring,
+            AsyncExitStack() as releases,
+            AsyncExitStack() as joins,
+        ):
+            ended.set_result(
+                await work(
+                    Opened(
+                        releases=releases,
+                        forks=forks,
+                        acquiring=acquiring,
+                        joins=joins,
+                    )
+                )
+            )
             if isinstance(failure := ended.result(), Err):
                 raise FailedError(error=failure.error)
     except BaseExceptionGroup as crashed:

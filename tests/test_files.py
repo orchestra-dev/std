@@ -1,12 +1,15 @@
 from asyncio import Queue, sleep
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
+from secrets import token_hex
+from tempfile import gettempdir
 from typing import Never, final
 
 import pytest
 
-from std.effect import Clock, ClockPort, Effect, Scope, effect
+from std.effect import Clock, ClockPort, Effect, Fork, Scope, effect
 from std.files import Held, locked, read_toml, temp_directory
 from std.record import record
 from std.result import Err, Ok, Result
@@ -199,3 +202,53 @@ def test_a_missing_toml_file_is_not_found(tmp_path: Path) -> None:
             pass
         case other:
             pytest.fail(f"expected FileNotFoundError, got {other!r}")
+
+
+def made_with(prefix: str) -> bool:
+    return any(Path(gettempdir()).glob(f"{prefix}*"))
+
+
+def descriptor_at(entry: Path, *, path: Path) -> bool:
+    try:
+        return entry.readlink() == path
+    except FileNotFoundError:
+        return False
+
+
+def opened_at(path: Path) -> bool:
+    entries = Path("/proc/self/fd").iterdir()
+    return any(descriptor_at(entry, path=path) for entry in entries)
+
+
+@effect
+async def interrupted_once(
+    done: Callable[[], bool], fork: Fork[None, object]
+) -> Result[None, Never]:
+    for _ in range(100_000):
+        if done():
+            return await fork.interrupted()
+        await sleep(0)
+    pytest.fail("the acquisition never reached the OS")
+
+
+def cancelled_at_the_gate(
+    acquired: Effect[object, object, Scope], *, done: Callable[[], bool]
+) -> Effect[None, Never]:
+    waiting = scoped(acquired >> slept(3600)).forked()
+    return scoped(waiting >> partial(interrupted_once, done))
+
+
+def test_a_temp_directory_made_after_its_waiter_left_is_removed() -> None:
+    prefix = f"std-gate-{token_hex(4)}-"
+    flow = cancelled_at_the_gate(
+        temp_directory(prefix=prefix), done=partial(made_with, prefix)
+    )
+    assert (run(flow), made_with(prefix)) == (Ok(None), False)
+
+
+def test_a_lock_file_opened_after_its_waiter_left_is_closed(
+    tmp_path: Path,
+) -> None:
+    path = lock_file(tmp_path).resolve()
+    flow = cancelled_at_the_gate(locked(path), done=path.exists)
+    assert (run(flow), opened_at(path)) == (Ok(None), False)

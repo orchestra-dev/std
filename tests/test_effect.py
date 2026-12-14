@@ -1894,8 +1894,9 @@ def test_built_services_release_in_reverse_order_when_the_work_fails() -> None:
 def test_built_services_release_in_reverse_order_when_cancelled() -> None:
     journal: Journal = Queue()
     stalling_work = both_built(journal).provide(sized("uv") >> stalling_number)
-    assert (run(stalling_work & small(3)), read(journal)) == (
-        Err(3),
+    cancelled = stalling_work.limited(seconds=1)
+    assert (run(cancelled, clock=TestClock()), read(journal)) == (
+        Err(TimedOut(seconds=1)),
         FrozenList((
             "open registry",
             "open label",
