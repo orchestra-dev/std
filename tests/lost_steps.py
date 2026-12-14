@@ -2,7 +2,7 @@ from collections.abc import Callable, Collection
 from errno import ENOENT
 from os import _exit, getpid, kill
 from pathlib import Path
-from signal import SIGKILL
+from signal import SIGKILL, pause
 from typing import Final, Never, final, override
 
 from std.collections import FrozenList
@@ -12,7 +12,6 @@ from tests.moved_steps import WORK, Place, placed, worked
 
 EXIT_STATUS: Final = 42
 IN_PLACE_RESULT: Final = 17
-HELD_WORK: Final = WORK * 1000
 
 
 @final
@@ -69,17 +68,6 @@ def killed_until_ended(pids: Collection[int]) -> None:
         pass
 
 
-@final
-@record
-class Cutting:
-    call: Call
-
-    @override
-    def __reduce__(self) -> tuple[Callable[[int], int], tuple[int]]:
-        killed_until_ended(children(self.call.main))
-        return int, (self.call.number,)
-
-
 def where_run(call: Call) -> Place:
     return placed(getpid(), main=call.main)
 
@@ -91,18 +79,18 @@ def journaled(call: Call) -> Place:
     return found
 
 
-def journal_entries(call: Call) -> FrozenList[tuple[int, Place]]:
+def calls(call: Call) -> FrozenList[tuple[int, int]]:
     lines = Path(call.journal).read_text(encoding="ascii").splitlines()
     return FrozenList(
-        (int(number), placed(int(pid), main=call.main))
+        (int(number), int(pid))
         for number, pid in (line.split() for line in lines)
     )
 
 
-def answered(call: Call) -> int:
-    _ = journaled(call)
-    _ = worked(WORK)
-    return call.number
+def journal_entries(call: Call) -> FrozenList[tuple[int, Place]]:
+    return FrozenList(
+        (number, placed(pid, main=call.main)) for number, pid in calls(call)
+    )
 
 
 def exiting_before(call: Call) -> int:
@@ -145,17 +133,10 @@ def raised_unpicklable(call: Call) -> int:
     return call.number
 
 
-def sent_partly(given: Call | Cutting) -> int:
-    match given:
-        case Cutting(call=call):
-            return answered(call)
-        case _:
-            return answered(given)
-
-
 def held(call: Call) -> int:
-    _ = journaled(call)
-    _ = worked(HELD_WORK)
+    if journaled(call) is Place.MOVED:
+        pause()
+    _ = worked(WORK)
     return call.number
 
 

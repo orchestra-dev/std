@@ -6,14 +6,15 @@ from typing import Final, Never, final
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.decode import encoded_json
-from std.effect import Effect, Exit, Random, Steps, do, each, settled
+from std.effect import Effect, Exit, Random, Steps, do, each, race, settled
 from std.record import record
 from std.result import Defect, Ok
 from std.runtime import run
+from tests import lost_steps
 from tests.lost_steps import (
     Call,
-    Cutting,
     RefusedError,
+    calls,
     children,
     exiting_after,
     exiting_before,
@@ -23,12 +24,10 @@ from tests.lost_steps import (
     missing,
     raised_unpicklable,
     refusing,
-    sent_partly,
     unencodable,
 )
 from tests.moved_steps import Place, where
 from tests.placing import WARMING, moved, warmed
-lazy from tests.parent_only import refused_here
 
 CORE_LIMIT: Final = 2
 INPUTS: Final = 3
@@ -94,26 +93,19 @@ def stepped[T](step: Callable[[Call], T], *, folder: Path) -> Lost:
     return run(warmed(flow, main=first.main), core_limit=CORE_LIMIT).value
 
 
-def partly_sent(folder: Path) -> Lost:
-    first = call(0, journal=folder / "sent_partly")
-    cutting = Cutting(call=call(1, journal=folder / "sent_partly"))
-    flow = lost(
-        settled(Ok(cutting)) >> sent_partly,
-        first=settled(Ok(first)) >> sent_partly,
-        given=first,
-    )
-    return run(warmed(flow, main=first.main), core_limit=CORE_LIMIT).value
-
-
-def cancelled(folder: Path) -> Lost:
+def cancelled(folder: Path) -> tuple[Lost, bool]:
     first = call(0, journal=folder / "held")
     second = call(1, journal=folder / "held")
     flow = lost(
-        (settled(Ok(second)) >> held) ^ won_once_journaled(first),
+        race(settled(Ok(second)) >> held, won_once_journaled(first)),
         first=settled(Ok(first)) >> held,
         given=first,
     )
-    return run(warmed(flow, main=first.main), core_limit=CORE_LIMIT).value
+    result = run(warmed(flow, main=first.main), core_limit=CORE_LIMIT).value
+    ((_, worker),) = (
+        (number, pid) for number, pid in calls(first) if number == 1
+    )
+    return result, lost_steps.ended(worker)
 
 
 def each_over_three(folder: Path) -> str:
@@ -178,11 +170,11 @@ def encoded[T](found: T, *, schema: type[T]) -> str:
 
 
 def losing_report(folder: Path) -> str:
+    cancelled_call, reaped = cancelled(folder)
     found = FrozenOrderedDict((
         *(
             (step.__name__, encoded(stepped(step, folder=folder), schema=Lost))
             for step in (
-                refused_here,
                 exiting_before,
                 exiting_after,
                 unencodable,
@@ -190,8 +182,8 @@ def losing_report(folder: Path) -> str:
                 raised_unpicklable,
             )
         ),
-        ("sent_partly", encoded(partly_sent(folder), schema=Lost)),
-        ("cancelled", encoded(cancelled(folder), schema=Lost)),
+        ("cancelled", encoded(cancelled_call, schema=Lost)),
+        ("cancelled worker reaped", repr(reaped)),
         *(
             entry
             for step in (refusing, missing)

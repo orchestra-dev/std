@@ -12,6 +12,7 @@ from std.command import (
     command_lines,
     command_logged,
 )
+from std.consumers import collect
 from std.effect import TimedOut
 from std.result import Err, Ok
 from std.runtime import run
@@ -62,7 +63,7 @@ def test_a_limited_command_ends_its_child(tmp_path: Path) -> None:
 
 def test_command_lines_gives_the_lines_in_order() -> None:
     argv = [executable, "-c", "print('one'); print('two'); print('three')"]
-    assert run(command_lines(argv).collected()) == Ok(
+    assert run(command_lines(argv) ^ collect()) == Ok(
         FrozenList(("one", "two", "three"))
     )
 
@@ -74,7 +75,7 @@ def test_command_lines_taken_ends_a_child_that_prints_forever() -> None:
         "    print(os.getpid(), flush=True)\n"
         "    time.sleep(0.01)"
     )
-    match run(command_lines([executable, "-c", script]).taken(1).collected()):
+    match run(command_lines([executable, "-c", script]).taken(1) ^ collect()):
         case Ok(FrozenList([line])):
             pass
         case other:
@@ -86,13 +87,13 @@ def test_command_lines_taken_ends_a_child_that_prints_forever() -> None:
 def test_command_lines_ends_with_the_failure_of_a_non_zero_exit() -> None:
     argv = ["sh", "-c", "echo out; echo no >&2; exit 3"]
     failed = CommandFailed(argv=FrozenList(argv), status=3, stderr="no\n")
-    assert run(command_lines(argv).merged().collected()) == Ok(
+    assert run(command_lines(argv).merged() ^ collect()) == Ok(
         FrozenList(("out", failed))
     )
 
 
 def test_command_lines_of_a_missing_program_is_not_found() -> None:
-    match run(command_lines(["std-no-such-program"]).collected()):
+    match run(command_lines(["std-no-such-program"]) ^ collect()):
         case Err(FileNotFoundError()):
             pass
         case other:
@@ -101,7 +102,7 @@ def test_command_lines_of_a_missing_program_is_not_found() -> None:
 
 def test_command_lines_reads_a_line_longer_than_asyncio_default() -> None:
     argv = [executable, "-c", "print('x' * 100_000)"]
-    assert run(command_lines(argv).collected()) == Ok(
+    assert run(command_lines(argv) ^ collect()) == Ok(
         FrozenList(("x" * 100_000,))
     )
 

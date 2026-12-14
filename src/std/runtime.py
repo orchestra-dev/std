@@ -1,21 +1,22 @@
-import asyncio
 from asyncio import (
     AbstractEventLoop,
     EventLoop,
     SelectorEventLoop,
     get_running_loop,
 )
-from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from os import environ
 from random import SystemRandom
 from selectors import DefaultSelector, SelectorKey
 from typing import Final, Never, Protocol, final, overload, override
-lazy from collections.abc import Callable, Mapping, Sequence
+lazy from collections.abc import Generator, Mapping, Sequence
 
 from std._cores import held_slots
-from std._placement import counted, in_worker
+from std._placement import in_worker
+from std._reads import with_read_budget
+from std._scope import clock_work, run_with_clock
 from std._workers import ran_on_cores
 from std.collections import FrozenOrderedDict
 from std.effect import Clock, Effect, Environment, Random, Scope
@@ -66,12 +67,6 @@ class _VirtualTime:
     def advance(self, seconds: float) -> None:
         self.seconds += seconds
 
-    def started(self) -> None:
-        self.working += 1
-
-    def finished(self) -> None:
-        self.working -= 1
-
 
 @final
 class _AdvancingSelector(DefaultSelector):
@@ -92,95 +87,14 @@ class _AdvancingSelector(DefaultSelector):
 
 
 @final
-class _CountingExecutor(ThreadPoolExecutor):
-    def __init__(self, time: _VirtualTime, loop: AbstractEventLoop, /) -> None:
-        super().__init__(thread_name_prefix="asyncio")
-        self._time: Final[_VirtualTime] = time
-        self._loop: Final[AbstractEventLoop] = loop
-
-    @override
-    def submit[**P, T](
-        self, fn: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs
-    ) -> Future[T]:
-        relayed = Future[T]()
-        running = super().submit(fn, *args, **kwargs)
-        self._time.started()
-        running.add_done_callback(partial(self._relay, relayed=relayed))
-        relayed.add_done_callback(partial(_cancel_unstarted, running=running))
-        return relayed
-
-    def _relay[T](self, ran: Future[T], *, relayed: Future[T]) -> None:
-        if ran.cancelled():
-            _ = relayed.cancel()
-        elif relayed.set_running_or_notify_cancel():
-            _copy_outcome(ran, into=relayed)
-        _ = self._loop.call_soon_threadsafe(self._time.finished)
-
-
-def _copy_outcome[T](ran: Future[T], *, into: Future[T]) -> None:
-    error = ran.exception()
-    if error is None:
-        into.set_result(ran.result())
-    else:
-        into.set_exception(error)
-
-
-def _cancel_unstarted[T](relayed: Future[T], *, running: Future[T]) -> None:
-    if relayed.cancelled():
-        _ = running.cancel()
-
-
-class _HasFileno(Protocol):
-    def fileno(self) -> int: ...
-
-
-type _Readable = int | _HasFileno
-
-
-def _descriptor(readable: _Readable) -> int:
-    return readable if isinstance(readable, int) else readable.fileno()
-
-
-@final
 class _VirtualLoop(SelectorEventLoop):
     def __init__(self, time: _VirtualTime, /) -> None:
         super().__init__(_AdvancingSelector(time))
         self._virtual_time: Final[_VirtualTime] = time
-        self._read: frozenset[int] = frozenset()
-        self.set_default_executor(_CountingExecutor(time, self))
-
-    @override
-    def add_reader[*A](
-        self, fd: _Readable, callback: Callable[[*A], object], *args: *A
-    ) -> None:
-        super().add_reader(fd, callback, *args)
-        number = _descriptor(fd)
-        if not counted.get() or number in self._read:
-            return
-        self._read |= {number}
-        self._virtual_time.started()
-
-    @override
-    def remove_reader(self, fd: _Readable) -> bool:
-        removed = super().remove_reader(fd)
-        if (number := _descriptor(fd)) in self._read:
-            self._read -= {number}
-            self._virtual_time.finished()
-        return removed
 
     @override
     def time(self) -> float:
         return self._virtual_time.seconds
-
-    @override
-    async def shutdown_default_executor(
-        self, timeout: float | None = None
-    ) -> None:
-        self._virtual_time.started()
-        try:
-            await super().shutdown_default_executor(timeout)
-        finally:
-            self._virtual_time.finished()
 
 
 _first_of_2026: Final = datetime(2026, 1, 1, tzinfo=UTC)
@@ -202,6 +116,14 @@ class TestClock(Timekeeper):
     @override
     def loop(self) -> AbstractEventLoop:
         return _VirtualLoop(self._time)
+
+    @contextmanager
+    def real_work(self) -> Generator[None]:
+        self._time.working += 1
+        try:
+            yield
+        finally:
+            self._time.working -= 1
 
 
 _system_clock: Final = SystemClock()
@@ -260,10 +182,11 @@ def run[T, E](
         & Random.provides(random)
         & Environment.provides(environment)
     )
-    return asyncio.run(
-        ran_on_cores(services.provide(found), limit=core_limit),
-        loop_factory=clock.loop,
-    )
+    work = ran_on_cores(services.provide(found), limit=core_limit)
+    with clock_work.set(
+        clock.real_work if isinstance(clock, TestClock) else nullcontext
+    ):
+        return run_with_clock(partial(with_read_budget, work), loop=clock.loop)
 
 
 def reserved_cores(*, at_most: int | None = None) -> Effect[int, Never, Scope]:

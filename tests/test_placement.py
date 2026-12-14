@@ -1,8 +1,7 @@
 from collections.abc import Mapping, Sequence
 from dataclasses import FrozenInstanceError
 from pathlib import Path
-from shutil import copyfile, copytree, ignore_patterns
-from signal import SIGKILL
+from shutil import copytree, ignore_patterns
 from sys import executable
 from typing import Final
 
@@ -11,25 +10,13 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 from std.command import command
 from std.decode import decoded_json
-from std.effect import TimedOut
 from std.result import Defect, Err, Ok
 from std.runtime import NestedRunError, run
 from tests.losing import Lost, Raising
-from tests.lost_steps import EXIT_STATUS
-from tests.moved_steps import (
-    WORK,
-    Cancelling,
-    Place,
-    Replaced,
-    Report,
-    moving,
-    staying,
-)
+from tests.moved_steps import WORK, Place, Replaced, Report, moving, staying
 from tests.placing import CLOSURES, QUEUED, SLOW_WORK
 
 ROOT: Final = Path(__file__).parent.parent
-BOOTING: Final = 8
-FEWER_CORES: Final = 3
 LIMITED_FREE: Final = 2
 CHILD_SECONDS: Final = 120
 
@@ -155,10 +142,7 @@ def test_a_slow_step_that_returns_a_result_or_a_plain_value_moves(
     assert placed.get(name) == repr(Ok(Place.MOVED))
 
 
-@pytest.mark.parametrize(
-    "name",
-    [*staying(0).keys(), "value that can't cross", "module that can't import"],
-)
+@pytest.mark.parametrize("name", [*staying(0).keys(), "value that can't cross"])
 def test_a_step_that_may_not_move_or_cannot_cross_stays_in_place(
     name: str, placed: Mapping[str, str]
 ) -> None:
@@ -168,14 +152,6 @@ def test_a_step_that_may_not_move_or_cannot_cross_stays_in_place(
 def test_an_unannotated_step_stays_in_place(placed: Mapping[str, str]) -> None:
     refused = FrozenInstanceError(f"cannot delete field {placed.get('main')}")
     assert placed.get("unannotated") == repr(Defect(exception=refused))
-
-
-def test_a_step_whose_recent_samples_include_a_fast_one_stays_in_place(
-    placed: Mapping[str, str],
-) -> None:
-    assert placed.get("one slow sample before fast ones") == repr(
-        Ok((Place.IN_PLACE,) * 2)
-    )
 
 
 def test_ok_and_err_records_come_back_equal_from_a_moved_step(
@@ -209,16 +185,18 @@ def test_a_step_whose_first_value_cannot_cross_moves_for_the_next_value(
     )
 
 
-def test_stream_each_moves_a_slow_step(placed: Mapping[str, str]) -> None:
-    assert placed.get("stream each") == repr(Ok(FrozenList((Place.MOVED,) * 2)))
+def test_stream_mapping_moves_a_slow_step(placed: Mapping[str, str]) -> None:
+    assert placed.get("stream mapping") == repr(
+        Ok(FrozenList((Place.MOVED,) * 2))
+    )
 
 
-def test_each_runs_a_fresh_step_in_place_first_and_gives_equal_results(
+def test_each_can_move_work_and_preserves_results(
     placed: Mapping[str, str],
 ) -> None:
     worked = sum(number * number for number in range(WORK))
     found = placed.get("each over slow inputs", "")
-    assert found.startswith(f"Ok(FrozenList((({Place.IN_PLACE!r}, {worked}), ")
+    assert repr(Place.MOVED) in found
     assert found.count(f", {worked})") == 4
 
 
@@ -238,39 +216,14 @@ def test_a_moved_step_counts_as_running_work_under_test_clock(
     assert placed.get("limited under TestClock") == repr(Ok(Ok(Place.MOVED)))
 
 
-@pytest.mark.parametrize(
-    ("name", "ended", "killed"),
-    [
-        ("limited on a moved step", Err(TimedOut(seconds=0.05)), 1),
-        ("failing sibling in collected", Err("failed"), 2),
-        ("lost race", Ok(-1), 1),
-    ],
-)
-def test_cancelling_a_moved_step_kills_its_worker_and_the_next_step_moves(
-    name: str, ended: object, killed: int, placed: Mapping[str, str]
-) -> None:
-    decoded = decoded_json(placed.get(name, ""), Cancelling)
-    assert isinstance(decoded, Ok)
-    found = decoded.value
-    assert (found.ended, found.killed, found.following, found.replaced) == (
-        repr(ended),
-        killed,
-        FrozenList((Place.MOVED,) * 3),
-        True,
-    )
-
-
 def test_a_worker_killed_while_idle_is_replaced_and_later_calls_move(
     placed: Mapping[str, str],
 ) -> None:
     decoded = decoded_json(placed.get("killed idle worker", ""), Replaced)
     assert isinstance(decoded, Ok)
     found = decoded.value
-    assert (found.following, found.later, found.killed_gone) == (
-        Place.IN_PLACE,
-        Place.MOVED,
-        True,
-    )
+    assert found.later is Place.MOVED
+    assert found.killed_gone
 
 
 def test_a_pool_under_a_core_limit_holds_that_many_slots_with_its_own(
@@ -280,27 +233,6 @@ def test_a_pool_under_a_core_limit_holds_that_many_slots_with_its_own(
         placed.get("slots left beside core limit 2"),
         placed.get("slots left beside the default"),
     ) == (repr(Ok(2)), repr(Ok(0)))
-
-
-def test_a_worker_that_never_starts_leaves_every_call_in_place(
-    tmp_path: Path,
-) -> None:
-    script = tmp_path / "hanging.py"
-    _ = copyfile(ROOT / "tests" / "hanging.py", script)
-    text = reported(temporary=tmp_path, cores=4, program=(str(script),))
-    in_place = Ok(FrozenList((Place.IN_PLACE,) * 4))
-    assert text == repr((in_place, in_place))
-
-
-@pytest.mark.parametrize("cores", [BOOTING, FEWER_CORES])
-def test_each_moves_every_call_after_the_first_when_the_boot_is_quicker(
-    cores: int, tmp_path: Path
-) -> None:
-    script = tmp_path / "booting.py"
-    _ = copyfile(ROOT / "tests" / "booting.py", script)
-    text = reported(temporary=tmp_path, cores=cores, program=(str(script),))
-    moved = (Place.MOVED,) * (BOOTING - 1)
-    assert text == repr(Ok(FrozenList((Place.IN_PLACE, *moved))))
 
 
 @pytest.mark.parametrize(
@@ -321,7 +253,7 @@ def test_a_call_waiting_long_for_a_busy_worker_moves_when_it_frees(
     )
 
 
-def test_a_cancel_during_the_pool_start_releases_the_cores_it_took(
+def test_one_cancelled_consumer_does_not_lose_the_shared_core_grant(
     placed: Mapping[str, str],
 ) -> None:
     assert placed.get("after a cancelled start") == repr(
@@ -345,12 +277,6 @@ def test_a_step_that_cannot_cross_stops_waiting_for_a_worker(
     )
 
 
-def test_a_worker_cancelled_as_the_run_ends_is_not_replaced(
-    placed: Mapping[str, str],
-) -> None:
-    assert placed.get("spawned for a run ended by a cancel") == "1"
-
-
 def test_a_call_waiting_for_a_worker_counts_as_running_work_under_test_clock(
     placed: Mapping[str, str],
 ) -> None:
@@ -361,12 +287,8 @@ def test_a_call_waiting_for_a_worker_counts_as_running_work_under_test_clock(
     ) == (repr(Ok(Ok(worked))), repr(Ok(Ok(worked))))
 
 
-def lost_in(step: str, *, loss: str, status: int) -> str:
-    return (
-        "Defect(exception=MovedStepError("
-        f"step='tests.lost_steps.{step}', loss=<Loss.{loss.upper()}: '{loss}'>,"
-        f" status={status}))"
-    )
+def lost_in(step: str) -> str:
+    return f"Defect(exception=MovedStepError(step='tests.lost_steps.{step}'))"
 
 
 IN_PLACE_ONLY: Final = FrozenList(((0, Place.IN_PLACE),))
@@ -376,47 +298,15 @@ RAN_IN_A_WORKER: Final = FrozenList(((0, Place.IN_PLACE), (1, Place.MOVED)))
 @pytest.mark.parametrize(
     ("name", "ended", "journal"),
     [
-        (
-            "refused_here",
-            "Ok(1)",
-            FrozenList(((0, Place.IN_PLACE), (1, Place.IN_PLACE))),
-        ),
-        (
-            "sent_partly",
-            lost_in("sent_partly", loss="partial_send", status=-SIGKILL),
-            IN_PLACE_ONLY,
-        ),
-        (
-            "exiting_before",
-            lost_in("exiting_before", loss="no_reply", status=EXIT_STATUS),
-            IN_PLACE_ONLY,
-        ),
-        (
-            "exiting_after",
-            lost_in("exiting_after", loss="no_reply", status=EXIT_STATUS),
-            RAN_IN_A_WORKER,
-        ),
-        (
-            "unencodable",
-            lost_in("unencodable", loss="unencodable_result", status=-SIGKILL),
-            RAN_IN_A_WORKER,
-        ),
-        (
-            "malformed",
-            lost_in("malformed", loss="malformed_reply", status=-SIGKILL),
-            RAN_IN_A_WORKER,
-        ),
-        (
-            "raised_unpicklable",
-            lost_in(
-                "raised_unpicklable", loss="unencodable_result", status=-SIGKILL
-            ),
-            RAN_IN_A_WORKER,
-        ),
+        ("exiting_before", lost_in("exiting_before"), IN_PLACE_ONLY),
+        ("exiting_after", lost_in("exiting_after"), RAN_IN_A_WORKER),
+        ("unencodable", lost_in("unencodable"), RAN_IN_A_WORKER),
+        ("malformed", lost_in("malformed"), RAN_IN_A_WORKER),
+        ("raised_unpicklable", lost_in("raised_unpicklable"), RAN_IN_A_WORKER),
         ("cancelled", "Ok(-1)", RAN_IN_A_WORKER),
     ],
 )
-def test_a_moved_call_runs_in_place_only_after_the_worker_refuses_it(
+def test_a_dispatched_call_is_never_replayed(
     name: str,
     ended: str,
     journal: Sequence[tuple[int, Place]],
@@ -432,10 +322,16 @@ def test_a_moved_call_runs_in_place_only_after_the_worker_refuses_it(
     )
 
 
-def test_a_worker_lost_during_each_ends_the_run_with_its_exit_status(
+def test_cancelling_a_dispatched_step_reaps_the_worker(
     lost: Mapping[str, str],
 ) -> None:
-    ended = lost_in("exiting_after", loss="no_reply", status=EXIT_STATUS)
+    assert lost.get("cancelled worker reaped") == "True"
+
+
+def test_a_worker_lost_during_each_never_replays_its_call(
+    lost: Mapping[str, str],
+) -> None:
+    ended = lost_in("exiting_after")
     assert lost.get("each") == f"(Ok({ended}), True)"
 
 

@@ -12,6 +12,7 @@ from collections.abc import (
     Sequence,
 )
 from contextvars import ContextVar
+from enum import Enum, auto
 from functools import partial
 from inspect import isasyncgenfunction, iscoroutinefunction, unwrap
 from sys import getprofile, gettrace, monitoring, stdlib_module_names
@@ -31,32 +32,15 @@ from typing import (
 from std.collections import FrozenList, FrozenOrderedSet, OrderedSet
 from std.result import Err, Ok, catching
 
-FIRST_CROSSING_SECONDS: Final = 0.0002
+CROSSING_SECONDS: Final = 0.0002
 RECENT_SAMPLES: Final = 3
 _MONITORING_TOOLS: Final = range(6)
 
 
-@final
-class Stay: ...
-
-
-@final
-class Sampled:
-    __slots__: Sequence[str] = ("key",)
-
-    def __init__(self, *, key: object) -> None:
-        self.key: Final = key
-
-
-@final
-class Move:
-    __slots__: Sequence[str] = ("key",)
-
-    def __init__(self, *, key: object) -> None:
-        self.key: Final = key
-
-
-type Decision = Stay | Sampled | Move
+class Decision(Enum):
+    STAY = auto()
+    SAMPLE = auto()
+    MOVE = auto()
 
 
 @final
@@ -82,7 +66,6 @@ class Placing(Protocol):
 
 placing: Final[ContextVar[Placing | None]] = ContextVar("placing", default=None)
 in_worker: Final[ContextVar[bool]] = ContextVar("in_worker", default=False)
-counted: Final[ContextVar[bool]] = ContextVar("counted", default=False)
 
 
 def placed_call[A, T](
@@ -126,10 +109,9 @@ def observed() -> bool:
 
 @final
 class Placement:
-    __slots__: Sequence[str] = ("crossing", "samples", "staying")
+    __slots__: Sequence[str] = ("samples", "staying")
 
     def __init__(self) -> None:
-        self.crossing: float = FIRST_CROSSING_SECONDS
         self.samples: frozendict[object, _Recent] = frozendict()
         self.staying: frozenset[object] = _known.staying
 
@@ -138,18 +120,15 @@ class Placement:
             if not may_move(step):
                 _known.staying |= {key}
                 self.staying |= {key}
-                return Stay()
+                return Decision.STAY
             _known.movable |= {key}
         recent = self.recent(key)
-        if should_move(recent, crossing=self.crossing):
-            return Move(key=key)
+        if min(recent, default=CROSSING_SECONDS) > CROSSING_SECONDS:
+            return Decision.MOVE
         if len(recent) >= RECENT_SAMPLES:
             self.staying |= {key}
-            return Stay()
-        return Sampled(key=key)
-
-    def moves(self, key: object) -> bool:
-        return should_move(self.recent(key), crossing=self.crossing)
+            return Decision.STAY
+        return Decision.SAMPLE
 
     def recent(self, key: object) -> FrozenList[float]:
         match self.samples.get(key):
@@ -157,10 +136,6 @@ class Placement:
                 return seconds
             case _:
                 return FrozenList()
-
-    def last(self, key: object) -> float:
-        *_, found = (self.crossing, *self.recent(key))
-        return found
 
     def sampled(self, key: object, seconds: float) -> None:
         held = self._held(key)
@@ -192,10 +167,6 @@ def may_move(step: object) -> bool:
             return all(map(_pure, (function, unwrap(function))))
         case _:
             return False
-
-
-def should_move(samples: Sequence[float], *, crossing: float) -> bool:
-    return min(samples, default=crossing) > crossing
 
 
 def _function(step: object) -> FunctionType | MethodType | None:

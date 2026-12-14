@@ -21,8 +21,10 @@ from std.result import (
     failing,
     outcome,
     partitioned,
+    race,
     raised,
     refused,
+    value,
 )
 
 
@@ -101,8 +103,9 @@ def test_a_handler_recovers_a_failure_and_keeps_a_value() -> None:
 
 
 def test_a_handler_may_return_a_plain_value() -> None:
-    measured: Result[int, Never] = halved(3) | len
-    assert measured == Ok(8)
+    recovered = value(halved(3) | len)
+    _ = assert_type(recovered, int)
+    assert (recovered, value(halved(8) | len)) == (8, 4)
 
 
 type Fallback = Result[int, Never]
@@ -391,10 +394,10 @@ def test_outcome_with_a_failure_steps_after_a_result() -> None:
 type HalvedOrSmall = Result[int, str | int]
 
 
-def test_xor_gives_the_first_success_else_the_left_failure() -> None:
-    raced = halved(3) ^ small(2)
+def test_race_gives_the_first_success_else_the_left_failure() -> None:
+    raced = race(halved(3), small(2))
     _ = assert_type(raced, HalvedOrSmall)
-    assert (raced, halved(8) ^ small(2), halved(3) ^ small(4)) == (
+    assert (raced, race(halved(8), small(2)), race(halved(3), small(4))) == (
         Ok(2),
         Ok(4),
         Err("3 is odd"),

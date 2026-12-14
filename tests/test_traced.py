@@ -38,8 +38,8 @@ type Spans = Queue[Span]
 
 @effect
 async def queued(span: Span, *, spans: Spans) -> Result[None, Never]:
-    spans.put_nowait(span)
-    return await sleep(0, Ok(None))
+    await sleep(0)
+    return Ok(spans.put_nowait(span))
 
 
 @final
@@ -194,7 +194,7 @@ def test_gathered_spans_nest_under_the_enclosing_span() -> None:
 
 
 @do
-def forked_halving(number: int) -> Steps[int, str, Tracer | Scope]:
+def forked_halving(number: int) -> Steps[int, str | Cancelled, Tracer | Scope]:
     fork = yield from halved(number).traced("forked").forked()
     return (yield from fork.joined())
 

@@ -1,7 +1,16 @@
 from concurrent.futures import Future
 from functools import partial, wraps
 from itertools import chain
-from typing import Final, Never, Protocol, TypeIs, final, overload, override
+from typing import (
+    Final,
+    Never,
+    Protocol,
+    TypeIs,
+    assert_never,
+    final,
+    overload,
+    override,
+)
 lazy from collections.abc import (
     Callable,
     Generator,
@@ -64,9 +73,6 @@ class Ok[T, E = Never]:
                 return Ok((self._value, value))
             case failure:
                 return Err(failure.error)
-
-    def __xor__[F](self, _: Result[object, F]) -> Ok[T, E | F]:
-        return Ok(self._value)
 
     def on[X](self, kind: type[X]) -> _On[T, E, X]:
         return _On(self, kind=kind)
@@ -142,13 +148,6 @@ class Err[E, T = Never]:
 
     def __and__[U, F](self, _: Result[U, F]) -> Result[tuple[T, U], E | F]:
         return Err(self._error)
-
-    def __xor__[U, F](self, other: Result[U, F]) -> Result[U, E | F]:
-        match other:
-            case Ok(value):
-                return Ok(value)
-            case _:
-                return Err(self._error)
 
     def on[X](self, kind: type[X]) -> _On[T, E, X]:
         return _On(self, kind=kind)
@@ -255,6 +254,26 @@ def _error(found: Err[object, object]) -> object:
 type Result[T, E] = Ok[T, E] | Err[E, T]
 
 
+@overload
+def race[T, E, F](
+    left: Ok[T, E], right: Result[object, F], /
+) -> Ok[T, E | F]: ...
+
+
+@overload
+def race[E, U, F](
+    left: Err[E, object], right: Result[U, F], /
+) -> Result[U, E | F]: ...
+
+
+def race[T, E, U, F](
+    left: Result[T, E], right: Result[U, F], /
+) -> Result[T | U, E | F]:
+    if isinstance(left, Ok):
+        return left
+    return right if isinstance(right, Ok) else left
+
+
 def _settled(found: object) -> TypeIs[Result[object, object]]:
     return isinstance(found, Ok | Err)
 
@@ -293,6 +312,12 @@ class Defect:
 @error
 class FailureError(Exception):
     error: object
+
+
+def value[T](found: Result[T, Never], /) -> T:
+    if isinstance(found, Ok):
+        return found.value
+    assert_never(found.error)
 
 
 def raised[T, E](found: Result[T, E], /) -> T:

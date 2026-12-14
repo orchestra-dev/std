@@ -8,6 +8,7 @@ lazy from collections.abc import AsyncGenerator, Mapping, Sequence
 lazy from pathlib import Path
 lazy from typing import IO
 
+from std._scope import finalized
 from std.collections import FrozenList
 from std.effect import effect, entered
 from std.record import record
@@ -41,7 +42,7 @@ async def _ended(process: Process) -> None:
     if process.returncode is not None:
         return
     process.kill()
-    _ = await process.wait()
+    await finalized(process.wait())
 
 
 @effect

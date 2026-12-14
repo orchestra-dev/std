@@ -9,13 +9,14 @@ from typing import Never, final
 
 import pytest
 
+from std.consumers import collect
 from std.effect import Clock, ClockPort, Effect, Fork, Scope, effect
-from std.files import Held, locked, read_toml, temp_directory
+from std.files import Held, file_size, locked, read_toml, temp_directory
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import TestClock, run
 from std.schema import Malformed
-from std.stream import scoped
+from std.stream import scoped, streamed
 
 type Ending = Callable[[Path], Effect[object, object]]
 
@@ -252,3 +253,20 @@ def test_a_lock_file_opened_after_its_waiter_left_is_closed(
     path = lock_file(tmp_path).resolve()
     flow = cancelled_at_the_gate(locked(path), done=path.exists)
     assert (run(flow), opened_at(path)) == (Ok(None), False)
+
+
+def test_file_sizes_deliver_each_size_and_report_a_missing_path(
+    tmp_path: Path,
+) -> None:
+    short = tmp_path / "short"
+    long = tmp_path / "long"
+    _ = long.write_bytes(b"long")
+    _ = short.write_bytes(b"x")
+    sizes = run(streamed((long, short)) >> file_size ^ collect())
+    assert isinstance(sizes, Ok)
+    assert sorted(sizes.value) == [1, 4]
+    missing = tmp_path / "missing"
+    result = run(streamed((short, missing)) >> file_size ^ collect())
+    assert isinstance(result, Err)
+    assert isinstance(result.error, FileNotFoundError)
+    assert str(missing) in str(result.error)

@@ -1,8 +1,4 @@
-from asyncio import get_running_loop, sleep
-from functools import partial
-from itertools import accumulate
-from queue import Queue
-from typing import Final, Never, Protocol, final, override
+from typing import Final, Protocol, final, override
 lazy from collections.abc import Callable, Iterator, Sequence
 
 import pytest
@@ -10,10 +6,11 @@ import pytest
 import std.effect
 import std.result
 from std.collections import FrozenList
-from std.effect import Effect, each, effect, settled
+from std.consumers import collect
+from std.effect import Effect, settled
 from std.record import record
 from std.result import Err, Ok, Result, Steps
-from std.runtime import TestClock, run
+from std.runtime import run
 from std.stream import Stream, streamed
 
 type Carried[T, E] = Result[T, E] | Effect[T, E] | Stream[T, E]
@@ -64,7 +61,7 @@ def observed(found: Carried[object, object]) -> Observed:
         case Effect():
             return run(found)
         case Stream():
-            return run(found.collected()) >> single
+            return run(found ^ collect()) >> single
         case _:
             return found
 
@@ -161,15 +158,15 @@ def err_or_operand(carrier: Carrier) -> Carried[object, object]:
     return carrier.lifted(Err("no")) | Ok("operand")
 
 
-def ok_and_ok(carrier: Carrier) -> Carried[object, object]:
+def ok_and_ok(carrier: OnResults | OnEffects) -> Carried[object, object]:
     return carrier.lifted(Ok(1)) & Ok(2)
 
 
-def ok_and_err(carrier: Carrier) -> Carried[object, object]:
+def ok_and_err(carrier: OnResults | OnEffects) -> Carried[object, object]:
     return carrier.lifted(Ok(1)) & Err("right")
 
 
-def err_and_err(carrier: Carrier) -> Carried[object, object]:
+def err_and_err(carrier: OnResults | OnEffects) -> Carried[object, object]:
     return carrier.lifted(Err("left")) & Err("right")
 
 
@@ -234,9 +231,6 @@ cases: Final[Sequence[Case]] = (
     err_or_result,
     err_or_failing,
     err_or_operand,
-    ok_and_ok,
-    ok_and_err,
-    err_and_err,
     on_kind_hit,
     on_kind_miss,
     ok_merged,
@@ -261,102 +255,29 @@ def test_every_carrier_observes_what_a_result_gives(
     assert observed(case(carrier)) == observed(case(on_results))
 
 
-def ok_raced_ok(carrier: Carrier) -> Carried[object, object]:
-    return carrier.lifted(Ok(1)) ^ Ok(2)
-
-
-def ok_raced_err(carrier: Carrier) -> Carried[object, object]:
-    return carrier.lifted(Ok(1)) ^ Err("right")
-
-
-def err_raced_ok(carrier: Carrier) -> Carried[object, object]:
-    return carrier.lifted(Err("left")) ^ Ok(2)
-
-
-def err_raced_err(carrier: Carrier) -> Carried[object, object]:
-    return carrier.lifted(Err("left")) ^ Err("right")
-
-
-races: Final[Sequence[Case]] = (
-    ok_raced_ok,
-    ok_raced_err,
-    err_raced_ok,
-    err_raced_err,
-)
-
-
-@pytest.mark.parametrize("case", races)
-def test_an_effect_races_as_a_result_does(case: Case) -> None:
+@pytest.mark.parametrize("case", [ok_and_ok, ok_and_err, err_and_err])
+def test_an_effect_pairs_as_a_result_does(
+    case: Callable[[OnResults | OnEffects], Carried[object, object]],
+) -> None:
     assert observed(case(on_effects)) == observed(case(on_results))
 
 
-def test_a_race_of_failures_gives_the_left_failure() -> None:
-    assert (
-        observed(err_raced_err(on_results)),
-        observed(err_raced_err(on_effects)),
-    ) == (Err("left"), Err("left"))
-
-
-def test_a_stream_race_merges_both_sides() -> None:
-    merged = streamed(Ok(1)) ^ Ok(2)
-    assert run(merged.collected() >> frozenset) == Ok(frozenset((1, 2)))
-
-
-type Event = tuple[float, int]
-
-
-@effect
-async def waited(seconds: int, *, log: Queue[Event]) -> Result[int, Never]:
-    log.put_nowait((get_running_loop().time(), 1))
-    await sleep(seconds)
-    log.put_nowait((get_running_loop().time(), -1))
-    return Ok(seconds)
-
-
-def events(log: Queue[Event]) -> FrozenList[Event]:
-    return FrozenList(log.get_nowait() for _ in range(log.qsize()))
-
-
-@final
-@record
-class Ran:
-    values: Result[FrozenList[int], Never]
-    most_at_once: int
-    starts: FrozenList[float]
-
-
-def ran(found: Effect[FrozenList[int]], *, log: Queue[Event]) -> Ran:
-    values = run(found, clock=TestClock())
-    seen = events(log)
-    return Ran(
-        values=values,
-        most_at_once=max(accumulate(change for _, change in seen)),
-        starts=FrozenList(time for time, change in seen if change > 0),
-    )
-
-
-inputs: Final[FrozenList[int]] = FrozenList((3, 1, 2, 1, 1))
-
-
-@pytest.mark.parametrize(
-    ("at_once", "spaced", "most_at_once"),
-    [(1, 0, 1), (2, 0, 2), (5, 0, 5), (1, 2, 1), (2, 2, 2), (5, 2, 2)],
-)
-def test_each_on_effects_and_on_a_stream_run_alike(
-    at_once: int, spaced: float, most_at_once: int
+@pytest.mark.parametrize("left", FrozenList((Ok(1), Err("left"))))
+@pytest.mark.parametrize("right", FrozenList((Ok(2), Err("right"))))
+def test_an_effect_races_as_a_result_does(
+    left: Result[int, str], right: Result[int, str]
 ) -> None:
-    by_effect = Queue[Event]()
-    by_stream = Queue[Event]()
-    step = each(partial(waited, log=by_effect), at_once=at_once, spaced=spaced)
-    flow = streamed(inputs).each(
-        partial(waited, log=by_stream), at_once=at_once, spaced=spaced
-    )
-    on_effects = ran(step(inputs), log=by_effect)
-    assert on_effects == ran(flow.collected(), log=by_stream)
-    assert (on_effects.values, on_effects.most_at_once) == (
-        Ok(inputs),
-        most_at_once,
-    )
+    raced = run(std.effect.race(settled(left), right))
+    expected = std.result.race(left, right)
+    if isinstance(expected, Ok):
+        assert raced == expected
+    else:
+        assert raced in {left, right}
+
+
+def test_a_stream_union_delivers_both_sides() -> None:
+    merged = streamed(Ok(1)) + Ok(2)
+    assert run((merged ^ collect()) >> frozenset) == Ok(frozenset((1, 2)))
 
 
 def three_steps(numbers: Iterator[int]) -> Steps[str, str | int]:

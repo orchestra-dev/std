@@ -1,16 +1,9 @@
 from asyncio import (
-    FIRST_COMPLETED,
     CancelledError,
-    Event,
     Future,
-    TaskGroup,
-    as_completed,
     current_task,
     get_running_loop,
     sleep,
-    timeout,
-    to_thread,
-    wait,
 )
 from collections.abc import Mapping
 from contextlib import AbstractAsyncContextManager
@@ -20,10 +13,9 @@ from itertools import chain
 from operator import attrgetter
 from secrets import token_hex
 from time import time_ns
+from types import NotImplementedType
 from typing import Final, Never, Protocol, Self, TypeIs, final, overload
-lazy from asyncio import Task
 lazy from collections.abc import (
-    AsyncGenerator,
     Awaitable,
     Callable,
     Generator,
@@ -35,21 +27,26 @@ lazy from contextlib import AbstractContextManager
 lazy from datetime import datetime
 lazy from types import TracebackType
 
+from anyio import TaskCancelled, TaskHandle
+from anyio.to_thread import run_sync
 lazy from _typeshed import DataclassInstance
 
 import std.result
+from std._consume import Collect, FindWhere, Reflected
 from std._placement import placed_call
 from std._scope import (
     FailedError,
     Opened,
-    StartGate,
+    before_deadline,
     current_scope,
-    first_crash,
+    finalized,
     no_attributes,
     passed,
     ran,
+    real_work,
     released_after,
     start_gate,
+    task_group,
     within,
 )
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
@@ -181,6 +178,10 @@ class Provides[R, E = Never, S = Never]:
         )
 
 
+def _singleton[T](value: T) -> FrozenList[T]:
+    return FrozenList((value,))
+
+
 @final
 class Effect[T, E = Never, R = Never]:
     __slots__: Sequence[str] = ("_work",)
@@ -195,6 +196,44 @@ class Effect[T, E = Never, R = Never]:
         value = Future[T]()
         yield Effect(partial(_kept, self, value=value))
         return value.result()
+
+    @overload
+    def __xor__(self, finish: Collect, /) -> Effect[FrozenList[T], E, R]: ...
+
+    @overload
+    def __xor__[F](self, finish: FindWhere[T, F], /) -> Effect[T, E | F, R]: ...
+
+    @overload
+    def __xor__[U, F = Never, S = Never](
+        self,
+        finish: Callable[[FrozenList[T]], Effect[U, F, S] | Result[U, F]],
+        /,
+    ) -> Effect[U, E | F, R | S]: ...
+
+    @overload
+    def __xor__[U, F = Never, S = Never](
+        self,
+        finish: Callable[[FrozenList[T]], Effect[U, F, S] | Result[U, F] | U],
+        /,
+    ) -> Effect[U, E | F, R | S]: ...
+
+    def __xor__[F](
+        self,
+        finish: Collect
+        | FindWhere[T, F]
+        | Callable[[FrozenList[T]], object]
+        | Reflected,
+        /,
+    ) -> NotImplementedType | Effect[object, object, object]:
+        match finish:
+            case Collect():
+                return scoped(self >> _singleton)
+            case FindWhere():
+                return Effect(partial(finish.chosen, self))
+            case _ if callable(finish):
+                return scoped(self >> _singleton >> finish)
+            case _:
+                return NotImplemented
 
     @overload
     def __rshift__[U, F = Never, S = Never](
@@ -241,11 +280,6 @@ class Effect[T, E = Never, R = Never]:
     ) -> Effect[tuple[T, U], E | F, R | S]:
         return collected((self >> _left, _operand(other) >> _right)) >> _pair
 
-    def __xor__[U, F, S = Never](
-        self, other: Effect[U, F, S] | Result[U, F]
-    ) -> Effect[T | U, E | F, R | S]:
-        return Effect(partial(_raced, self, other=_operand(other)))
-
     def on[X](self, kind: type[X]) -> _On[T, E, R, X]:
         return _On(self._work, kind=kind)
 
@@ -291,9 +325,7 @@ class Effect[T, E = Never, R = Never]:
     def released[S = Never](
         self, *, by: Callable[[T, Ending], Effect[object, Never, S]]
     ) -> Effect[T, E, R | S | Scope]:
-        return Effect(
-            partial(_owned, partial(_released_on_close, self, release=by))
-        )
+        return Effect(partial(_released_on_close, self, release=by))
 
     def forked(self) -> Effect[Fork[T, E], Never, R | Scope]:
         return Effect(partial(_forked, self))
@@ -313,6 +345,15 @@ class Effect[T, E = Never, R = Never]:
                 attributes=FrozenOrderedDict.of(attributes),
             )
         )
+
+
+@final
+@stateful
+class IndependentRead[A, T, E, R]:
+    build: Callable[[A], Effect[T, E, R]]
+
+    def __call__(self, item: A, /) -> Effect[T, E, R]:
+        return self.build(item)
 
 
 @final
@@ -565,15 +606,13 @@ async def _traced[T, E](
 ) -> Result[T, E]:
     exporter = _found(Tracer)
     opened = _Open(name=name, parent=_open_span.get(), attributes=attributes)
-    token = _open_span.set(opened)
     try:
-        result = await found
+        with _open_span.set(opened):
+            result = await found
     except BaseException as raised:
-        _ = await exporter(opened.ended(_span_ending(_ending(raised))))
+        await finalized(exporter(opened.ended(_span_ending(_ending(raised)))))
         raise
-    finally:
-        _open_span.reset(token)
-    _ = await exporter(opened.ended(_span_ending(result)))
+    await finalized(exporter(opened.ended(_span_ending(result))))
     return result
 
 
@@ -996,7 +1035,8 @@ async def _on_failure[T, E, F](
 async def _threaded[T, E, X: Exception](
     work: Callable[[], Result[T, E] | T], *, catching: Catch[X]
 ) -> Result[T, E | X]:
-    return await _caught_by(partial(to_thread, work), catching=catching)
+    with real_work():
+        return await _caught_by(partial(run_sync, work), catching=catching)
 
 
 @overload
@@ -1017,7 +1057,7 @@ def threaded[T, E, X: Exception](
     return Effect(partial(_threaded, work, catching=catching))
 
 
-async def _awaited[T, X: Exception](
+async def _awaited[T, X: BaseException](
     work: Callable[[], Awaitable[T]], *, catching: Catch[X]
 ) -> Result[T, X]:
     try:
@@ -1030,11 +1070,12 @@ def _failed[T, E](found: Result[T, E]) -> TypeIs[Err[E, T]]:
     return isinstance(found, Err)
 
 
+def _succeeded[T, E](result: Result[T, E]) -> TypeIs[Ok[T, E]]:
+    return isinstance(result, Ok)
+
+
 def _kept_on(_: Result[object, object]) -> bool:
     return False
-
-
-type _Numbered[T, E] = tuple[int, Effect[T, E, object] | Result[T, E]]
 
 
 @final
@@ -1044,69 +1085,38 @@ class _Done[T, E]:
     result: Result[T, E]
 
 
-async def _worked[T, E](
-    queued: Iterator[_Numbered[T, E]],
-    *,
-    gate: StartGate,
-    stops: Callable[[Result[T, E]], bool],
-) -> AsyncGenerator[_Done[T, E]]:
-    for index, item in queued:
-        await passed(gate)
-        yield _Done(index=index, result=(result := await item))
-        if stops(result):
-            return
-
-
-async def _worker[T, E](
-    queued: Iterator[_Numbered[T, E]],
-    *,
-    gate: StartGate,
-    stops: Callable[[Result[T, E]], bool],
-) -> FrozenList[_Done[T, E]]:
-    return FrozenList([
-        done async for done in _worked(queued, gate=gate, stops=stops)
-    ])
-
-
-async def _stopped[T, E](
-    workers: Sequence[Task[FrozenList[_Done[T, E]]]],
-    *,
-    stops: Callable[[Result[T, E]], bool],
-) -> None:
-    async for worker in as_completed(workers):
-        if any(stops(done.result) for done in worker.result()):
-            for each in workers:
-                _ = each.cancel()
-            return
-
-
-async def _together[T, E](
+async def _batch[T, E](
     found: Sequence[Effect[T, E, object] | Result[T, E]],
     *,
-    at_once: int,
-    gate: StartGate,
+    at_once: int | None,
+    spaced: float,
     stops: Callable[[Result[T, E]], bool],
-) -> Sequence[Task[FrozenList[_Done[T, E]]]] | BaseException:
+) -> Sequence[_Done[T, E]]:
     queued = enumerate(found)
-    try:
-        async with TaskGroup() as group:
-            workers = FrozenList(
-                group.create_task(_worker(queued, gate=gate, stops=stops))
-                for _ in range(min(at_once, len(found)))
-            )
-            await _stopped(workers, stops=stops)
-    except BaseExceptionGroup as crashed:
-        return first_crash(crashed)
-    return workers
+    gate = start_gate(spaced)
+    completed = list[_Done[T, E]]()
+    async with task_group() as group:
 
+        async def work() -> None:
+            for index, item in queued:
+                await passed(gate)
+                result = await item
+                if group.cancel_scope.cancel_called:
+                    return
+                completed.append(_Done(index=index, result=result))
+                if stops(result):
+                    group.cancel_scope.cancel()
+                    return
 
-def _in_order[T, E](
-    workers: Sequence[Task[FrozenList[_Done[T, E]]]],
-) -> Iterator[Result[T, E]]:
-    kept = chain.from_iterable(
-        worker.result() for worker in workers if not worker.cancelled()
-    )
-    return (done.result for done in sorted(kept, key=attrgetter("index")))
+        for _ in range(
+            min(at_once, len(found)) if at_once is not None else len(found)
+        ):
+            _ = group.start_soon(work)
+    if len(completed) < len(found) and not any(
+        stops(done.result) for done in completed
+    ):
+        raise CancelledError
+    return completed
 
 
 def _bounded(at_once: int | None) -> int | None:
@@ -1122,16 +1132,8 @@ async def _finished_together[T, E](
     spaced: float,
     stops: Callable[[Result[T, E]], bool],
 ) -> Iterator[Result[T, E]]:
-    match await _together(
-        found,
-        at_once=at_once if at_once is not None else len(found),
-        gate=start_gate(spaced),
-        stops=stops,
-    ):
-        case BaseException() as crash:
-            raise crash
-        case workers:
-            return _in_order(workers)
+    completed = await _batch(found, at_once=at_once, spaced=spaced, stops=stops)
+    return (done.result for done in sorted(completed, key=attrgetter("index")))
 
 
 async def _collected[T, E](
@@ -1219,34 +1221,21 @@ def each[T, U, F, S = Never](
     return partial(_each, step=step, at_once=at_once, spaced=spaced)
 
 
-async def _won[T, E](sides: Sequence[Task[Result[T, E]]]) -> Result[T, E]:
-    _ = await wait(sides, return_when=FIRST_COMPLETED)
-    running = FrozenList(side for side in sides if not side.done())
-    finished = FrozenList(side.result() for side in sides if side.done())
-    match FrozenList(found for found in finished if isinstance(found, Ok)):
-        case [success, *_]:
-            for side in running:
-                _ = side.cancel()
-            return success
-        case _ if running:
-            return await _won(running)
-        case _:
-            left, *_ = finished
-            return left
+def race[T, E = Never, R = Never](
+    left: Effect[T, E, R] | Result[T, E],
+    right: Effect[T, E, R] | Result[T, E],
+    /,
+) -> Effect[T, E, R]:
+    return Effect(partial(_raced, _operand(left), other=_operand(right)))
 
 
 async def _raced[T, U, E, F](
     first: Effect[T, E, object], *, other: Effect[U, F, object]
 ) -> Result[T | U, E | F]:
-    try:
-        async with TaskGroup() as group:
-            sides: Sequence[Task[Result[T | U, E | F]]] = FrozenList((
-                group.create_task(ran(first)),
-                group.create_task(ran(other)),
-            ))
-            return await _won(sides)
-    except BaseExceptionGroup as crashed:
-        raise first_crash(crashed) from None
+    sides: Sequence[Effect[T | U, E | F, object]] = (first, other)
+    completed = await _batch(sides, at_once=None, spaced=0, stops=_succeeded)
+    *_, winner = completed
+    return winner.result
 
 
 @final
@@ -1344,11 +1333,9 @@ def _unmet[T](
 async def _limited[T, E](
     found: Effect[T, E, object], *, seconds: float
 ) -> Result[T, E | TimedOut]:
-    try:
-        async with timeout(seconds):
-            return await found
-    except TimeoutError:
-        return Err(TimedOut(seconds=seconds))
+    return await before_deadline(
+        found, seconds=seconds, otherwise=Err(TimedOut(seconds=seconds))
+    )
 
 
 async def _ensured[T, E](
@@ -1357,7 +1344,7 @@ async def _ensured[T, E](
     try:
         return await found
     finally:
-        _ = await cleanup
+        await finalized(cleanup)
 
 
 @final
@@ -1394,40 +1381,6 @@ class _Release:
         _ = await _provided(
             self.release(_ending(raised)), services=self.services
         )
-
-
-async def _settled(task: Task[object]) -> None:
-    try:
-        _ = await wait((task,))
-    except CancelledError:
-        await _settled(task)
-        raise
-
-
-async def _acquisition_joined[T](
-    task: Task[Result[T, Exception]], *, delivered: Event
-) -> None:
-    await _settled(task)
-    if not delivered.is_set() and isinstance(ended := task.result(), Err):
-        raise ended.error
-
-
-async def _owned[T, E](
-    acquire: Callable[[], Awaitable[Result[T, E]]],
-) -> Result[T, E]:
-    scope = current_scope.get()
-    task = scope.acquiring.create_task(_awaited(acquire, catching=Exception))
-    delivered = Event()
-    _ = scope.joins.push_async_callback(
-        partial(_acquisition_joined, task, delivered=delivered)
-    )
-    _ = await wait((task,))
-    delivered.set()
-    match task.result():
-        case Err(raised):
-            raise raised
-        case ended:
-            return ended.value
 
 
 async def _released_on_close[T, E](
@@ -1467,10 +1420,7 @@ def entered[A, X: Exception](
     catching: Catch[X],
 ) -> Effect[A, X, Scope]:
     return Effect(
-        partial(
-            _owned,
-            partial(_awaited, partial(_entered, manager), catching=catching),
-        )
+        partial(_awaited, partial(_entered, manager), catching=catching)
     )
 
 
@@ -1482,57 +1432,32 @@ def scoped[T, E, Rest = Never](
 
 @final
 class Fork[T, E]:
-    __slots__: Sequence[str] = ("_joined", "_task")
+    __slots__: Sequence[str] = ("_task",)
 
-    def __init__(
-        self, task: Task[Result[Result[T, E], Exception]], /, *, joined: Event
-    ) -> None:
-        self._task: Final[Task[Result[Result[T, E], Exception]]] = task
-        self._joined: Final[Event] = joined
+    def __init__(self, task: TaskHandle[Result[T, E]], /) -> None:
+        self._task: Final = task
 
-    def joined(self) -> Effect[T, E]:
-        return Effect(partial(_joined_fork, self._task, joined=self._joined))
+    def joined(self) -> Effect[T, E | Cancelled]:
+        return Effect(partial(_joined_fork, self._task))
 
     def interrupted(self) -> Effect[None]:
         return Effect(partial(_interrupted, self._task))
 
 
 async def _joined_fork[T, E](
-    task: Task[Result[Result[T, E], Exception]], *, joined: Event
-) -> Result[T, E]:
-    joined.set()
-    match await task:
-        case Err(raised):
-            raise raised
-        case ended:
-            return ended.value
+    task: TaskHandle[Result[T, E]],
+) -> Result[T, E | Cancelled]:
+    try:
+        return await task
+    except TaskCancelled:
+        return Err(Cancelled())
 
 
-async def _interrupted[T](task: Task[T]) -> Result[None, Never]:
-    _ = task.cancel()
-    _ = await wait((task,))
+async def _interrupted(task: TaskHandle[object]) -> Result[None, Never]:
+    task.cancel()
+    await finalized(task.wait())
     return Ok(None)
 
 
-async def _fork_ended[T](
-    task: Task[Result[T, Exception]], *, joined: Event
-) -> None:
-    _ = await _interrupted(task)
-    if task.cancelled() or joined.is_set():
-        return
-    if isinstance(ended := task.result(), Err):
-        raise ended.error
-
-
-async def _forked[T, E](
-    found: Effect[T, E, object],
-) -> Result[Fork[T, E], Never]:
-    scope = current_scope.get()
-    task = scope.forks.create_task(
-        _awaited(partial(scoped, found), catching=Exception)
-    )
-    joined = Event()
-    _ = scope.releases.push_async_callback(
-        partial(_fork_ended, task, joined=joined)
-    )
-    return await sleep(0, Ok(Fork(task, joined=joined)))
+def _forked[T, E](found: Effect[T, E, object]) -> Result[Fork[T, E], Never]:
+    return Ok(Fork(current_scope.get().forks.start_soon(ran, scoped(found))))

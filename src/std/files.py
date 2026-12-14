@@ -1,7 +1,7 @@
 import os
 from asyncio import sleep
 from functools import partial
-from os import O_CREAT, O_RDWR, close
+from os import O_CREAT, O_RDWR, close, stat_result
 from pathlib import Path
 from shutil import rmtree
 from tempfile import mkdtemp
@@ -9,7 +9,7 @@ from typing import Final, final
 lazy from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, flock
 lazy from os import PathLike
 
-from std.effect import Effect, Scope, effect, threaded
+from std.effect import Effect, IndependentRead, Scope, effect, threaded
 from std.record import record
 from std.result import Err, Ok, Result
 from std.schema import Malformed
@@ -84,3 +84,14 @@ def read_toml[T](
     found = Path(path)
     read = threaded(found.read_bytes, catching=OSError)
     return read >> partial(_decoded_at, path=found, schema=schema)
+
+
+def _file_size(path: Path, /) -> Effect[int, OSError]:
+    return threaded(path.stat, catching=OSError) >> _size
+
+
+def _size(info: stat_result) -> int:
+    return info.st_size
+
+
+file_size: Final = IndependentRead(build=_file_size)
