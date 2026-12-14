@@ -10,6 +10,7 @@ dependencies = [
 
 [project.optional-dependencies]
 shell = ["pydantic>=2.13", "tomli-w>=1.2"]
+testing = ["hypothesis>=6.170.15"]
 
 [build-system]
 requires = ["uv_build>=0.13,<0.14"]
@@ -32,7 +33,7 @@ root_package = "std"
 name = "decoding builds on results and schemas, which build on records and the collections"
 type = "layers"
 containers = ["std"]
-layers = ["command", "consumers", "runtime | telemetry | stream", "_workers", "_cores", "files", "_reads", "decode | effect", "_scope | _consume", "_placement", "result | schema | schedule", "record", "_pydantic | _error_parts", "collections"]
+layers = ["testing", "command", "consumers", "runtime | telemetry | stream", "_workers", "_cores", "files", "_reads", "decode | effect", "_scope | _consume", "_placement", "result | schema | schedule", "record", "_pydantic | _error_parts", "collections"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]
@@ -57,4 +58,4 @@ source = ["src"]
 
 [tool.standards]
 pure = ["std.record", "std._pydantic"]
-interfaces = ["std.consumers", "std.result", "std.record", "std.collections", "std.schema", "std.decode", "std.effect", "std.runtime", "std.schedule", "std.telemetry", "std.stream", "std.files", "std.command"]
+interfaces = ["std.testing", "std.consumers", "std.result", "std.record", "std.collections", "std.schema", "std.decode", "std.effect", "std.runtime", "std.schedule", "std.telemetry", "std.stream", "std.files", "std.command"]

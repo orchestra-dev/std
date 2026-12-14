@@ -1,6 +1,6 @@
 # std
 
-Typed failures and effects for Python, in the spirit of [Effect](https://effect.website). Cores build results and effects; only shells run them. Depend on it as a uv git source pinned to a commit: `std = { git = "https://github.com/orchestra-dev/std.git", rev = "<sha>", extras = ["shell"] }` in a shell that decodes; a core needs no extra.
+Typed failures and effects for Python, in the spirit of [Effect](https://effect.website). Cores build results and effects; only shells run them. Depend on it as a uv git source pinned to a commit: `std = { git = "https://github.com/orchestra-dev/std.git", rev = "<sha>", extras = ["shell"] }` in a shell that decodes; a core needs no extra. For Hypothesis, install the `testing` extra and call `std.testing.register_strategies()` before using `st.from_type` with frozen collections, results or records.
 
 | Module | Gives | Example |
 |---|---|---|

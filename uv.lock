@@ -502,6 +502,9 @@ shell = [
     { name = "pydantic" },
     { name = "tomli-w" },
 ]
+testing = [
+    { name = "hypothesis" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -520,10 +523,11 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "anyio", specifier = ">=4.16,<5" },
+    { name = "hypothesis", marker = "extra == 'testing'", specifier = ">=6.170.15" },
     { name = "pydantic", marker = "extra == 'shell'", specifier = ">=2.13" },
     { name = "tomli-w", marker = "extra == 'shell'", specifier = ">=1.2" },
 ]
-provides-extras = ["shell"]
+provides-extras = ["shell", "testing"]
 
 [package.metadata.requires-dev]
 dev = [
