@@ -1468,12 +1468,12 @@ class _Release:
 
 
 async def _settled[T](task: Future[T]) -> None:
-    try:
-        _ = await wait((task,))
-    except CancelledError:
+    join = partial(wait, (task,))
+    waited = await _awaited(join, catching=CancelledError)
+    if isinstance(waited, Err):
         while not task.done():
-            _ = await _awaited(partial(wait, (task,)), catching=CancelledError)
-        raise
+            _ = await _awaited(join, catching=CancelledError)
+        raise waited.error
 
 
 async def _acquisition_joined[T](
