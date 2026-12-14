@@ -1,33 +1,40 @@
-from asyncio import (
-    CancelledError,
-    Event,
-    Future,
-    Queue,
-    get_running_loop,
-    timeout_at,
-)
-from contextvars import ContextVar
+from asyncio import CancelledError, Event, Future, Queue, get_running_loop
+from contextlib import AsyncExitStack
 from functools import partial
 from multiprocessing.connection import Connection
+from multiprocessing.reduction import ForkingPickler
 from multiprocessing.spawn import get_preparation_data
 from os import (
     POSIX_SPAWN_DUP2,
+    TFD_CLOEXEC,
+    TFD_NONBLOCK,
     close,
     environ,
     kill,
     pathsep,
     pipe,
     posix_spawn,
+    read,
+    timerfd_create,
+    timerfd_settime,
     waitpid,
 )
 from signal import SIGKILL
 from sys import executable, path
-from time import perf_counter
+from time import CLOCK_MONOTONIC, perf_counter
 from typing import Final, Never, TypeIs, final
 lazy from collections.abc import Awaitable, Callable, Mapping, Sequence
 
 from std._cores import held_slots
-from std._placement import Move, Placement, Sampled, Stay, observed, placing
+from std._placement import (
+    Move,
+    Placement,
+    Sampled,
+    Stay,
+    counted,
+    observed,
+    placing,
+)
 from std._scope import Opened, released_after, within
 from std._worker import (
     Channel,
@@ -48,7 +55,7 @@ _SERVING: Final = (
     f"from sys import argv; from {served.__module__} import"
     f" {served.__qualname__}; {served.__qualname__}(argv)"
 )
-uncounted: Final[ContextVar[bool]] = ContextVar("uncounted", default=False)
+_TIMER_BYTES: Final = 8
 
 
 @final
@@ -183,11 +190,23 @@ def _idle_queue() -> Queue[_Worker]:
     return Queue()
 
 
+def _counted_reader(descriptor: int, callback: Callable[[], object]) -> None:
+    token = counted.set(True)
+    try:
+        get_running_loop().add_reader(descriptor, callback)
+    finally:
+        counted.reset(token)
+
+
+def _crosses(step: object) -> bool:
+    return isinstance(catching(Exception)(ForkingPickler.dumps)(step), Ok)
+
+
 async def _replied(worker: _Worker) -> Result[object, Exception]:
     loop = get_running_loop()
     ready: Future[None] = loop.create_future()
     descriptor = worker.replies.fileno()
-    loop.add_reader(descriptor, _woken, ready)
+    _counted_reader(descriptor, partial(_woken, ready))
     try:
         await ready
     finally:
@@ -215,6 +234,8 @@ class _Open:
     idle: Queue[_Worker]
     capacity: int
     booting: FrozenList[_Worker]
+    measured: bool
+    vacant: int
 
 
 type _State = _Closed | _Starting | _Open
@@ -245,8 +266,8 @@ def _offered(state: _State) -> _Worker | _Busy | _Booting | None:
 
 
 def _joined(opened: _Open, worker: _Worker, *, placement: Placement) -> _Open:
-    answered = _answered(worker) and _crossing_measured(
-        worker, placement=placement
+    answered = _answered(worker) and (
+        opened.measured or _crossing_measured(worker, placement=placement)
     )
     if answered:
         opened.idle.put_nowait(worker)
@@ -258,15 +279,9 @@ def _joined(opened: _Open, worker: _Worker, *, placement: Placement) -> _Open:
         booting=FrozenList(
             booting for booting in opened.booting if booting is not worker
         ),
+        measured=opened.measured or answered,
+        vacant=opened.vacant,
     )
-
-
-def _hired_now(hiring: _Worker | _Busy | _Booting | None) -> _Worker | None:
-    match hiring:
-        case _Worker():
-            return hiring
-        case _:
-            return None
 
 
 def _drained(state: _State) -> FrozenList[_Worker]:
@@ -297,6 +312,10 @@ class Workers:
         self._placement: Final = Placement()
         self._changed: Event = Event()
 
+    @property
+    def staying(self) -> frozenset[object]:
+        return self._placement.staying
+
     def placed[A, T](
         self, given: A, /, *, step: Callable[[A], T], key: object
     ) -> Awaitable[T] | None:
@@ -316,22 +335,23 @@ class Workers:
             case _:
                 key = decision.key
                 found = placement.measured(given, step=step, key=key)
-                if placement.moves(key) and isinstance(self._state, _Closed):
-                    await self._start()
+                if placement.moves(key):
+                    await self._ensure_started()
                 return found
 
     async def _moved[A, T](
         self, given: A, /, *, step: Callable[[A], T], key: object
     ) -> T:
         placement = self._placement
-        if isinstance(self._state, _Closed):
-            await self._start()
+        await self._ensure_started()
         bound = placement.last(key)
         match await self._hired(bound) if placement.moves(key) else None:
             case None:
                 return placement.measured(given, step=step, key=key)
             case worker:
                 answer = await self._asked(worker, call=partial(step, given))
+        if isinstance(answer, Refused) and not _crosses(step):
+            placement.staying |= {key}
         match answer:
             case Returned(found=found, seconds=seconds) if _returned_by(
                 found, step
@@ -345,12 +365,42 @@ class Workers:
                 return placement.measured(given, step=step, key=key)
 
     async def _hired(self, bound: float) -> _Worker | None:
-        deadline = get_running_loop().time() + bound
-        while isinstance(hiring := _offered(self._state), _Busy | _Booting):
-            waited = None if isinstance(hiring, _Busy) else deadline
-            if not await self._changed_by(waited):
-                return _hired_now(_offered(self._state))
-        return hiring
+        expired: Future[None] = get_running_loop().create_future()
+        timer = timerfd_create(
+            CLOCK_MONOTONIC, flags=TFD_NONBLOCK | TFD_CLOEXEC
+        )
+        _ = timerfd_settime(timer, initial=bound)
+        _counted_reader(timer, partial(self._expired, timer, expired=expired))
+        try:
+            while isinstance(hiring := self._offer(), _Busy | _Booting):
+                if isinstance(hiring, _Booting) and expired.done():
+                    return None
+                _ = await self._changed.wait()
+            return hiring
+        finally:
+            _ = get_running_loop().remove_reader(timer)
+            close(timer)
+
+    def _offer(self) -> _Worker | _Busy | _Booting | None:
+        match self._state:
+            case _Open(vacant=vacant) as opened if vacant:
+                replacement = _started(vacant)
+                self._watched(replacement)
+                self._state = _Open(
+                    idle=opened.idle,
+                    capacity=opened.capacity + len(replacement),
+                    booting=FrozenList((*opened.booting, *replacement)),
+                    measured=opened.measured,
+                    vacant=0,
+                )
+            case _:
+                pass
+        return _offered(self._state)
+
+    def _expired(self, timer: int, *, expired: Future[None]) -> None:
+        _ = read(timer, _TIMER_BYTES)
+        _woken(expired)
+        self._notified()
 
     def _booted(self, worker: _Worker) -> None:
         _ = get_running_loop().remove_reader(worker.replies.fileno())
@@ -363,21 +413,8 @@ class Workers:
 
     def _watched(self, booting: Sequence[_Worker]) -> None:
         loop = get_running_loop()
-        token = uncounted.set(True)
-        try:
-            for worker in booting:
-                loop.add_reader(worker.replies.fileno(), self._booted, worker)
-        finally:
-            uncounted.reset(token)
-
-    async def _changed_by(self, deadline: float | None) -> bool:
-        changed = self._changed
-        try:
-            async with timeout_at(deadline):
-                _ = await changed.wait()
-        except TimeoutError:
-            return False
-        return True
+        for worker in booting:
+            loop.add_reader(worker.replies.fileno(), self._booted, worker)
 
     def _closed(self) -> None:
         self._state = _Closed()
@@ -386,6 +423,10 @@ class Workers:
     def _notified(self) -> None:
         self._changed.set()
         self._changed = Event()
+
+    async def _ensure_started(self) -> None:
+        if isinstance(self._state, _Closed):
+            await self._start()
 
     async def _start(self) -> None:
         self._state = _Starting()
@@ -397,12 +438,20 @@ class Workers:
         booting = _started(capacity)
         self._watched(booting)
         self._state = _Open(
-            idle=_idle_queue(), capacity=len(booting), booting=booting
+            idle=_idle_queue(),
+            capacity=len(booting),
+            booting=booting,
+            measured=False,
+            vacant=0,
         )
         self._notified()
 
     async def _granted(self) -> int:
-        match await within(self._scope, found=held_slots(at_most=self._limit)):
+        async with AsyncExitStack() as taking:
+            taken = Opened(releases=taking, forks=self._scope.forks)
+            found = await within(taken, found=held_slots(at_most=self._limit))
+            _ = self._scope.releases.push_async_exit(taking.pop_all())
+        match found:
             case Ok(held):
                 return max(held - 1, 0)
             case _:
@@ -447,13 +496,13 @@ class Workers:
     def _retired(self, worker: _Worker) -> None:
         _stopped(worker)
         match self._state:
-            case _Open(idle=idle, capacity=capacity, booting=booting):
-                replacement = _started(1)
-                self._watched(replacement)
+            case _Open() as opened:
                 self._state = _Open(
-                    idle=idle,
-                    capacity=capacity - 1 + len(replacement),
-                    booting=FrozenList((*booting, *replacement)),
+                    idle=opened.idle,
+                    capacity=opened.capacity - 1,
+                    booting=opened.booting,
+                    measured=opened.measured,
+                    vacant=opened.vacant + 1,
                 )
                 self._notified()
             case _:

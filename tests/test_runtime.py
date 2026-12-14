@@ -1,10 +1,10 @@
 import time
-from asyncio import sleep
+from asyncio import Future, get_running_loop, sleep
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from gc import collect
-from os import environ
+from os import close, environ, pipe
 from random import SystemRandom
 from typing import Final, Never, assert_type, final
 from warnings import catch_warnings, simplefilter
@@ -119,6 +119,30 @@ def test_a_test_clock_holds_time_while_blocking_work_runs() -> None:
     blocking = threaded(partial(time.sleep, 0.05)).limited(seconds=0.01)
     assert run(blocking, clock=clock) == Ok(None)
     assert clock.now() == new_year
+
+
+def _set(ready: Future[None]) -> None:
+    ready.set_result(None)
+
+
+@effect
+async def read_from_a_silent_pipe() -> Result[None, Never]:
+    reading, writing = pipe()
+    loop = get_running_loop()
+    ready: Future[None] = loop.create_future()
+    loop.add_reader(reading, _set, ready)
+    try:
+        await ready
+    finally:
+        _ = loop.remove_reader(reading)
+        close(reading)
+        close(writing)
+    return Ok(None)
+
+
+def test_a_test_clock_runs_timers_while_a_reader_waits() -> None:
+    waiting = read_from_a_silent_pipe().limited(seconds=1)
+    assert run(waiting, clock=TestClock()) == Err(TimedOut(seconds=1))
 
 
 def nested(_: int) -> Ok[int]:
