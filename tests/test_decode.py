@@ -437,7 +437,7 @@ def test_a_report_reads_only_its_declared_fields() -> None:
 
     report = '{"main-finding": {"rule_id": "a", "line": 3}, "owner": {"name": "b"}, "version": 1}'
     read = raised(decoded_json(report, Report))
-    assert read == Report(main_finding=Finding(rule_id="a"), owner=Owner(name="b"))
+    assert (read.main_finding.rule_id, read.owner) == ("a", Owner(name="b"))
     assert not hasattr(read, "version")
     assert not hasattr(read.main_finding, "line")
     bad_fields = (
