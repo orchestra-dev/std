@@ -54,6 +54,8 @@ def scenario_named(name: str) -> Effect[object, object]:
     match name:
         case "two-leases":
             return scoped(two_leases())
+        case "reservation-defect":
+            return scoped(reserved_cores(at_most=1)).exited()
         case "after-failure-and-cancel":
             return after_failure_and_cancel()
         case _:
