@@ -6,7 +6,7 @@ from weakref import WeakSet
 import pytest
 from hypothesis import given, settings, strategies
 
-from std.consumers import collect, first_where, fold
+from std.consumers import collect, find_where, fold
 from std.effect import Effect, IndependentRead, effect, settled
 from std.result import Err, Ok, Result
 from std.runtime import run
@@ -43,7 +43,7 @@ def test_a_ready_read_is_observable_while_an_earlier_input_is_waiting(
     lookup = IndependentRead(build=read)
     outcome = run(
         streamed((1, 2)) >> IndependentRead(build=unchanged) >> lookup
-        ^ first_where(above_zero)
+        ^ find_where(above_zero)
         | repr,
         core_limit=1,
     )
@@ -70,7 +70,7 @@ def test_a_match_joins_cancelled_speculative_work() -> None:
 
     lookup = IndependentRead(build=read)
     assert run(
-        streamed((1, 2)) >> lookup ^ first_where(above_zero), core_limit=1
+        streamed((1, 2)) >> lookup ^ find_where(above_zero), core_limit=1
     ) == Ok(1)
     assert test_effect.read(stopped) == (1, 2)
 
@@ -84,7 +84,7 @@ def test_opaque_callbacks_and_effectful_sources_stay_demand_driven() -> None:
         return await sleep(0, Ok(item))
 
     assert run(
-        streamed((1, 2)) >> write ^ first_where(above_zero), core_limit=1
+        streamed((1, 2)) >> write ^ find_where(above_zero), core_limit=1
     ) == Ok(1)
     assert test_effect.read(seen) == (1,)
 
@@ -98,7 +98,7 @@ def test_opaque_callbacks_and_effectful_sources_stay_demand_driven() -> None:
             seen.put_nowait("close")
 
     assert run(
-        source() >> IndependentRead(build=write) ^ first_where(above_zero),
+        source() >> IndependentRead(build=write) ^ find_where(above_zero),
         core_limit=1,
     ) == Ok(1)
     assert test_effect.read(seen) == ("pull", 1, "close")
@@ -168,7 +168,7 @@ def test_spare_read_finalization_defect_reaches_caller() -> None:
 
     lookup = IndependentRead(build=read)
     with pytest.raises(ValueError, match="read cleanup") as raised:
-        _ = run(streamed((1, 2)) >> lookup ^ first_where(above_zero))
+        _ = run(streamed((1, 2)) >> lookup ^ find_where(above_zero))
     assert raised.value is defect
 
 
