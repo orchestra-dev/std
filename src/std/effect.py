@@ -1002,10 +1002,37 @@ async def _on_failure[T, E, F](
             return success
 
 
+async def _blocking[T, X: Exception](
+    work: Callable[[], T], *, catching: Catch[X]
+) -> T:
+    async with TaskGroup() as group:
+        worker = group.create_task(
+            _awaited(partial(to_thread, work), catching=BaseException)
+        )
+        interrupted: CancelledError | None = None
+        try:
+            await _settled(worker)
+        except CancelledError as cancelled:
+            interrupted = cancelled
+
+    result = worker.result()
+    if isinstance(result, Err) and not isinstance(result.error, catching):
+        raise result.error
+    if interrupted is not None:
+        raise interrupted
+    match result:
+        case Ok(value):
+            return value
+        case failed:
+            raise failed.error
+
+
 async def _threaded[T, E, X: Exception](
     work: Callable[[], Result[T, E] | T], *, catching: Catch[X]
 ) -> Result[T, E | X]:
-    return await _caught_by(partial(to_thread, work), catching=catching)
+    return await _caught_by(
+        partial(_blocking, work, catching=catching), catching=catching
+    )
 
 
 @overload
@@ -1026,7 +1053,7 @@ def threaded[T, E, X: Exception](
     return Effect(partial(_threaded, work, catching=catching))
 
 
-async def _awaited[T, X: Exception](
+async def _awaited[T, X: BaseException](
     work: Callable[[], Awaitable[T]], *, catching: Catch[X]
 ) -> Result[T, X]:
     try:
@@ -1405,12 +1432,15 @@ class _Release:
         )
 
 
-async def _settled(task: Task[object]) -> None:
-    try:
-        _ = await wait((task,))
-    except CancelledError:
-        await _settled(task)
-        raise
+async def _settled[T](task: Future[T]) -> None:
+    cancelled: CancelledError | None = None
+    while not task.done():
+        try:
+            _ = await wait((task,))
+        except CancelledError as interrupted:
+            cancelled = interrupted
+    if cancelled is not None:
+        raise cancelled
 
 
 async def _acquisition_joined[T](

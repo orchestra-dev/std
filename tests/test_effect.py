@@ -4,10 +4,13 @@ from asyncio import (
     CancelledError,
     Future,
     Queue,
+    TaskGroup,
     all_tasks,
     get_running_loop,
     sleep,
 )
+from asyncio import Event as AsyncEvent
+from concurrent.futures import Future as ThreadFuture
 from contextlib import (
     AbstractContextManager,
     asynccontextmanager,
@@ -19,6 +22,7 @@ from itertools import accumulate, count
 from re import escape
 from traceback import format_exception
 from typing import Final, Never, Protocol, assert_type, final, override
+lazy from asyncio import AbstractEventLoop
 lazy from collections.abc import (
     AsyncGenerator,
     Callable,
@@ -203,6 +207,65 @@ def test_threaded_without_a_catch_succeeds_with_a_plain_value() -> None:
 def test_threaded_raises_what_the_work_raises_off_the_event_loop() -> None:
     with pytest.raises(RuntimeError, match="no running event loop"):
         _ = run(threaded(get_running_loop))
+
+
+async def ran[T, E](work: Effect[T, E]) -> Result[T, E]:
+    return await work
+
+
+def blocked_worker(
+    loop: AbstractEventLoop,
+    *,
+    started: AsyncEvent,
+    proceed: ThreadFuture[None],
+    crash: bool,
+) -> None:
+    _ = loop.call_soon_threadsafe(started.set)
+    proceed.result(timeout=5)
+    if crash:
+        raise RefusedError(reason="worker refused")
+
+
+@effect
+async def cancelled_thread(*, crash: bool) -> Result[None, Never]:
+    started = AsyncEvent()
+    proceed = ThreadFuture[None]()
+    work = threaded(
+        partial(
+            blocked_worker,
+            get_running_loop(),
+            started=started,
+            proceed=proceed,
+            crash=crash,
+        )
+    )
+    async with TaskGroup() as group:
+        task = group.create_task(ran(work))
+        try:
+            _ = await started.wait()
+            _ = task.cancel()
+            await sleep(0)
+            assert not task.done()
+            _ = task.cancel()
+            await sleep(0)
+            assert not task.done()
+        finally:
+            proceed.set_result(None)
+    return Ok(None)
+
+
+def test_threaded_joins_blocking_work_before_finishing_repeated_cancellation() -> (
+    None
+):
+    assert run(cancelled_thread(crash=False)) == Ok(None)
+
+
+def test_threaded_observes_an_undeclared_worker_error_during_cancellation() -> (
+    None
+):
+    with pytest.raises(RefusedError) as refusal:
+        _ = run(cancelled_thread(crash=True))
+    assert refusal.value.reason == "worker refused"
 
 
 type RestedOrBroken = Effect[str, OSError]
