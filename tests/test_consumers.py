@@ -1,16 +1,16 @@
 from asyncio import Queue, sleep
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Iterable, Sequence
 from importlib.resources import files
 from pathlib import Path
 from sys import executable
-from typing import Final, Never, assert_type
+from typing import Final, Never, assert_type, final
 
 from hypothesis import given, strategies
 from nodejs_wheel.executable import call_node
 
 from std.collections import FrozenList, tally
 from std.consumers import Empty, NoMatch, collect, find_where, fold, maximum
-from std.effect import Clock, Effect, Random, settled
+from std.effect import Clock, Effect, Random, scoped, settled
 from std.result import Err, Ok, Result
 from std.runtime import run
 from std.stream import Stream, stream, streamed
@@ -59,6 +59,7 @@ def check_consumer_types(
     first_positive = find_where(positive)
     _ = assert_type(many >> parse ^ first_positive, First)
     _ = assert_type(one >> parse ^ first_positive, First)
+    _ = assert_type(one ^ FirstItem(), Effect[str, OSError | Empty, Clock])
 
     def report(values: Sequence[str]) -> Effect[int, LookupError, Random]:
         return settled(Ok(len(values)))
@@ -68,12 +69,12 @@ def check_consumer_types(
     ) -> int | Effect[int, LookupError, Random]:
         return report(values) if values else 0
 
-    _ = assert_type(many ^ optional_report, Counted)
-    _ = assert_type(one ^ optional_report, Counted)
-    _ = assert_type(many ^ report, Counted)
-    _ = assert_type(one ^ report, Counted)
-    _ = assert_type(many ^ nonempty_count, Validated)
-    _ = assert_type(one ^ nonempty_count, Validated)
+    _ = assert_type((many ^ collect()) >> optional_report, Counted)
+    _ = assert_type((one ^ collect()) >> optional_report, Counted)
+    _ = assert_type((many ^ collect()) >> report, Counted)
+    _ = assert_type((one ^ collect()) >> report, Counted)
+    _ = assert_type((many ^ collect()) >> nonempty_count, Validated)
+    _ = assert_type((one ^ collect()) >> nonempty_count, Validated)
 
 
 def nonempty_count(values: Sequence[str]) -> Result[int, Empty]:
@@ -194,7 +195,49 @@ def test_custom_fold_creates_state_at_run_time() -> None:
     assert test_effect.read(starts) == (1, 1)
 
 
-def sorted_values(values: Sequence[int]) -> FrozenList[int]:
+@final
+class FirstItem:
+    def __rxor__[T, E, R](
+        self, source: Stream[T, E, R] | Effect[T, E, R], /
+    ) -> Effect[T, E | Empty, R]:
+        async def consuming() -> Result[T, E | Empty]:
+            async with streamed(source).subscribed() as items:
+                return await first_item(items)
+
+        return scoped(Effect(consuming))
+
+
+async def first_item[T, E](
+    items: AsyncIterator[Result[T, E]], /
+) -> Result[T, E | Empty]:
+    return await anext(items, Err(Empty()))
+
+
+def test_custom_consumer_closes_after_one_item() -> None:
+    journal = Queue[str]()
+
+    @stream
+    async def readings() -> AsyncGenerator[Result[int, Never]]:
+        try:
+            yield Ok(7)
+            journal.put_nowait("pulled a second item")
+            yield Ok(8)
+        finally:
+            journal.put_nowait("closed")
+
+    job = readings() ^ FirstItem()
+    assert journal.empty()
+    assert run(job) == Ok(7)
+    assert test_effect.read(journal) == ("closed",)
+
+
+def test_custom_consumer_forwards_typed_failure() -> None:
+    problem = OSError("offline")
+    source: Effect[int, OSError] = settled(Err(problem))
+    assert run(source ^ FirstItem()) == Err(problem)
+
+
+def sorted_values(values: Iterable[int]) -> FrozenList[int]:
     return FrozenList(sorted(values))
 
 
@@ -206,32 +249,35 @@ def test_union_can_manifest_an_explicit_order(
     left: Sequence[int], right: Sequence[int]
 ) -> None:
     selected = (
-        streamed(tuple(left)) + streamed(tuple(right)) >> doubled
-        ^ sorted_values
-    )
+        streamed(tuple(left)) + streamed(tuple(right)) >> doubled ^ collect()
+    ) >> sorted_values
     assert run(selected) == Ok(
         FrozenList(sorted(map(doubled, (*left, *right))))
     )
 
 
 def test_effect_manifests_one_value() -> None:
-    assert run(settled(Ok(4)) ^ sorted_values) == Ok(FrozenList((4,)))
+    assert run((settled(Ok(4)) ^ collect()) >> sorted_values) == Ok(
+        FrozenList((4,))
+    )
 
 
 def test_empty_collection_is_delivered_and_its_failure_can_be_recovered() -> (
     None
 ):
     source: Stream[str] = streamed(())
-    recovered = source ^ nonempty_count | Ok(-1)
+    recovered = (source ^ collect()) >> nonempty_count | Ok(-1)
     _ = assert_type(recovered, Number)
     assert run(recovered) == Ok(-1)
 
 
-def test_failed_source_skips_the_whole_input_consumer() -> None:
+def test_failed_source_skips_processing_the_collection() -> None:
     def unexpected(_: Sequence[str]) -> int:
         raise AssertionError
 
-    assert run(streamed(Err("stopped")) ^ unexpected) == Err("stopped")
+    assert run((streamed(Err("stopped")) ^ collect()) >> unexpected) == Err(
+        "stopped"
+    )
 
 
 def test_invalid_consumers_are_rejected(tmp_path: Path) -> None:
