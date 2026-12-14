@@ -28,7 +28,6 @@ from std.runtime import run
 from std.schedule import Times
 from std.stream import scoped
 
-
 type Spans = Queue[Span]
 
 

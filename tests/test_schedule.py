@@ -26,7 +26,6 @@ from std.schedule import (
     Times,
 )
 
-
 new_year: Final = datetime(2026, 1, 1, tzinfo=UTC)
 
 
