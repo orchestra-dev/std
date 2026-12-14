@@ -2,7 +2,7 @@ from collections.abc import Callable, Collection
 from errno import ENOENT
 from os import _exit, getpid, kill
 from pathlib import Path
-from signal import SIGKILL
+from signal import SIGKILL, pause
 from typing import Final, Never, final, override
 
 from std.collections import FrozenList
@@ -12,7 +12,6 @@ from tests.moved_steps import WORK, Place, placed, worked
 
 EXIT_STATUS: Final = 42
 IN_PLACE_RESULT: Final = 17
-HELD_WORK: Final = WORK * 1000
 
 
 @final
@@ -154,8 +153,9 @@ def sent_partly(given: Call | Cutting) -> int:
 
 
 def held(call: Call) -> int:
-    _ = journaled(call)
-    _ = worked(HELD_WORK)
+    if journaled(call) is Place.MOVED:
+        pause()
+    _ = worked(WORK)
     return call.number
 
 
