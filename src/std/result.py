@@ -1,7 +1,16 @@
 from concurrent.futures import Future
 from functools import partial, wraps
 from itertools import chain
-from typing import Final, Never, Protocol, TypeIs, final, overload, override
+from typing import (
+    Final,
+    Never,
+    Protocol,
+    TypeIs,
+    assert_never,
+    final,
+    overload,
+    override,
+)
 lazy from collections.abc import (
     Callable,
     Generator,
@@ -296,7 +305,9 @@ class FailureError(Exception):
 
 
 def value[T](found: Result[T, Never], /) -> T:
-    return raised(found)
+    if isinstance(found, Ok):
+        return found.value
+    assert_never(found.error)
 
 
 def raised[T, E](found: Result[T, E], /) -> T:
