@@ -17,7 +17,6 @@ lazy from io import TextIOWrapper
 lazy from os import PathLike
 
 import std.effect
-import std.result
 from std._placement import placed_call
 from std._reads import take_read_lane
 from std._scope import StartGate, no_attributes, passed, start_gate
@@ -120,7 +119,7 @@ class Stream[T, E = Never, R = Never]:
     ) -> Stream[tuple[T, U], E | F, R | S]:
         return Stream(partial(_zipped, self, other=streamed(other)))
 
-    def interleave_with[U, F = Never, S = Never](
+    def __add__[U, F = Never, S = Never](
         self, other: _Operand[U, F, S]
     ) -> Stream[T | U, E | F, R | S]:
         return Stream(
@@ -130,14 +129,6 @@ class Stream[T, E = Never, R = Never]:
                 step=streamed,
                 staffing=_Staffing(at_once=2, ordered=False, ahead=2, spaced=0),
             )
-        )
-
-    def __add__[U, F = Never, S = Never](
-        self, then: _Operand[U, F, S]
-    ) -> Stream[T | U, E | F, R | S]:
-        parts = FrozenList[Stream[T | U, E | F, R | S]]((self, streamed(then)))
-        return Stream(
-            partial(_bound, streamed(parts), success=streamed, failure=_failed)
         )
 
     def on[X](self, kind: type[X]) -> _On[T, E, R, X]:
@@ -270,19 +261,6 @@ class Stream[T, E = Never, R = Never]:
                 ),
             )
         )
-
-    def collected(self) -> Effect[FrozenList[T], E, R]:
-        return std.effect.scoped(Effect(partial(_collected, self)))
-
-    def folded[A](
-        self, start: A, /, *, step: Callable[[A, T], A]
-    ) -> Effect[A, E, R]:
-        return std.effect.scoped(
-            Effect(partial(_folded, self, start=start, step=step))
-        )
-
-    def drained(self) -> Effect[None, E, R]:
-        return std.effect.scoped(Effect(partial(_drained, self)))
 
 
 @final
@@ -1085,46 +1063,6 @@ async def _each_at_once[A, X, U, F](
                 yield item
     finally:
         await _interrupted(forks)
-
-
-async def _collected[T, E](
-    found: Stream[T, E, object],
-) -> Result[FrozenList[T], E]:
-    async with aclosing(_pulled(found)) as pulled:
-        return std.result.collected([item async for item in pulled])
-
-
-async def _folded[A, T, E](
-    found: Stream[T, E, object], *, start: A, step: Callable[[A, T], A]
-) -> Result[A, E]:
-    held: Queue[Result[A, E]] = _handoff()
-    held.put_nowait(Ok(start))
-    async with aclosing(_pulled(found)) as pulled:
-        async for item in pulled:
-            held.put_nowait(_stepped(held.get_nowait(), item=item, step=step))
-    return held.get_nowait()
-
-
-def _stepped[A, T, E](
-    folded: Result[A, E], *, item: Result[T, E], step: Callable[[A, T], A]
-) -> Result[A, E]:
-    match folded, item:
-        case Ok(total), Ok(value):
-            return Ok(step(total, value))
-        case Ok(), Err(error):
-            return Err(error)
-        case _:
-            return folded
-
-
-def _nothing(_: object) -> None:
-    return None
-
-
-async def _drained[E](found: Stream[object, E, object]) -> Result[None, E]:
-    async with aclosing(_pulled(found)) as pulled:
-        failures = [item async for item in pulled if isinstance(item, Err)]
-    return std.result.collected(failures) >> _nothing
 
 
 async def _repeated[T, E](

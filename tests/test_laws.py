@@ -10,6 +10,7 @@ import pytest
 import std.effect
 import std.result
 from std.collections import FrozenList
+from std.consumers import collect
 from std.effect import Effect, each, effect, settled
 from std.record import record
 from std.result import Err, Ok, Result, Steps
@@ -64,7 +65,7 @@ def observed(found: Carried[object, object]) -> Observed:
         case Effect():
             return run(found)
         case Stream():
-            return run(found.collected()) >> single
+            return run(found ^ collect()) >> single
         case _:
             return found
 
@@ -297,8 +298,8 @@ def test_a_race_of_failures_gives_the_left_failure() -> None:
 
 
 def test_a_stream_race_merges_both_sides() -> None:
-    merged = streamed(Ok(1)).interleave_with(Ok(2))
-    assert run(merged.collected() >> frozenset) == Ok(frozenset((1, 2)))
+    merged = streamed(Ok(1)) + Ok(2)
+    assert run((merged ^ collect()) >> frozenset) == Ok(frozenset((1, 2)))
 
 
 type Event = tuple[float, int]
@@ -351,7 +352,7 @@ def test_each_on_effects_and_on_a_stream_run_alike(
         partial(waited, log=by_stream), at_once=at_once, spaced=spaced
     )
     on_effects = ran(step(inputs), log=by_effect)
-    assert on_effects == ran(flow.collected(), log=by_stream)
+    assert on_effects == ran((flow ^ collect()), log=by_stream)
     assert (on_effects.values, on_effects.most_at_once) == (
         Ok(inputs),
         most_at_once,

@@ -9,6 +9,7 @@ from tracemalloc import Filter, start, stop, take_snapshot
 from typing import Final, Never, final
 
 from std.collections import FrozenList, FrozenOrderedDict
+from std.consumers import collect
 from std.decode import encoded_json
 from std.effect import (
     Effect,
@@ -136,9 +137,10 @@ def flows(main: int) -> FrozenOrderedDict[str, Effect[object, object]]:
         ("module that can't import", start >> where_imported_here),
         (
             "stream each",
-            streamed(FrozenList((main, main)))
-            .each(where, at_once=1)
-            .collected(),
+            (
+                streamed(FrozenList((main, main))).each(where, at_once=1)
+                ^ collect()
+            ),
         ),
     ))
 
