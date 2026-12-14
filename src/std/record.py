@@ -1,6 +1,8 @@
+from copyreg import pickle
 from dataclasses import dataclass, field
 from typing import dataclass_transform
 
+from std._error_parts import by_parts
 from std._pydantic import configured
 
 
@@ -24,4 +26,6 @@ def stateful[T](cls: type[T]) -> type[T]:
 
 @dataclass_transform(kw_only_default=True, field_specifiers=(field,))
 def error[T: Exception](cls: type[T]) -> type[T]:
-    return dataclass(slots=True, kw_only=True)(cls)
+    built = dataclass(kw_only=True)(cls)
+    pickle(built, by_parts)
+    return built

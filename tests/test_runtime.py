@@ -1,13 +1,11 @@
 import time
-from asyncio import sleep
+from asyncio import Future, get_running_loop, sleep
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from gc import collect
-from os import environ
-from queue import Queue
+from os import close, environ, pipe
 from random import SystemRandom
-from time import monotonic
 from typing import Final, Never, assert_type, final
 from warnings import catch_warnings, simplefilter
 
@@ -30,11 +28,6 @@ from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import NestedRunError, SystemClock, TestClock, exit_status, run
 from std.schedule import RandomPort
-
-
-def empty_queue[T]() -> Queue[T]:
-    return Queue()
-
 
 type Counted = Ok[int]
 type Parsed = Result[int, str]
@@ -128,6 +121,30 @@ def test_a_test_clock_holds_time_while_blocking_work_runs() -> None:
     assert clock.now() == new_year
 
 
+def _set(ready: Future[None]) -> None:
+    ready.set_result(None)
+
+
+@effect
+async def read_from_a_silent_pipe() -> Result[None, Never]:
+    reading, writing = pipe()
+    loop = get_running_loop()
+    ready: Future[None] = loop.create_future()
+    loop.add_reader(reading, _set, ready)
+    try:
+        await ready
+    finally:
+        _ = loop.remove_reader(reading)
+        close(reading)
+        close(writing)
+    return Ok(None)
+
+
+def test_a_test_clock_runs_timers_while_a_reader_waits() -> None:
+    waiting = read_from_a_silent_pipe().limited(seconds=1)
+    assert run(waiting, clock=TestClock()) == Err(TimedOut(seconds=1))
+
+
 def nested(_: int) -> Ok[int]:
     return run(settled(Ok(2)))
 
@@ -147,23 +164,26 @@ def test_run_under_a_running_loop_leaves_no_coroutine_unawaited() -> None:
     assert [str(warning.message) for warning in caught] == []
 
 
-def gathered(arrived: Queue[None], *, crowd: int) -> bool:
-    arrived.put(None)
-    deadline = monotonic() + 5
-    while arrived.qsize() < crowd and monotonic() < deadline:
-        time.sleep(0.01)
-    return arrived.qsize() >= crowd
+def squared(number: int) -> Ok[int]:
+    return Ok(number * number)
 
 
 @pytest.mark.parametrize("clock", [SystemClock(), TestClock()])
-def test_run_with_threads_runs_that_much_threaded_work_at_once(
+def test_run_with_a_core_limit_of_one_gives_the_default_results(
     clock: SystemClock | TestClock,
 ) -> None:
-    arrived: Queue[None] = empty_queue()
-    job = threaded(partial(gathered, arrived, crowd=64))
-    flow = settled(Ok(range(64))) >> each(lambda _: job, at_once=64)
-    found = run(flow, clock=clock, threads=64)
-    assert found == Ok((True,) * 64)
+    flow = settled(Ok(range(8))) >> each(squared, at_once=8)
+    squares = Ok((0, 1, 4, 9, 16, 25, 36, 49))
+    assert (run(flow, clock=clock, core_limit=1), run(flow, clock=clock)) == (
+        squares,
+        squares,
+    )
+
+
+@pytest.mark.parametrize("limit", [0, -1])
+def test_run_refuses_a_core_limit_below_one(limit: int) -> None:
+    with pytest.raises(ValueError, match=rf"^{limit}$"):
+        _ = run(settled(Ok(1)), core_limit=limit)
 
 
 def test_run_provides_the_environment_it_is_given() -> None:

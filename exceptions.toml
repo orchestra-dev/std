@@ -16,7 +16,7 @@ reason = "third-party-shape: the virtual selector overrides DefaultSelector's on
 [[exception]]
 path = "src/std/effect.py"
 rule = "structured-tasks"
-reason = "third-party-shape: a fork outlives the call that starts it, so each scope opens a TaskGroup around its exit stack and hands it down; the scope owns the group and waits for every fork before it ends, so the fork task is structured even though create_task runs outside the async with"
+reason = "third-party-shape: a fork, and an acquisition whose waiter was cancelled, outlive the call that starts them, so each scope opens a TaskGroup for each around its exit stacks and hands them down; the scope owns the groups and waits for every task before it ends, so the tasks are structured even though create_task runs outside the async with"
 
 [[exception]]
 path = "src/std/stream.py"
@@ -32,3 +32,13 @@ reason = "third-party-shape: pydantic calls __get_pydantic_core_schema__ with th
 path = "src/std/_pydantic.py"
 rule = "B010"
 reason = "third-party-shape: pydantic reads a class's config only from its __pydantic_config__ attribute, so configured, which record and keyed share, must set it on the decorated class; B010's suggested assignment fails no-reflection and basedpyright"
+
+[[exception]]
+path = "src/std/_error_parts.py"
+rule = "no-reflection"
+reason = "third-party-shape: rebuilt makes an exception whose __init__ doesn't take its own args, so it creates the instance through the class's __new__ and skips __init__, as pickle does; copyreg's __newobj__, pickle's helper for that step, has no type in typeshed, and super().__new__ binds only the defining class"
+
+[[exception]]
+path = "src/std/_error_parts.py"
+rule = "namespaces-are-declared"
+reason = "third-party-shape: a step may raise any exception class, whose attributes std can't declare, so error_parts copies the instance's whole __dict__ and rebuilt restores it, as pickle does for an exception"

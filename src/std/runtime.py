@@ -14,9 +14,11 @@ from selectors import DefaultSelector, SelectorKey
 from typing import Final, Never, Protocol, final, overload, override
 lazy from collections.abc import Callable, Mapping, Sequence
 
-from std._scope import ran
+from std._cores import held_slots
+from std._placement import counted, in_worker
+from std._workers import ran_on_cores
 from std.collections import FrozenOrderedDict
-from std.effect import Clock, Effect, Environment, Random
+from std.effect import Clock, Effect, Environment, Random, Scope
 from std.record import error
 from std.result import Ok, Result
 from std.schedule import RandomPort
@@ -37,7 +39,7 @@ class NestedRunError(Exception):
 class Timekeeper(Protocol):
     def now(self) -> datetime: ...
 
-    def loop(self, *, threads: int | None) -> AbstractEventLoop: ...
+    def loop(self) -> AbstractEventLoop: ...
 
 
 @final
@@ -49,15 +51,8 @@ class SystemClock(Timekeeper):
         return datetime.now(UTC)
 
     @override
-    def loop(self, *, threads: int | None) -> AbstractEventLoop:
-        made = EventLoop()
-        if threads is not None:
-            made.set_default_executor(
-                ThreadPoolExecutor(
-                    max_workers=threads, thread_name_prefix="asyncio"
-                )
-            )
-        return made
+    def loop(self) -> AbstractEventLoop:
+        return EventLoop()
 
 
 @final
@@ -98,15 +93,8 @@ class _AdvancingSelector(DefaultSelector):
 
 @final
 class _CountingExecutor(ThreadPoolExecutor):
-    def __init__(
-        self,
-        time: _VirtualTime,
-        loop: AbstractEventLoop,
-        /,
-        *,
-        threads: int | None,
-    ) -> None:
-        super().__init__(max_workers=threads, thread_name_prefix="asyncio")
+    def __init__(self, time: _VirtualTime, loop: AbstractEventLoop, /) -> None:
+        super().__init__(thread_name_prefix="asyncio")
         self._time: Final[_VirtualTime] = time
         self._loop: Final[AbstractEventLoop] = loop
 
@@ -142,14 +130,43 @@ def _cancel_unstarted[T](relayed: Future[T], *, running: Future[T]) -> None:
         _ = running.cancel()
 
 
+class _HasFileno(Protocol):
+    def fileno(self) -> int: ...
+
+
+type _Readable = int | _HasFileno
+
+
+def _descriptor(readable: _Readable) -> int:
+    return readable if isinstance(readable, int) else readable.fileno()
+
+
 @final
 class _VirtualLoop(SelectorEventLoop):
-    def __init__(self, time: _VirtualTime, /, *, threads: int | None) -> None:
+    def __init__(self, time: _VirtualTime, /) -> None:
         super().__init__(_AdvancingSelector(time))
         self._virtual_time: Final[_VirtualTime] = time
-        self.set_default_executor(
-            _CountingExecutor(time, self, threads=threads)
-        )
+        self._read: frozenset[int] = frozenset()
+        self.set_default_executor(_CountingExecutor(time, self))
+
+    @override
+    def add_reader[*A](
+        self, fd: _Readable, callback: Callable[[*A], object], *args: *A
+    ) -> None:
+        super().add_reader(fd, callback, *args)
+        number = _descriptor(fd)
+        if not counted.get() or number in self._read:
+            return
+        self._read |= {number}
+        self._virtual_time.started()
+
+    @override
+    def remove_reader(self, fd: _Readable) -> bool:
+        removed = super().remove_reader(fd)
+        if (number := _descriptor(fd)) in self._read:
+            self._read -= {number}
+            self._virtual_time.finished()
+        return removed
 
     @override
     def time(self) -> float:
@@ -183,8 +200,8 @@ class TestClock(Timekeeper):
         return self._start + timedelta(seconds=self._time.seconds)
 
     @override
-    def loop(self, *, threads: int | None) -> AbstractEventLoop:
-        return _VirtualLoop(self._time, threads=threads)
+    def loop(self) -> AbstractEventLoop:
+        return _VirtualLoop(self._time)
 
 
 _system_clock: Final = SystemClock()
@@ -192,11 +209,18 @@ _system_random: Final = SystemRandom()
 
 
 def _refuse_nested_run() -> None:
+    if in_worker.get():
+        raise NestedRunError
     try:
         _ = get_running_loop()
     except RuntimeError:
         return
     raise NestedRunError
+
+
+def _refuse_below_one(bound: int | None) -> None:
+    if bound is not None and bound < 1:
+        raise ValueError(bound)
 
 
 @overload
@@ -205,8 +229,8 @@ def run[T](
     *,
     clock: Timekeeper = _system_clock,
     random: RandomPort = _system_random,
-    threads: int | None = None,
     environment: Mapping[str, str] = environ,
+    core_limit: int | None = None,
 ) -> Ok[T]: ...
 
 
@@ -216,8 +240,8 @@ def run[T, E](
     *,
     clock: Timekeeper = _system_clock,
     random: RandomPort = _system_random,
-    threads: int | None = None,
     environment: Mapping[str, str] = environ,
+    core_limit: int | None = None,
 ) -> Result[T, E]: ...
 
 
@@ -226,9 +250,10 @@ def run[T, E](
     *,
     clock: Timekeeper = _system_clock,
     random: RandomPort = _system_random,
-    threads: int | None = None,
     environment: Mapping[str, str] = environ,
+    core_limit: int | None = None,
 ) -> Result[T, E]:
+    _refuse_below_one(core_limit)
     _refuse_nested_run()
     services = (
         Clock.provides(clock)
@@ -236,9 +261,14 @@ def run[T, E](
         & Environment.provides(environment)
     )
     return asyncio.run(
-        ran(services.provide(found)),
-        loop_factory=partial(clock.loop, threads=threads),
+        ran_on_cores(services.provide(found), limit=core_limit),
+        loop_factory=clock.loop,
     )
+
+
+def reserved_cores(*, at_most: int | None = None) -> Effect[int, Never, Scope]:
+    _refuse_below_one(at_most)
+    return held_slots(at_most=at_most)
 
 
 _no_codes: Final[FrozenOrderedDict[type, int]] = FrozenOrderedDict()

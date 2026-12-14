@@ -1,0 +1,48 @@
+from functools import partial, reduce
+from operator import add
+from os import getuid, process_cpu_count
+from pathlib import Path
+from tempfile import gettempdir
+from typing import Never
+
+from std.effect import Effect, Scope, settled, threaded
+from std.files import locked
+from std.result import Ok
+
+
+def _slot_folder() -> Path:
+    return Path(gettempdir()) / f"std-cores-{getuid()}"
+
+
+def _machine_cores() -> int:
+    return process_cpu_count() or 1
+
+
+def _created_folder(folder: Path) -> Effect[int, Never]:
+    made = partial(folder.mkdir, mode=0o700, parents=True, exist_ok=True)
+    return threaded(made, catching=OSError) >> Ok(0) | Ok(0)
+
+
+def _taken(slot: Path) -> Effect[int, Never, Scope]:
+    return locked(slot, wait=False) >> Ok(1) | Ok(0)
+
+
+def _one_more(
+    held: int, *, slot: Path, wanted: int
+) -> Effect[int, Never, Scope]:
+    if held >= wanted:
+        return settled(Ok(held))
+    return _taken(slot) >> partial(add, held)
+
+
+def _held(
+    found: Effect[int, Never, Scope], slot: Path, *, wanted: int
+) -> Effect[int, Never, Scope]:
+    return found >> partial(_one_more, slot=slot, wanted=wanted)
+
+
+def held_slots(*, at_most: int | None) -> Effect[int, Never, Scope]:
+    folder = _slot_folder()
+    wanted = at_most if at_most is not None else _machine_cores()
+    slots = (folder / str(index) for index in range(_machine_cores()))
+    return reduce(partial(_held, wanted=wanted), slots, _created_folder(folder))

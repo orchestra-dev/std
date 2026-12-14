@@ -38,6 +38,7 @@ lazy from types import TracebackType
 lazy from _typeshed import DataclassInstance
 
 import std.result
+from std._placement import placed_call
 from std._scope import (
     FailedError,
     Opened,
@@ -290,7 +291,9 @@ class Effect[T, E = Never, R = Never]:
     def released[S = Never](
         self, *, by: Callable[[T, Ending], Effect[object, Never, S]]
     ) -> Effect[T, E, R | S | Scope]:
-        return Effect(partial(_acquired, self, release=by))
+        return Effect(
+            partial(_owned, partial(_released_on_close, self, release=by))
+        )
 
     def forked(self) -> Effect[Fork[T, E], Never, R | Scope]:
         return Effect(partial(_forked, self))
@@ -753,13 +756,27 @@ def _running[T, E](
     return isinstance(found, Effect)
 
 
-def _applied[A, U, F](
-    given: A, *, step: Callable[[A], Effect[U, F, object] | Result[U, F] | U]
+def _awaitable[U, F](
+    found: Effect[U, F, object] | Result[U, F] | U,
 ) -> Awaitable[Result[U, F]]:
-    found = step(given)
     if _running(found):
         return found
     return outcome(found)
+
+
+def _applied[A, U, F](
+    given: A, *, step: Callable[[A], Effect[U, F, object] | Result[U, F] | U]
+) -> Awaitable[Result[U, F]]:
+    placed = placed_call(given, step=step)
+    if placed is not None:
+        return _settled_after(placed)
+    return _awaitable(step(given))
+
+
+async def _settled_after[U, F](
+    placed: Awaitable[Effect[U, F, object] | Result[U, F] | U],
+) -> Result[U, F]:
+    return await _awaitable(await placed)
 
 
 def _applying[A, U, F](
@@ -1379,14 +1396,48 @@ class _Release:
         )
 
 
-async def _acquired[T, E](
+async def _settled(task: Task[object]) -> None:
+    try:
+        _ = await wait((task,))
+    except CancelledError:
+        await _settled(task)
+        raise
+
+
+async def _acquisition_joined[T](
+    task: Task[Result[T, Exception]], *, delivered: Event
+) -> None:
+    await _settled(task)
+    if not delivered.is_set() and isinstance(ended := task.result(), Err):
+        raise ended.error
+
+
+async def _owned[T, E](
+    acquire: Callable[[], Awaitable[Result[T, E]]],
+) -> Result[T, E]:
+    scope = current_scope.get()
+    task = scope.acquiring.create_task(_awaited(acquire, catching=Exception))
+    delivered = Event()
+    _ = scope.joins.push_async_callback(
+        partial(_acquisition_joined, task, delivered=delivered)
+    )
+    _ = await wait((task,))
+    delivered.set()
+    match task.result():
+        case Err(raised):
+            raise raised
+        case ended:
+            return ended.value
+
+
+async def _released_on_close[T, E](
     found: Effect[T, E, object],
     *,
     release: Callable[[T, Ending], Effect[object, Never, object]],
 ) -> Result[T, E]:
     result = await found
     if isinstance(result, Ok):
-        await current_scope.get().releases.enter_async_context(
+        _ = current_scope.get().releases.push_async_exit(
             _Release(
                 release=partial(release, result.value),
                 services=_provided_services.get(),
@@ -1416,7 +1467,10 @@ def entered[A, X: Exception](
     catching: Catch[X],
 ) -> Effect[A, X, Scope]:
     return Effect(
-        partial(_awaited, partial(_entered, manager), catching=catching)
+        partial(
+            _owned,
+            partial(_awaited, partial(_entered, manager), catching=catching),
+        )
     )
 
 

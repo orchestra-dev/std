@@ -1,5 +1,8 @@
 from asyncio import Queue
-from dataclasses import replace
+from collections.abc import Iterator
+from concurrent.futures import ProcessPoolExecutor
+from copy import copy
+from dataclasses import field, replace
 from importlib.resources import files
 from inspect import Parameter, signature
 from pathlib import Path
@@ -56,6 +59,55 @@ class RefusedError(Exception):
 
     def told(self) -> str:
         return f"refused: {self.reason}"
+
+
+@final
+@error
+class LimitedError(Exception):
+    reason: str
+    status: int = 429
+
+
+@final
+@error
+class CarriedError[T](Exception):
+    carried: T
+
+
+@final
+@error
+class CountedError(Exception):
+    reason: str
+    count: int = field(init=False, default=0)
+
+
+ERRORS: Final = FrozenList((
+    RefusedError(reason="closed"),
+    LimitedError(reason="slow down"),
+    CountedError(reason="counted"),
+))
+
+
+@pytest.fixture(scope="module")
+def worker() -> Iterator[ProcessPoolExecutor]:
+    with ProcessPoolExecutor(max_workers=1) as pool:
+        yield pool
+
+
+@pytest.mark.parametrize("sent", ERRORS, ids=repr)
+def test_an_error_crosses_to_a_worker_process_unchanged(
+    sent: Exception, worker: ProcessPoolExecutor
+) -> None:
+    received = worker.submit(copy, sent).result()
+    assert (type(received), received) == (type(sent), sent)
+
+
+def test_a_generic_error_crosses_to_a_worker_process_unchanged(
+    worker: ProcessPoolExecutor,
+) -> None:
+    sent = CarriedError[Point](carried=Point(across=1, down=2))
+    received = worker.submit(copy, sent).result()
+    assert (type(received), received.carried) == (CarriedError, sent.carried)
 
 
 def test_a_record_takes_its_fields_by_keyword_only() -> None:
