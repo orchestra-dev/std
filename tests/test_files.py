@@ -9,7 +9,6 @@ from typing import Never, final
 
 import pytest
 
-from std.collections import FrozenList
 from std.consumers import collect
 from std.effect import Clock, ClockPort, Effect, Fork, Scope, effect
 from std.files import Held, file_size, locked, read_toml, temp_directory
@@ -256,16 +255,16 @@ def test_a_lock_file_opened_after_its_waiter_left_is_closed(
     assert (run(flow), opened_at(path)) == (Ok(None), False)
 
 
-def test_file_sizes_collect_in_path_order_and_report_a_missing_path(
+def test_file_sizes_deliver_each_size_and_report_a_missing_path(
     tmp_path: Path,
 ) -> None:
     short = tmp_path / "short"
     long = tmp_path / "long"
     _ = long.write_bytes(b"long")
     _ = short.write_bytes(b"x")
-    assert run(streamed((long, short)) >> file_size ^ collect()) == Ok(
-        FrozenList((4, 1))
-    )
+    sizes = run(streamed((long, short)) >> file_size ^ collect())
+    assert isinstance(sizes, Ok)
+    assert sorted(sizes.value) == [1, 4]
     missing = tmp_path / "missing"
     result = run(streamed((short, missing)) >> file_size ^ collect())
     assert isinstance(result, Err)

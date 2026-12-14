@@ -1,4 +1,12 @@
-from asyncio import Queue, get_running_loop, sleep, timeout_at, wait
+from asyncio import (
+    Event,
+    Future,
+    Queue,
+    get_running_loop,
+    sleep,
+    timeout_at,
+    wait,
+)
 from contextlib import AsyncExitStack, aclosing
 from functools import partial, wraps
 from operator import not_
@@ -19,7 +27,7 @@ lazy from os import PathLike
 import std.effect
 from std._placement import placed_call
 from std._reads import take_read_lane
-from std._scope import StartGate, no_attributes, passed, start_gate
+from std._scope import first_crash, no_attributes
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 from std.effect import (
     Attribute,
@@ -30,15 +38,13 @@ from std.effect import (
     ScopedTask,
     TimedOut,
     Tracer,
-    catching,
-    collected,
     entered,
     settled,
     started_in_scope,
     threaded,
 )
 from std.record import record, stateful
-from std.result import Err, Ok, Result
+from std.result import Err, Ok, Result, raised
 
 type _Operand[T, E, R] = Stream[T, E, R] | Effect[T, E, R] | Result[T, E]
 type _Step[A, T, E, R] = (
@@ -48,12 +54,14 @@ type _Around = Callable[
     [Effect[None, object, object]], Effect[object, object, object]
 ]
 
+type _Reads[T, E, R] = Callable[[], Iterator[Effect[T, E, R]]]
+
 _block_size: Final = 1 << 16
 
 
 @final
 class Stream[T, E = Never, R = Never]:
-    __slots__: Sequence[str] = ("_read_ahead", "pulled")
+    __slots__: Sequence[str] = ("_reads", "pulled")
     pulled: Final[Callable[[], AsyncGenerator[Result[T, E]]]]
 
     def __init__(
@@ -61,10 +69,10 @@ class Stream[T, E = Never, R = Never]:
         pulled: Callable[[], AsyncGenerator[Result[T, E]]],
         /,
         *,
-        _read_ahead: bool = False,
+        _reads: _Reads[T, E, R] | None = None,
     ) -> None:
         self.pulled = pulled
-        self._read_ahead: Final = _read_ahead
+        self._reads: Final = _reads
 
     @overload
     def __rshift__[U, F = Never, S = Never](
@@ -79,10 +87,9 @@ class Stream[T, E = Never, R = Never]:
     def __rshift__[U, F, S](
         self, step: Callable[[T], _Operand[U, F, S] | U] | _Operand[U, F, S]
     ) -> Stream[U, E | F, R | S]:
-        if self._read_ahead and _independent(step):
-            return Stream(
-                partial(_read_items, self, step=step), _read_ahead=True
-            )
+        if self._reads is not None and _independent(step):
+            reads = partial(_mapped_reads, self._reads, step=step)
+            return Stream(partial(_read_items, reads), _reads=reads)
         return Stream(
             partial(
                 _bound,
@@ -122,14 +129,7 @@ class Stream[T, E = Never, R = Never]:
     def __add__[U, F = Never, S = Never](
         self, other: _Operand[U, F, S]
     ) -> Stream[T | U, E | F, R | S]:
-        return Stream(
-            partial(
-                _each_at_once,
-                streamed((self, streamed(other))),
-                step=streamed,
-                staffing=_Staffing(at_once=2, ordered=False, ahead=2, spaced=0),
-            )
-        )
+        return Stream(partial(_union, self, other=streamed(other)))
 
     def on[X](self, kind: type[X]) -> _On[T, E, R, X]:
         return _On(self, kind=kind)
@@ -210,58 +210,6 @@ class Stream[T, E = Never, R = Never]:
     def until(self, stops: Callable[[T], bool], /) -> Stream[T, E, R]:
         return Stream(partial(_until, self, stops=stops))
 
-    @overload
-    def each[U, F = Never, S = Never](
-        self,
-        step: Callable[[T], Stream[U, F, S]] | Stream[U, F, S],
-        /,
-        *,
-        at_once: int,
-        ordered: bool = True,
-        ahead: int | None = None,
-        spaced: float = 0,
-    ) -> Stream[U, E | F, R | S]: ...
-
-    @overload
-    def each[U, F = Never, S = Never](
-        self,
-        step: Callable[[T], _Operand[U, F, S] | U] | _Operand[U, F, S],
-        /,
-        *,
-        at_once: int,
-        ordered: bool = True,
-        ahead: int | None = None,
-        spaced: float = 0,
-    ) -> Stream[U, E | F, R | S]: ...
-
-    def each[U, F, S](
-        self,
-        step: Callable[[T], _Operand[U, F, S] | U] | _Operand[U, F, S],
-        /,
-        *,
-        at_once: int,
-        ordered: bool = True,
-        ahead: int | None = None,
-        spaced: float = 0,
-    ) -> Stream[U, E | F, R | S]:
-        if at_once < 1:
-            raise ValueError(at_once)
-        if ahead is not None and ahead < 1:
-            raise ValueError(ahead)
-        return Stream(
-            partial(
-                _each_at_once,
-                self,
-                step=partial(_following, step=step),
-                staffing=_Staffing(
-                    at_once=at_once,
-                    ordered=ordered,
-                    ahead=ahead if ahead is not None else at_once,
-                    spaced=spaced,
-                ),
-            )
-        )
-
 
 @final
 class _On[T, E, R, X]:
@@ -311,77 +259,34 @@ def _independent[A, T, E, R](
     return isinstance(step, IndependentRead)
 
 
-async def _read_one[A, T, X, E, R](
-    item: Result[A, X], *, step: IndependentRead[A, T, E, R]
-) -> Result[T, X | E]:
-    if isinstance(item, Err):
-        return Err(item.error)
-    return await step(item.value)
+def _mapped_reads[A, U, E, F, R, S](
+    reads: _Reads[A, E, R], *, step: IndependentRead[A, U, F, S]
+) -> Iterator[Effect[U, E | F, R | S]]:
+    return (work >> step for work in reads())
 
 
-async def _read_items[A, X, U, F, S](
-    source: Stream[A, X, object], *, step: IndependentRead[A, U, F, S]
-) -> AsyncGenerator[Result[U, X | F]]:
+async def _read_from[T, E](
+    reads: Iterator[Effect[T, E, object]],
+) -> AsyncGenerator[Result[T, E]]:
+    for work in reads:
+        yield await work
+
+
+async def _read_items[T, E](
+    reads: _Reads[T, E, object],
+) -> AsyncGenerator[Result[T, E]]:
+    source = Stream(partial(_read_from, reads()))
     lane = take_read_lane()
-    if lane is None:
-        sequential = _pulled(source)
-        try:
-            async for item in sequential:
-                yield await _read_one(item, step=step)
-        finally:
-            await sequential.aclose()
-        return
-    overlapping = _overlapping_reads(source, step=step)
+    pulled = _pulled(source + source if lane is not None else source)
     try:
-        async for item in overlapping:
+        async for item in pulled:
             yield item
     finally:
         try:
-            await overlapping.aclose()
+            await pulled.aclose()
         finally:
-            lane.clear()
-
-
-async def _overlapping_reads[A, X, U, F, S](
-    source: Stream[A, X, object], *, step: IndependentRead[A, U, F, S]
-) -> AsyncGenerator[Result[U, X | F]]:
-    items = _pulled(source)
-    reads: Queue[ScopedTask[U, X | F]] = _read_window()
-    try:
-        async for item in items:
-            reads.put_nowait(
-                started_in_scope(Effect(partial(_read_one, item, step=step)))
-            )
-            if reads.full():
-                yield _read_result(await reads.get_nowait())
-        while not reads.empty():
-            yield _read_result(await reads.get_nowait())
-    finally:
-        try:
-            await _finish_reads(reads)
-        finally:
-            await items.aclose()
-
-
-def _read_window[T, E]() -> Queue[ScopedTask[T, E]]:
-    return Queue(maxsize=2)
-
-
-def _read_result[T, E](
-    finished: Result[Result[T, E], Exception],
-) -> Result[T, E]:
-    if isinstance(finished, Err):
-        raise finished.error
-    return finished.value
-
-
-async def _finish_reads[T, E](reads: Queue[ScopedTask[T, E]]) -> None:
-    while not reads.empty():
-        pending = reads.get_nowait()
-        _ = pending.cancel()
-        _ = await wait((pending,))
-        if not pending.cancelled():
-            _ = _read_result(pending.result())
+            if lane is not None:
+                lane.clear()
 
 
 def _given_operand[A, U, F, S](
@@ -407,6 +312,10 @@ async def _values[T](values: Iterable[T]) -> AsyncGenerator[Result[T, Never]]:
         yield await sleep(0, Ok(value))
 
 
+def _settled_inputs[T](values: Iterable[T]) -> Iterator[Effect[T]]:
+    return (settled(Ok(value)) for value in values)
+
+
 @overload
 def streamed[T, E = Never, R = Never](
     found: _Operand[T, E, R], /
@@ -428,8 +337,9 @@ def streamed[T, E, R](
         case _:
             return Stream(
                 partial(_values, found),
-                _read_ahead=isinstance(found, FrozenList | range)
-                or type(found) is tuple,
+                _reads=partial(_settled_inputs, found)
+                if type(found) in {FrozenList, range, tuple}
+                else None,
             )
 
 
@@ -842,227 +752,67 @@ def scoped[T, E, Rest](
 
 
 @final
-@record
-class _Raised:
-    error: Exception
-
-
-@final
-@record
-class _Done: ...
-
-
-_done: Final = _Done()
-
-type _Lane[U, F] = Queue[Result[U, F] | _Raised | _Done | _Ended]
-
-
-@final
 @stateful
-class _Job[A, U, F]:
-    value: A
-    into: _Lane[U, F]
+class _Offered[T, E]:
+    item: Result[T, E]
+    consumed: Event
 
 
-async def _opened_in_order[U, F](
-    *, order: Queue[_Lane[U, F] | _Ended]
-) -> _Lane[U, F]:
-    lane: _Lane[U, F] = Queue()
-    await order.put(lane)
-    return lane
+type _Arrival[T, E] = (
+    _Offered[T, E] | Future[Result[Result[None, Never], Exception]]
+)
 
 
-async def _shared[U, F](lane: _Lane[U, F]) -> _Lane[U, F]:
-    return await sleep(0, lane)
-
-
-async def _assigned[A, U, X](
-    item: Result[A, X],
-    *,
-    work: Queue[_Job[A, U, X] | _Ended],
-    opened: Callable[[], Awaitable[_Lane[U, X]]],
-) -> None:
-    match item:
-        case Ok(value):
-            await work.put(_Job(value=value, into=await opened()))
-        case _:
-            lane = await opened()
-            await lane.put(Err(item.error))
-            await lane.put(_done)
-
-
-@catching(Exception)
-async def _assigned_each[A, U, X](
-    found: Stream[A, X, object],
-    *,
-    work: Queue[_Job[A, U, X] | _Ended],
-    opened: Callable[[], Awaitable[_Lane[U, X]]],
-) -> None:
-    async with aclosing(_pulled(found)) as pulled:
+async def _offer[T, E](
+    source: Stream[T, E, object], *, arrivals: Queue[_Arrival[T, E]]
+) -> Result[None, Never]:
+    async with aclosing(_pulled(source)) as pulled:
         async for item in pulled:
-            await _assigned(item, work=work, opened=opened)
+            consumed = Event()
+            arrivals.put_nowait(_Offered(item=item, consumed=consumed))
+            _ = await consumed.wait()
+    return Ok(None)
 
 
-async def _fed[A, U, X](
-    found: Stream[A, X, object],
-    *,
-    work: Queue[_Job[A, U, X] | _Ended],
-    opened: Callable[[], Awaitable[_Lane[U, X]]],
-    workers: int,
-) -> Result[None, Never]:
-    if isinstance(
-        fed := await _assigned_each(found, work=work, opened=opened), Err
+def _producer[T, E](
+    source: Stream[T, E, object], *, arrivals: Queue[_Arrival[T, E]]
+) -> ScopedTask[None, Never]:
+    work = Effect(partial(_offer, source, arrivals=arrivals))
+    producer = started_in_scope(work)
+    producer.add_done_callback(arrivals.put_nowait)
+    return producer
+
+
+async def _stop_producers(producers: Sequence[ScopedTask[None, Never]]) -> None:
+    for producer in producers:
+        _ = producer.cancel()
+    _ = await wait(producers)
+    if defects := FrozenList(
+        outcome.error
+        for task in producers
+        if not task.cancelled() and isinstance(outcome := task.result(), Err)
     ):
-        await (await opened()).put(_Raised(error=fed.error))
-    for _ in range(workers):
-        await work.put(_ended)
-    return Ok(None)
+        raise first_crash(ExceptionGroup("stream producers", defects))
 
 
-@catching(Exception)
-async def _ran_job[A, U, F](
-    job: _Job[A, U, F], *, step: Callable[[A], Stream[U, F, object]]
-) -> None:
-    async with aclosing(_pulled(step(job.value))) as following:
-        async for item in following:
-            await job.into.put(item)
-
-
-def _reported(ran: Result[None, Exception]) -> _Raised | _Done:
-    match ran:
-        case Err(error):
-            return _Raised(error=error)
-        case _:
-            return _done
-
-
-async def _worked[A, U, F](
-    step: Callable[[A], Stream[U, F, object]],
-    *,
-    work: Queue[_Job[A, U, F] | _Ended],
-    gate: StartGate,
-) -> Result[None, Never]:
-    while isinstance(job := await work.get(), _Job):
-        await passed(gate)
-        ran = await _ran_job(job, step=step)
-        await job.into.put(_reported(ran))
-    return Ok(None)
-
-
-async def _closed_after[U, F](
-    forks: Iterable[Fork[None, Never]], *, order: Queue[_Lane[U, F] | _Ended]
-) -> Result[None, Never]:
-    _ = await collected(fork.joined() for fork in forks)
-    await order.put(_ended)
-    return Ok(None)
-
-
-async def _sequenced[U, F](
-    order: Queue[_Lane[U, F] | _Ended], *, into: _Lane[U, F]
-) -> Result[None, Never]:
-    while not isinstance(lane := await order.get(), _Ended):
-        while not isinstance(arrival := await lane.get(), _Done):
-            await into.put(arrival)
-    await into.put(_ended)
-    return Ok(None)
-
-
-@final
-@stateful
-class _Lanes[A, U, F]:
-    outputs: _Lane[U, F]
-    order: Queue[_Lane[U, F] | _Ended]
-    work: Queue[_Job[A, U, F] | _Ended]
-    gate: StartGate
-
-
-@final
-@record
-class _Staffing:
-    at_once: int
-    ordered: bool
-    ahead: int
-    spaced: float
-
-
-async def _staffed[A, X, U, F](
-    found: Stream[A, X, object],
-    *,
-    step: Callable[[A], Stream[U, F, object]],
-    at_once: int,
-    lanes: _Lanes[A, U, X | F],
-    opened: Callable[[], Awaitable[_Lane[U, X | F]]],
-) -> FrozenList[Fork[None, Never]]:
-    feeding = FrozenList((
-        await _started(
-            Effect(
-                partial(
-                    _fed, found, work=lanes.work, opened=opened, workers=at_once
-                )
-            )
-        ),
-        *[
-            await _started(
-                Effect(partial(_worked, step, work=lanes.work, gate=lanes.gate))
-            )
-            for _ in range(at_once)
-        ],
-    ))
-    return FrozenList((
-        *feeding,
-        await _started(
-            Effect(partial(_closed_after, feeding, order=lanes.order))
-        ),
-        await _started(
-            Effect(partial(_sequenced, lanes.order, into=lanes.outputs))
-        ),
-    ))
-
-
-def _delivered[U, F](
-    arrival: Result[U, F] | _Raised | _Done,
-) -> Iterator[Result[U, F]]:
-    match arrival:
-        case _Raised(error=error):
-            raise error
-        case _Done():
-            return
-        case _:
-            yield arrival
-
-
-async def _interrupted(forks: Iterable[Fork[None, Never]]) -> None:
-    for fork in forks:
-        _ = await fork.interrupted()
-
-
-async def _each_at_once[A, X, U, F](
-    found: Stream[A, X, object],
-    *,
-    step: Callable[[A], Stream[U, F, object]],
-    staffing: _Staffing,
-) -> AsyncGenerator[Result[U, X | F]]:
-    lanes = _Lanes[A, U, X | F](
-        outputs=Queue(maxsize=1),
-        order=Queue(maxsize=staffing.ahead),
-        work=Queue(maxsize=1),
-        gate=start_gate(staffing.spaced),
-    )
-    forks = await _staffed(
-        found,
-        step=step,
-        at_once=staffing.at_once,
-        lanes=lanes,
-        opened=partial(_opened_in_order, order=lanes.order)
-        if staffing.ordered
-        else partial(_shared, lanes.outputs),
+async def _union[T, E](
+    source: Stream[T, E, object], *, other: Stream[T, E, object]
+) -> AsyncGenerator[Result[T, E]]:
+    arrivals = Queue[_Arrival[T, E]]()
+    producers = (
+        _producer(source, arrivals=arrivals),
+        _producer(other, arrivals=arrivals),
     )
     try:
-        while not isinstance(arrival := await lanes.outputs.get(), _Ended):
-            for item in _delivered(arrival):
-                yield item
+        for _ in producers:
+            while isinstance(arrival := await arrivals.get(), _Offered):
+                yield arrival.item
+                if isinstance(arrival.item, Err):
+                    return
+                arrival.consumed.set()
+            _ = raised(arrival.result())
     finally:
-        await _interrupted(forks)
+        await _stop_producers(producers)
 
 
 async def _repeated[T, E](

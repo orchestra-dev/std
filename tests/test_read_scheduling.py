@@ -1,15 +1,13 @@
 from asyncio import Event, Queue, sleep, wait_for
 from collections.abc import AsyncGenerator, Sequence
-from operator import neg
 from typing import Never, final
 from weakref import WeakSet
 
 import pytest
 from hypothesis import given, settings, strategies
 
-from std.collections import FrozenList
 from std.consumers import collect, first_where, fold
-from std.effect import IndependentRead, effect
+from std.effect import Effect, IndependentRead, effect, settled
 from std.result import Err, Ok, Result
 from std.runtime import run
 from std.stream import stream, streamed
@@ -20,26 +18,40 @@ def above_zero(value: int) -> bool:
     return value > 0
 
 
+def unchanged(value: int) -> Effect[int]:
+    return settled(Ok(value))
+
+
 @pytest.mark.parametrize("fail", [False, True])
-def test_reads_overlap_and_settle_in_source_order(*, fail: bool) -> None:
-    second_finished = Event()
+def test_a_ready_read_is_observable_while_an_earlier_input_is_waiting(
+    *, fail: bool
+) -> None:
+    first_started = Event()
+    release_first = Event()
     finished = Queue[int]()
 
     @effect
     async def read(item: int) -> Result[int, int]:
         if item == 1:
-            _ = await wait_for(second_finished.wait(), timeout=2)
+            first_started.set()
+            _ = await wait_for(release_first.wait(), timeout=2)
+        else:
+            _ = await wait_for(first_started.wait(), timeout=2)
         finished.put_nowait(item)
-        second_finished.set()
         return Err(item) if fail else Ok(item)
 
     lookup = IndependentRead(build=read)
-    outcome = run(streamed((1, 2)) >> lookup ^ collect() | neg, core_limit=1)
-    assert test_effect.read(finished) == (2, 1)
-    assert outcome == (Ok(-1) if fail else Ok(FrozenList((1, 2))))
+    outcome = run(
+        streamed((1, 2)) >> IndependentRead(build=unchanged) >> lookup
+        ^ first_where(above_zero)
+        | repr,
+        core_limit=1,
+    )
+    assert test_effect.read(finished) == (2,)
+    assert outcome == Ok("2" if fail else 2)
 
 
-def test_first_match_joins_cancelled_speculative_work() -> None:
+def test_a_match_joins_cancelled_speculative_work() -> None:
     other_started = Event()
     never = Event()
     stopped = Queue[int]()
@@ -94,7 +106,7 @@ def test_opaque_callbacks_and_effectful_sources_stay_demand_driven() -> None:
 
 @settings(max_examples=40, deadline=None)
 @given(strategies.lists(strategies.integers(-8, 8), max_size=10))
-def test_automatic_and_sequential_pipelines_agree(
+def test_automatic_reads_preserve_the_multiset_or_deliver_an_input_failure(
     values: Sequence[int],
 ) -> None:
     @effect
@@ -103,12 +115,13 @@ def test_automatic_and_sequential_pipelines_agree(
 
     source = streamed(tuple(values))
     lookup = IndependentRead(build=read)
-    assert run(source >> lookup ^ collect(), core_limit=1) == run(
-        source >> read ^ collect(), core_limit=1
-    )
-    assert run(source >> lookup >> lookup ^ collect(), core_limit=1) == run(
-        source >> read >> read ^ collect(), core_limit=1
-    )
+    for pipeline in (source >> lookup, source >> lookup >> lookup):
+        if isinstance(outcome := run(pipeline ^ collect(), core_limit=1), Ok):
+            assert all(item >= 0 for item in values)
+            assert sorted(outcome.value) == sorted(values)
+        else:
+            assert outcome.error in values
+            assert outcome.error < 0
 
 
 def test_two_concurrent_pipelines_share_the_speculative_lane() -> None:
@@ -131,7 +144,8 @@ def test_two_concurrent_pipelines_share_the_speculative_lane() -> None:
     lookup = IndependentRead(build=read)
     left = streamed((1, 2, 3)) >> lookup ^ collect()
     right = streamed((4, 5, 6)) >> lookup ^ collect()
-    assert run(left & right, core_limit=1) == Ok(((1, 2, 3), (4, 5, 6)))
+    one, two = run(left & right, core_limit=1).value
+    assert (sorted(one), sorted(two)) == ([1, 2, 3], [4, 5, 6])
     assert max(test_effect.read(peaks)) == 3
     assert active.empty()
 

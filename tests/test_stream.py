@@ -1,10 +1,9 @@
-from asyncio import Queue, get_running_loop, sleep
+from asyncio import Queue, sleep
 from collections.abc import AsyncGenerator, Callable, Sequence
 from functools import partial
-from itertools import accumulate
 from operator import add
 from pathlib import Path
-from typing import Final, Never, assert_type, final
+from typing import Never, assert_type, final
 
 import pytest
 
@@ -191,8 +190,6 @@ def test_shaping_and_endings_keep_failures_and_services() -> None:
     _ = assert_type(flow.kept(bool), Clocked)
     _ = assert_type(flow.until(bool), Clocked)
     _ = assert_type(flow.chunked(2), Chunks)
-    _ = assert_type(flow.each(halved, at_once=2), Clocked)
-    _ = assert_type(flow.each(twice, at_once=2), Clocked)
     _ = assert_type((flow ^ collect()), CollectedNumbers)
     _ = assert_type((flow ^ fold(int, step=add)), FoldedNumbers)
     _ = assert_type((flow ^ drain()), DrainedNumbers)
@@ -261,8 +258,8 @@ def taken_merged(found: TextFailing) -> Shown:
     return found.taken(3).merged()
 
 
-def each_merged(found: TextFailing) -> Shown:
-    return found.each(doubled, at_once=2).merged()
+def mapped_merged(found: TextFailing) -> Shown:
+    return (found >> doubled).merged()
 
 
 type Ending = Callable[[TextFailing], Stream[object]]
@@ -277,7 +274,7 @@ type Ending = Callable[[TextFailing], Stream[object]]
         (kept_merged, (1, "bad")),
         (chunked_merged, (FrozenList((1,)), "bad")),
         (taken_merged, (1, "bad")),
-        (each_merged, (2, "bad")),
+        (mapped_merged, (2, "bad")),
     ],
 )
 def test_every_stream_ends_at_its_first_failure_and_closes_its_source(
@@ -456,6 +453,12 @@ def test_union_raises_an_undeclared_exception_as_itself() -> None:
     assert raised.value == BrokenError(reason="crashed")
 
 
+def test_union_preserves_both_producer_defects() -> None:
+    with pytest.raises(BrokenError, match="raised alongside") as raised:
+        _ = run((crashing() + crashing()) ^ collect())
+    assert raised.value == BrokenError(reason="crashed")
+
+
 def test_limited_ends_with_timed_out_after_its_total_pull_time() -> None:
     journal: Journal = Queue()
     flow = ticks(journal, "t", every=1, total=10).limited(seconds=2.5)
@@ -572,142 +575,16 @@ def test_folded_is_the_failure_that_ends_the_stream_midway() -> None:
     assert read(journal)[-2:] == FrozenList(("read 5", "closed"))
 
 
-type Event = tuple[str, int]
-
-
-@effect
-async def waited(number: int, *, log: Queue[Event]) -> Result[int, Never]:
-    log.put_nowait(("started", number))
-    await sleep(number)
-    log.put_nowait(("ended", number))
-    return Ok(number)
-
-
-def events(log: Queue[Event]) -> FrozenList[Event]:
-    return FrozenList(log.get_nowait() for _ in range(log.qsize()))
-
-
-def most_at_once(found: Sequence[Event]) -> int:
-    return max(accumulate(1 if kind == "started" else -1 for kind, _ in found))
-
-
-def test_each_keeps_input_order_and_runs_no_more_than_its_bound() -> None:
-    log = Queue[Event]()
-    flow = streamed((3, 1, 2, 1, 1)).each(partial(waited, log=log), at_once=2)
-    assert run((flow ^ collect()), clock=TestClock()) == Ok(
-        FrozenList((3, 1, 2, 1, 1))
-    )
-    assert most_at_once(events(log)) == 2
-
-
-slow_first: Final[FrozenList[int]] = FrozenList((100, *(1 for _ in range(11))))
-
-
-def started_within(seconds: float, flow: Stream[int], log: Queue[Event]) -> int:
-    assert run(
-        (flow ^ drain()).limited(seconds=seconds), clock=TestClock()
-    ) == (Err(TimedOut(seconds=seconds)))
-    return sum(kind == "started" for kind, _ in events(log))
-
-
-def test_each_ahead_starts_jobs_past_a_slow_one_and_keeps_input_order() -> None:
-    log = Queue[Event]()
-    flow = streamed(slow_first).each(
-        partial(waited, log=log), at_once=2, ahead=64
-    )
-    assert started_within(50, flow, log) == len(slow_first)
-    assert run((flow ^ collect()), clock=TestClock()) == Ok(slow_first)
-
-
-def test_each_without_ahead_looks_ahead_only_as_far_as_its_bound() -> None:
-    log = Queue[Event]()
-    flow = streamed(slow_first).each(partial(waited, log=log), at_once=2)
-    assert started_within(50, flow, log) <= 3
-
-
-@effect
-async def started_then_slept(
-    seconds: int, *, starts: Queue[float]
-) -> Result[int, Never]:
-    starts.put_nowait(get_running_loop().time())
-    return await sleep(seconds, Ok(seconds))
-
-
-def test_each_spaced_starts_its_jobs_that_far_apart() -> None:
-    starts = Queue[float]()
-    flow = streamed((1, 1, 1, 1)).each(
-        partial(started_then_slept, starts=starts), at_once=4, spaced=5
-    )
-    assert run((flow ^ collect()), clock=TestClock()) == Ok(
-        FrozenList((1, 1, 1, 1))
-    )
-    assert FrozenList(starts.get_nowait() for _ in range(4)) == FrozenList((
-        0,
-        5,
-        10,
-        15,
-    ))
-
-
-def test_each_rejects_running_less_than_one_at_once() -> None:
-    with pytest.raises(ValueError, match="0"):
-        _ = streamed((1,)).each(twice, at_once=0)
-
-
-def test_each_rejects_looking_ahead_less_than_one() -> None:
-    with pytest.raises(ValueError, match="0"):
-        _ = streamed((1,)).each(twice, at_once=1, ahead=0)
-
-
-def test_each_unordered_gives_values_as_they_finish() -> None:
-    log = Queue[Event]()
-    flow = streamed((3, 1, 2)).each(
-        partial(waited, log=log), at_once=3, ordered=False
-    )
-    assert run((flow ^ collect()), clock=TestClock()) == Ok(
-        FrozenList((1, 2, 3))
-    )
-    assert most_at_once(events(log)) == 3
-
-
-def test_each_flattens_a_step_that_returns_a_stream() -> None:
-    assert run(streamed((1, 2)).each(twice, at_once=2) ^ collect()) == Ok(
-        FrozenList((1, 1, 2, 2))
-    )
-
-
-def test_each_ends_at_the_first_failure_in_order() -> None:
-    journal: Journal = Queue()
-    assert run(
-        streamed((4, 2, 3, 8)).each(halved, at_once=2) ^ collect()
-    ) == Err("3 is odd")
-    flow = (lines(journal, 10) >> parsed).each(doubled, at_once=3)
-    assert run((flow | str) ^ collect()) == Ok(
-        FrozenList((0, 2, 4, 6, 8, "five"))
-    )
-
-
-def test_an_early_stop_cancels_the_steps_in_flight() -> None:
-    log = Queue[Event]()
-    flow = streamed((1, 5, 5)).each(partial(waited, log=log), at_once=3)
-    assert run((flow.taken(1) ^ collect()), clock=TestClock()) == Ok(
-        FrozenList((1,))
-    )
-    assert FrozenList(
-        number for kind, number in events(log) if kind == "ended"
-    ) == FrozenList((1,))
-
-
 def exploding(_: int) -> Stream[int]:
     raise BrokenError(reason="step")
 
 
-def test_each_raises_an_undeclared_exception_as_itself() -> None:
+def test_mapping_raises_an_undeclared_exception_as_itself() -> None:
     with pytest.raises(BrokenError) as raised:
-        _ = run(streamed((1, 2)).each(exploding, at_once=2) ^ collect())
+        _ = run(streamed((1, 2)) >> exploding ^ collect())
     assert raised.value == BrokenError(reason="step")
     with pytest.raises(BrokenError):
-        _ = run(crashing().each(twice, at_once=2) ^ collect())
+        _ = run(crashing() >> twice ^ collect())
 
 
 def opened(journal: Journal, name: str) -> Effect[str, OSError, Scope]:

@@ -136,11 +136,8 @@ def flows(main: int) -> FrozenOrderedDict[str, Effect[object, object]]:
         ),
         ("module that can't import", start >> where_imported_here),
         (
-            "stream each",
-            (
-                streamed(FrozenList((main, main))).each(where, at_once=1)
-                ^ collect()
-            ),
+            "stream mapping",
+            (streamed(FrozenList((main, main))) >> where ^ collect()),
         ),
     ))
 

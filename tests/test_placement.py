@@ -209,8 +209,10 @@ def test_a_step_whose_first_value_cannot_cross_moves_for_the_next_value(
     )
 
 
-def test_stream_each_moves_a_slow_step(placed: Mapping[str, str]) -> None:
-    assert placed.get("stream each") == repr(Ok(FrozenList((Place.MOVED,) * 2)))
+def test_stream_mapping_moves_a_slow_step(placed: Mapping[str, str]) -> None:
+    assert placed.get("stream mapping") == repr(
+        Ok(FrozenList((Place.MOVED,) * 2))
+    )
 
 
 def test_each_runs_a_fresh_step_in_place_first_and_gives_equal_results(

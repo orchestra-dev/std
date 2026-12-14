@@ -1,20 +1,15 @@
-from asyncio import get_running_loop, sleep
-from functools import partial
-from itertools import accumulate
-from queue import Queue
-from typing import Final, Never, Protocol, final, override
+from typing import Final, Protocol, final, override
 lazy from collections.abc import Callable, Iterator, Sequence
 
 import pytest
 
 import std.effect
 import std.result
-from std.collections import FrozenList
 from std.consumers import collect
-from std.effect import Effect, each, effect, settled
+from std.effect import Effect, settled
 from std.record import record
 from std.result import Err, Ok, Result, Steps
-from std.runtime import TestClock, run
+from std.runtime import run
 from std.stream import Stream, streamed
 
 type Carried[T, E] = Result[T, E] | Effect[T, E] | Stream[T, E]
@@ -297,66 +292,9 @@ def test_a_race_of_failures_gives_the_left_failure() -> None:
     ) == (Err("left"), Err("left"))
 
 
-def test_a_stream_race_merges_both_sides() -> None:
+def test_a_stream_union_delivers_both_sides() -> None:
     merged = streamed(Ok(1)) + Ok(2)
     assert run((merged ^ collect()) >> frozenset) == Ok(frozenset((1, 2)))
-
-
-type Event = tuple[float, int]
-
-
-@effect
-async def waited(seconds: int, *, log: Queue[Event]) -> Result[int, Never]:
-    log.put_nowait((get_running_loop().time(), 1))
-    await sleep(seconds)
-    log.put_nowait((get_running_loop().time(), -1))
-    return Ok(seconds)
-
-
-def events(log: Queue[Event]) -> FrozenList[Event]:
-    return FrozenList(log.get_nowait() for _ in range(log.qsize()))
-
-
-@final
-@record
-class Ran:
-    values: Result[FrozenList[int], Never]
-    most_at_once: int
-    starts: FrozenList[float]
-
-
-def ran(found: Effect[FrozenList[int]], *, log: Queue[Event]) -> Ran:
-    values = run(found, clock=TestClock())
-    seen = events(log)
-    return Ran(
-        values=values,
-        most_at_once=max(accumulate(change for _, change in seen)),
-        starts=FrozenList(time for time, change in seen if change > 0),
-    )
-
-
-inputs: Final[FrozenList[int]] = FrozenList((3, 1, 2, 1, 1))
-
-
-@pytest.mark.parametrize(
-    ("at_once", "spaced", "most_at_once"),
-    [(1, 0, 1), (2, 0, 2), (5, 0, 5), (1, 2, 1), (2, 2, 2), (5, 2, 2)],
-)
-def test_each_on_effects_and_on_a_stream_run_alike(
-    at_once: int, spaced: float, most_at_once: int
-) -> None:
-    by_effect = Queue[Event]()
-    by_stream = Queue[Event]()
-    step = each(partial(waited, log=by_effect), at_once=at_once, spaced=spaced)
-    flow = streamed(inputs).each(
-        partial(waited, log=by_stream), at_once=at_once, spaced=spaced
-    )
-    on_effects = ran(step(inputs), log=by_effect)
-    assert on_effects == ran((flow ^ collect()), log=by_stream)
-    assert (on_effects.values, on_effects.most_at_once) == (
-        Ok(inputs),
-        most_at_once,
-    )
 
 
 def three_steps(numbers: Iterator[int]) -> Steps[str, str | int]:
