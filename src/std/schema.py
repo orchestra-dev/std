@@ -61,7 +61,14 @@ def _constrained(
 ) -> CoreSchema:
     match schema:
         case {"type": str() as kind} if kind in kinds:
-            return {**schema, **keys}
+            constrained = {**schema, **keys}
+            match schema.get("min_length"), keys.get("min_length"):
+                case int() as existing, int() as added:
+                    constrained["min_length"] = max(existing, added)
+            match schema.get("max_length"), keys.get("max_length"):
+                case int() as existing, int() as added:
+                    constrained["max_length"] = min(existing, added)
+            return constrained
         case {"schema": inner} if _is_schema(inner):
             return {
                 **schema,
