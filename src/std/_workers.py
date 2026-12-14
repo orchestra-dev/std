@@ -15,6 +15,7 @@ from os import (
     POSIX_SPAWN_DUP2,
     TFD_CLOEXEC,
     TFD_NONBLOCK,
+    WNOHANG,
     close,
     environ,
     kill,
@@ -25,10 +26,12 @@ from os import (
     timerfd_create,
     timerfd_settime,
     waitpid,
+    waitstatus_to_exitcode,
 )
 from signal import SIGKILL
 from sys import executable, path
 from time import CLOCK_MONOTONIC, perf_counter
+from types import FunctionType, MethodType
 from typing import Final, Never, TypeIs, final
 lazy from collections.abc import Awaitable, Callable, Mapping, Sequence
 
@@ -49,11 +52,12 @@ from std._worker import (
     Raised,
     Refused,
     Returned,
+    Unencodable,
     sent,
     served,
 )
 from std.collections import FrozenList, FrozenOrderedDict
-from std.effect import Effect
+from std.effect import Effect, Loss, MovedStepError
 from std.record import stateful
 from std.result import Err, Ok, Result, catching
 
@@ -81,21 +85,34 @@ def _killed(pid: int) -> None:
     kill(pid, SIGKILL)
 
 
-def _reaped(pid: int) -> None:
-    _ = waitpid(pid, 0)
+def _reaped(pid: int) -> int:
+    _, status = waitpid(pid, 0)
+    return waitstatus_to_exitcode(status)
 
 
-def _stopped(worker: _Worker) -> None:
+def _ended(worker: _Worker) -> bool:
+    match catching(ChildProcessError)(partial(waitpid, worker.pid, WNOHANG))():
+        case Ok((0, _)):
+            return False
+        case _:
+            return True
+
+
+def _stopped(worker: _Worker) -> int | None:
     _ = get_running_loop().remove_reader(worker.replies.fileno())
     worker.requests.close()
     worker.replies.close()
     _ = catching(ProcessLookupError)(partial(_killed, worker.pid))()
-    _ = catching(ChildProcessError)(partial(_reaped, worker.pid))()
+    match catching(ChildProcessError)(partial(_reaped, worker.pid))():
+        case Ok(status):
+            return status
+        case _:
+            return None
 
 
 def _all_stopped(workers: Sequence[_Worker]) -> None:
     for worker in workers:
-        _stopped(worker)
+        _ = _stopped(worker)
 
 
 def _worker_environment() -> Mapping[str, str]:
@@ -134,7 +151,7 @@ def _one_started(preparation: Preparation) -> _Worker | None:
                 worker.requests, _PROBE
             ):
                 return worker
-            _stopped(worker)
+            _ = _stopped(worker)
             return None
         case _:
             close(our_requests)
@@ -221,6 +238,34 @@ async def _replied(worker: _Worker) -> Result[object, Exception]:
     return catching(Exception)(worker.replies.recv)()
 
 
+def _named(step: object) -> str:
+    match step:
+        case FunctionType() | MethodType():
+            return f"{step.__module__}.{step.__qualname__}"
+        case partial():
+            return _named(step.func)
+        case _:
+            return type(step).__qualname__
+
+
+def _answer_in(
+    replied: Result[object, Exception],
+) -> Returned | Raised | Refused | Loss:
+    match replied:
+        case Ok(Returned(found=found) as answer) if not isinstance(
+            found, Effect
+        ):
+            return answer
+        case Ok(Raised() | Refused() as answer):
+            return answer
+        case Ok(Unencodable()):
+            return Loss.UNENCODABLE_RESULT
+        case Err(EOFError() | OSError()):
+            return Loss.NO_REPLY
+        case _:
+            return Loss.MALFORMED_REPLY
+
+
 def _returned_by[T](found: object, _step: Callable[[Never], T], /) -> TypeIs[T]:
     return not isinstance(found, Effect)
 
@@ -279,7 +324,7 @@ def _joined(opened: _Open, worker: _Worker, *, placement: Placement) -> _Open:
     if answered:
         opened.idle.put_nowait(worker)
     else:
-        _stopped(worker)
+        _ = _stopped(worker)
     return _Open(
         idle=opened.idle,
         capacity=opened.capacity if answered else opened.capacity - 1,
@@ -356,7 +401,9 @@ class Workers:
             case None:
                 return placement.measured(given, step=step, key=key)
             case worker:
-                answer = await self._asked(worker, call=partial(step, given))
+                answer = await self._asked(
+                    worker, call=partial(step, given), step=_named(step)
+                )
         if isinstance(answer, Refused) and not _crosses(step):
             placement.staying |= {key}
         match answer:
@@ -473,32 +520,47 @@ class Workers:
                 return 0
 
     async def _asked(
-        self, worker: _Worker, *, call: Callable[[], object]
-    ) -> object:
-        match catching(Exception)(partial(worker.requests.send, call))():
-            case Err(OSError()):
-                self._retired(worker)
-                return Refused()
-            case Err():
-                self._released(worker)
-                return Refused()
+        self, worker: _Worker, *, call: Callable[[], object], step: str
+    ) -> Returned | Raised | Refused:
+        match self._sending(worker, call=call):
+            case Refused() as refused:
+                return refused
+            case Loss() as loss:
+                raise self._lost(worker, step=step, loss=loss)
             case _:
                 pass
         try:
             replied = await _replied(worker)
         except CancelledError:
-            self._retired(worker)
+            _ = self._retired(worker)
             raise
-        match replied:
-            case Ok(answer):
+        match _answer_in(replied):
+            case Loss() as loss:
+                raise self._lost(worker, step=step, loss=loss)
+            case answer:
                 self._released(worker)
                 return answer
-            case Err(EOFError() | OSError()):
-                self._retired(worker)
-                return Refused()
-            case _:
+
+    def _sending(
+        self, worker: _Worker, *, call: Callable[[], object]
+    ) -> Refused | Loss | None:
+        if _ended(worker):
+            _ = self._retired(worker)
+            return Refused()
+        match catching(Exception)(partial(worker.requests.send, call))():
+            case Err(OSError()):
+                return Loss.PARTIAL_SEND
+            case Err():
                 self._released(worker)
                 return Refused()
+            case _:
+                return None
+
+    def _lost(
+        self, worker: _Worker, *, step: str, loss: Loss
+    ) -> MovedStepError:
+        status = self._retired(worker)
+        return MovedStepError(step=step, loss=loss, status=status)
 
     def _released(self, worker: _Worker) -> None:
         match self._state:
@@ -506,10 +568,10 @@ class Workers:
                 idle.put_nowait(worker)
                 self._notified()
             case _:
-                _stopped(worker)
+                _ = _stopped(worker)
 
-    def _retired(self, worker: _Worker) -> None:
-        _stopped(worker)
+    def _retired(self, worker: _Worker) -> int | None:
+        status = _stopped(worker)
         match self._state:
             case _Open() as opened:
                 self._state = _Open(
@@ -522,6 +584,7 @@ class Workers:
                 self._notified()
             case _:
                 pass
+        return status
 
     def stopped(self) -> None:
         held = _drained(self._state)

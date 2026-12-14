@@ -2,6 +2,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 from shutil import copyfile
+from signal import SIGKILL
 from sys import executable
 from typing import Final
 
@@ -10,9 +11,11 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 from std.command import command
 from std.decode import decoded_json
-from std.effect import TimedOut
+from std.effect import Loss, MovedStepError, TimedOut
 from std.result import Defect, Err, Ok
 from std.runtime import NestedRunError, run
+from tests.losing import Lost
+from tests.lost_steps import EXIT_STATUS
 from tests.moved_steps import (
     WORK,
     Cancelling,
@@ -39,6 +42,19 @@ def reported(*, temporary: Path, cores: int, program: Sequence[str]) -> str:
     )
     assert isinstance(ran, Ok), ran
     return ran.value.stdout
+
+
+@pytest.fixture(scope="module")
+def lost(tmp_path_factory: pytest.TempPathFactory) -> Mapping[str, str]:
+    temporary = tmp_path_factory.mktemp("losing")
+    text = reported(
+        temporary=temporary,
+        cores=4,
+        program=("-m", "tests.losing", str(temporary)),
+    )
+    decoded = decoded_json(text, FrozenOrderedDict[str, str])
+    assert isinstance(decoded, Ok)
+    return decoded.value
 
 
 @pytest.fixture(scope="module")
@@ -71,12 +87,7 @@ def test_a_slow_step_that_returns_a_result_or_a_plain_value_moves(
 
 @pytest.mark.parametrize(
     "name",
-    [
-        *staying(0).keys(),
-        "value that can't cross",
-        "result that can't cross",
-        "module that can't import",
-    ],
+    [*staying(0).keys(), "value that can't cross", "module that can't import"],
 )
 def test_a_step_that_may_not_move_or_cannot_cross_stays_in_place(
     name: str, placed: Mapping[str, str]
@@ -278,3 +289,75 @@ def test_a_call_waiting_for_a_worker_counts_as_running_work_under_test_clock(
         placed.get("slow step under TestClock"),
         placed.get("slow step under TestClock in place"),
     ) == (repr(Ok(Ok(worked))), repr(Ok(Ok(worked))))
+
+
+def lost_in(step: str, *, loss: Loss, status: int) -> Defect:
+    failed = MovedStepError(
+        step=f"tests.lost_steps.{step}", loss=loss, status=status
+    )
+    return Defect(exception=failed)
+
+
+IN_PLACE_ONLY: Final = FrozenList(((0, Place.IN_PLACE),))
+RAN_IN_A_WORKER: Final = FrozenList(((0, Place.IN_PLACE), (1, Place.MOVED)))
+
+
+@pytest.mark.parametrize(
+    ("name", "ended", "journal"),
+    [
+        (
+            "refused_here",
+            Ok(1),
+            FrozenList(((0, Place.IN_PLACE), (1, Place.IN_PLACE))),
+        ),
+        (
+            "sent_partly",
+            lost_in("sent_partly", loss=Loss.PARTIAL_SEND, status=-SIGKILL),
+            IN_PLACE_ONLY,
+        ),
+        (
+            "exiting_before",
+            lost_in("exiting_before", loss=Loss.NO_REPLY, status=EXIT_STATUS),
+            IN_PLACE_ONLY,
+        ),
+        (
+            "exiting_after",
+            lost_in("exiting_after", loss=Loss.NO_REPLY, status=EXIT_STATUS),
+            RAN_IN_A_WORKER,
+        ),
+        (
+            "unencodable",
+            lost_in(
+                "unencodable", loss=Loss.UNENCODABLE_RESULT, status=-SIGKILL
+            ),
+            RAN_IN_A_WORKER,
+        ),
+        (
+            "malformed",
+            lost_in("malformed", loss=Loss.MALFORMED_REPLY, status=-SIGKILL),
+            RAN_IN_A_WORKER,
+        ),
+        ("cancelled", Ok(-1), RAN_IN_A_WORKER),
+    ],
+)
+def test_a_moved_call_runs_in_place_only_after_the_worker_refuses_it(
+    name: str,
+    ended: object,
+    journal: Sequence[tuple[int, Place]],
+    lost: Mapping[str, str],
+) -> None:
+    decoded = decoded_json(lost.get(name, ""), Lost)
+    assert isinstance(decoded, Ok)
+    found = decoded.value
+    assert (found.ended, found.journal, found.later) == (
+        repr(ended),
+        journal,
+        Place.MOVED,
+    )
+
+
+def test_a_worker_lost_during_each_ends_the_run_with_its_exit_status(
+    lost: Mapping[str, str],
+) -> None:
+    ended = lost_in("exiting_after", loss=Loss.NO_REPLY, status=EXIT_STATUS)
+    assert lost.get("each") == repr((Ok(ended), True))

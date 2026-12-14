@@ -100,11 +100,6 @@ def worker_pid(main: int) -> int:
     return getpid()
 
 
-def made_later(main: int) -> Callable[[], Place]:
-    found = where(main)
-    return lambda: found
-
-
 def where_later(main: int) -> Effect[Place, Never]:
     return settled(Ok(where(main)))
 

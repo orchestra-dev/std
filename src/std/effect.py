@@ -15,12 +15,22 @@ from asyncio import (
 from collections.abc import Mapping
 from contextlib import AbstractAsyncContextManager
 from contextvars import ContextVar
+from enum import StrEnum, auto
 from functools import partial, wraps
 from itertools import chain
 from operator import attrgetter
 from secrets import token_hex
 from time import time_ns
-from typing import Final, Never, Protocol, Self, TypeIs, final, overload
+from typing import (
+    Final,
+    Never,
+    Protocol,
+    Self,
+    TypeIs,
+    final,
+    overload,
+    override,
+)
 lazy from asyncio import Task
 lazy from collections.abc import (
     AsyncGenerator,
@@ -53,7 +63,7 @@ from std._scope import (
     within,
 )
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
-from std.record import record, stateful
+from std.record import error, record, stateful
 from std.result import Defect, Err, Ok, Partition, Result, failing, outcome
 from std.schedule import RandomPort, Schedule
 
@@ -67,6 +77,29 @@ class TimedOut:
 @final
 @record
 class Cancelled: ...
+
+
+class Loss(StrEnum):
+    PARTIAL_SEND = auto()
+    NO_REPLY = auto()
+    MALFORMED_REPLY = auto()
+    UNENCODABLE_RESULT = auto()
+
+
+@final
+@error
+class MovedStepError(Exception):
+    step: str
+    loss: Loss
+    status: int | None
+
+    @override
+    def __str__(self) -> str:
+        return (
+            f"{self.step} ran on another core and its outcome is lost"
+            f" ({self.loss}, worker exit status {self.status}); it is not run"
+            " again, since it may already have run"
+        )
 
 
 type Exit[T, E] = Result[T, E] | Defect | Cancelled

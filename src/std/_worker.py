@@ -35,6 +35,10 @@ class Refused: ...
 
 
 @final
+class Unencodable: ...
+
+
+@final
 class Preparation:
     __slots__: Sequence[str] = ("data",)
 
@@ -42,13 +46,13 @@ class Preparation:
         self.data: Final = data
 
 
-type Answer = Returned | Raised | Refused
+type Answer = Returned | Raised | Refused | Unencodable
 
 
 def _returned(call: Callable[[], object], *, began: float) -> Answer:
     found = call()
     if isinstance(found, Effect):
-        return Refused()
+        return Unencodable()
     return Returned(found=found, seconds=thread_time() - began)
 
 
@@ -95,4 +99,4 @@ def served(arguments: Sequence[str]) -> None:
     _ = catching(Exception)(_prepared)(requests)
     while (answer := _next_answer(requests)) is not None:
         if not sent(replies, answer):
-            replies.send(Refused())
+            replies.send(Unencodable())

@@ -4,7 +4,6 @@ from functools import partial
 from operator import ne
 from os import getpid, kill
 from pathlib import Path
-from signal import SIGKILL
 from sys import addaudithook, stdout
 from tracemalloc import Filter, start, stop, take_snapshot
 from typing import Final, Never, final
@@ -27,6 +26,7 @@ from std.result import Err, Ok, Result
 from std.runtime import TestClock, reserved_cores, run
 from std.schedule import Spaced, Times
 from std.stream import scoped, streamed
+from tests.lost_steps import children, killed_until_ended
 from tests.moved_steps import (
     WORK,
     Cancelling,
@@ -35,7 +35,6 @@ from tests.moved_steps import (
     Replaced,
     Working,
     logged,
-    made_later,
     moving,
     nested,
     raised,
@@ -72,13 +71,11 @@ def moved(found: Place) -> bool:
 
 
 @do
-def warmed[T, E](flow: Effect[T, E], *, main: int) -> Steps[T, E, Random]:
+def warmed[T, E](
+    flow: Effect[T, E, Random], *, main: int
+) -> Steps[T, E, Random]:
     _ = yield from (settled(Ok(main)) >> where).repeated(WARMING, until=moved)
     return (yield from flow)
-
-
-def called(found: Callable[[], Place]) -> Place:
-    return found()
 
 
 def where_in_main(main: int) -> Place:
@@ -136,7 +133,6 @@ def flows(main: int) -> FrozenOrderedDict[str, Effect[object, object]]:
             "value that crosses after one that can't",
             crossing_after_one_that_cannot(main),
         ),
-        ("result that can't cross", start >> made_later >> called),
         ("module that can't import", start >> where_imported_here),
         (
             "stream each",
@@ -165,7 +161,7 @@ def worker_gone(main: int) -> bool:
 
 @effect
 async def killed(pid: int) -> Result[int, Never]:
-    kill(pid, SIGKILL)
+    killed_until_ended(frozenset((pid,)))
     return await sleep(0, Ok(pid))
 
 
@@ -328,14 +324,6 @@ def bytes_held(steps: Sequence[Callable[[int], int]]) -> int:
 def limited_under_test_clock(main: int) -> Result[Exit[Place, object], Never]:
     flow = (settled(Ok(main)) >> where).limited(seconds=1)
     return run(warmed(twice(flow), main=main), clock=TestClock())
-
-
-def children(main: int) -> frozenset[int]:
-    listed = (
-        found.read_text(encoding="ascii").split()
-        for found in Path(f"/proc/{main}/task").glob("*/children")
-    )
-    return frozenset(int(pid) for pids in listed for pid in pids)
 
 
 def held() -> Effect[int, Never]:
