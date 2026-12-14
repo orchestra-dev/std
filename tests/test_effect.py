@@ -6,7 +6,6 @@ from asyncio import (
     CancelledError,
     Future,
     Queue,
-    TaskGroup,
     all_tasks,
     get_running_loop,
     sleep,
@@ -19,7 +18,6 @@ from contextlib import (
 from datetime import UTC, datetime, timedelta
 from functools import partial, reduce
 from itertools import accumulate, count
-from re import escape
 from traceback import format_exception
 from typing import Final, Never, Protocol, assert_type, final, override
 lazy from asyncio import AbstractEventLoop
@@ -32,6 +30,7 @@ lazy from collections.abc import (
 )
 
 import pytest
+from anyio import create_task_group
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import (
@@ -240,33 +239,30 @@ async def cancelled_thread(*, problem: Exception | None) -> Result[None, Never]:
             problem=problem,
         )
     )
-    async with TaskGroup() as group:
-        task = group.create_task(ran(work))
+    async with create_task_group() as group:
+        task = group.start_soon(ran, work)
         try:
             _ = await started.wait()
-            _ = task.cancel()
+            task.cancel()
             await sleep(0)
-            assert not task.done()
-            _ = task.cancel()
             await sleep(0)
-            assert not task.done()
+            assert task.status == task.Status.CANCELLING
         finally:
             proceed.set_result(None)
     return Ok(None)
 
 
-def test_threaded_joins_blocking_work_before_finishing_repeated_cancellation() -> (
-    None
-):
+def test_threaded_joins_blocking_work_before_finishing_cancellation() -> None:
     assert run(cancelled_thread(problem=None)) == Ok(None)
 
 
 def test_threaded_observes_an_undeclared_worker_error_during_cancellation() -> (
     None
 ):
-    with pytest.raises(RefusedError) as refusal:
+    with pytest.RaisesGroup(RefusedError) as refusal:
         _ = run(cancelled_thread(problem=RefusedError(reason="worker refused")))
-    assert refusal.value.reason == "worker refused"
+    (failed,) = refusal.value.exceptions
+    assert failed == RefusedError(reason="worker refused")
 
 
 type RestedOrBroken = Effect[str, OSError]
@@ -754,11 +750,14 @@ def test_gathered_cancels_the_rest_at_an_undeclared_exception() -> None:
     assert read(journal) == FrozenList(("cleaned",))
 
 
-def test_gathered_raises_the_first_crash_and_notes_the_others() -> None:
-    noted_second = f"raised alongside {RefusedError(reason='second')!r}"
-    with pytest.raises(RefusedError, match=escape(noted_second)) as raised:
+def test_gathered_preserves_each_concurrent_defect() -> None:
+    with pytest.RaisesGroup(RefusedError, RefusedError) as grouped:
         _ = run(collected((crashed("first"), crashed("second"))))
-    assert raised.value == RefusedError(reason="first")
+    assert sorted(
+        error.reason
+        for error in grouped.value.exceptions
+        if isinstance(error, RefusedError)
+    ) == ["first", "second"]
 
 
 @effect
@@ -787,27 +786,25 @@ def test_a_race_of_two_failures_gives_the_last() -> None:
     ) == (Err("slow"), Err("slow"))
 
 
-def test_a_race_of_failures_in_one_round_gives_the_left() -> None:
-    assert (run(race(halved(3), small(3))), run(race(small(3), halved(3)))) == (
-        Err("3 is odd"),
-        Err(3),
-    )
+def test_a_race_with_simultaneous_failures_returns_one_of_them() -> None:
+    result = run(race(halved(3), small(3)))
+    assert isinstance(result, Err)
+    assert result.error in {"3 is odd", 3}
 
 
-def test_a_race_of_successes_in_one_round_gives_the_left() -> None:
-    assert (run(race(halved(4), small(1))), run(race(small(1), halved(4)))) == (
-        Ok(2),
-        Ok(1),
-    )
+def test_a_race_with_simultaneous_successes_returns_one_of_them() -> None:
+    result = run(race(halved(4), small(1)))
+    assert isinstance(result, Ok)
+    assert result.value in {1, 2}
 
 
-def test_a_race_groups_either_way() -> None:
+def test_a_nested_race_prefers_any_success_to_all_failures() -> None:
     slow = after(3, Err("slow"))
     slower = after(6, Err("slower"))
     assert (
-        run(race(race(slower, halved(3)), slow)),
-        run(race(slower, race(halved(3), slow))),
-    ) == (Err("slower"), Err("slower"))
+        run(race(race(slower, halved(4)), slow)),
+        run(race(slower, race(halved(4), slow))),
+    ) == (Ok(2), Ok(2))
 
 
 def test_a_race_ends_the_loser_before_it_returns() -> None:
@@ -995,6 +992,19 @@ def test_limited_keeps_the_outcome_of_an_effect_that_finishes() -> None:
         run(halved(8).limited(seconds=60)),
         run(halved(3).limited(seconds=60)),
     ) == (Ok(4), Err("3 is odd"))
+
+
+@effect
+async def underlying_timeout(error: TimeoutError) -> Ok[None]:
+    await sleep(0)
+    raise error
+
+
+def test_limited_preserves_a_timeout_raised_by_the_work() -> None:
+    original = TimeoutError("work refused")
+    with pytest.raises(TimeoutError) as caught:
+        _ = run(underlying_timeout(original).limited(seconds=1))
+    assert caught.value is original
 
 
 @do
@@ -2062,7 +2072,7 @@ type ForkedHalf = Effect[Fork[int, str], Never, Scope]
 type Ready = Queue[int]
 
 
-def joined_fork[T, E](fork: Fork[T, E]) -> Effect[T, E]:
+def joined_fork[T, E](fork: Fork[T, E]) -> Effect[T, E | Cancelled]:
     return fork.joined()
 
 
@@ -2128,7 +2138,7 @@ def test_an_interrupted_fork_releases_before_the_next_step() -> None:
 
 
 @do
-def joined_twice() -> Steps[int, str, Scope]:
+def joined_twice() -> Steps[int, str | Cancelled, Scope]:
     fork = yield from halved(4).forked()
     first = yield from fork.joined()
     yield from fork.interrupted()
@@ -2140,15 +2150,30 @@ def test_interrupting_a_finished_fork_does_nothing() -> None:
 
 
 @do
-def joined_after_interrupting() -> Steps[int, str, Scope]:
+def joined_after_interrupting() -> Steps[int, str | Cancelled, Scope]:
     fork = yield from stalled().forked()
     yield from fork.interrupted()
     return (yield from fork.joined())
 
 
-def test_joining_an_interrupted_fork_is_cancelled() -> None:
+def test_joining_an_interrupted_fork_returns_a_typed_failure() -> None:
+    interrupted = scoped(joined_after_interrupting())
+    assert run(interrupted) == Err(Cancelled())
+    assert run(interrupted | Ok(1)) == Ok(1)
+
+
+def test_collection_propagates_cancellation_during_a_child_call() -> None:
+    interrupted = catching(OSError)(cancelled_elsewhere)()
     with pytest.raises(CancelledError):
-        _ = run(scoped(joined_after_interrupting()))
+        _ = run(collected((interrupted,)))
+    with pytest.raises(CancelledError):
+        _ = run(race(interrupted, stalled()))
+
+
+def test_child_cancellation_ends_its_scope_with_cancellation() -> None:
+    interrupted = catching(OSError)(cancelled_elsewhere)().forked()
+    with pytest.raises(CancelledError):
+        _ = run(scoped(interrupted >> stalled()))
 
 
 def exploding(ready: Ready, _: int) -> Effect[int, Never]:

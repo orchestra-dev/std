@@ -1,4 +1,4 @@
-from asyncio import Queue, sleep
+from asyncio import Event, Queue, sleep
 from collections.abc import AsyncGenerator, Callable, Sequence
 from functools import partial
 from operator import add
@@ -6,10 +6,12 @@ from pathlib import Path
 from typing import Never, assert_type, final
 
 import pytest
+from anyio import EndOfStream, move_on_after
 
 from std.collections import FrozenList
 from std.consumers import collect, drain, fold
 from std.effect import (
+    Cancelled,
     Clock,
     Effect,
     Failed,
@@ -136,9 +138,7 @@ type Numbers = Stream[int, Unreadable | str]
 type Recovered = Stream[int, Never]
 type UnreadableOnly = Stream[int, Unreadable]
 type TextFailing = Stream[int, str]
-type Paired = Stream[tuple[int, str], Unreadable | str]
 type Merged = Stream[int | str, Unreadable | str]
-type PairedHalves = Stream[tuple[int, int], Unreadable | str]
 type Shown = Stream[int | str, Never]
 type Settled = Stream[int | Unreadable | str, Never]
 type Refused = Stream[int, Unreadable | str | int]
@@ -164,8 +164,6 @@ def test_steps_join_the_failures_and_services_of_each_part() -> None:
     _ = assert_type(flow | none_left, Recovered)
     _ = assert_type(flow.on(str) | zero, UnreadableOnly)
     _ = assert_type(flow.on(Unreadable) | none_left, TextFailing)
-    _ = assert_type(flow & lines(journal, 3), Paired)
-    _ = assert_type(flow & halved(2), PairedHalves)
     _ = assert_type((flow + parsed("1")), Numbers)
     _ = assert_type(flow | repr, Shown)
     _ = assert_type(flow + lines(journal, 3), Merged)
@@ -281,15 +279,9 @@ def test_every_stream_ends_at_its_first_failure_and_closes_its_source(
     ending: Ending, expected: Sequence[object]
 ) -> None:
     journal: Journal = Queue()
-    built = (
-        Stream(partial(bad_in_the_middle, journal)),
-        stream(bad_in_the_middle)(journal),
-    )
-    assert (
-        tuple(run(ending(found) ^ collect()) for found in built)
-        == (Ok(FrozenList(expected)),) * 2
-    )
-    assert read(journal) == FrozenList(("closed", "closed"))
+    found = stream(bad_in_the_middle)(journal)
+    assert run(ending(found) ^ collect()) == Ok(FrozenList(expected))
+    assert read(journal) == FrozenList(("closed",))
 
 
 def test_each_run_starts_the_stream_again() -> None:
@@ -396,21 +388,6 @@ def _noted(seen: Journal, value: object) -> Ok[None]:
     return Ok(None)
 
 
-def test_both_pair_values_until_the_shorter_stream_ends() -> None:
-    journal: Journal = Queue()
-    paired = lines(journal, 3) & streamed((10, 20))
-    assert run(paired ^ collect()) == Ok(FrozenList((("0", 10), ("1", 20))))
-    assert read(journal) == FrozenList(("read 0", "read 1", "read 2", "closed"))
-
-
-def test_both_end_at_the_failure_of_either_side() -> None:
-    journal: Journal = Queue()
-    assert run(
-        (streamed((1, 2)) & (lines(journal, 10) >> parsed)) ^ collect()
-    ) == Ok(FrozenList(((1, 0), (2, 1))))
-    assert run((streamed(range(9)) & halved(3)) ^ collect()) == Err("3 is odd")
-
-
 def test_union_gives_each_value_as_soon_as_either_side_produces_it() -> None:
     journal: Journal = Queue()
     merged = ticks(journal, "a", every=1, total=3) + ticks(
@@ -447,16 +424,175 @@ def test_union_keeps_the_cancellation_of_its_consumer() -> None:
     assert set(read(journal)) == {"closed a", "closed b"}
 
 
+def test_union_waits_for_registered_cleanup_when_its_scope_is_cancelled() -> (
+    None
+):
+    started = Event()
+    cleaned = Event()
+
+    @stream
+    async def source() -> AsyncGenerator[Result[int, Never]]:
+        started.set()
+        yield await sleep(10, Ok(1))
+
+    @effect
+    async def cleanup() -> Ok[None]:
+        await sleep(0)
+        return Ok(cleaned.set())
+
+    @effect
+    async def observe_cancelled_scope() -> Ok[None]:
+        with move_on_after(1) as limit:
+            _ = await (
+                (source().ensuring(cleanup()) + streamed(())) ^ collect()
+            )
+        assert limit.cancel_called
+        assert started.is_set()
+        assert cleaned.is_set()
+        return Ok(None)
+
+    assert run(observe_cancelled_scope(), clock=TestClock()) == Ok(None)
+
+
+def test_paused_union_keeps_at_most_one_undelivered_item_per_source() -> None:
+    journal: Journal = Queue()
+
+    @effect
+    async def paused() -> Result[FrozenList[str], Never]:
+        merged = endless(journal, "left") + endless(journal, "right")
+        async with merged.subscribed() as items:
+            _ = await anext(items)
+            await sleep(1)
+            return Ok(read(journal))
+
+    seen = run(paused(), clock=TestClock()).value
+    assert set(seen) in (
+        {"left 0", "left 1", "right 0"},
+        {"left 0", "right 0", "right 1"},
+    )
+    assert set(read(journal)) == {"closed left", "closed right"}
+
+
+def test_early_stop_closes_nested_unions_after_flattening() -> None:
+    journal: Journal = Queue()
+
+    def paired(number: int) -> Stream[int]:
+        return (
+            endless(journal, "left") + endless(journal, "right")
+        ) >> partial(add, number)
+
+    source = (streamed((1,)) + streamed((2,))) >> paired
+    assert len(run(source.taken(1) ^ collect()).value) == 1
+    assert {"closed left", "closed right"} <= set(read(journal))
+
+
+def test_flattened_union_can_be_pulled_under_a_local_cancel_scope() -> None:
+    journal: Journal = Queue()
+
+    def nested(_: int) -> Stream[int]:
+        return endless(journal, "left") + endless(journal, "right")
+
+    @effect
+    async def one() -> Result[int, Never]:
+        async with (streamed((1,)) >> nested).subscribed() as items:
+            with move_on_after(1):
+                return await anext(items)
+        return Ok(-1)
+
+    assert run(one(), clock=TestClock()) == Ok(0)
+    assert {"closed left", "closed right"} <= set(read(journal))
+
+
+def test_closing_a_subscription_joins_a_producer_after_pull_timeout() -> None:
+    cleaned = Event()
+
+    @stream
+    async def source() -> AsyncGenerator[Result[int, Never]]:
+        yield await sleep(10, Ok(1))
+
+    @effect
+    async def cleanup() -> Ok[None]:
+        await sleep(0)
+        return Ok(cleaned.set())
+
+    @effect
+    async def stop() -> Ok[None]:
+        async with source().ensuring(cleanup()).subscribed() as items:
+            with move_on_after(1) as limit:
+                _ = await anext(items)
+            assert limit.cancel_called
+        assert cleaned.is_set()
+        return Ok(None)
+
+    bounded = stop().limited(seconds=5)
+    assert run(bounded, clock=TestClock()) == Ok(None)
+
+
+def test_subscription_propagates_a_sources_transport_failure() -> None:
+    failure = EndOfStream()
+
+    @stream
+    async def broken() -> AsyncGenerator[Result[int, Never]]:
+        yield await sleep(0, Ok(1))
+        raise failure
+
+    with pytest.raises(EndOfStream) as raised:
+        _ = run(broken().limited(seconds=1) ^ collect(), clock=TestClock())
+    assert raised.value is failure
+
+
+def test_stream_limit_preserves_an_upstream_timeout_defect() -> None:
+    problem = TimeoutError()
+
+    @effect
+    async def defective(_: int) -> Ok[int]:
+        await sleep(0)
+        raise problem
+
+    limited = (streamed((1,)) >> defective).limited(seconds=1)
+    with pytest.raises(TimeoutError) as crash:
+        _ = run(limited ^ collect(), clock=TestClock())
+    assert crash.value is problem
+
+
 def test_union_raises_an_undeclared_exception_as_itself() -> None:
     with pytest.raises(BrokenError) as raised:
         _ = run((crashing() + streamed((5,))) ^ collect())
     assert raised.value == BrokenError(reason="crashed")
 
 
+def contains_defect(wanted: BrokenError, found: BrokenError) -> bool:
+    return found is wanted
+
+
 def test_union_preserves_both_producer_defects() -> None:
-    with pytest.raises(BrokenError, match="raised alongside") as raised:
-        _ = run((crashing() + crashing()) ^ collect())
-    assert raised.value == BrokenError(reason="crashed")
+    ready = Event()
+    started = Event()
+    failures = (BrokenError(reason="left"), BrokenError(reason="right"))
+
+    @stream
+    async def waiting() -> AsyncGenerator[Result[int, Never]]:
+        started.set()
+        yield await sleep(10, Ok(1))
+
+    @stream
+    async def later() -> AsyncGenerator[Result[int, Never]]:
+        _ = await started.wait()
+        ready.set()
+        yield await sleep(10, Ok(2))
+
+    @effect
+    async def fail(error: BrokenError) -> Result[None, Never]:
+        _ = await ready.wait()
+        raise error
+
+    left, right = failures
+    merged = waiting().ensuring(fail(left)) + later().ensuring(fail(right))
+    with pytest.RaisesGroup(
+        pytest.RaisesExc(BrokenError, check=partial(contains_defect, left)),
+        pytest.RaisesExc(BrokenError, check=partial(contains_defect, right)),
+    ):
+        _ = run(merged.taken(1) ^ collect(), clock=TestClock())
 
 
 def test_limited_ends_with_timed_out_after_its_total_pull_time() -> None:
@@ -651,17 +787,17 @@ def test_scoped_still_scopes_an_effect() -> None:
     assert read(journal) == FrozenList(("open one", "close one"))
 
 
-def _joined_fork(fork: Fork[int, str]) -> Effect[int, str]:
+def _joined_fork(fork: Fork[int, str]) -> Effect[int, str | Cancelled]:
     return fork.joined()
 
 
-def _forked_half(number: int) -> Effect[int, str, Scope]:
+def _forked_half(number: int) -> Effect[int, str | Cancelled, Scope]:
     return halved(number).forked() >> _joined_fork
 
 
 def test_forked_works_inside_a_scoped_stream() -> None:
     flow = scoped(streamed((2, 4)) >> _forked_half)
-    _ = assert_type(flow, TextFailing)
+    _ = assert_type(flow, ScopedHalf)
     assert run(flow ^ collect()) == Ok(FrozenList((1, 2)))
 
 
@@ -749,14 +885,14 @@ def test_traced_ends_with_a_defect_when_the_stream_crashes() -> None:
 
 @effect
 async def pulled_by_hand() -> Result[None, Never]:
-    pulled = (streamed(range(3)) >> step_doubled).traced("stream").pulled()
+    flow = (streamed(range(3)) >> step_doubled).traced("stream")
     _ = await annotated({"before": True})
-    _ = await anext(pulled)
-    _ = await annotated({"between.1": True})
-    _ = await anext(pulled)
-    _ = await annotated({"between.2": True})
-    _ = await doubled(0).traced("consumer")
-    await pulled.aclose()
+    async with flow.subscribed() as items:
+        _ = await anext(items)
+        _ = await annotated({"between.1": True})
+        _ = await anext(items)
+        _ = await annotated({"between.2": True})
+        _ = await doubled(0).traced("consumer")
     return await annotated({"after": True})
 
 
@@ -821,6 +957,8 @@ def test_traced_ends_cancelled_when_its_consumer_is_cancelled() -> None:
     (traced,) = named(FrozenList((spans.get_nowait(),)), "stream")
     assert traced.attributes.get("std.cancelled") is True
 
+
+type ScopedHalf = Stream[int, str | Cancelled]
 
 type FileLines = Stream[str, OSError]
 

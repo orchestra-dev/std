@@ -4,7 +4,9 @@ version = "0.1.0"
 description = "Our curated Python standard library, modelled on Effect"
 readme = "README.md"
 requires-python = ">=3.15"
-dependencies = []
+dependencies = [
+    "anyio>=4.16,<5",
+]
 
 [project.optional-dependencies]
 shell = ["pydantic>=2.13", "tomli-w>=1.2"]
@@ -30,7 +32,7 @@ root_package = "std"
 name = "decoding builds on results and schemas, which build on records and the collections"
 type = "layers"
 containers = ["std"]
-layers = ["command", "consumers", "runtime | telemetry | stream", "_workers", "_worker | _cores", "files", "_reads", "decode | effect", "_scope | _consume", "_placement", "result | schema | schedule", "record", "_pydantic | _error_parts", "collections"]
+layers = ["command", "consumers", "runtime | telemetry | stream", "_workers", "_cores", "files", "_reads", "decode | effect", "_scope | _consume", "_placement", "result | schema | schedule", "record", "_pydantic | _error_parts", "collections"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]

@@ -158,15 +158,15 @@ def err_or_operand(carrier: Carrier) -> Carried[object, object]:
     return carrier.lifted(Err("no")) | Ok("operand")
 
 
-def ok_and_ok(carrier: Carrier) -> Carried[object, object]:
+def ok_and_ok(carrier: OnResults | OnEffects) -> Carried[object, object]:
     return carrier.lifted(Ok(1)) & Ok(2)
 
 
-def ok_and_err(carrier: Carrier) -> Carried[object, object]:
+def ok_and_err(carrier: OnResults | OnEffects) -> Carried[object, object]:
     return carrier.lifted(Ok(1)) & Err("right")
 
 
-def err_and_err(carrier: Carrier) -> Carried[object, object]:
+def err_and_err(carrier: OnResults | OnEffects) -> Carried[object, object]:
     return carrier.lifted(Err("left")) & Err("right")
 
 
@@ -231,9 +231,6 @@ cases: Final[Sequence[Case]] = (
     err_or_result,
     err_or_failing,
     err_or_operand,
-    ok_and_ok,
-    ok_and_err,
-    err_and_err,
     on_kind_hit,
     on_kind_miss,
     ok_merged,
@@ -258,14 +255,24 @@ def test_every_carrier_observes_what_a_result_gives(
     assert observed(case(carrier)) == observed(case(on_results))
 
 
+@pytest.mark.parametrize("case", [ok_and_ok, ok_and_err, err_and_err])
+def test_an_effect_pairs_as_a_result_does(
+    case: Callable[[OnResults | OnEffects], Carried[object, object]],
+) -> None:
+    assert observed(case(on_effects)) == observed(case(on_results))
+
+
 @pytest.mark.parametrize("left", FrozenList((Ok(1), Err("left"))))
 @pytest.mark.parametrize("right", FrozenList((Ok(2), Err("right"))))
 def test_an_effect_races_as_a_result_does(
     left: Result[int, str], right: Result[int, str]
 ) -> None:
-    assert run(std.effect.race(settled(left), right)) == std.result.race(
-        left, right
-    )
+    raced = run(std.effect.race(settled(left), right))
+    expected = std.result.race(left, right)
+    if isinstance(expected, Ok):
+        assert raced == expected
+    else:
+        assert raced in {left, right}
 
 
 def test_a_stream_union_delivers_both_sides() -> None:

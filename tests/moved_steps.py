@@ -28,15 +28,6 @@ class Report:
 
 @final
 @record
-class Cancelling:
-    ended: str
-    killed: int
-    following: FrozenList[Place]
-    replaced: bool
-
-
-@final
-@record
 class Replaced:
     following: Place
     later: Place
