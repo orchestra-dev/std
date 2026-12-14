@@ -32,7 +32,7 @@ from signal import SIGKILL
 from sys import executable, path
 from time import CLOCK_MONOTONIC, perf_counter
 from types import FunctionType, MethodType
-from typing import Final, Never, TypeIs, final
+from typing import Final, TypeIs, final
 lazy from collections.abc import Awaitable, Callable, Mapping, Sequence
 
 from std._cores import held_slots
@@ -55,6 +55,7 @@ from std._worker import (
     Refused,
     Returned,
     Unencodable,
+    raised_in_worker,
     sent,
     served,
 )
@@ -250,14 +251,14 @@ def _named(step: object) -> str:
             return type(step).__qualname__
 
 
-def _answer_in(
-    replied: Result[object, Exception],
-) -> Returned | Raised | Refused | Loss:
+def _answer_in[T](
+    replied: Result[object, Exception], /, *, call: Callable[[], T]
+) -> Returned[T] | Raised | Refused | Loss:
     match replied:
-        case Ok(Returned(found=found) as answer) if not isinstance(
-            found, Effect
-        ):
-            return answer
+        case Ok(
+            Returned(found=object() as found, seconds=float() as seconds)
+        ) if _returned_by(found, call):
+            return Returned(found=found, seconds=seconds)
         case Ok(Raised() | Refused() as answer):
             return answer
         case Ok(Unencodable()):
@@ -268,7 +269,7 @@ def _answer_in(
             return Loss.MALFORMED_REPLY
 
 
-def _returned_by[T](found: object, _step: Callable[[Never], T], /) -> TypeIs[T]:
+def _returned_by[T](found: object, _call: Callable[[], T], /) -> TypeIs[T]:
     return not isinstance(found, Effect)
 
 
@@ -409,14 +410,12 @@ class Workers:
         if isinstance(answer, Refused) and not _crosses(step):
             placement.staying |= {key}
         match answer:
-            case Returned(found=found, seconds=seconds) if _returned_by(
-                found, step
-            ):
+            case Returned(found=found, seconds=seconds):
                 placement.sampled(key, seconds)
                 return found
-            case Raised(raised=raised, seconds=seconds):
+            case Raised(seconds=seconds) as raised:
                 placement.sampled(key, seconds)
-                raise raised
+                raise raised_in_worker(raised)
             case _:
                 return placement.measured(given, step=step, key=key)
 
@@ -521,9 +520,9 @@ class Workers:
             case _:
                 return 0
 
-    async def _asked(
-        self, worker: _Worker, *, call: Callable[[], object], step: str
-    ) -> Returned | Raised | Refused:
+    async def _asked[T](
+        self, worker: _Worker, *, call: Callable[[], T], step: str
+    ) -> Returned[T] | Raised | Refused:
         match self._sending(worker, call=call):
             case Refused() as refused:
                 return refused
@@ -536,7 +535,7 @@ class Workers:
         except CancelledError:
             _ = self._retired(worker)
             raise
-        match _answer_in(replied):
+        match _answer_in(replied, call=call):
             case Loss() as loss:
                 raise self._lost(worker, step=step, loss=loss)
             case answer:

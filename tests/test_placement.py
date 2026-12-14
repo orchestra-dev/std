@@ -14,7 +14,7 @@ from std.decode import decoded_json
 from std.effect import TimedOut
 from std.result import Defect, Err, Ok
 from std.runtime import NestedRunError, run
-from tests.losing import Lost
+from tests.losing import Lost, Raising
 from tests.lost_steps import EXIT_STATUS
 from tests.moved_steps import (
     WORK,
@@ -406,6 +406,13 @@ RAN_IN_A_WORKER: Final = FrozenList(((0, Place.IN_PLACE), (1, Place.MOVED)))
             lost_in("malformed", loss="malformed_reply", status=-SIGKILL),
             RAN_IN_A_WORKER,
         ),
+        (
+            "raised_unpicklable",
+            lost_in(
+                "raised_unpicklable", loss="unencodable_result", status=-SIGKILL
+            ),
+            RAN_IN_A_WORKER,
+        ),
         ("cancelled", "Ok(-1)", RAN_IN_A_WORKER),
     ],
 )
@@ -430,3 +437,28 @@ def test_a_worker_lost_during_each_ends_the_run_with_its_exit_status(
 ) -> None:
     ended = lost_in("exiting_after", loss="no_reply", status=EXIT_STATUS)
     assert lost.get("each") == f"(Ok({ended}), True)"
+
+
+@pytest.mark.parametrize(
+    ("step", "raised"),
+    [
+        ("refusing", repr(("refusing refused with 1", "refusing", 1))),
+        (
+            "missing",
+            repr(("FileNotFoundError", "[Errno 2] missing: 'missing'")),
+        ),
+    ],
+)
+def test_a_moved_step_ends_in_the_exception_it_raises_as_in_place(
+    step: str, raised: str, lost: Mapping[str, str]
+) -> None:
+    decoded = decoded_json(lost.get(f"raising {step}", ""), Raising)
+    assert isinstance(decoded, Ok)
+    found = decoded.value
+    assert (
+        found.raised,
+        lost.get(f"raising {step} in place"),
+        found.journal,
+        found.workers_kept,
+        found.later,
+    ) == (raised, raised, RAN_IN_A_WORKER, True, Place.MOVED)

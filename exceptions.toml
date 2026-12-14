@@ -32,3 +32,13 @@ reason = "third-party-shape: pydantic calls __get_pydantic_core_schema__ with th
 path = "src/std/_pydantic.py"
 rule = "B010"
 reason = "third-party-shape: pydantic reads a class's config only from its __pydantic_config__ attribute, so configured, which record and keyed share, must set it on the decorated class; B010's suggested assignment fails no-reflection and basedpyright"
+
+[[exception]]
+path = "src/std/_error_parts.py"
+rule = "no-reflection"
+reason = "third-party-shape: rebuilt makes an exception whose __init__ doesn't take its own args, so it creates the instance through the class's __new__ and skips __init__, as pickle does; copyreg's __newobj__, pickle's helper for that step, has no type in typeshed, and super().__new__ binds only the defining class"
+
+[[exception]]
+path = "src/std/_error_parts.py"
+rule = "namespaces-are-declared"
+reason = "third-party-shape: a step may raise any exception class, whose attributes std can't declare, so error_parts copies the instance's whole __dict__ and rebuilt restores it, as pickle does for an exception"

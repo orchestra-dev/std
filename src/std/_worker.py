@@ -1,3 +1,4 @@
+from copy import copy
 from enum import StrEnum, auto
 from functools import partial
 from multiprocessing.connection import Connection
@@ -6,6 +7,7 @@ from time import thread_time
 from typing import Final, final, override
 lazy from collections.abc import Callable, Mapping, Sequence
 
+from std._error_parts import ErrorParts, error_parts, rebuilt
 from std._placement import in_worker
 from std.effect import Effect
 from std.record import error
@@ -38,10 +40,10 @@ class MovedStepError(Exception):
 
 
 @final
-class Returned:
+class Returned[T = object]:
     __slots__: Sequence[str] = ("found", "seconds")
 
-    def __init__(self, *, found: object, seconds: float) -> None:
+    def __init__(self, *, found: T, seconds: float) -> None:
         self.found: Final = found
         self.seconds: Final = seconds
 
@@ -50,9 +52,19 @@ class Returned:
 class Raised:
     __slots__: Sequence[str] = ("raised", "seconds")
 
-    def __init__(self, *, raised: Exception, seconds: float) -> None:
+    def __init__(
+        self, *, raised: Exception | ErrorParts[Exception], seconds: float
+    ) -> None:
         self.raised: Final = raised
         self.seconds: Final = seconds
+
+
+def raised_in_worker(answer: Raised) -> Exception:
+    match answer.raised:
+        case ErrorParts() as parts:
+            return rebuilt(parts)
+        case raised:
+            return raised
 
 
 @final
@@ -81,6 +93,15 @@ def _returned(call: Callable[[], object], *, began: float) -> Answer:
     return Returned(found=found, seconds=thread_time() - began)
 
 
+def _raised(raised: Exception, *, seconds: float) -> Raised | Unencodable:
+    if isinstance(catching(Exception)(copy)(raised), Ok):
+        return Raised(raised=raised, seconds=seconds)
+    parts = error_parts(raised)
+    if isinstance(catching(Exception)(partial(rebuilt, parts))(), Ok):
+        return Raised(raised=parts, seconds=seconds)
+    return Unencodable()
+
+
 def _answer_to(request: object) -> Answer:
     if not callable(request):
         return Refused()
@@ -89,7 +110,7 @@ def _answer_to(request: object) -> Answer:
         partial(_returned, request, began=began)
     )():
         case Err(raised):
-            return Raised(raised=raised, seconds=thread_time() - began)
+            return _raised(raised, seconds=thread_time() - began)
         case _:
             return answered.value
 

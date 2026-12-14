@@ -1,4 +1,5 @@
 from collections.abc import Callable, Collection
+from errno import ENOENT
 from os import _exit, getpid, kill
 from pathlib import Path
 from signal import SIGKILL
@@ -20,6 +21,14 @@ class Call:
     number: int
     main: int
     journal: str
+
+
+@final
+class RefusedError(Exception):
+    def __init__(self, path: str, code: int) -> None:
+        super().__init__(f"{path} refused with {code}")
+        self.path: Final = path
+        self.code: Final = code
 
 
 def unreadable() -> Never:
@@ -128,6 +137,14 @@ def malformed(call: Call) -> int | Unreadable:
     return call.number
 
 
+def raised_unpicklable(call: Call) -> int:
+    where = journaled(call)
+    _ = worked(WORK)
+    if where is Place.MOVED:
+        raise ValueError(number for number in range(1))
+    return call.number
+
+
 def sent_partly(given: Call | Cutting) -> int:
     match given:
         case Cutting(call=call):
@@ -139,4 +156,20 @@ def sent_partly(given: Call | Cutting) -> int:
 def held(call: Call) -> int:
     _ = journaled(call)
     _ = worked(HELD_WORK)
+    return call.number
+
+
+def refusing(call: Call) -> int:
+    _ = journaled(call)
+    _ = worked(WORK)
+    if call.number:
+        raise RefusedError(Path(call.journal).name, call.number)
+    return call.number
+
+
+def missing(call: Call) -> int:
+    _ = journaled(call)
+    _ = worked(WORK)
+    if call.number:
+        raise FileNotFoundError(ENOENT, "missing", Path(call.journal).name)
     return call.number

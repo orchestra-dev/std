@@ -8,16 +8,21 @@ from std.collections import FrozenList, FrozenOrderedDict
 from std.decode import encoded_json
 from std.effect import Effect, Exit, Random, Steps, do, each, settled
 from std.record import record
-from std.result import Ok
+from std.result import Defect, Ok
 from std.runtime import run
 from tests.lost_steps import (
     Call,
     Cutting,
+    RefusedError,
+    children,
     exiting_after,
     exiting_before,
     held,
     journal_entries,
     malformed,
+    missing,
+    raised_unpicklable,
+    refusing,
     sent_partly,
     unencodable,
 )
@@ -34,6 +39,15 @@ INPUTS: Final = 3
 class Lost:
     ended: str
     journal: FrozenList[tuple[int, Place]]
+    later: Place
+
+
+@final
+@record
+class Raising:
+    raised: str
+    journal: FrozenList[tuple[int, Place]]
+    workers_kept: bool
     later: Place
 
 
@@ -114,8 +128,51 @@ def each_over_three(folder: Path) -> str:
     return repr((found, once))
 
 
-def encoded(found: Lost) -> str:
-    text = encoded_json(found, schema=Lost)
+def described(ended: Exit[int, Never]) -> str:
+    match ended:
+        case Defect(exception=RefusedError(path=path, code=code) as refused):
+            return repr((str(refused), path, code))
+        case Defect(exception=exception):
+            return repr((type(exception).__name__, str(exception)))
+        case _:
+            return repr(ended)
+
+
+@do
+def raised_after(
+    step: Callable[[Call], int], *, first: Call, second: Call
+) -> Steps[Raising, Never, Random]:
+    _ = yield from settled(Ok(first)) >> step
+    before = children(first.main)
+    ended = yield from (settled(Ok(second)) >> step).exited()
+    kept = children(first.main) == before
+    later = yield from (settled(Ok(first.main)) >> where).repeated(
+        WARMING, until=moved
+    )
+    return Raising(
+        raised=described(ended),
+        journal=journal_entries(first),
+        workers_kept=kept,
+        later=later,
+    )
+
+
+def raising(step: Callable[[Call], int], *, folder: Path) -> str:
+    first = call(0, journal=folder / step.__name__)
+    second = call(1, journal=folder / step.__name__)
+    flow = raised_after(step, first=first, second=second)
+    found = run(warmed(flow, main=first.main), core_limit=CORE_LIMIT).value
+    return encoded(found, schema=Raising)
+
+
+def raising_in_place(step: Callable[[Call], int], *, folder: Path) -> str:
+    second = call(1, journal=folder / step.__name__)
+    flow = (settled(Ok(second)) >> step).exited()
+    return described(run(flow, core_limit=1).value)
+
+
+def encoded[T](found: T, *, schema: type[T]) -> str:
+    text = encoded_json(found, schema=schema)
     assert isinstance(text, Ok)
     return text.value
 
@@ -123,17 +180,29 @@ def encoded(found: Lost) -> str:
 def losing_report(folder: Path) -> str:
     found = FrozenOrderedDict((
         *(
-            (step.__name__, encoded(stepped(step, folder=folder)))
+            (step.__name__, encoded(stepped(step, folder=folder), schema=Lost))
             for step in (
                 refused_here,
                 exiting_before,
                 exiting_after,
                 unencodable,
                 malformed,
+                raised_unpicklable,
             )
         ),
-        ("sent_partly", encoded(partly_sent(folder))),
-        ("cancelled", encoded(cancelled(folder))),
+        ("sent_partly", encoded(partly_sent(folder), schema=Lost)),
+        ("cancelled", encoded(cancelled(folder), schema=Lost)),
+        *(
+            entry
+            for step in (refusing, missing)
+            for entry in (
+                (f"raising {step.__name__}", raising(step, folder=folder)),
+                (
+                    f"raising {step.__name__} in place",
+                    raising_in_place(step, folder=folder),
+                ),
+            )
+        ),
         ("each", each_over_three(folder)),
     ))
     text = encoded_json(found, schema=FrozenOrderedDict[str, str])
