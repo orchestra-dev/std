@@ -1,4 +1,5 @@
 from asyncio import AbstractEventLoop, Queue, get_running_loop, sleep
+from collections.abc import Mapping
 from functools import partial
 from string import hexdigits
 from traceback import format_exception
@@ -146,7 +147,7 @@ def failed_export_factory(span: Span) -> Effect[None, Never]:
 
 def reported(
     _: AbstractEventLoop,
-    context: dict[str, object],
+    context: Mapping[str, object],
     *,
     failures: ExportFailures,
 ) -> None:

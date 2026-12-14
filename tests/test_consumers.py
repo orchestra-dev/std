@@ -3,14 +3,14 @@ from collections.abc import AsyncGenerator, AsyncIterator, Iterable, Sequence
 from importlib.resources import files
 from pathlib import Path
 from sys import executable
-from typing import Final, Never, assert_type, final
+from typing import Final, Never, assert_type
 
 from hypothesis import given, strategies
 from nodejs_wheel.executable import call_node
 
 from std.collections import FrozenList, tally
 from std.consumers import Empty, NoMatch, collect, find_where, fold, maximum
-from std.effect import Clock, Effect, Random, scoped, settled
+from std.effect import Clock, Effect, Random, effect, settled
 from std.result import Err, Ok, Result
 from std.runtime import run
 from std.stream import Stream, stream, streamed
@@ -59,7 +59,6 @@ def check_consumer_types(
     first_positive = find_where(positive)
     _ = assert_type(many >> parse ^ first_positive, First)
     _ = assert_type(one >> parse ^ first_positive, First)
-    _ = assert_type(one ^ FirstItem(), Effect[str, OSError | Empty, Clock])
 
     def report(values: Sequence[str]) -> Effect[int, LookupError, Random]:
         return settled(Ok(len(values)))
@@ -195,16 +194,10 @@ def test_custom_fold_creates_state_at_run_time() -> None:
     assert test_effect.read(starts) == (1, 1)
 
 
-@final
-class FirstItem:
-    def __rxor__[T, E, R](
-        self, source: Stream[T, E, R] | Effect[T, E, R], /
-    ) -> Effect[T, E | Empty, R]:
-        async def consuming() -> Result[T, E | Empty]:
-            async with streamed(source).subscribed() as items:
-                return await first_item(items)
-
-        return scoped(Effect(consuming))
+@effect
+async def read_first[T, E](source: Stream[T, E]) -> Result[T, E | Empty]:
+    async with source.subscribed() as items:
+        return await first_item(items)
 
 
 async def first_item[T, E](
@@ -219,13 +212,13 @@ def test_custom_consumer_closes_after_one_item() -> None:
     @stream
     async def readings() -> AsyncGenerator[Result[int, Never]]:
         try:
-            yield Ok(7)
+            yield await sleep(0, Ok(7))
             journal.put_nowait("pulled a second item")
-            yield Ok(8)
+            yield await sleep(0, Ok(8))
         finally:
             journal.put_nowait("closed")
 
-    job = readings() ^ FirstItem()
+    job = read_first(readings())
     assert journal.empty()
     assert run(job) == Ok(7)
     assert test_effect.read(journal) == ("closed",)
@@ -233,8 +226,8 @@ def test_custom_consumer_closes_after_one_item() -> None:
 
 def test_custom_consumer_forwards_typed_failure() -> None:
     problem = OSError("offline")
-    source: Effect[int, OSError] = settled(Err(problem))
-    assert run(source ^ FirstItem()) == Err(problem)
+    source: Stream[int, OSError] = streamed(Err(problem))
+    assert run(read_first(source)) == Err(problem)
 
 
 def sorted_values(values: Iterable[int]) -> FrozenList[int]:
