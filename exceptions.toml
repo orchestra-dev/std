@@ -63,8 +63,3 @@ reason = "third-party-shape: workers use AnyIO's private child-process channel w
 path = "src/std/_workers.py"
 rule = "S301"
 reason = "third-party-shape: the decoder reads the caller's own request and its dedicated AnyIO child's reply. The process protocol needs to carry arbitrary Python callables and supported exceptions."
-
-[[exception]]
-path = "tests/test_command.py"
-rule = "PLC2701"
-reason = "test-only: the framing property feeds exact byte partitions directly into the private framer. Real command pipes choose their own partitions, and command_lines need not expose a byte source to callers."
