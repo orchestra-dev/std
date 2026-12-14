@@ -100,6 +100,20 @@ class Renamed:
     wire: Annotated[int, Field(alias="wire-key")]
 
 
+type Level = Literal["low", "high"]
+
+
+class Levels(TypedDict, closed=True):
+    default: Level
+    overrides: Mapping[str, Level]
+
+
+@final
+@record
+class Choices:
+    levels: FrozenList[Level]
+
+
 @final
 @record
 class Twos:
@@ -270,6 +284,17 @@ def test_a_literal_refusal_lists_every_member(schema: type[object]) -> None:
     assert message(decoded_json("2.0", schema)) == (
         "Invalid JSON for Literal: expected 1, 2 or 'a'"
     )
+
+
+def test_a_literal_alias_used_in_two_fields_decodes() -> None:
+    decoded = decoded_json('{"default":"low","overrides":{"k":"high"}}', Levels)
+    assert decoded == Ok({"default": "low", "overrides": {"k": "high"}})
+
+
+def test_a_frozen_record_of_literal_aliases_round_trips() -> None:
+    choices = Choices(levels=FrozenList(("high", "low")))
+    restored = value(decoded_json(value(encoded_json(choices)), Choices))
+    assert restored.levels == choices.levels
 
 
 def test_a_literal_field_refuses_a_float_from_toml() -> None:
