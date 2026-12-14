@@ -1,0 +1,25 @@
+from collections.abc import Sequence
+
+from std.consumers import find_where
+from std.effect import Effect
+from std.stream import Stream
+
+
+class Unrelated:
+    def consume(self, source: Stream[int]) -> int:
+        return 1
+
+
+def text(values: Sequence[str]) -> str:
+    return "".join(values)
+
+
+def long_text(value: str) -> bool:
+    return len(value) > 1
+
+
+def rejected(source: Stream[int], one: Effect[int]) -> None:
+    _ = source ^ text
+    _ = one ^ text
+    _ = source ^ Unrelated()
+    _ = source ^ find_where(long_text)

@@ -1,14 +1,24 @@
-from asyncio import Queue
 from collections.abc import Callable
 from contextlib import aclosing
 from functools import partial
-from typing import Protocol, Self, final, overload
+from typing import Final, Protocol, Self, final, overload
 
+from std._consume import FindWhere, NoMatch, materialized
 from std.collections import FrozenList
 from std.effect import Effect, scoped
 from std.record import record, stateful
 from std.result import Err, Ok, Result, outcome
 from std.stream import Stream, streamed
+
+__all__: Final = (
+    "Empty",
+    "NoMatch",
+    "collect",
+    "drain",
+    "find_where",
+    "fold",
+    "maximum",
+)
 
 
 class Comparable(Protocol):
@@ -21,16 +31,11 @@ class Empty: ...
 
 
 @final
-@record
-class NoMatch: ...
-
-
-@final
 class Collect:
     def __rxor__[T, E, R](
         self, source: Stream[T, E, R] | Effect[T, E, R], /
     ) -> Effect[FrozenList[T], E, R]:
-        return scoped(Effect(partial(_collected, streamed(source))))
+        return scoped(Effect(partial(materialized, streamed(source).pulled)))
 
 
 def collect() -> Collect:
@@ -71,37 +76,8 @@ def maximum() -> Maximum:
     return Maximum()
 
 
-@final
-@stateful
-class FirstWhere[T]:
-    accepts: Callable[[T], bool]
-
-    @overload
-    def __rxor__[U, E, R](
-        self: FirstWhere[object], source: Stream[U, E, R] | Effect[U, E, R], /
-    ) -> Effect[U, E | NoMatch, R]: ...
-
-    @overload
-    def __rxor__[E, R](
-        self, source: Stream[T, E, R] | Effect[T, E, R], /
-    ) -> Effect[T, E | NoMatch, R]: ...
-
-    def __rxor__[U, E, R](
-        self: FirstWhere[U], source: Stream[U, E, R] | Effect[U, E, R], /
-    ) -> Effect[U, E | NoMatch, R]:
-        def matched(_: Result[U, NoMatch], value: U) -> Result[U, NoMatch]:
-            return Ok(value)
-
-        start: Result[U, NoMatch] = Err(NoMatch())
-        matches = streamed(source).kept(self.accepts).taken(1)
-        return (
-            scoped(Effect(partial(_folded, matches, start=start, step=matched)))
-            >> outcome
-        )
-
-
-def first_where[T](accepts: Callable[[T], bool], /) -> FirstWhere[T]:
-    return FirstWhere(accepts=accepts)
+def find_where[T](accepts: Callable[[T], bool], /) -> FindWhere[T]:
+    return FindWhere(accepts)
 
 
 @final
@@ -127,31 +103,16 @@ def fold[A, T](
     return Fold(initial=initial, step=step)
 
 
-async def _collected[T, E](
-    found: Stream[T, E, object],
-) -> Result[FrozenList[T], E]:
-    async with aclosing(found.pulled()) as pulled:
-        values = Queue[T]()
-        async for item in pulled:
-            if isinstance(item, Err):
-                return Err(item.error)
-            values.put_nowait(item.value)
-        return Ok(
-            FrozenList(values.get_nowait() for _ in range(values.qsize()))
-        )
-
-
 async def _folded[A, T, E](
     found: Stream[T, E, object], *, start: A, step: Callable[[A, T], A]
 ) -> Result[A, E]:
-    held = Queue[A](maxsize=1)
-    held.put_nowait(start)
+    held = start
     async with aclosing(found.pulled()) as pulled:
         async for item in pulled:
             if isinstance(item, Err):
                 return Err(item.error)
-            held.put_nowait(step(held.get_nowait(), item.value))
-    return Ok(held.get_nowait())
+            held = step(held, item.value)
+    return Ok(held)
 
 
 @final

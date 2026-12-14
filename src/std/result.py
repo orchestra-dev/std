@@ -74,9 +74,6 @@ class Ok[T, E = Never]:
             case failure:
                 return Err(failure.error)
 
-    def race_with[F](self, _: Result[object, F]) -> Ok[T, E | F]:
-        return Ok(self._value)
-
     def on[X](self, kind: type[X]) -> _On[T, E, X]:
         return _On(self, kind=kind)
 
@@ -151,13 +148,6 @@ class Err[E, T = Never]:
 
     def __and__[U, F](self, _: Result[U, F]) -> Result[tuple[T, U], E | F]:
         return Err(self._error)
-
-    def race_with[U, F](self, other: Result[U, F]) -> Result[U, E | F]:
-        match other:
-            case Ok(value):
-                return Ok(value)
-            case _:
-                return Err(self._error)
 
     def on[X](self, kind: type[X]) -> _On[T, E, X]:
         return _On(self, kind=kind)
@@ -262,6 +252,28 @@ def _error(found: Err[object, object]) -> object:
 
 
 type Result[T, E] = Ok[T, E] | Err[E, T]
+
+
+@overload
+def race[T, E, F](
+    left: Ok[T, E], right: Result[object, F], /
+) -> Ok[T, E | F]: ...
+
+
+@overload
+def race[E, U, F](
+    left: Err[E, object], right: Result[U, F], /
+) -> Result[U, E | F]: ...
+
+
+def race[T, E, U, F](
+    left: Result[T, E], right: Result[U, F], /
+) -> Result[T | U, E | F]:
+    if isinstance(left, Ok):
+        return Ok(left.value)
+    if isinstance(right, Ok):
+        return Ok(right.value)
+    return Err(left.error)
 
 
 def _settled(found: object) -> TypeIs[Result[object, object]]:

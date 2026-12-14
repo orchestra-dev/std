@@ -10,6 +10,7 @@ from asyncio import (
 from contextlib import AsyncExitStack, aclosing
 from functools import partial, wraps
 from operator import not_
+from types import NotImplementedType
 from typing import Final, Never, TypeIs, final, overload
 lazy from collections.abc import (
     AsyncGenerator,
@@ -25,6 +26,7 @@ lazy from io import TextIOWrapper
 lazy from os import PathLike
 
 import std.effect
+from std._consume import FindWhere, NoMatch, Reflected, matching, materialized
 from std._placement import placed_call
 from std._reads import take_read_lane
 from std._scope import first_crash, no_attributes
@@ -73,6 +75,36 @@ class Stream[T, E = Never, R = Never]:
     ) -> None:
         self.pulled = pulled
         self._reads: Final = _reads
+
+    @overload
+    def __xor__(self, finish: FindWhere[T], /) -> Effect[T, E | NoMatch, R]: ...
+
+    @overload
+    def __xor__[U, F = Never, S = Never](
+        self,
+        finish: Callable[[FrozenList[T]], Effect[U, F, S] | Result[U, F]],
+        /,
+    ) -> Effect[U, E | F, R | S]: ...
+
+    @overload
+    def __xor__[U, F = Never](
+        self, finish: Callable[[FrozenList[T]], Result[U, F] | U], /
+    ) -> Effect[U, E | F, R]: ...
+
+    def __xor__(
+        self,
+        finish: Callable[[FrozenList[T]], object] | FindWhere[T] | Reflected,
+        /,
+    ) -> NotImplementedType | Effect[object, object, object]:
+        if isinstance(finish, FindWhere):
+            return std.effect.scoped(
+                Effect(partial(matching, self.pulled, accepts=finish.accepts))
+            )
+        if not callable(finish):
+            return NotImplemented
+        return std.effect.scoped(
+            Effect(partial(materialized, self.pulled)) >> finish
+        )
 
     @overload
     def __rshift__[U, F = Never, S = Never](

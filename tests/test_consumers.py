@@ -1,16 +1,23 @@
 from asyncio import Queue, sleep
 from collections.abc import AsyncGenerator, Sequence
-from typing import Never, assert_type
+from importlib.resources import files
+from pathlib import Path
+from sys import executable
+from typing import Final, Never, assert_type
 
 from hypothesis import given, strategies
+from nodejs_wheel.executable import call_node
 
-from std.collections import FrozenList
-from std.consumers import Empty, NoMatch, collect, first_where, fold, maximum
+from std.collections import FrozenList, tally
+from std.consumers import Empty, NoMatch, collect, find_where, fold, maximum
 from std.effect import Clock, Effect, Random, settled
 from std.result import Err, Ok, Result
 from std.runtime import run
 from std.stream import Stream, stream, streamed
 from tests import test_effect
+from tests.test_collections import TESTS, TYPE_CHECK_BUDGET_SECONDS
+
+INVALID_CONSUMERS: Final = TESTS / "fixtures" / "invalid_consumers.txt"
 
 
 def positive(value: int) -> bool:
@@ -36,6 +43,8 @@ type FullHistory = Effect[
 type First = Effect[int, OSError | ValueError | NoMatch, Clock]
 type Number = Effect[int]
 type Digits = Effect[str]
+type Counted = Effect[int, OSError | LookupError, Clock | Random]
+type Validated = Effect[int, OSError | Empty, Clock]
 
 
 def check_consumer_types(
@@ -47,9 +56,25 @@ def check_consumer_types(
     _ = assert_type(one >> parse ^ maximum(), OnePeak)
     _ = assert_type(many >> parse ^ maximum(), ManyPeak)
     _ = assert_type(many >> parse >> lookup ^ collect(), FullHistory)
-    first_positive = first_where(positive)
+    first_positive = find_where(positive)
     _ = assert_type(many >> parse ^ first_positive, First)
     _ = assert_type(one >> parse ^ first_positive, First)
+
+    def report(values: Sequence[str]) -> Effect[int, LookupError, Random]:
+        return settled(Ok(len(values)))
+
+    _ = assert_type(many ^ report, Counted)
+    _ = assert_type(one ^ report, Counted)
+    _ = assert_type(many ^ nonempty_count, Validated)
+    _ = assert_type(one ^ nonempty_count, Validated)
+
+
+def nonempty_count(values: Sequence[str]) -> Result[int, Empty]:
+    return Ok(len(values)) if values else Err(Empty())
+
+
+def found_error(error: OSError) -> bool:
+    return bool(error.args)
 
 
 def present(value: object) -> bool:
@@ -60,9 +85,19 @@ type Match = Effect[int, NoMatch]
 
 
 def test_general_predicate_preserves_the_source_element_type() -> None:
-    selected = streamed(range(1, 3)) ^ first_where(present)
+    selected = streamed(range(1, 3)) ^ find_where(present)
     _ = assert_type(selected, Match)
-    assert run(selected) == Ok(1)
+    assert run(selected).merged().value in range(1, 3)
+
+
+def test_specific_predicate_preserves_a_subtype() -> None:
+    error = FileNotFoundError("gone")
+    found = streamed((error,)) ^ find_where(found_error)
+    _ = assert_type(found, Effect[FileNotFoundError, NoMatch])
+    assert run(found) == Ok(error)
+    one = settled(Ok(error)) ^ find_where(found_error)
+    _ = assert_type(one, Effect[FileNotFoundError, NoMatch])
+    assert run(one) == Ok(error)
 
 
 def test_callers() -> None:
@@ -75,12 +110,12 @@ def test_callers() -> None:
     empty: Stream[int] = streamed(())
     assert run(empty ^ maximum()) == Err(Empty())
     assert run(empty ^ collect()) == Ok(FrozenList(()))
-    assert run(values ^ first_where(positive)) == Ok(3)
-    assert run(streamed((-1,)) ^ first_where(positive)) == Err(NoMatch())
+    assert run(values ^ find_where(positive)).merged().value in range(2, 4)
+    assert run(streamed((-1,)) ^ find_where(positive)) == Err(NoMatch())
     problem = OSError("offline")
     failed: Stream[int, OSError] = streamed(Err(problem))
     assert run(failed ^ maximum()) == Err(problem)
-    assert run(failed ^ first_where(positive)) == Err(problem)
+    assert run(failed ^ find_where(positive)) == Err(problem)
     assert run(failed ^ collect()) == Err(problem)
 
 
@@ -96,7 +131,7 @@ def test_early_stop_and_reuse() -> None:
         finally:
             journal.put_nowait("closed")
 
-    first_positive = first_where(positive)
+    first_positive = find_where(positive)
     alarm = readings() ^ first_positive
     assert journal.empty()
     for _ in range(2):
@@ -107,14 +142,17 @@ def test_early_stop_and_reuse() -> None:
 @given(strategies.lists(strategies.integers()))
 def test_reducers_against_python(values: Sequence[int]) -> None:
     source = streamed(tuple(values))
-    assert run(source ^ collect()) == Ok(FrozenList(values))
+    assert tally(run(source ^ collect()).value) == tally(values)
     assert run(source ^ maximum()) == (
         Ok(max(values)) if values else Err(Empty())
     )
-    expected = next((value for value in values if positive(value)), None)
-    assert run(source ^ first_where(positive)) == (
-        Ok(expected) if expected is not None else Err(NoMatch())
-    )
+    matched = run(source ^ find_where(positive))
+    if any(map(positive, values)):
+        assert isinstance(matched, Ok)
+        assert matched.value in values
+        assert positive(matched.value)
+    else:
+        assert matched == Err(NoMatch())
 
 
 def test_consumption_and_recovery_precedence() -> None:
@@ -129,7 +167,7 @@ def test_consumption_and_recovery_precedence() -> None:
     assert run(empty >> parse ^ maximum() | Ok(-1)) == Ok(-1)
 
 
-def test_custom_fold_is_ordered_and_creates_state_at_run_time() -> None:
+def test_custom_fold_creates_state_at_run_time() -> None:
     starts = Queue[int]()
 
     def initial() -> str:
@@ -146,3 +184,61 @@ def test_custom_fold_is_ordered_and_creates_state_at_run_time() -> None:
     assert run(job) == Ok("201")
     assert run(job) == Ok("201")
     assert test_effect.read(starts) == (1, 1)
+
+
+def sorted_unique(values: Sequence[int]) -> FrozenList[int]:
+    return FrozenList(sorted(frozenset(values)))
+
+
+@given(
+    strategies.lists(strategies.integers(min_value=-4, max_value=4)),
+    strategies.lists(strategies.integers(min_value=-4, max_value=4)),
+)
+def test_union_can_manifest_an_explicit_order(
+    left: Sequence[int], right: Sequence[int]
+) -> None:
+    selected = (
+        streamed(tuple(left)) + streamed(tuple(right)) >> doubled
+        ^ sorted_unique
+    )
+    assert run(selected) == Ok(
+        FrozenList(sorted(frozenset(map(doubled, (*left, *right)))))
+    )
+
+
+def test_effect_manifests_one_value() -> None:
+    assert run(settled(Ok(4)) ^ sorted_unique) == Ok(FrozenList((4,)))
+
+
+def test_empty_collection_is_delivered_and_its_failure_can_be_recovered() -> (
+    None
+):
+    source: Stream[str] = streamed(())
+    recovered = source ^ nonempty_count | Ok(-1)
+    _ = assert_type(recovered, Number)
+    assert run(recovered) == Ok(-1)
+
+
+def test_failed_source_skips_the_whole_input_consumer() -> None:
+    def unexpected(_: Sequence[str]) -> int:
+        raise AssertionError
+
+    assert run(streamed(Err("stopped")) ^ unexpected) == Err("stopped")
+
+
+def test_invalid_consumers_are_rejected(tmp_path: Path) -> None:
+    module = tmp_path / "invalid_consumers.py"
+    _ = module.write_text(INVALID_CONSUMERS.read_text())
+    checked = call_node(
+        str(files("basedpyright") / "index.js"),
+        "--pythonpath",
+        executable,
+        str(module),
+        return_completed_process=True,
+        cwd=TESTS.parent,
+        timeout=TYPE_CHECK_BUDGET_SECONDS,
+        capture_output=True,
+        text=True,
+    )
+    assert isinstance(checked.stdout, str)
+    assert checked.stdout.count('Operator "^" not supported') == 4

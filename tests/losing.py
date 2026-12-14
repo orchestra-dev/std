@@ -6,7 +6,7 @@ from typing import Final, Never, final
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.decode import encoded_json
-from std.effect import Effect, Exit, Random, Steps, do, each, settled
+from std.effect import Effect, Exit, Random, Steps, do, each, race, settled
 from std.record import record
 from std.result import Defect, Ok
 from std.runtime import run
@@ -109,7 +109,7 @@ def cancelled(folder: Path) -> Lost:
     first = call(0, journal=folder / "held")
     second = call(1, journal=folder / "held")
     flow = lost(
-        (settled(Ok(second)) >> held).race_with(won_once_journaled(first)),
+        race(settled(Ok(second)) >> held, won_once_journaled(first)),
         first=settled(Ok(first)) >> held,
         given=first,
     )

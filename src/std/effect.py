@@ -20,6 +20,7 @@ from itertools import chain
 from operator import attrgetter
 from secrets import token_hex
 from time import time_ns
+from types import NotImplementedType
 from typing import Final, Never, Protocol, Self, TypeIs, final, overload
 lazy from asyncio import Task
 lazy from collections.abc import (
@@ -38,6 +39,7 @@ lazy from types import TracebackType
 lazy from _typeshed import DataclassInstance
 
 import std.result
+from std._consume import FindWhere, NoMatch, Reflected, chosen
 from std._placement import placed_call
 from std._scope import (
     FailedError,
@@ -181,6 +183,10 @@ class Provides[R, E = Never, S = Never]:
         )
 
 
+def _singleton[T](value: T) -> FrozenList[T]:
+    return FrozenList((value,))
+
+
 @final
 class Effect[T, E = Never, R = Never]:
     __slots__: Sequence[str] = ("_work",)
@@ -195,6 +201,32 @@ class Effect[T, E = Never, R = Never]:
         value = Future[T]()
         yield Effect(partial(_kept, self, value=value))
         return value.result()
+
+    @overload
+    def __xor__(self, finish: FindWhere[T], /) -> Effect[T, E | NoMatch, R]: ...
+
+    @overload
+    def __xor__[U, F = Never, S = Never](
+        self,
+        finish: Callable[[FrozenList[T]], Effect[U, F, S] | Result[U, F]],
+        /,
+    ) -> Effect[U, E | F, R | S]: ...
+
+    @overload
+    def __xor__[U, F = Never](
+        self, finish: Callable[[FrozenList[T]], Result[U, F] | U], /
+    ) -> Effect[U, E | F, R]: ...
+
+    def __xor__(
+        self,
+        finish: Callable[[FrozenList[T]], object] | FindWhere[T] | Reflected,
+        /,
+    ) -> NotImplementedType | Effect[object, object, object]:
+        if isinstance(finish, FindWhere):
+            return self >> partial(chosen, accepts=finish.accepts)
+        if not callable(finish):
+            return NotImplemented
+        return scoped(self >> _singleton >> finish)
 
     @overload
     def __rshift__[U, F = Never, S = Never](
@@ -240,11 +272,6 @@ class Effect[T, E = Never, R = Never]:
         self, other: Effect[U, F, S] | Result[U, F]
     ) -> Effect[tuple[T, U], E | F, R | S]:
         return collected((self >> _left, _operand(other) >> _right)) >> _pair
-
-    def race_with[U, F, S = Never](
-        self, other: Effect[U, F, S] | Result[U, F]
-    ) -> Effect[T | U, E | F, R | S]:
-        return Effect(partial(_raced, self, other=_operand(other)))
 
     def on[X](self, kind: type[X]) -> _On[T, E, R, X]:
         return _On(self._work, kind=kind)
@@ -1269,6 +1296,14 @@ async def _won[T, E](sides: Sequence[Task[Result[T, E]]]) -> Result[T, E]:
         case _:
             left, *_ = finished
             return left
+
+
+def race[T, E = Never, R = Never](
+    left: Effect[T, E, R] | Result[T, E],
+    right: Effect[T, E, R] | Result[T, E],
+    /,
+) -> Effect[T, E, R]:
+    return Effect(partial(_raced, _operand(left), other=_operand(right)))
 
 
 async def _raced[T, U, E, F](

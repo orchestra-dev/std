@@ -257,39 +257,14 @@ def test_every_carrier_observes_what_a_result_gives(
     assert observed(case(carrier)) == observed(case(on_results))
 
 
-def ok_raced_ok(carrier: OnResults | OnEffects) -> Carried[object, object]:
-    return carrier.lifted(Ok(1)).race_with(Ok(2))
-
-
-def ok_raced_err(carrier: OnResults | OnEffects) -> Carried[object, object]:
-    return carrier.lifted(Ok(1)).race_with(Err("right"))
-
-
-def err_raced_ok(carrier: OnResults | OnEffects) -> Carried[object, object]:
-    return carrier.lifted(Err("left")).race_with(Ok(2))
-
-
-def err_raced_err(carrier: OnResults | OnEffects) -> Carried[object, object]:
-    return carrier.lifted(Err("left")).race_with(Err("right"))
-
-
-races: Final[
-    Sequence[Callable[[OnResults | OnEffects], Carried[object, object]]]
-] = (ok_raced_ok, ok_raced_err, err_raced_ok, err_raced_err)
-
-
-@pytest.mark.parametrize("case", races)
+@pytest.mark.parametrize("left", FrozenList((Ok(1), Err("left"))))
+@pytest.mark.parametrize("right", FrozenList((Ok(2), Err("right"))))
 def test_an_effect_races_as_a_result_does(
-    case: Callable[[OnResults | OnEffects], Carried[object, object]],
+    left: Result[int, str], right: Result[int, str]
 ) -> None:
-    assert observed(case(on_effects)) == observed(case(on_results))
-
-
-def test_a_race_of_failures_gives_the_left_failure() -> None:
-    assert (
-        observed(err_raced_err(on_results)),
-        observed(err_raced_err(on_effects)),
-    ) == (Err("left"), Err("left"))
+    assert run(std.effect.race(settled(left), right)) == std.result.race(
+        left, right
+    )
 
 
 def test_a_stream_union_delivers_both_sides() -> None:
