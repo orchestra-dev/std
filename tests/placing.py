@@ -5,9 +5,9 @@ from operator import ne
 from os import getpid, kill
 from pathlib import Path
 from signal import SIGKILL
-from sys import stdout
+from sys import addaudithook, stdout
 from tracemalloc import Filter, start, stop, take_snapshot
-from typing import Final, Never
+from typing import Final, Never, final
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.decode import encoded_json
@@ -16,6 +16,7 @@ from std.effect import (
     Exit,
     Random,
     Steps,
+    TimedOut,
     collected,
     do,
     each,
@@ -50,7 +51,9 @@ from tests.moved_steps import (
 lazy from tests.parent_only import where_imported_here
 
 WARMING: Final = Spaced(seconds=0.01) & Times(count=3000)
+WATCHING: Final = Spaced(seconds=0) & Times(count=100_000)
 HELD_WORK: Final = WORK * 1000
+SLOW_WORK: Final = WORK * 9
 BUSY_WORK: Final = WORK * 40
 QUEUED: Final = 5
 CLOSURES: Final = 10_000
@@ -205,11 +208,94 @@ def waited_for_a_busy_worker(main: int) -> Result[FrozenList[Place], Never]:
     return run(warmed(flow, main=main), core_limit=2)
 
 
+def holds_a_lock(pid: int) -> bool:
+    locks = Path("/proc/locks").read_text(encoding="ascii").splitlines()
+    return any(str(pid) in line.split() for line in locks)
+
+
+@effect
+async def lock_checked(main: int) -> Result[bool, Never]:
+    return await sleep(0, Ok(holds_a_lock(main)))
+
+
+def failed_once_a_core_is_held(main: int) -> Effect[Never, str, Random]:
+    held = lock_checked(main).repeated(WATCHING, until=bool)
+    return held >> Err("a core is held")
+
+
 @do
-def after_a_cancelled_start(main: int) -> Steps[Place, Never, Random]:
+def after_a_cancelled_start(
+    main: int,
+) -> Steps[tuple[Place, int], Never, Random]:
     start = settled(Ok(main))
-    _ = yield from (start >> where).limited(seconds=0.01).exited()
-    return (yield from (start >> where).repeated(WARMING, until=moved))
+    starting = collected((start >> where, failed_once_a_core_is_held(main)))
+    _ = yield from starting.exited()
+    later = yield from (start >> where).repeated(WARMING, until=moved)
+    free = yield from scoped(reserved_cores())
+    return later, free
+
+
+def slow_after_a_fast_run(main: int) -> Result[FrozenList[Place], Never]:
+    step = partial(where_sized, main=main)
+    _ = run(settled(Ok((1,) * 4)) >> each(step, at_once=1))
+    slow = settled(Ok((WORK,) * 3)) >> each(step, at_once=1)
+    return run(warmed(slow, main=main))
+
+
+def where_beside(main: int, *, beside: object) -> Place:
+    _ = beside
+    return where(main)
+
+
+@do
+def unpicklable_beside_a_busy_worker(main: int) -> Steps[Place | int, Never]:
+    start = settled(Ok(main))
+    step = partial(where_beside, beside=(number for number in range(1)))
+    _ = yield from settled(Ok(WORK)) >> worked
+    _ = yield from start >> step
+    _ = yield from start >> step
+    return (yield from (settled(Ok(BUSY_WORK)) >> worked) ^ (start >> step))
+
+
+def raced_beside_a_busy_worker(main: int) -> Result[Place | int, Never]:
+    flow = unpicklable_beside_a_busy_worker(main)
+    return run(warmed(flow, main=main), core_limit=2)
+
+
+@final
+class Spawns:
+    __slots__: Sequence[str] = ("count",)
+
+    def __init__(self) -> None:
+        self.count: int = 0
+
+
+spawns: Final = Spawns()
+
+
+def spawn_counted(event: str, _: Sequence[object]) -> None:
+    if event == "os.posix_spawn":
+        spawns.count += 1
+
+
+@do
+def ended_by_a_cancel(main: int) -> Steps[Exit[int, object], Never, Random]:
+    _ = yield from settled(Ok(WORK)) >> worked
+    cancelled = held().limited(seconds=0.05).exited()
+    return (yield from warmed(cancelled, main=main))
+
+
+def spawned_for_a_run_ended_by_a_cancel(main: int) -> int:
+    before = spawns.count
+    _ = run(ended_by_a_cancel(main), core_limit=2)
+    return spawns.count - before
+
+
+def slow_step_under_test_clock(
+    *, core_limit: int | None
+) -> Result[Exit[int, TimedOut], Never]:
+    flow = (settled(Ok(SLOW_WORK)) >> worked).limited(seconds=0.1)
+    return run(twice(flow), clock=TestClock(), core_limit=core_limit)
 
 
 def adding(number: int) -> Callable[[int], int]:
@@ -359,7 +445,24 @@ def placement_report() -> str:
             ("waited for a busy worker", repr(waited_for_a_busy_worker(main))),
             (
                 "after a cancelled start",
-                repr(run(after_a_cancelled_start(main))),
+                repr(run(after_a_cancelled_start(main), core_limit=2)),
+            ),
+            ("slow after a fast run", repr(slow_after_a_fast_run(main))),
+            (
+                "unpicklable beside a busy worker",
+                repr(raced_beside_a_busy_worker(main)),
+            ),
+            (
+                "spawned for a run ended by a cancel",
+                str(spawned_for_a_run_ended_by_a_cancel(main)),
+            ),
+            (
+                "slow step under TestClock",
+                repr(slow_step_under_test_clock(core_limit=None)),
+            ),
+            (
+                "slow step under TestClock in place",
+                repr(slow_step_under_test_clock(core_limit=1)),
             ),
             (
                 "bytes held for closures",
@@ -389,4 +492,5 @@ def placement_report() -> str:
 
 
 if __name__ == "__main__":
+    addaudithook(spawn_counted)
     _ = stdout.write(placement_report())

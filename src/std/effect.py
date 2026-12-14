@@ -754,10 +754,9 @@ def _running[T, E](
     return isinstance(found, Effect)
 
 
-def _called[A, U, F](
-    given: A, *, step: Callable[[A], Effect[U, F, object] | Result[U, F] | U]
+def _awaitable[U, F](
+    found: Effect[U, F, object] | Result[U, F] | U,
 ) -> Awaitable[Result[U, F]]:
-    found = step(given)
     if _running(found):
         return found
     return outcome(found)
@@ -769,16 +768,13 @@ def _applied[A, U, F](
     placed = placed_call(given, step=step)
     if placed is not None:
         return _settled_after(placed)
-    return _called(given, step=step)
+    return _awaitable(step(given))
 
 
 async def _settled_after[U, F](
     placed: Awaitable[Effect[U, F, object] | Result[U, F] | U],
 ) -> Result[U, F]:
-    found = await placed
-    if _running(found):
-        return await found
-    return outcome(found)
+    return await _awaitable(await placed)
 
 
 def _applying[A, U, F](

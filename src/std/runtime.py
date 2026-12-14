@@ -15,8 +15,8 @@ from typing import Final, Never, Protocol, final, overload, override
 lazy from collections.abc import Callable, Mapping, Sequence
 
 from std._cores import held_slots
-from std._placement import in_worker
-from std._workers import ran_on_cores, uncounted
+from std._placement import counted, in_worker
+from std._workers import ran_on_cores
 from std.collections import FrozenOrderedDict
 from std.effect import Clock, Effect, Environment, Random, Scope
 from std.record import error
@@ -155,7 +155,7 @@ class _VirtualLoop(SelectorEventLoop):
     ) -> None:
         super().add_reader(fd, callback, *args)
         number = _descriptor(fd)
-        if uncounted.get() or number in self._read:
+        if not counted.get() or number in self._read:
             return
         self._read |= {number}
         self._virtual_time.started()

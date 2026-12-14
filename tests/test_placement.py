@@ -22,11 +22,12 @@ from tests.moved_steps import (
     moving,
     staying,
 )
-from tests.placing import CLOSURES, QUEUED
+from tests.placing import CLOSURES, QUEUED, SLOW_WORK
 
 ROOT: Final = Path(__file__).parent.parent
 BOOTING: Final = 8
 FEWER_CORES: Final = 3
+LIMITED_FREE: Final = 2
 
 
 def reported(*, temporary: Path, cores: int, program: Sequence[str]) -> str:
@@ -236,7 +237,41 @@ def test_a_call_waiting_long_for_a_busy_worker_moves_when_it_frees(
     )
 
 
-def test_a_cancel_during_the_pool_start_leaves_later_steps_free_to_move(
+def test_a_cancel_during_the_pool_start_releases_the_cores_it_took(
     placed: Mapping[str, str],
 ) -> None:
-    assert placed.get("after a cancelled start") == repr(Ok(Place.MOVED))
+    assert placed.get("after a cancelled start") == repr(
+        Ok((Place.MOVED, LIMITED_FREE))
+    )
+
+
+def test_a_step_fast_in_one_run_is_sampled_again_in_the_next(
+    placed: Mapping[str, str],
+) -> None:
+    assert placed.get("slow after a fast run") == repr(
+        Ok(FrozenList((Place.IN_PLACE, Place.MOVED, Place.MOVED)))
+    )
+
+
+def test_a_step_that_cannot_cross_stops_waiting_for_a_worker(
+    placed: Mapping[str, str],
+) -> None:
+    assert placed.get("unpicklable beside a busy worker") == repr(
+        Ok(Place.IN_PLACE)
+    )
+
+
+def test_a_worker_cancelled_as_the_run_ends_is_not_replaced(
+    placed: Mapping[str, str],
+) -> None:
+    assert placed.get("spawned for a run ended by a cancel") == "1"
+
+
+def test_a_call_waiting_for_a_worker_counts_as_running_work_under_test_clock(
+    placed: Mapping[str, str],
+) -> None:
+    worked = sum(number * number for number in range(SLOW_WORK))
+    assert (
+        placed.get("slow step under TestClock"),
+        placed.get("slow step under TestClock in place"),
+    ) == (repr(Ok(Ok(worked))), repr(Ok(Ok(worked))))

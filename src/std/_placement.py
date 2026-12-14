@@ -76,6 +76,9 @@ _known: Final = _Known()
 
 
 class Placing(Protocol):
+    @property
+    def staying(self) -> frozenset[object]: ...
+
     def placed[A, T](
         self, given: A, /, *, step: Callable[[A], T], key: object
     ) -> Awaitable[T] | None: ...
@@ -83,6 +86,7 @@ class Placing(Protocol):
 
 placing: Final[ContextVar[Placing | None]] = ContextVar("placing", default=None)
 in_worker: Final[ContextVar[bool]] = ContextVar("in_worker", default=False)
+counted: Final[ContextVar[bool]] = ContextVar("counted", default=False)
 
 
 def placed_call[A, T](
@@ -92,7 +96,7 @@ def placed_call[A, T](
     if found is None:
         return None
     key = step_key(step)
-    if key in _known.staying:
+    if key in found.staying:
         return None
     return found.placed(given, step=step, key=key)
 
@@ -126,23 +130,25 @@ def observed() -> bool:
 
 @final
 class Placement:
-    __slots__: Sequence[str] = ("crossing", "samples")
+    __slots__: Sequence[str] = ("crossing", "samples", "staying")
 
     def __init__(self) -> None:
         self.crossing: float = FIRST_CROSSING_SECONDS
         self.samples: frozendict[object, _Recent] = frozendict()
+        self.staying: frozenset[object] = _known.staying
 
     def decided(self, step: object, *, key: object) -> Decision:
         if key not in _known.movable:
             if not may_move(step):
                 _known.staying |= {key}
+                self.staying |= {key}
                 return Stay()
             _known.movable |= {key}
         recent = self.recent(key)
         if should_move(recent, crossing=self.crossing):
             return Move(key=key)
         if len(recent) >= RECENT_SAMPLES:
-            _known.staying |= {key}
+            self.staying |= {key}
             return Stay()
         return Sampled(key=key)
 
@@ -193,8 +199,7 @@ def may_move(step: object) -> bool:
 
 
 def should_move(samples: Sequence[float], *, crossing: float) -> bool:
-    recent = samples[-RECENT_SAMPLES:]
-    return min(recent, default=crossing) > crossing
+    return min(samples, default=crossing) > crossing
 
 
 def _function(step: object) -> FunctionType | MethodType | None:
