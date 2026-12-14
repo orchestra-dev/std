@@ -9,10 +9,15 @@ from tests.moved_steps import where_as_result
 
 
 def hanging_report(script: Path) -> str:
+    source = script.read_bytes()
     script.unlink()
     mkfifo(script)
-    flow = settled(Ok((getpid(),) * 4)) >> each(where_as_result)
-    return repr((run(flow), run(flow, clock=TestClock())))
+    try:
+        flow = settled(Ok((getpid(),) * 4)) >> each(where_as_result)
+        return repr((run(flow), run(flow, clock=TestClock())))
+    finally:
+        script.unlink()
+        _ = script.write_bytes(source)
 
 
 if __name__ == "__main__":

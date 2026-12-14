@@ -1,4 +1,11 @@
-from asyncio import CancelledError, Event, Future, Queue, get_running_loop
+from asyncio import (
+    CancelledError,
+    Event,
+    Future,
+    Queue,
+    TaskGroup,
+    get_running_loop,
+)
 from contextlib import AsyncExitStack
 from functools import partial
 from multiprocessing.connection import Connection
@@ -448,8 +455,16 @@ class Workers:
 
     async def _granted(self) -> int:
         async with AsyncExitStack() as taking:
-            taken = Opened(releases=taking, forks=self._scope.forks)
-            found = await within(taken, found=held_slots(at_most=self._limit))
+            async with TaskGroup() as acquiring, AsyncExitStack() as joins:
+                taken = Opened(
+                    releases=taking,
+                    forks=self._scope.forks,
+                    acquiring=acquiring,
+                    joins=joins,
+                )
+                found = await within(
+                    taken, found=held_slots(at_most=self._limit)
+                )
             _ = self._scope.releases.push_async_exit(taking.pop_all())
         match found:
             case Ok(held):

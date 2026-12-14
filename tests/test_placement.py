@@ -28,13 +28,16 @@ ROOT: Final = Path(__file__).parent.parent
 BOOTING: Final = 8
 FEWER_CORES: Final = 3
 LIMITED_FREE: Final = 2
+CHILD_SECONDS: Final = 120
 
 
 def reported(*, temporary: Path, cores: int, program: Sequence[str]) -> str:
     argv = [executable, "-X", f"cpu_count={cores}", *program]
     environment = {"TMPDIR": str(temporary), "PYTHONPATH": str(ROOT)}
-    ran = run(command(argv, cwd=ROOT, env=environment))
-    assert isinstance(ran, Ok)
+    ran = run(
+        command(argv, cwd=ROOT, env=environment).limited(seconds=CHILD_SECONDS)
+    )
+    assert isinstance(ran, Ok), ran
     return ran.value.stdout
 
 
