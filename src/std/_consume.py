@@ -1,25 +1,32 @@
-from contextlib import aclosing
+from contextlib import AbstractAsyncContextManager
 from typing import Final, Never, Protocol, final
-lazy from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+lazy from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 
 from std.collections import FrozenList
 from std.result import Err, Ok, Result
+
+type Subscription[T, E] = Callable[
+    [], AbstractAsyncContextManager[AsyncIterator[Result[T, E]]]
+]
 
 
 class Reflected(Protocol):
     def __rxor__(self, source: Never, /) -> object: ...
 
 
+@final
+class Collect: ...
+
+
 async def materialized[T, E](
-    pull: Callable[[], AsyncGenerator[Result[T, E]]],
+    items: AsyncIterator[Result[T, E]],
 ) -> Result[FrozenList[T], E]:
-    async with aclosing(pull()) as pulled:
-        values = list[T]()
-        async for item in pulled:
-            if isinstance(item, Err):
-                return Err(item.error)
-            values.append(item.value)
-        return Ok(FrozenList(values))
+    values = list[T]()
+    async for item in items:
+        if isinstance(item, Err):
+            return Err(item.error)
+        values.append(item.value)
+    return Ok(FrozenList(values))
 
 
 @final
@@ -41,14 +48,11 @@ class FindWhere[T, F]:
         return Err(self._missing())
 
     async def matching[U, E](
-        self: FindWhere[U, F],
-        pull: Callable[[], AsyncGenerator[Result[U, E]]],
-        /,
+        self: FindWhere[U, F], items: AsyncIterator[Result[U, E]], /
     ) -> Result[U, E | F]:
-        async with aclosing(pull()) as pulled:
-            async for item in pulled:
-                if isinstance(item, Err):
-                    return Err(item.error)
-                if self._accepts(item.value):
-                    return Ok(item.value)
+        async for item in items:
+            if isinstance(item, Err):
+                return Err(item.error)
+            if self._accepts(item.value):
+                return Ok(item.value)
         return Err(self._missing())

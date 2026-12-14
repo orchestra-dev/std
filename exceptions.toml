@@ -6,17 +6,12 @@ reason = "third-party-shape: typeshed types ABC.__slots__ as tuple[()], so based
 [[exception]]
 path = "src/std/runtime.py"
 rule = "structural-inheritance"
-reason = "third-party-shape: asyncio reads a loop's time only through its time() method and waits only through its selector's select(), and runs blocking work only through its default executor's submit(), so TestClock's virtual time needs a SelectorEventLoop, a DefaultSelector and a ThreadPoolExecutor subclass that all hold the clock's shared state"
+reason = "third-party-shape: the virtual event loop and selector share TestClock state through asyncio's time() and select() hooks"
 
 [[exception]]
 path = "src/std/runtime.py"
 rule = "too-few-public-methods"
-reason = "third-party-shape: the virtual selector overrides DefaultSelector's one waiting hook, select(), and the counting executor overrides ThreadPoolExecutor's one submitting hook, submit(); each takes the clock's shared state in its constructor"
-
-[[exception]]
-path = "src/std/effect.py"
-rule = "structured-tasks"
-reason = "third-party-shape: a fork, and an acquisition whose waiter was cancelled, outlive the call that starts them, so each scope opens a TaskGroup for each around its exit stacks and hands them down; the scope owns the groups and waits for every task before it ends, so the tasks are structured even though create_task runs outside the async with"
+reason = "third-party-shape: the virtual selector overrides DefaultSelector.select() to advance TestClock when the event loop has no ready work"
 
 [[exception]]
 path = "src/std/[cs][oc][lh][le][em]*.py"
@@ -44,7 +39,17 @@ rule = "name-each-value"
 reason = "shell-effect: _folded retains one accumulator across asynchronous stream pulls and replaces it with the step result on each success. Python's synchronous reduce cannot pull the source or close it on failure."
 
 [[exception]]
+path = "src/std/consumers.py"
+rule = "fold-the-accumulator"
+reason = "shell-effect: this is the implementation of incremental fold. The accumulator advances after each asynchronous pull so an early failure can stop and close the source."
+
+[[exception]]
 path = "src/std/_consume.py"
 rule = "unused"
 names = ["Reflected.__rxor__"]
 reason = "interpreter-only: Python invokes a consumer's reflected caret after the source returns NotImplemented. Reflected declares that operand in the type checker without duplicating interpreter dispatch."
+
+[[exception]]
+path = "src/std/_scope.py"
+rule = "guarded-vendor-calls"
+reason = "third-party-shape: the execution scope constructs AnyIO task groups, zero-buffer channels and cancellation shields. Runtime setup and cleanup failures propagate as defects."

@@ -189,13 +189,18 @@ def test_a_scope_releases_every_acquisition_once_in_reverse_completion(
             assert failing
         case other:
             pytest.fail(f"expected a closed scope, got {other!r}")
-    assert sorted(owned) == [
-        slot.index for slot in slots if not slot.case.fails
-    ]
+    required = {
+        slot.index
+        for slot in slots
+        if not slot.case.fails and not slot.case.abandoned
+    }
+    permitted = {slot.index for slot in slots if not slot.case.fails}
+    assert required <= set(owned) <= permitted
+    assert len(owned) == len(set(owned))
     assert drained(history.released) == FrozenList(reversed(owned))
 
 
-def test_a_scope_cancelled_while_closing_releases_what_arrives_later() -> None:
+def test_a_cancelled_acquisition_ends_with_its_caller() -> None:
     case = Acquisition(
         fails=False, abandoned=True, release_fails=False, ticks=0
     )
@@ -207,24 +212,18 @@ def test_a_scope_cancelled_while_closing_releases_what_arrives_later() -> None:
         run(closing & opening, clock=TestClock()),
         drained(history.owned),
         drained(history.released),
-    ) == (Err(TimedOut(seconds=1)), FrozenList((0,)), FrozenList((0,)))
+    ) == (Ok((Err(TimedOut(seconds=0)), None)), FrozenList(), FrozenList())
 
 
-def test_an_acquisition_crash_its_waiter_missed_ends_the_scope() -> None:
+def test_a_defect_during_acquisition_reaches_its_caller() -> None:
     case = Acquisition(
-        fails=False, abandoned=True, release_fails=False, ticks=0
+        fails=False, abandoned=False, release_fails=False, ticks=0
     )
     slot = Slot(index=0, case=case, opened=Event())
+    slot.opened.set()
     history = History(owned=Queue(), released=Queue())
-    abandoned = (
-        crashing(slot)
-        .released(by=partial(let_go, history, fails=False))
-        .limited(seconds=0)
-        .exited()
+    found = crashing(slot).released(by=partial(let_go, history, fails=False))
+    assert run(scoped(found).exited()) == Ok(
+        Defect(exception=AcquireCrashedError(index=0))
     )
-    flow = scoped(abandoned >> opened_after(slot, seconds=0)).exited()
-    match run(flow).value:
-        case Defect(exception=AcquireCrashedError(index=0)):
-            assert drained(history.released) == FrozenList()
-        case other:
-            pytest.fail(f"expected the crash, got {other!r}")
+    assert drained(history.released) == FrozenList()

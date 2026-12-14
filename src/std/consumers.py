@@ -1,10 +1,8 @@
-from collections.abc import Callable
-from contextlib import aclosing
+from collections.abc import AsyncIterator, Callable
 from functools import partial
 from typing import Protocol, Self, final, overload
 
-from std._consume import FindWhere, materialized
-from std.collections import FrozenList
+from std._consume import Collect, FindWhere
 from std.effect import Effect, scoped
 from std.record import record, stateful
 from std.result import Err, Ok, Result, outcome
@@ -23,14 +21,6 @@ class Comparable(Protocol):
 @final
 @record
 class Empty: ...
-
-
-@final
-class Collect:
-    def __rxor__[T, E, R](
-        self, source: Stream[T, E, R] | Effect[T, E, R], /
-    ) -> Effect[FrozenList[T], E, R]:
-        return scoped(Effect(partial(materialized, streamed(source).pulled)))
 
 
 def collect() -> Collect:
@@ -60,11 +50,10 @@ class Maximum:
                 return Ok(value)
             return best
 
-        start: Result[T, Empty] = Err(Empty())
-        return (
-            scoped(Effect(partial(_folded, source, start=start, step=larger)))
-            >> outcome
-        )
+        def initial() -> Result[T, Empty]:
+            return Err(Empty())
+
+        return (source ^ fold(initial, step=larger)) >> outcome
 
 
 def maximum() -> Maximum:
@@ -85,9 +74,10 @@ class Fold[A, T]:
         self, source: Stream[T, E, R] | Effect[T, E, R], /
     ) -> Effect[A, E, R]:
         async def reduced() -> Result[A, E]:
-            return await _folded(
-                streamed(source), start=self.initial(), step=self.step
-            )
+            async with streamed(source).subscribed() as items:
+                return await _folded(
+                    items, start=self.initial(), step=self.step
+                )
 
         return scoped(Effect(reduced))
 
@@ -99,14 +89,13 @@ def fold[A, T](
 
 
 async def _folded[A, T, E](
-    found: Stream[T, E, object], *, start: A, step: Callable[[A, T], A]
+    items: AsyncIterator[Result[T, E]], *, start: A, step: Callable[[A, T], A]
 ) -> Result[A, E]:
     held = start
-    async with aclosing(found.pulled()) as pulled:
-        async for item in pulled:
-            if isinstance(item, Err):
-                return Err(item.error)
-            held = step(held, item.value)
+    async for item in items:
+        if isinstance(item, Err):
+            return Err(item.error)
+        held = step(held, item.value)
     return Ok(held)
 
 
@@ -119,8 +108,8 @@ class Drain:
 
 
 async def _drained[T, E](source: Stream[T, E, object]) -> Result[None, E]:
-    async with aclosing(source.pulled()) as pulled:
-        async for item in pulled:
+    async with source.subscribed() as items:
+        async for item in items:
             if isinstance(item, Err):
                 return Err(item.error)
     return Ok(None)
