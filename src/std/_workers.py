@@ -1,16 +1,26 @@
-from copy import copy
+from copyreg import dispatch_table
 from functools import partial
 from multiprocessing.reduction import ForkingPickler
+from pickle import loads
+from traceback import TracebackException
 from types import FunctionType, MethodType
-from typing import Final, assert_never, final, override
+from typing import Final, assert_never, cast, final, override
 lazy from collections.abc import Awaitable, Callable, Sequence
 
 from anyio.to_process import run_sync
 lazy from anyio import CapacityLimiter, TaskHandle
 
 from std._cores import held_slots
-from std._error_parts import ErrorParts, error_parts, rebuilt
-from std._placement import Decision, Placement, in_worker, observed, placing
+from std._error_parts import by_parts, keeps_declared_fields
+from std._placement import (
+    Decision,
+    KnownSteps,
+    Placement,
+    in_worker,
+    observed,
+    placing,
+    unwrap_partial,
+)
 from std._scope import (
     Opened,
     real_work,
@@ -18,8 +28,11 @@ from std._scope import (
     within,
     worker_capacity,
 )
-from std.record import error
+from std.collections import FrozenOrderedDict
+from std.record import error, record
 from std.result import Err, Ok, Result, catching
+
+_known: Final = KnownSteps()
 
 
 @final
@@ -35,25 +48,144 @@ class MovedStepError(Exception):
 
 
 @final
+@error
+class RemoteStepError(Exception):
+    qualified_type: str
+    message: str
+    worker_traceback: str
+
+    @override
+    def __str__(self) -> str:
+        summary = f"{self.qualified_type}: {self.message}"
+        return (
+            f"{summary}\n{self.worker_traceback}"
+            if self.worker_traceback
+            else summary
+        )
+
+
+@final
+@record
 class _Raised:
-    __slots__: Sequence[str] = ("error",)
+    diagnostic: RemoteStepError
+    serialized: bytes | None
 
-    def __init__(self, error: Exception | ErrorParts[Exception], /) -> None:
-        self.error: Final = error
+    def restored(self) -> Exception:
+        if self.serialized is not None:
+            restored = catching(Exception)(_deserialized)(self.serialized)
+            if isinstance(restored, Ok) and isinstance(
+                restored.value, Exception
+            ):
+                return restored.value
+        return self.diagnostic
 
 
-def _raised(error: Exception) -> _Raised:
-    if isinstance(catching(Exception)(copy)(error), Ok):
-        return _Raised(error)
-    return _Raised(error_parts(error))
+@final
+@record
+class _UnreadableCall:
+    raised: _Raised
 
 
-def _wrapped[T](call: Callable[[], T]) -> Ok[T]:
+_native_errors: Final = frozenset((FileNotFoundError, ModuleNotFoundError))
+
+
+def _serialized(value: object) -> bytes:
+    return bytes(ForkingPickler.dumps(value))
+
+
+def _deserialized(value: bytes) -> object:
+    return cast("object", loads(value))
+
+
+def _diagnostic(raised: Exception) -> RemoteStepError:
+    kind = type(raised)
+    shown = catching(Exception)(str)(raised)
+    trace = catching(Exception)(_formatted_traceback)(raised)
+    return RemoteStepError(
+        qualified_type=f"{kind.__module__}.{kind.__qualname__}",
+        message=str.join("", (shown.value,))
+        if isinstance(shown, Ok)
+        else "<message unavailable>",
+        worker_traceback=trace.value if isinstance(trace, Ok) else "",
+    )
+
+
+def _formatted_traceback(raised: Exception) -> str:
+    return "".join(TracebackException.from_exception(raised).format(chain=True))
+
+
+def _native_fields(raised: object) -> FrozenOrderedDict[str, object] | None:
+    match raised:
+        case FileNotFoundError(
+            errno=number,
+            strerror=detail,
+            filename=(str() | bytes() | None) as name,
+            filename2=(str() | bytes() | None) as other,
+        ):
+            return FrozenOrderedDict((
+                ("errno", number),
+                ("strerror", detail),
+                ("filename", name),
+                ("filename2", other),
+            ))
+        case ModuleNotFoundError(msg=message, name=name, path=path):
+            return FrozenOrderedDict((
+                ("msg", message),
+                ("name", name),
+                ("path", path),
+            ))
+        case _:
+            return None
+
+
+def _checked_encoding(raised: Exception) -> bytes | None:
+    encoded = _serialized(raised)
+    if type(raised) in _native_errors:
+        observed = _native_fields(raised)
+        if observed is None or observed != _native_fields(
+            _deserialized(encoded)
+        ):
+            return None
+    return encoded
+
+
+def _can_encode(raised: Exception) -> bool:
+    kind = type(raised)
+    return (
+        kind is ValueError
+        or kind in _native_errors
+        or (
+            dispatch_table.get(kind) is by_parts
+            and keeps_declared_fields(raised)
+        )
+    )
+
+
+def _encoded_error(raised: Exception) -> bytes | None:
+    match raised:
+        case Exception(__cause__=None, __context__=None) if _can_encode(raised):
+            encoded = catching(Exception)(_checked_encoding)(raised)
+            return encoded.value if isinstance(encoded, Ok) else None
+        case _:
+            return None
+
+
+def _raised(raised: Exception) -> _Raised:
+    return _Raised(
+        diagnostic=_diagnostic(raised), serialized=_encoded_error(raised)
+    )
+
+
+def _wrapped(call: Callable[[], object]) -> Ok[object]:
     return Ok(call())
 
 
-def _performed[T](call: Callable[[], T]) -> Ok[T] | _Raised:
+def _performed(encoded: bytes) -> Ok[object] | _Raised | _UnreadableCall:
     with in_worker.set(True):
+        decoded = catching(Exception)(_deserialized)(encoded)
+        if isinstance(decoded, Err):
+            return _UnreadableCall(raised=_raised(decoded.error))
+        call = cast("Callable[[], object]", decoded.value)
         attempted = catching(Exception)(_wrapped)(call)
         if isinstance(attempted, Err):
             return _raised(attempted.error)
@@ -61,28 +193,30 @@ def _performed[T](call: Callable[[], T]) -> Ok[T] | _Raised:
 
 
 def _named(step: object) -> str:
-    match step:
-        case FunctionType() | MethodType():
-            return f"{step.__module__}.{step.__qualname__}"
-        case partial():
-            return _named(step.func)
-        case _:
-            return type(step).__qualname__
+    match unwrap_partial(step):
+        case FunctionType() | MethodType() as function:
+            return f"{function.__module__}.{function.__qualname__}"
+        case other:
+            return type(other).__qualname__
 
 
-async def _moved[T](call: Callable[[], T], *, limiter: CapacityLimiter) -> T:
+async def _moved[T](
+    call: Callable[[], T], *, encoded: bytes, limiter: CapacityLimiter
+) -> T:
     try:
         with real_work():
             answer = await run_sync(
-                _performed, call, cancellable=True, limiter=limiter
+                _performed, encoded, cancellable=True, limiter=limiter
             )
     except Exception as failure:
         raise MovedStepError(step=_named(call)) from failure
     match answer:
         case Ok(found):
-            return found
-        case _Raised(error=error):
-            raise rebuilt(error) if isinstance(error, ErrorParts) else error
+            return cast("T", found)
+        case _Raised() as raised:
+            raise raised.restored()
+        case _UnreadableCall(raised=raised):
+            raise MovedStepError(step=_named(call)) from raised.restored()
         case _:
             assert_never(answer)
 
@@ -94,12 +228,8 @@ class Workers:
     def __init__(self, *, scope: Opened, limit: int | None) -> None:
         self._scope: Final = scope
         self._limit: Final = limit
-        self._placement: Final = Placement()
+        self._placement: Final = Placement(known=_known)
         self._capacity: TaskHandle[CapacityLimiter] | None = None
-
-    @property
-    def staying(self) -> frozenset[object]:
-        return self._placement.staying
 
     def placed[A, T](
         self, given: A, /, *, step: Callable[[A], T], key: object
@@ -129,10 +259,13 @@ class Workers:
         self, given: A, /, *, step: Callable[[A], T], key: object
     ) -> T:
         call = partial(step, given)
-        if isinstance(catching(Exception)(ForkingPickler.dumps)(call), Ok):
+        encoded = catching(Exception)(_serialized)(call)
+        if isinstance(encoded, Ok):
             limiter = await self._granted()
             if limiter.total_tokens:
-                return await _moved(call, limiter=limiter)
+                return await _moved(
+                    call, encoded=encoded.value, limiter=limiter
+                )
         return self._placement.measured(given, step=step, key=key)
 
 

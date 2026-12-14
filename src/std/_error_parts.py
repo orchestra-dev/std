@@ -1,4 +1,5 @@
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import fields, is_dataclass
 from typing import Final, final
 
 
@@ -16,6 +17,12 @@ class ErrorParts[E: BaseException]:
         self.kind: Final = kind
         self.arguments: Final = arguments
         self.attributes: Final = attributes
+
+
+def keeps_declared_fields(raised: Exception) -> bool:
+    return is_dataclass(raised) and all(
+        field.name in raised.__dict__ for field in fields(raised)
+    )
 
 
 def error_parts[E: BaseException](raised: E) -> ErrorParts[E]:

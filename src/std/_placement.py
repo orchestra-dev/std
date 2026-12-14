@@ -44,7 +44,7 @@ class Decision(Enum):
 
 
 @final
-class _Known:
+class KnownSteps:
     __slots__: Sequence[str] = ("movable", "staying")
 
     def __init__(self) -> None:
@@ -52,13 +52,7 @@ class _Known:
         self.movable: frozenset[object] = frozenset()
 
 
-_known: Final = _Known()
-
-
 class Placing(Protocol):
-    @property
-    def staying(self) -> frozenset[object]: ...
-
     def placed[A, T](
         self, given: A, /, *, step: Callable[[A], T], key: object
     ) -> Awaitable[T] | None: ...
@@ -72,12 +66,11 @@ def placed_call[A, T](
     given: A, /, *, step: Callable[[A], T]
 ) -> Awaitable[T] | None:
     found = placing.get()
-    if found is None:
-        return None
-    key = step_key(step)
-    if key in found.staying:
-        return None
-    return found.placed(given, step=step, key=key)
+    return (
+        found.placed(given, step=step, key=step_key(step))
+        if found is not None
+        else None
+    )
 
 
 @final
@@ -88,15 +81,17 @@ class _Recent:
         self.seconds: FrozenList[float] = FrozenList()
 
 
+def unwrap_partial(step: object) -> object:
+    return unwrap_partial(step.func) if isinstance(step, partial) else step
+
+
 def step_key(step: object) -> object:
-    match step:
-        case FunctionType() | MethodType():
-            name = step.__qualname__
-            return name if "<locals>" in name else (step.__module__, name)
-        case partial():
-            return step_key(step.func)
-        case _:
-            return type(step)
+    match unwrap_partial(step):
+        case FunctionType() | MethodType() as function:
+            name = function.__qualname__
+            return name if "<locals>" in name else (function.__module__, name)
+        case other:
+            return type(other)
 
 
 def observed() -> bool:
@@ -109,26 +104,34 @@ def observed() -> bool:
 
 @final
 class Placement:
-    __slots__: Sequence[str] = ("samples", "staying")
+    __slots__: Sequence[str] = ("_known", "_staying", "samples")
 
-    def __init__(self) -> None:
+    def __init__(self, *, known: KnownSteps) -> None:
+        self._known: Final = known
+        self._staying: frozenset[object] = known.staying
         self.samples: frozendict[object, _Recent] = frozendict()
-        self.staying: frozenset[object] = _known.staying
 
     def decided(self, step: object, *, key: object) -> Decision:
-        if key not in _known.movable:
-            if not may_move(step):
-                _known.staying |= {key}
-                self.staying |= {key}
-                return Decision.STAY
-            _known.movable |= {key}
+        if key in self._staying or not self._eligible(step, key=key):
+            return Decision.STAY
         recent = self.recent(key)
         if min(recent, default=CROSSING_SECONDS) > CROSSING_SECONDS:
             return Decision.MOVE
         if len(recent) >= RECENT_SAMPLES:
-            self.staying |= {key}
+            self._staying |= {key}
             return Decision.STAY
         return Decision.SAMPLE
+
+    def _eligible(self, step: object, *, key: object) -> bool:
+        known = key in self._known.movable
+        movable = known or may_move(step)
+        if not known:
+            if movable:
+                self._known.movable |= {key}
+            else:
+                self._known.staying |= {key}
+                self._staying |= {key}
+        return movable
 
     def recent(self, key: object) -> FrozenList[float]:
         match self.samples.get(key):
@@ -162,21 +165,11 @@ class Placement:
 
 
 def may_move(step: object) -> bool:
-    match _function(step):
+    match unwrap_partial(step):
         case FunctionType() | MethodType() as function:
             return all(map(_pure, (function, unwrap(function))))
         case _:
             return False
-
-
-def _function(step: object) -> FunctionType | MethodType | None:
-    match step:
-        case partial():
-            return _function(step.func)
-        case FunctionType() | MethodType():
-            return step
-        case _:
-            return None
 
 
 def _pure(function: object) -> bool:
