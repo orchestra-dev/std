@@ -1070,10 +1070,6 @@ def _failed[T, E](found: Result[T, E]) -> TypeIs[Err[E, T]]:
     return isinstance(found, Err)
 
 
-def _succeeded[T, E](result: Result[T, E]) -> TypeIs[Ok[T, E]]:
-    return isinstance(result, Ok)
-
-
 def _kept_on(_: Result[object, object]) -> bool:
     return False
 
@@ -1219,23 +1215,6 @@ def each[T, U, F, S = Never](
     spaced: float = 0,
 ) -> Callable[[Iterable[T]], Effect[FrozenList[U], F, S]]:
     return partial(_each, step=step, at_once=at_once, spaced=spaced)
-
-
-def race[T, E = Never, R = Never](
-    left: Effect[T, E, R] | Result[T, E],
-    right: Effect[T, E, R] | Result[T, E],
-    /,
-) -> Effect[T, E, R]:
-    return Effect(partial(_raced, _operand(left), other=_operand(right)))
-
-
-async def _raced[T, U, E, F](
-    first: Effect[T, E, object], *, other: Effect[U, F, object]
-) -> Result[T | U, E | F]:
-    sides: Sequence[Effect[T | U, E | F, object]] = (first, other)
-    completed = await _batch(sides, at_once=None, spaced=0, stops=_succeeded)
-    *_, winner = completed
-    return winner.result
 
 
 @final
