@@ -74,7 +74,9 @@ def test_only_eligible_steps_are_sampled(
 def test_return_annotation_controls_eligibility(
     name: str, *, eligible: bool
 ) -> None:
-    assert may_move(DECLARED[name]) is eligible
+    step = DECLARED.get(name)
+    assert step is not None
+    assert may_move(step) is eligible
 
 
 @pytest.mark.parametrize(
