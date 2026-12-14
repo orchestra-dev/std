@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from collections.abc import Callable
 from os import getpid
 from typing import Annotated, Final, Never, final

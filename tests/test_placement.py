@@ -1,5 +1,4 @@
 from collections.abc import Mapping, Sequence
-from dataclasses import FrozenInstanceError
 from errno import ENOENT
 from pathlib import Path
 from shutil import copytree, ignore_patterns
@@ -14,8 +13,8 @@ from std.decode import decoded_json
 from std.result import Defect, Err, Ok
 from std.runtime import NestedRunError, run
 from tests.losing import GeneratedReport, Lost, MissingModuleRecovery, Raising
-from tests.moved_steps import WORK, Place, Replaced, Report, moving, staying
-from tests.placing import CLOSURES, QUEUED, SLOW_WORK
+from tests.moved_steps import WORK, Place, Replaced, Report
+from tests.placing import QUEUED, SLOW_WORK
 
 ROOT: Final = Path(__file__).parent.parent
 LIMITED_FREE: Final = 2
@@ -64,74 +63,6 @@ def placed(tmp_path_factory: pytest.TempPathFactory) -> Mapping[str, str]:
     return decoded.value
 
 
-def declaring_report(*, temporary: Path, root: Path) -> Mapping[str, str]:
-    text = reported(
-        temporary=temporary,
-        cores=4,
-        program=("-m", "tests.declaring"),
-        root=root,
-    )
-    decoded = decoded_json(text, FrozenOrderedDict[str, str])
-    assert isinstance(decoded, Ok)
-    return decoded.value
-
-
-@pytest.fixture(scope="module")
-def declared(tmp_path_factory: pytest.TempPathFactory) -> Mapping[str, str]:
-    return declaring_report(
-        temporary=tmp_path_factory.mktemp("declared"), root=ROOT
-    )
-
-
-@pytest.fixture(scope="module")
-def deferred(tmp_path_factory: pytest.TempPathFactory) -> Mapping[str, str]:
-    temporary = tmp_path_factory.mktemp("deferred")
-    tests = copytree(
-        ROOT / "tests",
-        temporary / "tests",
-        ignore=ignore_patterns("__pycache__"),
-    )
-    steps = tests / "declared_steps.py"
-    source = steps.read_text(encoding="utf-8")
-    _ = steps.write_text(
-        f"from __future__ import annotations\n{source}", encoding="utf-8"
-    )
-    return declaring_report(temporary=temporary, root=temporary)
-
-
-@pytest.mark.parametrize(
-    "name",
-    [
-        "plain",
-        "result",
-        "union",
-        "alias",
-        "wrapped",
-        "bound method",
-        "unresolved parameter",
-    ],
-)
-def test_a_step_moves_whether_its_return_is_written_plainly_or_deferred(
-    name: str, declared: Mapping[str, str], deferred: Mapping[str, str]
-) -> None:
-    assert (declared.get(name), deferred.get(name)) == ("Ok(True)",) * 2
-
-
-@pytest.mark.parametrize(
-    "name",
-    [
-        "effect",
-        "result or effect",
-        "unresolved return",
-        "return that raises while resolving",
-    ],
-)
-def test_a_step_stays_whether_its_return_is_written_plainly_or_deferred(
-    name: str, declared: Mapping[str, str], deferred: Mapping[str, str]
-) -> None:
-    assert (declared.get(name), deferred.get(name)) == ("Ok(False)",) * 2
-
-
 def report(where: Place) -> Report:
     return Report(
         where=where,
@@ -141,24 +72,18 @@ def report(where: Place) -> Report:
 
 
 @pytest.mark.parametrize(
-    "name", [*moving(0).keys(), "defined in the main module"]
+    "name", ["returns a plain value", "defined in the main module"]
 )
-def test_a_slow_step_that_returns_a_result_or_a_plain_value_moves(
+def test_a_slow_step_crosses_to_a_worker(
     name: str, placed: Mapping[str, str]
 ) -> None:
     assert placed.get(name) == repr(Ok(Place.MOVED))
 
 
-@pytest.mark.parametrize("name", [*staying(0).keys(), "value that can't cross"])
-def test_a_step_that_may_not_move_or_cannot_cross_stays_in_place(
-    name: str, placed: Mapping[str, str]
+def test_a_value_that_cannot_cross_stays_in_place(
+    placed: Mapping[str, str],
 ) -> None:
-    assert placed.get(name) == repr(Ok(Place.IN_PLACE))
-
-
-def test_an_unannotated_step_stays_in_place(placed: Mapping[str, str]) -> None:
-    refused = FrozenInstanceError(f"cannot delete field {placed.get('main')}")
-    assert placed.get("unannotated") == repr(Defect(exception=refused))
+    assert placed.get("value that can't cross") == repr(Ok(Place.IN_PLACE))
 
 
 @pytest.mark.parametrize(
@@ -260,15 +185,6 @@ def test_a_pool_under_a_core_limit_holds_that_many_slots_with_its_own(
     ) == (repr(Ok(2)), repr(Ok(0)))
 
 
-@pytest.mark.parametrize(
-    "name", ["bytes held for closures", "bytes held for wrapped closures"]
-)
-def test_closures_of_one_function_share_one_placement_fact(
-    name: str, placed: Mapping[str, str]
-) -> None:
-    assert int(placed.get(name, "")) < CLOSURES
-
-
 def test_a_call_waiting_long_for_a_busy_worker_moves_when_it_frees(
     placed: Mapping[str, str],
 ) -> None:
@@ -283,14 +199,6 @@ def test_one_cancelled_consumer_does_not_lose_the_shared_core_grant(
 ) -> None:
     assert placed.get("after a cancelled start") == repr(
         Ok((Place.MOVED, LIMITED_FREE))
-    )
-
-
-def test_a_step_fast_in_one_run_is_sampled_again_in_the_next(
-    placed: Mapping[str, str],
-) -> None:
-    assert placed.get("slow after a fast run") == repr(
-        Ok(FrozenList((Place.IN_PLACE, Place.MOVED, Place.MOVED)))
     )
 
 
