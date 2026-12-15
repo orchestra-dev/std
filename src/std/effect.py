@@ -344,15 +344,6 @@ class Effect[T, E = Never, R = Never]:
 
 
 @final
-@stateful
-class IndependentRead[A, T, E, R]:
-    build: Callable[[A], Effect[T, E, R]]
-
-    def __call__(self, item: A, /) -> Effect[T, E, R]:
-        return self.build(item)
-
-
-@final
 class _On[T, E, R, X]:
     __slots__: Sequence[str] = ("_kind", "_work")
 

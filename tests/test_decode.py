@@ -16,7 +16,6 @@ from std.codec import (
     decode_text,
     json,
     toml,
-    validated,
 )
 from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import effect
@@ -33,7 +32,6 @@ from std.schema import (
     keyed,
     pascal,
 )
-from tests.codec_records import Edit
 from tests.core_records import Case
 
 TABLE: Final = '{"a": 1}'
@@ -214,7 +212,7 @@ def test_a_schema_that_allows_untyped_values_is_refused(
     name = getattr(schema, "__name__", "")
     refusal = f"The schema for {name} allows untyped values"
     assert message(json.decode(TABLE) >> as_type[schema]) == refusal
-    assert message(validated(FrozenOrderedDict[str, int](), schema)) == refusal
+    assert message(as_type[schema](FrozenOrderedDict[str, int]())) == refusal
 
 
 def test_a_schema_typing_its_added_fields_is_accepted() -> None:
@@ -225,7 +223,7 @@ def test_a_schema_typing_its_added_fields_is_accepted() -> None:
 
 def test_a_schema_that_does_not_compile_is_malformed() -> None:
     assert message(
-        validated(1, list[Annotated[Left | Right, Field(discriminator="kind")]])
+        as_type[list[Annotated[Left | Right, Field(discriminator="kind")]]](1)
     ).startswith("The schema for list doesn't compile: ")
 
 
@@ -240,7 +238,7 @@ def test_a_schema_that_does_not_compile_is_malformed() -> None:
 def test_a_schema_that_fails_to_build_is_malformed(
     schema: type[object],
 ) -> None:
-    assert message(validated("abc", schema)).startswith("The schema for ")
+    assert message(as_type[schema]("abc")).startswith("The schema for ")
 
 
 @pytest.mark.parametrize(
@@ -256,7 +254,7 @@ def test_a_literal_accepts_its_exact_value(
     text: str, schema: type[object], expected: object
 ) -> None:
     assert (json.decode(text) >> as_type[schema]) == Ok(expected)
-    assert validated(expected, schema) == Ok(expected)
+    assert as_type[schema](expected) == Ok(expected)
 
 
 @pytest.mark.parametrize(
@@ -276,7 +274,7 @@ def test_a_literal_refuses_an_equal_value_of_another_type(
     assert message(json.decode(text) >> as_type[schema]).startswith(
         "Invalid data for "
     )
-    assert message(validated(data, schema)).startswith("Invalid data for ")
+    assert message(as_type[schema](data)).startswith("Invalid data for ")
 
 
 @pytest.mark.parametrize("schema", FrozenList((Literal[1, 2, "a"],)))
@@ -346,7 +344,7 @@ def test_a_refusal_names_each_path_and_kind() -> None:
         "Invalid data for Pair: a: expected a valid integer;"
         " b: expected a valid integer"
     )
-    assert message(validated(1, Pair)) == (
+    assert message(as_type[Pair](1)) == (
         "Invalid data for Pair: expected an object"
     )
 
@@ -404,10 +402,10 @@ def surrounded(text: str) -> str:
 @given(strategies.text(alphabet="xyz", min_size=1).map(surrounded))
 def test_a_refusal_quotes_no_value_from_the_input(text: str) -> None:
     refusal = message(
-        validated(
-            {"fault": [{"case": 1}, {"case": text, text: text}], "a": text},
-            Faults,
-        )
+        as_type[Faults]({
+            "fault": [{"case": 1}, {"case": text, text: text}],
+            "a": text,
+        })
     )
     assert text not in refusal.replace(f"fault[1].{text}: unknown field", "")
 
@@ -484,7 +482,7 @@ def test_json_toml_and_a_mapping_decode_the_same_record() -> None:
         >> as_type[Tool]
     ) == expected
     tool = value(
-        validated({"version": 1, "owner": {"name": "a"}, "built": BUILT}, Tool)
+        as_type[Tool]({"version": 1, "owner": {"name": "a"}, "built": BUILT})
     )
     assert Ok(tool) == expected
     assert (tool.version, tool.owner.name, tool.built) == (1, "a", BUILT)
@@ -492,21 +490,19 @@ def test_json_toml_and_a_mapping_decode_the_same_record() -> None:
 
 def test_a_mapping_decodes_into_a_record_strictly() -> None:
     assert message(
-        validated(
-            {"version": "1", "owner": {"name": "a"}, "built": BUILT}, Tool
-        )
+        as_type[Tool]({"version": "1", "owner": {"name": "a"}, "built": BUILT})
     ) == ("Invalid data for Tool: version: expected a valid integer")
 
 
 def test_data_that_does_not_serialise_is_malformed() -> None:
-    assert message(validated({"a": object()}, dict[str, int])) == (
-        "Invalid data for dict"
+    assert message(as_type[dict[str, int]]({"a": object()})) == (
+        "Invalid data for dict: a: expected a valid integer"
     )
 
 
 def test_a_frozen_mapping_validates_as_a_mapping() -> None:
     assert (
-        validated(FrozenOrderedDict.of({"a": 1}), Mapping[str, int]) == A_IS_ONE
+        as_type[Mapping[str, int]](FrozenOrderedDict.of({"a": 1})) == A_IS_ONE
     )
 
 
@@ -811,13 +807,6 @@ FIELD_DECLARATIONS: Final = (
 
 def test_codec_field_declarations_work_with_only_core_std() -> None:
     assert run(exit_code(BLOCKED + FIELD_DECLARATIONS)) == Ok(0)
-
-
-def test_native_validation_refuses_a_codec_representation() -> None:
-    found = validated({"source": "billing.py::total"}, Edit)
-    assert found == Err(
-        Malformed(message="Text representations require as_type")
-    )
 
 
 @given(TREES)

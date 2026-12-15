@@ -39,7 +39,6 @@ from std._consume import (
     Subscription,
     materialized,
 )
-from std._reads import take_read_lane
 from std._scope import (
     before_deadline,
     memory_channel,
@@ -50,7 +49,6 @@ from std.collections import FrozenList, OrderedCollection
 from std.effect import (
     Attribute,
     Effect,
-    IndependentRead,
     Scope,
     TimedOut,
     Tracer,
@@ -79,18 +77,11 @@ _block_size: Final = 1 << 16
 
 @final
 class Stream[T, E = Never, R = Never]:
-    __slots__: Sequence[str] = ("_reads", "_subscription")
+    __slots__: Sequence[str] = ("_subscription",)
     _subscription: Final[Subscription[T, E]]
 
-    def __init__(
-        self,
-        subscription: Subscription[T, E],
-        /,
-        *,
-        _reads: _Reads[T, E, R] | None = None,
-    ) -> None:
+    def __init__(self, subscription: Subscription[T, E], /) -> None:
         self._subscription = subscription
-        self._reads: Final = _reads
 
     def subscribed(
         self,
@@ -151,9 +142,6 @@ class Stream[T, E = Never, R = Never]:
             return NotImplemented
         if _wrapped_step(step):
             return self >> step.call
-        if self._reads is not None and _independent(step):
-            reads = partial(_mapped_reads, self._reads, step=step)
-            return Stream(partial(_read_items, reads), _reads=reads)
         following = _constant(step)
 
         def followed(
@@ -326,18 +314,6 @@ class _Ended: ...
 _ended: Final = _Ended()
 
 
-def _independent[A, T, E, R](
-    step: _Step[A, T, E, R],
-) -> TypeIs[IndependentRead[A, T, E, R]]:
-    return isinstance(step, IndependentRead)
-
-
-def _mapped_reads[A, U, E, F, R, S](
-    reads: _Reads[A, E, R], *, step: IndependentRead[A, U, F, S]
-) -> Iterator[Effect[U, E | F, R | S]]:
-    return (work >> step for work in reads())
-
-
 async def _read_from[T, E](
     reads: _Reads[T, E, object],
 ) -> AsyncGenerator[Result[T, E]]:
@@ -382,24 +358,6 @@ def _handling[X, U, F, S](
     return recovered
 
 
-@asynccontextmanager
-async def _read_items[T, E](
-    reads: _Reads[T, E, object],
-) -> AsyncGenerator[AsyncIterator[Result[T, E]]]:
-    shared = reads()
-    source = _reading(partial(iter, shared))
-    lane = take_read_lane()
-    try:
-        subscription = (
-            _union(source, other=source) if lane is not None else source()
-        )
-        async with subscription as items:
-            yield items
-    finally:
-        if lane is not None:
-            lane.clear()
-
-
 def _settled_inputs[T](values: Iterable[T]) -> Iterator[Effect[T]]:
     return (settled(Ok(value)) for value in values)
 
@@ -425,13 +383,7 @@ def streamed[T, E, R](
         case Ok() | Err():
             return Stream(_reading(partial(iter, (settled(found),))))
         case _:
-            reads = partial(_settled_inputs, found)
-            return Stream(
-                _reading(reads),
-                _reads=reads
-                if type(found) in {FrozenList, range, tuple}
-                else None,
-            )
+            return Stream(_reading(partial(_settled_inputs, found)))
 
 
 type _Items[T] = (

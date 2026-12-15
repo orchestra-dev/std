@@ -749,8 +749,7 @@ def _schema_error(error: SchemaError, /) -> ValueError:
 
 def _schema(target: TypeForm[object], /) -> CoreSchema:
     found = adapter(
-        cast("typing_extensions.TypeForm[object]", cast("object", target)),
-        representations=True,
+        cast("typing_extensions.TypeForm[object]", cast("object", target))
     )
     if isinstance(found, Err):
         message = "{message}"
@@ -759,7 +758,7 @@ def _schema(target: TypeForm[object], /) -> CoreSchema:
             kind="codec_schema",
             context={"message": found.error.message},
         )
-    return found.value.typed.core_schema
+    return found.value.core_schema
 
 
 @cache

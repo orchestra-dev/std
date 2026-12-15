@@ -11,7 +11,7 @@ from typing import Final, Never, final
 lazy from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, flock
 lazy from os import PathLike
 
-from std.effect import Effect, Ending, IndependentRead, Scope, effect, threaded
+from std.effect import Effect, Ending, Scope, effect, threaded
 from std.record import record
 from std.result import Err, Ok, Result
 from std.schema import Malformed
@@ -160,12 +160,9 @@ def read_toml[T](
     return read_bytes(found) >> partial(_decoded_at, path=found, schema=schema)
 
 
-def _file_size(path: Path, /) -> Effect[int, OSError]:
-    return _stat(path) >> _size
-
-
 def _size(info: stat_result) -> int:
     return info.st_size
 
 
-file_size: Final = IndependentRead(build=_file_size)
+def file_size(path: str | PathLike[str], /) -> Effect[int, OSError]:
+    return _stat(Path(path)) >> _size
