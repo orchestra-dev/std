@@ -251,9 +251,11 @@ def raised_after(
     ended = yield from (settled(Ok(second)) >> step).exited()
     after = children(first.main)
     healthy = settled(Ok(first.main)) >> worker_pid
-    pid = yield from healthy.repeated(
-        WARMING, until=lambda pid: pid != first.main
-    )
+
+    def in_worker(pid: int) -> bool:
+        return pid != first.main
+
+    pid = yield from healthy.repeated(WARMING, until=in_worker)
     (raised_in,) = (
         process for number, process in calls(first) if number == second.number
     )

@@ -1113,6 +1113,24 @@ def f(args):
     return args
 ```
 
+## `named-functions`
+
+Fails:
+
+```python
+row_name = lambda row: row.name
+```
+
+Passes:
+
+```python
+def row_name(row):
+    return row.name
+
+
+rows.sort(key=row_name)
+```
+
 ## `optional-param-self-getter-fallback`
 
 Fails:
