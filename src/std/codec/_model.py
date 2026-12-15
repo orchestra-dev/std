@@ -131,6 +131,10 @@ def _read_embedded(
     decode: Callable[[str], Result[object, Malformed]],
 ) -> object:
     match found := decode(text):
+        case Ok(value) if decode is toml.decode:
+            return cast(
+                "object", _codec(target).validator.validate_python(value)
+            )
         case Ok(value):
             return _validated(value, target)
         case _:
