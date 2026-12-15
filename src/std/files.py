@@ -105,6 +105,10 @@ def file_kind(path: str | PathLike[str], /) -> Effect[FileKind, OSError]:
     return _stat(Path(path)) >> _kind
 
 
+def read_bytes(path: str | PathLike[str], /) -> Effect[bytes, OSError]:
+    return threaded(Path(path).read_bytes, catching=OSError)
+
+
 def _decoded_at[T](
     contents: bytes, *, path: Path, schema: type[T]
 ) -> Result[T, Malformed]:
@@ -117,8 +121,7 @@ def read_toml[T](
     path: str | PathLike[str], schema: type[T], /
 ) -> Effect[T, Malformed | OSError]:
     found = Path(path)
-    read = threaded(found.read_bytes, catching=OSError)
-    return read >> partial(_decoded_at, path=found, schema=schema)
+    return read_bytes(found) >> partial(_decoded_at, path=found, schema=schema)
 
 
 def _file_size(path: Path, /) -> Effect[int, OSError]:
