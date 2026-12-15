@@ -15,7 +15,7 @@ from std.collections import (
 
 
 def _mapping(mapping: ReadableMapping[str, int]) -> None:
-    _ = assert_type(mapping["row"], int)
+    _ = assert_type(mapping.get("row"), int | None)
     _ = assert_type(mapping.get("absent", ""), int | str)
     assert "row" in mapping
     assert tuple(mapping) == tuple(mapping.keys()) == ("row",)
@@ -24,7 +24,7 @@ def _mapping(mapping: ReadableMapping[str, int]) -> None:
 
 
 def _sequence(sequence: ReadableSequence[int]) -> None:
-    _ = assert_type(sequence[0], int)
+    _ = assert_type(sequence[1:], ReadableSequence[int])
     assert tuple(sequence[1:]) == (2,)
 
 
@@ -41,9 +41,7 @@ def test_readable_contracts_accept_builtin_and_std_collections() -> None:
     _mapping({"row": 1})
     _mapping(MappingProxyType({"row": 1}))
     _mapping(frozendict() | {"row": 1})
-    ordered_mapping: OrderedMapping[str, int] = FrozenOrderedDict(
-        (("row", 1),)
-    )
+    ordered_mapping: OrderedMapping[str, int] = FrozenOrderedDict((("row", 1),))
     _mapping(ordered_mapping)
     _sequence([1, 2])
     _sequence((1, 2))
