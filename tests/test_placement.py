@@ -33,9 +33,10 @@ def reported(
     return ran.value.stdout
 
 
-@pytest.fixture(scope="module")
-def lost(tmp_path_factory: pytest.TempPathFactory) -> Mapping[str, str]:
-    temporary = tmp_path_factory.mktemp("losing")
+def worker_report(
+    factory: pytest.TempPathFactory, *, group: str
+) -> Mapping[str, str]:
+    temporary = factory.mktemp(group)
     _ = copytree(
         ROOT / "tests",
         temporary / "tests",
@@ -44,12 +45,24 @@ def lost(tmp_path_factory: pytest.TempPathFactory) -> Mapping[str, str]:
     text = reported(
         temporary=temporary,
         cores=4,
-        program=("-m", "tests.losing", str(temporary)),
+        program=("-m", "tests.losing", group, str(temporary)),
         root=temporary,
     )
     decoded = json.decode(text) >> as_type[FrozenOrderedDict[str, str]]
     assert isinstance(decoded, Ok)
     return decoded.value
+
+
+@pytest.fixture(scope="module")
+def lost(tmp_path_factory: pytest.TempPathFactory) -> Mapping[str, str]:
+    return worker_report(tmp_path_factory, group="losing")
+
+
+@pytest.fixture(scope="module")
+def raised_reports(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Mapping[str, str]:
+    return worker_report(tmp_path_factory, group="raising")
 
 
 @pytest.fixture(scope="module")
@@ -277,14 +290,17 @@ def test_a_worker_lost_during_each_never_replays_its_call(
     ],
 )
 def test_a_moved_step_ends_in_the_exception_it_raises_as_in_place(
-    step: str, raised: str, lost: Mapping[str, str]
+    step: str, raised: str, raised_reports: Mapping[str, str]
 ) -> None:
-    decoded = json.decode(lost.get(f"raising {step}", "")) >> as_type[Raising]
+    decoded = (
+        json.decode(raised_reports.get(f"raising {step}", ""))
+        >> as_type[Raising]
+    )
     assert isinstance(decoded, Ok)
     found = decoded.value
     assert (
         found.raised,
-        lost.get(f"raising {step} in place"),
+        raised_reports.get(f"raising {step} in place"),
         found.journal,
         found.workers_kept,
         found.later,
@@ -352,9 +368,12 @@ def test_unsupported_worker_exceptions_keep_diagnostics_and_the_worker(
     qualified_type: str,
     message: str,
     cause: str | None,
-    lost: Mapping[str, str],
+    raised_reports: Mapping[str, str],
 ) -> None:
-    decoded = json.decode(lost.get(f"raising {step}", "")) >> as_type[Raising]
+    decoded = (
+        json.decode(raised_reports.get(f"raising {step}", ""))
+        >> as_type[Raising]
+    )
     assert isinstance(decoded, Ok)
     found = decoded.value
     assert qualified_type in found.raised
@@ -370,10 +389,10 @@ def test_unsupported_worker_exceptions_keep_diagnostics_and_the_worker(
 
 
 def test_generated_declared_exception_fields_match_local_and_moved_observations(
-    lost: Mapping[str, str],
+    raised_reports: Mapping[str, str],
 ) -> None:
     decoded = (
-        json.decode(lost.get("generated declared fields", ""))
+        json.decode(raised_reports.get("generated declared fields", ""))
         >> as_type[GeneratedReport]
     )
     assert isinstance(decoded, Ok)
