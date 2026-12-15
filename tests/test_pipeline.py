@@ -8,7 +8,7 @@ from nodejs_wheel.executable import call_node
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import command_status
 from std.consumers import Empty, collect, maximum
-from std.effect import Effect, settled
+from std.effect import Effect, Environment, Unset, settled, variable
 from std.files import read_bytes, temp_directory
 from std.record import record
 from std.result import Err, Ok, Result
@@ -164,7 +164,7 @@ def test_frozen_collection_starts() -> None:
         == Ok(7)
     )
     assert (rows >> parse_step ^ maximum() > run) == Ok(7)
-    empty: FrozenList[str] = FrozenList()
+    empty = FrozenList[str]()
     assert (empty >> parse ^ maximum() > run) == Err(Empty())
     failed = FrozenList(("bad",)) >> parse ^ collect() > run
     assert isinstance(failed, Err)
@@ -187,3 +187,26 @@ def test_collection_effect_steps_run_lazily(tmp_path: Path) -> None:
     _ = assert_type(plan, Effect[FrozenList[bytes], OSError])
     _ = path.write_bytes(b"ready")
     assert (plan > run) == Ok(FrozenList((b"ready",)))
+
+
+def test_collection_step_keeps_required_services() -> None:
+    keys = FrozenList(("DATA_PATH",))
+    config = keys >> variable ^ collect()
+    _ = assert_type(config, Effect[FrozenList[str], Unset, Environment])
+    assert run(config, environment={"DATA_PATH": "root"}) == Ok(
+        FrozenList(("root",))
+    )
+
+
+def test_collections_load_the_stream_runtime_on_first_shift() -> None:
+    script = (
+        "import sys\n"
+        "from std.collections import FrozenList\n"
+        "rows = FrozenList(('1',))\n"
+        "assert 'std.stream' not in sys.modules\n"
+        "assert 'std.effect' not in sys.modules\n"
+        "plan = rows >> int\n"
+        "from std.stream import Stream\n"
+        "assert isinstance(plan, Stream)\n"
+    )
+    assert (command_status((executable, "-c", script)) > run) == Ok(0)

@@ -31,6 +31,7 @@ lazy from anyio.streams.memory import (
     MemoryObjectSendStream,
 )
 
+import std.effect
 from std._consume import (
     Collect,
     FindWhere,
@@ -57,13 +58,13 @@ from std.effect import (
     settled,
     threaded,
 )
-from std.effect import scoped as scoped_effect
 from std.record import record
 from std.result import Err, Ok, ReflectedShift, Result
 
 type _Operand[T, E, R] = Stream[T, E, R] | Effect[T, E, R] | Result[T, E]
-type StreamStep[A, T, E, R] = Callable[[A], _Operand[T, E, R] | T]
-type _Step[A, T, E, R] = StreamStep[A, T, E, R] | _Operand[T, E, R]
+type _Step[A, T, E, R] = (
+    Callable[[A], _Operand[T, E, R] | T] | _Operand[T, E, R]
+)
 type _Each[A, X, U, F] = Callable[
     [Effect[A, X]], Effect[_Joining[U, F] | U, F, object]
 ]
@@ -107,7 +108,7 @@ class Stream[T, E = Never, R = Never]:
             async with self._subscription() as items:
                 return await consume(items)
 
-        return scoped_effect(Effect(reduced))
+        return std.effect.scoped(Effect(reduced))
 
     @overload
     def __xor__(self, finish: Collect, /) -> Effect[FrozenList[T], E, R]: ...
@@ -845,10 +846,10 @@ def scoped[T, E, Rest](
     match found:
         case Stream():
             return Stream(
-                partial(_around, found.subscribed, around=scoped_effect)
+                partial(_around, found.subscribed, around=std.effect.scoped)
             )
         case _:
-            return scoped_effect(found)
+            return std.effect.scoped(found)
 
 
 async def _offer[T, E](
