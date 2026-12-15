@@ -2040,6 +2040,28 @@ def lines_of(source: Path) -> Iterator[str]:
             yield line.rstrip("\n")
 ```
 
+## `stringly-typed-field`
+
+Fails:
+
+```python
+@record
+class Reads:
+    files: FrozenList[str]
+```
+
+Passes:
+
+```python
+@record
+class Reads:
+    files: FrozenList[Glob]
+    modules: FrozenList[ModuleName]
+    paths: std.collections.OrderedSequence[PurePosixPath]
+    path: PurePosixPath
+    description: str
+```
+
 ## `structural-inheritance`
 
 Fails:

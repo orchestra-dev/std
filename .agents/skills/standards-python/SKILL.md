@@ -17,7 +17,7 @@ description: The standards' rules for Python code. Use whenever you write or edi
 
 - build the mapping in one expression with the choice in the value: `FrozenOrderedDict.of({key: 1 if flag else 2})` (`conditional-same-target-subscript-assign`)
 - annotate the module-level name `Final` and decorate the class `@final` (`declarations-are-final`)
-- name the read-only type it is read through: `Sequence`, `Mapping`, or `OrderedSet` from std.collections; or a frozen one: `FrozenList`, `FrozenOrderedDict` or `FrozenOrderedSet` (`immutable-annotations`)
+- use `OrderedSequence`, `OrderedMapping`, or `OrderedSet` to read a collection. Use `FrozenList`, `FrozenOrderedDict`, or `FrozenOrderedSet` when the annotation promises a frozen value (`immutable-annotations`)
 - build a `FrozenList`, `FrozenOrderedDict` or `FrozenOrderedSet` from std.collections (`immutable-constructors`)
 - build a `FrozenList`, `FrozenOrderedDict` or `FrozenOrderedSet` from std.collections; a membership test searches a set display; a module that imports pygit2 may pass a list display straight to a call, since its API demands a list (`immutable-literals`)
 - build the mapping in one expression and iterate that: `totals = FrozenOrderedDict((row.key, row.value) for row in rows)` (`init-populate-iterate-dict`)
@@ -27,7 +27,7 @@ description: The standards' rules for Python code. Use whenever you write or edi
 - build a new container and return it, and leave the parameter as it came (`parameters-are-not-mutated`)
 - build the mapping in one expression: `FrozenOrderedDict((name, g(value)) for name, value in fields.items())` (`repeated-dict-key-assignment`)
 - build a new record with `replace(record, field=value)` (`replace-the-record`)
-- return a frozen one: `FrozenList`, `FrozenOrderedDict` or `FrozenOrderedSet` from `std.collections` (`return-concrete`)
+- return an `Iterator` for a single pass. For a reusable contract, return a frozen value through `std.collections.OrderedSequence`, `std.collections.OrderedMapping` or `std.collections.OrderedSet` (`return-concrete`)
 - return a new collection: `return FrozenList(x + 1 for x in xs)` (`slice-assign-listcomp-self`)
 - build a `FrozenList(...)` from std.collections (`variadic-tuple`)
 - build the mapping in one expression: `FrozenOrderedDict((row.key, row.value) for row in rows)` (`verbose-dict-update`)
@@ -80,19 +80,22 @@ description: The standards' rules for Python code. Use whenever you write or edi
 - pass an existing named callable or define a function with `def` (`named-functions`)
 - read the value from `self` in the method, or make the parameter required (`optional-param-self-getter-fallback`)
 - loop over a constant sequence of validators: `for validate in VALIDATORS: validate(x)` (`repeated-validation-calls`)
+- return an `Iterator` from a single-pass producer, including an exported one, and let the reader collect it where needed. For a reusable or indexed sequence, keyed mapping or ordered set, declare `std.collections.OrderedSequence`, `std.collections.OrderedMapping` or `std.collections.OrderedSet` and return a frozen value (`return-the-stream`)
 - write a function that takes the constructor's arguments with the method's (`too-few-public-methods`)
 - take the fields as required keyword parameters, or pass the caller's updates through as they came (`update-if-present-dict`)
 - give the parameter its default in the signature: `def f(x: int = 1)` (`verbose-none-default`)
 - test at the call site with `re.fullmatch(PATTERN, text)`, or a string method such as `text.isidentifier()` (`wrapper-isvalid-oneliner`)
-- `yield` each value from the loop and let the reader freeze what it needs: `tuple(events(payloads))` (`yield-the-stream`)
+- `yield` each value from the loop. Readers that need to reuse the result collect it with `FrozenList(events(payloads))` (`yield-the-stream`)
 
 ## Types
 
-- annotate a collection as `OrderedSet` or `OrderedCollection` from `std.collections`, or as `Container` when the code only tests membership (`IMM005`)
+- annotate a collection as `OrderedSet` or `OrderedCollection` from `std.collections`, or as `Membership` from `std.collections` when the code only tests membership (`IMM005`)
 - annotate a homogeneous sequence as `FrozenList[T]` and a read-only mapping as `FrozenOrderedDict[K, V]`, both from `std.collections` (`IMM006`)
-- accept the abstract type it reads through: `Sequence`, `Mapping`, or `OrderedSet` from `std.collections` (`accept-abstract`)
+- accept the abstract type it reads through, such as `OrderedSequence`, `OrderedMapping`, or `OrderedSet` from `std.collections` (`accept-abstract`)
 - write the declared attribute, `self.field = value`, and build a changed frozen record with `dataclasses.replace` (`attributes-are-declared`)
+- give the field an enum or a union of records whose cases name its values (`bool-field`)
 - name the test once in a predicate that leaves `bool` out, `def is_count(value: object) -> TypeIs[int]:`, and call it (`bool-numeric-triple-guard`)
+- accept an enum or a union of records so callers can name their choice (`bool-parameter`)
 - decode the nested payload into `@record`s where it enters, and read named fields: `config.section.name` (`chained-dict-get`)
 - call the class by its name, `Held(...)`, and declare each class with a `class` statement (`classes-are-named`)
 - spell the parameters, `Callable[[int], str]`, or carry them through a `ParamSpec`: `def decorate[**P, R](f: Callable[P, R]) -> Callable[P, R]` (`closed-callables`)
@@ -124,6 +127,7 @@ description: The standards' rules for Python code. Use whenever you write or edi
 - read a declared field, call the operation the dunder stands for, or keep the name in a field of its own; `__await__` may hand over another awaitable's `__await__`, since `await` has no synchronous form (`no-reflection`)
 - hold the other object in a field and call it, or name the shared shape as a `Protocol` the class satisfies; the check reports this only when the base comes from the file's own package (`own-hook-base`)
 - set the attribute in `__init__` and annotate it without `None`, so every method can read it as it is (`per-method-assert-not-none`)
+- use a frozen collection of value types or a record. Keep live runtime objects in a regular class (`record-field-value-type`)
 - make it a union of one frozen record per kind, each with only its own fields, and `match` on the record. A `kind`, `type` or `tag` field annotated with `str` needs two nullable fields beside it. An enum or a `Literal` of two or more values needs one. A `@closed_record` class keeps the layout its wire format fixes, so convert it to and from the per-kind records at one seam (`record-tagged-union-discriminator`)
 - annotate the value without `None` and convert it as it is: `str(x)` (`redundant-coerce-to-str`)
 - annotate the parameters with the types they need, and decode untyped input into them in the shell where it enters (`repeated-isinstance-validation`)
@@ -132,6 +136,7 @@ description: The standards' rules for Python code. Use whenever you write or edi
 - wrap the result in the domain type: `return Money(total * (1 - rate))` (`rewrap-the-domain-type`)
 - drop the annotation and specialise the call: `nothing = Jump[range](found=(), resume=0)` (`specialise-the-call`)
 - annotate it `Iterator[...]`, `AsyncIterator[...]`, `Generator[...]`, `AsyncGenerator[...]` or std's `Steps[...]`: one pass consumes a stream (`stream-is-an-iterator`)
+- parse the text where it enters into a domain type such as `PurePosixPath`, `Glob`, `ModuleName` or a typed identifier (`stringly-typed-field`)
 - hold the other object in a field and call it, or name the shared shape as a `Protocol` the class satisfies; to fill a framework's hooks, make the class `@final` and give it only `@override` methods, with no `__init__` and no state (`structural-inheritance`)
 - dispatch with class patterns: `match x: case int(): ... case str(): ...` (`type-probe-ladder`)
 - declare the union and dispatch on it with `match subject: case A(): ... case B(): ...` (`type-tests-are-variants`)
@@ -238,7 +243,7 @@ These rules apply only to core modules. A core module imports only core modules,
 
 ### Functions
 
-- take plain values in a core's public functions, classes and fields, in place of files, clients, ports or callbacks, and write a plain `def` that returns a `std.effect` description for the shell to run (`PUR003`)
+- take plain values or synchronous streams of values in public core functions, and keep streams out of fields. Keep files, clients, ports and callbacks in the shell. Write a plain `def` that returns a `std.effect` description for the shell to run (`PUR003`)
 
 ### Imports
 
@@ -257,7 +262,7 @@ These rules apply only to core modules. A core module imports only core modules,
 
 - Every ruff rule is on, except `D`, `DOC`, `line-too-long`, `doc-line-too-long`, `missing-trailing-comma`, `missing-copyright-notice`, `return-in-generator`, `typing-only-first-party-import`, `typing-only-third-party-import`, `typing-only-standard-library-import`.
 - `pylint.max-statements` is 20.
-- These APIs are banned: `threading`, `multiprocessing`, `datetime.datetime.now`, `datetime.datetime.utcnow`, `datetime.datetime.today`, `datetime.date.today`, `uuid.uuid1`, `uuid.uuid4`, `random.random`, `random.randint`, `random.randrange`, `random.uniform`, `random.choice`, `random.choices`, `random.sample`, `random.shuffle`, `random.getrandbits`, `random.seed`, `json.load`, `json.loads`, `json.JSONDecoder`, `tomllib.load`, `tomllib.loads`, `csv.reader`, `csv.DictReader`, `csv.writer`, `csv.DictWriter`, `msgpack.unpack`, `msgpack.unpackb`, `msgpack.Unpacker`, `cbor2.load`, `cbor2.loads`, `pickle`, `_pickle`, `marshal`, `shelve`, `ast.literal_eval`, `orjson.loads`, `ujson.load`, `ujson.loads`, `simplejson.load`, `simplejson.loads`, `simplejson.JSONDecoder`, `tomli.load`, `tomli.loads`, `toml.load`, `toml.loads`, `yaml.load`, `yaml.load_all`, `yaml.safe_load`, `yaml.safe_load_all`, `yaml.full_load`, `yaml.full_load_all`, `yaml.unsafe_load`, `yaml.unsafe_load_all`, `pydantic_core.SchemaValidator`, `pydantic_core.from_json`, `typing.cast`, `typing.no_type_check`, `typing.no_type_check_decorator`, `typing.TYPE_CHECKING`, `typing.TypeVar`, `typing.ParamSpec`, `typing.TypeVarTuple`, `typing.Generic`, `typing.TypeAlias`, `typing_extensions.TypeVar`, `typing_extensions.ParamSpec`, `typing_extensions.TypeVarTuple`, `typing_extensions.Generic`, `typing_extensions.TypeAlias`.
+- These APIs are banned: `threading`, `multiprocessing`, `datetime.datetime.now`, `datetime.datetime.utcnow`, `datetime.datetime.today`, `datetime.date.today`, `uuid.uuid1`, `uuid.uuid4`, `random.random`, `random.randint`, `random.randrange`, `random.uniform`, `random.choice`, `random.choices`, `random.sample`, `random.shuffle`, `random.getrandbits`, `random.seed`, `json.load`, `json.loads`, `json.JSONDecoder`, `tomllib.load`, `tomllib.loads`, `csv.reader`, `csv.DictReader`, `csv.writer`, `csv.DictWriter`, `msgpack.unpack`, `msgpack.unpackb`, `msgpack.Unpacker`, `cbor2.load`, `cbor2.loads`, `pickle`, `_pickle`, `cPickle`, `copy`, `copyreg`, `marshal`, `shelve`, `ast.literal_eval`, `orjson.loads`, `ujson.load`, `ujson.loads`, `simplejson.load`, `simplejson.loads`, `simplejson.JSONDecoder`, `tomli.load`, `tomli.loads`, `toml.load`, `toml.loads`, `yaml.load`, `yaml.load_all`, `yaml.safe_load`, `yaml.safe_load_all`, `yaml.full_load`, `yaml.full_load_all`, `yaml.unsafe_load`, `yaml.unsafe_load_all`, `pydantic_core.SchemaValidator`, `pydantic_core.from_json`, `typing.cast`, `typing.no_type_check`, `typing.no_type_check_decorator`, `typing.TYPE_CHECKING`, `typing.TypeVar`, `typing.ParamSpec`, `typing.TypeVarTuple`, `typing.Generic`, `typing.TypeAlias`, `typing_extensions.TypeVar`, `typing_extensions.ParamSpec`, `typing_extensions.TypeVarTuple`, `typing_extensions.Generic`, `typing_extensions.TypeAlias`.
 
 ## The basedpyright profile
 
