@@ -69,3 +69,8 @@ path = "tests/losing.py"
 rule = "record-tagged-union-discriminator"
 names = ["MissingModuleRecovery"]
 reason = "test-only: the missing module name and the execution locations of two later calls are independent observations. Either call can execute locally or in a worker for any module name."
+
+[[exception]]
+path = "src/std/effect.py"
+rule = "BLE001"
+reason = "shell-effect: the tracer reports exceptions from caller-supplied exporters through the event loop exception handler without changing the work's outcome. An exporter can raise any ordinary exception."

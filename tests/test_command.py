@@ -14,16 +14,48 @@ from std._line_framing import framed
 from std.collections import FrozenList
 from std.command import (
     CommandFailed,
+    Exited,
     Finished,
     LineTooLong,
     command,
     command_lines,
     command_logged,
+    executed,
 )
 from std.consumers import collect
 from std.effect import TimedOut
 from std.result import Err, Ok, Result
 from std.runtime import run
+
+
+@pytest.mark.parametrize("status", [0, 3])
+def test_executed_captures_raw_streams_at_any_status(status: int) -> None:
+    script = (
+        "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read()); "
+        f"sys.stderr.buffer.write(bytes([254])); sys.exit({status})"
+    )
+    argv = [executable, "-c", script]
+    assert run(executed(argv, stdin=b"\x00\xff")) == Ok(
+        Exited(
+            argv=FrozenList(argv),
+            status=status,
+            stdout=b"\x00\xff",
+            stderr=b"\xfe",
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    ("stdin", "expected"), [(None, b""), ("é", b"\xc3\xa9")]
+)
+def test_executed_closes_stdin_after_input(
+    stdin: str | None, expected: bytes
+) -> None:
+    script = "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())"
+    argv = [executable, "-c", script]
+    assert run(executed(argv, stdin=stdin)) == Ok(
+        Exited(argv=FrozenList(argv), status=0, stdout=expected, stderr=b"")
+    )
 
 
 def test_a_command_that_exits_zero_gives_its_output() -> None:
@@ -42,8 +74,10 @@ def test_a_command_reads_the_given_stdin() -> None:
 
 
 def test_a_command_that_exits_non_zero_fails_with_its_status() -> None:
-    argv = ["sh", "-c", "echo no >&2; exit 3"]
-    failed = CommandFailed(argv=FrozenList(argv), status=3, stderr="no\n")
+    argv = ["sh", "-c", "echo out; echo no >&2; exit 3"]
+    failed = CommandFailed(
+        argv=FrozenList(argv), status=3, stdout="out\n", stderr="no\n"
+    )
     assert run(command(argv)) == Err(failed)
 
 

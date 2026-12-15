@@ -5,7 +5,6 @@ import pytest
 
 import std.effect
 import std.result
-from std.collections import FrozenList
 from std.consumers import collect
 from std.effect import Effect, settled
 from std.record import record
@@ -260,19 +259,6 @@ def test_an_effect_pairs_as_a_result_does(
     case: Callable[[OnResults | OnEffects], Carried[object, object]],
 ) -> None:
     assert observed(case(on_effects)) == observed(case(on_results))
-
-
-@pytest.mark.parametrize("left", FrozenList((Ok(1), Err("left"))))
-@pytest.mark.parametrize("right", FrozenList((Ok(2), Err("right"))))
-def test_an_effect_races_as_a_result_does(
-    left: Result[int, str], right: Result[int, str]
-) -> None:
-    raced = run(std.effect.race(settled(left), right))
-    expected = std.result.race(left, right)
-    if isinstance(expected, Ok):
-        assert raced == expected
-    else:
-        assert raced in {left, right}
 
 
 def test_a_stream_union_delivers_both_sides() -> None:

@@ -203,26 +203,9 @@ class Effect[T, E = Never, R = Never]:
     @overload
     def __xor__[F](self, finish: FindWhere[T, F], /) -> Effect[T, E | F, R]: ...
 
-    @overload
-    def __xor__[U, F = Never, S = Never](
-        self,
-        finish: Callable[[FrozenList[T]], Effect[U, F, S] | Result[U, F]],
-        /,
-    ) -> Effect[U, E | F, R | S]: ...
-
-    @overload
-    def __xor__[U, F = Never, S = Never](
-        self,
-        finish: Callable[[FrozenList[T]], Effect[U, F, S] | Result[U, F] | U],
-        /,
-    ) -> Effect[U, E | F, R | S]: ...
-
     def __xor__[F](
         self,
-        finish: Collect
-        | FindWhere[T, F]
-        | Callable[[FrozenList[T]], object]
-        | Reflected,
+        finish: Collect | FindWhere[T, F] | Reflected,
         /,
     ) -> NotImplementedType | Effect[object, object, object]:
         match finish:
@@ -230,8 +213,6 @@ class Effect[T, E = Never, R = Never]:
                 return scoped(self >> _singleton)
             case FindWhere():
                 return Effect(partial(finish.chosen, self))
-            case _ if callable(finish):
-                return scoped(self >> _singleton >> finish)
             case _:
                 return NotImplemented
 
@@ -243,7 +224,9 @@ class Effect[T, E = Never, R = Never]:
     @overload
     def __rshift__[U, F = Never, S = Never](
         self,
-        step: Callable[[T], Result[U, F] | U] | Effect[U, F, S] | Result[U, F],
+        step: Callable[[T], Effect[U, F, S] | Result[U, F] | U]
+        | Effect[U, F, S]
+        | Result[U, F],
     ) -> Effect[U, E | F, R | S]: ...
 
     def __rshift__[U, F, S](
@@ -598,6 +581,17 @@ def _span_ending(ending: Exit[object, object]) -> SpanEnding:
             return ending
 
 
+async def _export_span(exporter: TracerPort, span: Span) -> None:
+    try:
+        await finalized(exporter(span))
+    except Exception as crashed:
+        get_running_loop().call_exception_handler({
+            "message": "Span exporter failed",
+            "exception": crashed,
+            "span": span,
+        })
+
+
 async def _traced[T, E](
     found: Effect[T, E, object],
     *,
@@ -610,9 +604,11 @@ async def _traced[T, E](
         with _open_span.set(opened):
             result = await found
     except BaseException as raised:
-        await finalized(exporter(opened.ended(_span_ending(_ending(raised)))))
+        await _export_span(
+            exporter, opened.ended(_span_ending(_ending(raised)))
+        )
         raise
-    await finalized(exporter(opened.ended(_span_ending(result))))
+    await _export_span(exporter, opened.ended(_span_ending(result)))
     return result
 
 
@@ -1070,10 +1066,6 @@ def _failed[T, E](found: Result[T, E]) -> TypeIs[Err[E, T]]:
     return isinstance(found, Err)
 
 
-def _succeeded[T, E](result: Result[T, E]) -> TypeIs[Ok[T, E]]:
-    return isinstance(result, Ok)
-
-
 def _kept_on(_: Result[object, object]) -> bool:
     return False
 
@@ -1219,23 +1211,6 @@ def each[T, U, F, S = Never](
     spaced: float = 0,
 ) -> Callable[[Iterable[T]], Effect[FrozenList[U], F, S]]:
     return partial(_each, step=step, at_once=at_once, spaced=spaced)
-
-
-def race[T, E = Never, R = Never](
-    left: Effect[T, E, R] | Result[T, E],
-    right: Effect[T, E, R] | Result[T, E],
-    /,
-) -> Effect[T, E, R]:
-    return Effect(partial(_raced, _operand(left), other=_operand(right)))
-
-
-async def _raced[T, U, E, F](
-    first: Effect[T, E, object], *, other: Effect[U, F, object]
-) -> Result[T | U, E | F]:
-    sides: Sequence[Effect[T | U, E | F, object]] = (first, other)
-    completed = await _batch(sides, at_once=None, spaced=0, stops=_succeeded)
-    *_, winner = completed
-    return winner.result
 
 
 @final

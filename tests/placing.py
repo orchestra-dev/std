@@ -4,6 +4,7 @@ from operator import ne
 from os import getpid, kill
 from pathlib import Path
 from sys import argv, monitoring, setprofile, settrace, stdout
+from tempfile import TemporaryDirectory
 from typing import Final, Never
 
 from std.collections import FrozenList, FrozenOrderedDict
@@ -12,21 +13,22 @@ from std.decode import encoded_json
 from std.effect import (
     Effect,
     Exit,
+    Fork,
     Random,
+    Scope,
     Steps,
     TimedOut,
     collected,
     do,
     each,
     effect,
-    race,
     settled,
 )
 from std.result import Err, Ok, Result
 from std.runtime import TestClock, reserved_cores, run
 from std.schedule import Spaced, Times
 from std.stream import scoped, streamed
-from tests.lost_steps import killed_until_ended
+from tests.lost_steps import Call, held, journal_entries, killed_until_ended
 from tests.moved_steps import (
     WORK,
     Place,
@@ -204,19 +206,40 @@ def where_beside(main: int, *, beside: object) -> Place:
     return where(main)
 
 
+def journaled_by_a_worker(call: Call) -> bool:
+    return (call.number, Place.MOVED) in journal_entries(call)
+
+
 @do
-def unpicklable_beside_a_busy_worker(main: int) -> Steps[Place | int, Never]:
-    start = settled(Ok(main))
+def held_worker(call: Call) -> Steps[Fork[int, Never], Never, Random | Scope]:
+    worker = yield from (settled(Ok(call)) >> held).forked()
+    started = yield from (settled(Ok(call)) >> journaled_by_a_worker).repeated(
+        WARMING, until=bool
+    )
+    assert started
+    return worker
+
+
+@do
+def unpicklable_beside_a_busy_worker(
+    first: Call, second: Call
+) -> Steps[Place, Never, Random | Scope]:
+    start = settled(Ok(first.main))
     step = partial(where_beside, beside=(number for number in range(1)))
-    _ = yield from settled(Ok(WORK)) >> worked
+    _ = yield from settled(Ok(first)) >> held
     _ = yield from start >> step
     _ = yield from start >> step
-    return (yield from race(settled(Ok(BUSY_WORK)) >> worked, start >> step))
+    _ = yield from held_worker(second)
+    return (yield from start >> step)
 
 
-def raced_beside_a_busy_worker(main: int) -> Result[Place | int, Never]:
-    flow = unpicklable_beside_a_busy_worker(main)
-    return run(warmed(flow, main=main), core_limit=2)
+def placed_beside_a_busy_worker(main: int) -> Result[Place, Never]:
+    with TemporaryDirectory() as folder:
+        journal = str(Path(folder) / "held")
+        first = Call(number=0, main=main, journal=journal)
+        second = Call(number=1, main=main, journal=journal)
+        flow = scoped(unpicklable_beside_a_busy_worker(first, second))
+        return run(warmed(flow, main=main), core_limit=2)
 
 
 def slow_step_under_test_clock(
@@ -264,7 +287,7 @@ def placement_report() -> str:
         ),
         (
             "unpicklable beside a busy worker",
-            repr(raced_beside_a_busy_worker(main)),
+            repr(placed_beside_a_busy_worker(main)),
         ),
         (
             "slow step under TestClock",

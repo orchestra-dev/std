@@ -15,12 +15,21 @@ lazy import anyio.abc
 from std._line_framing import framed
 from std._scope import finalized
 from std.collections import FrozenList
-from std.effect import effect, entered
+from std.effect import Effect, effect, entered
 from std.record import record
 from std.result import Err, Ok, Result
 from std.stream import Stream, scoped, stream, streamed
 
 _line_limit: Final = 1 << 20
+
+
+@final
+@record
+class Exited:
+    argv: FrozenList[str]
+    status: int
+    stdout: bytes
+    stderr: bytes
 
 
 @final
@@ -37,6 +46,7 @@ class CommandFailed:
     argv: FrozenList[str]
     status: int
     stderr: str
+    stdout: str = ""
 
 
 @final
@@ -65,35 +75,60 @@ async def _ended(process: Process) -> None:
 
 
 @effect
-async def command(
+async def executed(
+    argv: Sequence[str],
+    /,
+    *,
+    cwd: Path | None = None,
+    env: Mapping[str, str] | None = None,
+    stdin: bytes | str | None = None,
+) -> Result[Exited, OSError]:
+    ran = FrozenList(argv)
+    given = stdin.encode() if isinstance(stdin, str) else stdin
+    try:
+        process = await create_subprocess_exec(
+            *ran,
+            cwd=cwd,
+            env=env,
+            stdin=PIPE if given is not None else DEVNULL,
+            stdout=PIPE,
+            stderr=PIPE,
+        )
+    except OSError as error:
+        return Err(error)
+    try:
+        stdout, stderr = await process.communicate(given)
+        status = await process.wait()
+    except OSError as error:
+        return Err(error)
+    finally:
+        await _ended(process)
+    return Ok(Exited(argv=ran, status=status, stdout=stdout, stderr=stderr))
+
+
+def _ok_on_zero(exited: Exited) -> Result[Finished, CommandFailed]:
+    stdout, stderr = _text(exited.stdout), _text(exited.stderr)
+    if exited.status != 0:
+        return Err(
+            CommandFailed(
+                argv=exited.argv,
+                status=exited.status,
+                stdout=stdout,
+                stderr=stderr,
+            )
+        )
+    return Ok(Finished(argv=exited.argv, stdout=stdout, stderr=stderr))
+
+
+def command(
     argv: Sequence[str],
     /,
     *,
     cwd: Path | None = None,
     env: Mapping[str, str] | None = None,
     stdin: str | None = None,
-) -> Result[Finished, CommandFailed | OSError]:
-    try:
-        process = await create_subprocess_exec(
-            *argv,
-            cwd=cwd,
-            env=env,
-            stdin=PIPE if stdin is not None else DEVNULL,
-            stdout=PIPE,
-            stderr=PIPE,
-        )
-    except OSError as error:
-        return Err(error)
-    given = stdin.encode() if stdin is not None else None
-    try:
-        stdout, stderr = await process.communicate(given)
-        status = await process.wait()
-    finally:
-        await _ended(process)
-    ran = FrozenList(argv)
-    if status != 0:
-        return Err(CommandFailed(argv=ran, status=status, stderr=_text(stderr)))
-    return Ok(Finished(argv=ran, stdout=_text(stdout), stderr=_text(stderr)))
+) -> Effect[Finished, CommandFailed | OSError]:
+    return executed(argv, cwd=cwd, env=env, stdin=stdin) >> _ok_on_zero
 
 
 async def _closed(process: anyio.abc.Process) -> None:

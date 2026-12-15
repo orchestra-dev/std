@@ -20,7 +20,7 @@ from std.decode import (
 )
 from std.effect import effect
 from std.record import record
-from std.result import Err, Ok, Result
+from std.result import Err, Ok, Result, raised
 from std.runtime import run
 from std.schema import (
     JsonValue,
@@ -422,6 +422,33 @@ def test_a_record_rejects_an_undeclared_key() -> None:
     )
 
 
+def test_a_report_reads_only_its_declared_fields() -> None:
+    @final
+    @record(unknown="ignore")
+    class Finding:
+        rule_id: str
+
+    @final
+    @record(unknown="ignore")
+    @keyed(kebab)
+    class Report:
+        main_finding: Finding
+        owner: Owner
+
+    report = '{"main-finding": {"rule_id": "a", "line": 3}, "owner": {"name": "b"}, "version": 1}'
+    read = raised(decoded_json(report, Report))
+    assert (read.main_finding.rule_id, read.owner) == ("a", Owner(name="b"))
+    assert not hasattr(read, "version")
+    assert not hasattr(read.main_finding, "line")
+    bad_fields = (
+        '{"main-finding": {"rule_id": 3}, "owner": {"name": "b", "typo": 1}}'
+    )
+    assert message(decoded_json(bad_fields, Report)) == (
+        "Invalid JSON for Report: main-finding.rule_id: expected a valid string"
+        "; owner.typo: unknown field"
+    )
+
+
 def test_a_record_accepts_its_declared_keys() -> None:
     assert decoded_json('{"name": "a"}', Owner) == Ok(Owner(name="a"))
 
@@ -599,6 +626,41 @@ def test_a_length_and_a_pattern_bound_a_string() -> None:
         "max_length": 3,
         "pattern": "^a",
     }
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (Length(least=2, most=5), Length(most=3)),
+        (Length(most=3), Length(least=2, most=5)),
+    ],
+)
+def test_repeated_lengths_keep_both_stricter_bounds(
+    first: Length, second: Length
+) -> None:
+    @final
+    @record
+    class Bounded:
+        text: Annotated[str, first, second]
+        items: Annotated[FrozenList[int], first, second]
+
+    assert decoded_json('{"text":"ab","items":[1,2,3]}', Bounded) == Ok(
+        Bounded(text="ab", items=FrozenList((1, 2, 3)))
+    )
+    assert isinstance(decoded_json('{"text":"a","items":[1,2]}', Bounded), Err)
+    assert isinstance(
+        decoded_json('{"text":"ab","items":[1,2,3,4]}', Bounded), Err
+    )
+
+
+def test_contradictory_lengths_admit_no_value() -> None:
+    @final
+    @record
+    class Bounded:
+        text: Annotated[str, Length(least=2), Length(most=1)]
+
+    assert isinstance(decoded_json('{"text":"a"}', Bounded), Err)
+    assert isinstance(decoded_json('{"text":"ab"}', Bounded), Err)
 
 
 def test_a_range_leaves_out_the_bound_it_does_not_set() -> None:

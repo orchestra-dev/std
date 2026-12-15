@@ -54,7 +54,6 @@ from std.effect import (
     effect,
     entered,
     partitioned,
-    race,
     scoped,
     settled,
     threaded,
@@ -390,7 +389,6 @@ def test_a_handler_may_return_a_result() -> None:
 type Fallback = Effect[int, Never]
 type Replaced = Effect[str, str]
 type PairedWithResult = Effect[tuple[int, str], str]
-type RacedWithResult = Effect[int, int]
 type CaughtWithResult = Effect[int, int]
 
 
@@ -410,14 +408,11 @@ def test_a_result_is_a_step_or_a_handler() -> None:
     ) == (Ok(0), Ok("done"), Ok(4), Err("3 is odd"), Ok(0))
 
 
-def test_both_and_a_race_take_a_result() -> None:
+def test_both_takes_a_result() -> None:
     paired = halved(8) & Ok("a")
-    raced = race(small(3), Ok(5))
     _ = assert_type(paired, PairedWithResult)
-    _ = assert_type(raced, RacedWithResult)
-    assert (run(paired), run(raced), run(halved(8) & Err("b"))) == (
+    assert (run(paired), run(halved(8) & Err("b"))) == (
         Ok((4, "a")),
-        Ok(5),
         Err("b"),
     )
 
@@ -760,98 +755,17 @@ def test_gathered_preserves_each_concurrent_defect() -> None:
     ) == ["first", "second"]
 
 
-@effect
-async def after(rounds: int, result: Result[int, str]) -> Result[int, str]:
-    for _ in range(rounds):
-        await sleep(0)
-    return result
-
-
-def test_a_race_gives_the_first_success() -> None:
-    raced: Effect[int, str | int] = race(after(5, Ok(1)), small(2))
-    assert (run(raced), run(race(halved(4), after(5, Ok(1))))) == (Ok(2), Ok(2))
-
-
-def test_a_race_waits_past_a_failure_for_a_success() -> None:
-    assert (
-        run(race(halved(3), after(5, Ok(1)))),
-        run(race(after(5, Ok(1)), small(3))),
-    ) == (Ok(1), Ok(1))
-
-
-def test_a_race_of_two_failures_gives_the_last() -> None:
-    assert (
-        run(race(after(5, Err("slow")), halved(3))),
-        run(race(halved(3), after(5, Err("slow")))),
-    ) == (Err("slow"), Err("slow"))
-
-
-def test_a_race_with_simultaneous_failures_returns_one_of_them() -> None:
-    result = run(race(halved(3), small(3)))
-    assert isinstance(result, Err)
-    assert result.error in {"3 is odd", 3}
-
-
-def test_a_race_with_simultaneous_successes_returns_one_of_them() -> None:
-    result = run(race(halved(4), small(1)))
-    assert isinstance(result, Ok)
-    assert result.value in {1, 2}
-
-
-def test_a_nested_race_prefers_any_success_to_all_failures() -> None:
-    slow = after(3, Err("slow"))
-    slower = after(6, Err("slower"))
-    assert (
-        run(race(race(slower, halved(4)), slow)),
-        run(race(slower, race(halved(4), slow))),
-    ) == (Ok(2), Ok(2))
-
-
-def test_a_race_ends_the_loser_before_it_returns() -> None:
-    journal: Journal = Queue()
-    assert (
-        run(race(stalled().ensuring(noted(journal, "cleaned")), small(1))),
-        read(journal),
-    ) == (Ok(1), FrozenList(("cleaned",)))
-
-
-def test_a_race_releases_the_losers_scope() -> None:
-    journal: Journal = Queue()
-    holding = resource(journal, "first") >> stalling
-    assert (run(race(scoped(holding), after(5, Ok(1)))), read(journal)) == (
-        Ok(1),
-        FrozenList(("open first", "close first")),
-    )
-
-
-def test_a_limited_race_cancels_both() -> None:
+def test_a_limited_collection_cancels_both_children() -> None:
     journal: Journal = Queue()
     cleanup = noted(journal, "cleaned")
-    raced = race(stalled().ensuring(cleanup), stalled().ensuring(cleanup))
-    assert (run(raced.limited(seconds=0.01)), read(journal)) == (
+    waiting = collected((
+        stalled().ensuring(cleanup),
+        stalled().ensuring(cleanup),
+    ))
+    assert (run(waiting.limited(seconds=0.01)), read(journal)) == (
         Err(TimedOut(seconds=0.01)),
         FrozenList(("cleaned", "cleaned")),
     )
-
-
-def test_a_race_raises_an_undeclared_exception_and_cancels_the_other() -> None:
-    journal: Journal = Queue()
-    with pytest.raises(RefusedError) as raised:
-        _ = run(
-            race(
-                (stalled().ensuring(noted(journal, "cleaned"))),
-                crashed("closed"),
-            )
-        )
-    assert (raised.value, read(journal)) == (
-        RefusedError(reason="closed"),
-        FrozenList(("cleaned",)),
-    )
-
-
-def test_a_race_binds_between_both_and_a_handler() -> None:
-    raced = race(halved(3), halved(4) & small(1)) | str
-    assert run(raced) == Ok((2, 1))
 
 
 def test_retried_runs_again_until_it_succeeds() -> None:
@@ -2166,8 +2080,6 @@ def test_collection_propagates_cancellation_during_a_child_call() -> None:
     interrupted = catching(OSError)(cancelled_elsewhere)()
     with pytest.raises(CancelledError):
         _ = run(collected((interrupted,)))
-    with pytest.raises(CancelledError):
-        _ = run(race(interrupted, stalled()))
 
 
 def test_child_cancellation_ends_its_scope_with_cancellation() -> None:

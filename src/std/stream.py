@@ -117,26 +117,9 @@ class Stream[T, E = Never, R = Never]:
     @overload
     def __xor__[F](self, finish: FindWhere[T, F], /) -> Effect[T, E | F, R]: ...
 
-    @overload
-    def __xor__[U, F = Never, S = Never](
-        self,
-        finish: Callable[[FrozenList[T]], Effect[U, F, S] | Result[U, F]],
-        /,
-    ) -> Effect[U, E | F, R | S]: ...
-
-    @overload
-    def __xor__[U, F = Never, S = Never](
-        self,
-        finish: Callable[[FrozenList[T]], Effect[U, F, S] | Result[U, F] | U],
-        /,
-    ) -> Effect[U, E | F, R | S]: ...
-
     def __xor__[F](
         self,
-        finish: Collect
-        | FindWhere[T, F]
-        | Callable[[FrozenList[T]], object]
-        | Reflected,
+        finish: Collect | FindWhere[T, F] | Reflected,
         /,
     ) -> NotImplementedType | Effect[object, object, object]:
         match finish:
@@ -144,8 +127,6 @@ class Stream[T, E = Never, R = Never]:
                 return self._consumed(materialized)
             case FindWhere():
                 return self._consumed(finish.matching)
-            case _ if callable(finish):
-                return self._consumed(materialized) >> finish
             case _:
                 return NotImplemented
 

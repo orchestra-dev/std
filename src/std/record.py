@@ -1,17 +1,41 @@
+from collections.abc import Callable
 from copyreg import pickle
 from dataclasses import dataclass, field
-from typing import dataclass_transform
+from functools import partial
+from typing import Literal, dataclass_transform, overload
 
 from std._error_parts import by_parts
 from std._pydantic import configured
 
 
+def _recorded[T](
+    cls: type[T], /, *, unknown: Literal["forbid", "ignore"]
+) -> type[T]:
+    built = dataclass(frozen=True, slots=True, kw_only=True)(cls)
+    return configured(built, config={"extra": unknown})
+
+
+@overload
+def record[T](cls: type[T]) -> type[T]: ...
+
+
+@overload
+def record[T](
+    *, unknown: Literal["ignore"]
+) -> Callable[[type[T]], type[T]]: ...
+
+
 @dataclass_transform(
     frozen_default=True, kw_only_default=True, field_specifiers=(field,)
 )
-def record[T](cls: type[T]) -> type[T]:
-    built = dataclass(frozen=True, slots=True, kw_only=True)(cls)
-    return configured(built, config={"extra": "forbid"})
+def record[T](
+    cls: type[T] | None = None,
+    *,
+    unknown: Literal["forbid", "ignore"] = "forbid",
+) -> type[T] | Callable[[type[T]], type[T]]:
+    if cls is None:
+        return partial(_recorded, unknown=unknown)
+    return _recorded(cls, unknown=unknown)
 
 
 @dataclass_transform(

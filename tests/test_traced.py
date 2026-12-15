@@ -1,11 +1,14 @@
-from asyncio import Queue, sleep
+from asyncio import AbstractEventLoop, Queue, get_running_loop, sleep
+from collections.abc import Mapping
 from functools import partial
 from string import hexdigits
+from traceback import format_exception
 from typing import Never, assert_type, final
 
 import pytest
 
 from std.collections import FrozenList, FrozenOrderedDict
+from std.consumers import collect
 from std.effect import (
     Cancelled,
     Effect,
@@ -24,9 +27,9 @@ from std.effect import (
 )
 from std.record import error
 from std.result import Defect, Err, Ok, Result
-from std.runtime import run
+from std.runtime import TestClock, run
 from std.schedule import Times
-from std.stream import scoped
+from std.stream import scoped, streamed
 
 type Spans = Queue[Span]
 
@@ -126,6 +129,115 @@ def test_a_span_cancelled_by_limited_ends_cancelled() -> None:
         Err(TimedOut(seconds=0.01)),
         Cancelled(),
         FrozenOrderedDict.of({"std.cancelled": True}),
+    )
+
+
+type ExportFailures = Queue[tuple[object, object]]
+
+
+@effect
+async def failed_export(span: Span) -> Result[None, Never]:
+    await sleep(0)
+    raise BrokenError(reason=span.name)
+
+
+def failed_export_factory(span: Span) -> Effect[None, Never]:
+    raise BrokenError(reason=span.name)
+
+
+def reported(
+    _: AbstractEventLoop,
+    context: Mapping[str, object],
+    *,
+    failures: ExportFailures,
+) -> None:
+    failures.put_nowait((context.get("span"), context.get("exception")))
+
+
+@effect
+async def observing_exports[T, E](
+    work: Effect[T, E], failures: ExportFailures
+) -> Result[T, E]:
+    loop = get_running_loop()
+    original = loop.get_exception_handler()
+    loop.set_exception_handler(partial(reported, failures=failures))
+    try:
+        return await work
+    finally:
+        loop.set_exception_handler(original)
+
+
+def test_exporter_factory_failure_preserves_a_success() -> None:
+    failures: ExportFailures = Queue()
+    work = Tracer.provides(failed_export_factory).provide(
+        halved(4).traced("halve")
+    )
+    assert run(observing_exports(work, failures)) == Ok(2)
+    span, exception = failures.get_nowait()
+    assert isinstance(span, Span)
+    assert (span.name, span.ending, exception) == (
+        "halve",
+        Succeeded(),
+        BrokenError(reason="halve"),
+    )
+
+
+def test_exporter_failure_preserves_a_stream_result() -> None:
+    failures: ExportFailures = Queue()
+    work = Tracer.provides(failed_export).provide(
+        (streamed((4,)) >> halved).traced("numbers") ^ collect()
+    )
+    assert run(observing_exports(work, failures)) == Ok(FrozenList((2,)))
+    span, exception = failures.get_nowait()
+    assert isinstance(span, Span)
+    assert (span.name, span.ending, exception) == (
+        "numbers",
+        Succeeded(),
+        BrokenError(reason="numbers"),
+    )
+
+
+def test_exporter_failure_preserves_a_stream_typed_error() -> None:
+    failures: ExportFailures = Queue()
+    work = Tracer.provides(failed_export).provide(
+        (streamed((3,)) >> halved).traced("numbers") ^ collect()
+    )
+    assert run(observing_exports(work, failures)) == Err("3 is odd")
+    span, exception = failures.get_nowait()
+    assert isinstance(span, Span)
+    assert (span.ending, exception) == (
+        Failed(error_type="str"),
+        BrokenError(reason="numbers"),
+    )
+
+
+def test_exporter_failure_preserves_the_body_exception_and_traceback() -> None:
+    failures: ExportFailures = Queue()
+    work = Tracer.provides(failed_export).provide(broken().traced("break"))
+    with pytest.raises(BrokenError) as raised:
+        _ = run(observing_exports(work, failures))
+    span, exception = failures.get_nowait()
+    assert isinstance(span, Span)
+    assert (span.ending, raised.value, exception) == (
+        Defect(exception=raised.value),
+        BrokenError(reason="closed"),
+        BrokenError(reason="break"),
+    )
+    assert "in broken" in "".join(format_exception(raised.value))
+
+
+def test_exporter_failure_preserves_host_cancellation() -> None:
+    failures: ExportFailures = Queue()
+    work = Tracer.provides(failed_export).provide(
+        streamed(stalled()).traced("stall") ^ collect()
+    )
+    limited = observing_exports(work, failures).limited(seconds=1)
+    assert run(limited, clock=TestClock()) == Err(TimedOut(seconds=1))
+    span, exception = failures.get_nowait()
+    assert isinstance(span, Span)
+    assert (span.ending, exception) == (
+        Cancelled(),
+        BrokenError(reason="stall"),
     )
 
 

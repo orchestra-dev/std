@@ -11,8 +11,8 @@ class Unrelated:
         return 1
 
 
-def text(values: Sequence[str]) -> str:
-    return "".join(values)
+def count(values: Sequence[int]) -> int:
+    return len(values)
 
 
 def long_text(value: str) -> bool:
@@ -20,8 +20,8 @@ def long_text(value: str) -> bool:
 
 
 def rejected(source: Stream[int], one: Effect[int]) -> None:
-    _ = source ^ text
-    _ = one ^ text
+    _ = source ^ count
+    _ = one ^ count
     _ = source ^ Unrelated()
     _ = source ^ find_where(long_text)
 
