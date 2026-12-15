@@ -8,6 +8,7 @@ import pytest
 
 from std.collections import FrozenList
 from std.command import command
+from std.effect import TimedOut
 from std.result import Defect, Ok
 from std.runtime import reserved_cores, run
 from tests.reserving import AllHeld
@@ -41,6 +42,18 @@ def test_with_every_slot_held_the_program_still_completes(
     squares = FrozenList((0, 1, 4, 9))
     expected = Ok(AllHeld(held=16, left=0, squares=squares))
     assert reported("all-held", temporary=tmp_path) == repr(expected)
+
+
+def test_a_waiting_reservation_takes_a_free_slot_even_if_the_first_is_held(
+    tmp_path: Path,
+) -> None:
+    assert reported("any-slot", temporary=tmp_path) == repr(Ok((None, 1)))
+
+
+def test_a_cancelled_waiter_leaves_the_slots_available(tmp_path: Path) -> None:
+    assert reported("cancelled-waiter", temporary=tmp_path) == repr(
+        Ok((TimedOut(seconds=0.2), 16))
+    )
 
 
 @pytest.mark.parametrize("at_most", [0, -1])

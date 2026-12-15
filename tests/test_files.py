@@ -290,9 +290,13 @@ def descriptor_at(entry: Path, *, path: Path) -> bool:
         return False
 
 
-def opened_at(path: Path) -> bool:
+def count_opened_at(path: Path, _found: object = None) -> int:
     entries = Path("/proc/self/fd").iterdir()
-    return any(descriptor_at(entry, path=path) for entry in entries)
+    return sum(descriptor_at(entry, path=path) for entry in entries)
+
+
+def opened_at(path: Path) -> bool:
+    return count_opened_at(path) > 0
 
 
 @effect
@@ -311,6 +315,15 @@ def cancelled_at_the_gate(
 ) -> Effect[None, Never]:
     waiting = scoped(acquired >> slept(3600)).forked()
     return scoped(waiting >> partial(interrupted_once, done))
+
+
+def test_a_failed_probe_closes_its_descriptor_before_its_scope_closes(
+    tmp_path: Path,
+) -> None:
+    path = lock_file(tmp_path).resolve()
+    attempt = locked(path, wait=False) | Ok(None)
+    flow = locked(path) >> attempt >> partial(count_opened_at, path)
+    assert run(scoped(flow)) == Ok(1)
 
 
 def test_a_temp_directory_made_after_its_waiter_left_is_removed() -> None:

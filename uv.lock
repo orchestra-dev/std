@@ -501,6 +501,7 @@ dependencies = [
 shell = [
     { name = "pydantic" },
     { name = "tomli-w" },
+    { name = "typing-extensions" },
 ]
 testing = [
     { name = "hypothesis" },
@@ -526,6 +527,7 @@ requires-dist = [
     { name = "hypothesis", marker = "extra == 'testing'", specifier = ">=6.170.15" },
     { name = "pydantic", marker = "extra == 'shell'", specifier = ">=2.13" },
     { name = "tomli-w", marker = "extra == 'shell'", specifier = ">=1.2" },
+    { name = "typing-extensions", marker = "extra == 'shell'", specifier = ">=4.14.1" },
 ]
 provides-extras = ["shell", "testing"]
 

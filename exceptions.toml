@@ -74,3 +74,8 @@ reason = "test-only: the missing module name and the execution locations of two 
 path = "src/std/effect.py"
 rule = "BLE001"
 reason = "shell-effect: the tracer reports exceptions from caller-supplied exporters through the event loop exception handler without changing the work's outcome. An exporter can raise any ordinary exception."
+
+[[exception]]
+path = "tests/test_codec.py"
+rule = "IMM007"
+reason = "test-only: as_type is the public name of the generic decoder class. Bracket selection exercises its target type syntax and reads no collection position."
