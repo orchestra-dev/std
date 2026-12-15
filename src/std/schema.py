@@ -5,7 +5,13 @@ from typing import Final, TypeIs, final
 lazy from collections.abc import Callable, Sequence
 
 from std._pydantic import configured
-from std.collections import CoreSchema, FrozenOrderedSet, SchemaHandler
+from std.collections import (
+    CoreSchema,
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    SchemaHandler,
+)
 from std.record import record
 
 type JsonValue = (
@@ -27,6 +33,28 @@ type TomlValue = (
     | time
     | Sequence[TomlValue]
     | Mapping[str, TomlValue]
+)
+
+
+type FrozenJsonValue = (
+    bool
+    | int
+    | float
+    | str
+    | FrozenList[FrozenJsonValue]
+    | FrozenOrderedDict[str, FrozenJsonValue]
+    | None
+)
+type FrozenTomlValue = (
+    bool
+    | int
+    | float
+    | str
+    | datetime
+    | date
+    | time
+    | FrozenList[FrozenTomlValue]
+    | FrozenOrderedDict[str, FrozenTomlValue]
 )
 
 
