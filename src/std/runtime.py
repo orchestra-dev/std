@@ -191,9 +191,11 @@ def run[T, E](
         return run_with_clock(partial(with_read_budget, work), loop=clock.loop)
 
 
-def reserved_cores(*, at_most: int | None = None) -> Effect[int, Never, Scope]:
+def reserved_cores(
+    *, at_most: int | None = None, wait: bool = False
+) -> Effect[int, Never, Scope]:
     _refuse_below_one(at_most)
-    return held_slots(at_most=at_most)
+    return held_slots(at_most=at_most, wait=wait)
 
 
 _no_codes: Final[FrozenOrderedDict[type, int]] = FrozenOrderedDict()
