@@ -31,7 +31,6 @@ from anyio import TaskCancelled, TaskHandle
 from anyio.to_thread import run_sync
 lazy from _typeshed import DataclassInstance
 
-import std.result
 from std._consume import Collect, FindWhere, Reflected
 from std._placement import placed_call
 from std._scope import (
@@ -61,6 +60,8 @@ from std.result import (
     failing,
     outcome,
 )
+from std.result import collected as collected_results
+from std.result import partitioned as partitioned_results
 from std.schedule import RandomPort, Schedule
 
 
@@ -1151,7 +1152,7 @@ async def _collected[T, E](
     at_once: int | None,
     spaced: float,
 ) -> Result[FrozenList[T], E]:
-    return std.result.collected(
+    return collected_results(
         await _finished_together(
             found, at_once=at_once, spaced=spaced, stops=_failed
         )
@@ -1182,7 +1183,7 @@ async def _partitioned[T, E](
     spaced: float,
 ) -> Result[Partition[T, E], Never]:
     return Ok(
-        std.result.partitioned(
+        partitioned_results(
             await _finished_together(
                 found, at_once=at_once, spaced=spaced, stops=_kept_on
             )
