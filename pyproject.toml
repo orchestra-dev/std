@@ -33,14 +33,14 @@ root_package = "std"
 name = "decoding builds on results and schemas, which build on records and the collections"
 type = "layers"
 containers = ["std"]
-layers = ["testing", "command", "_line_framing", "consumers", "runtime | telemetry | stream", "_workers", "_cores", "files", "_reads", "codec | decode | effect", "_decode", "_scope | _consume", "_placement", "schema", "result | schedule", "record", "_pydantic | _error_parts", "collections"]
+layers = ["testing", "command", "_line_framing", "consumers", "runtime | telemetry | stream", "_workers", "_cores", "files", "_reads", "codec | effect", "_decode", "_scope | _consume", "_placement", "schema", "result | schedule", "record", "_pydantic | _error_parts", "collections"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]
 name = "schemas are declared in the core and decoded in the shell"
 type = "layers"
 containers = ["std"]
-layers = ["codec | decode", "_decode", "schema"]
+layers = ["codec", "_decode", "schema"]
 
 [tool.pytest]
 strict = true
@@ -58,4 +58,4 @@ source = ["src"]
 
 [tool.standards]
 pure = ["std.record", "std._pydantic"]
-interfaces = ["std.testing", "std.consumers", "std.result", "std.record", "std.collections", "std.schema", "std.decode", "std.codec", "std.effect", "std.runtime", "std.schedule", "std.telemetry", "std.stream", "std.files", "std.command"]
+interfaces = ["std.testing", "std.consumers", "std.result", "std.record", "std.collections", "std.schema", "std.codec", "std.effect", "std.runtime", "std.schedule", "std.telemetry", "std.stream", "std.files", "std.command"]

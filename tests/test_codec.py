@@ -4,11 +4,11 @@ lazy from collections.abc import Mapping
 
 from std.codec import (
     as_type,
+    decode_json,
     decode_text,
     decoded_toml,
-    encoded_json,
+    encode_json,
     encoded_toml,
-    parse_json,
 )
 from std.collections import FrozenOrderedDict
 from std.result import Err, Ok, Result
@@ -33,18 +33,18 @@ ENTRY: Final = Entry(edit=Edit(source=REFERENCE))
 
 def test_the_codec_composes_with_byte_and_text_inputs() -> None:
     raw = b'{"edit":"{\\"source\\":\\"billing.py::total\\"}"}'
-    decoded = decode_text(raw) >> parse_json >> as_type[Entry]
+    decoded = decode_text(raw) >> decode_json >> as_type[Entry]
     _ = assert_type(decoded, Result[Entry, Malformed])
     _ = assert_type(ENTRY.edit.source, Reference)
     assert decoded == Ok(ENTRY)
 
 
 def test_a_record_with_embedded_text_round_trips() -> None:
-    encoded = encoded_json(ENTRY, preserve_type=False)
+    encoded = encode_json(ENTRY, preserve_type=False)
     assert encoded == Ok(
         '{"edit":"{\\"source\\":\\"billing.py::total\\",\\"target\\":null}"}'
     )
-    assert (encoded >> parse_json >> as_type[Entry]) == Ok(ENTRY)
+    assert (encoded >> decode_json >> as_type[Entry]) == Ok(ENTRY)
 
 
 def test_malformed_embedded_json_has_its_field_path() -> None:
@@ -68,17 +68,17 @@ def test_text_form_requires_a_string() -> None:
 
 def test_generic_embedded_json_uses_the_same_parser() -> None:
     raw = '{"data":[1, true, null]}'
-    assert as_type[JsonText[JsonValue]](raw) == parse_json(raw)
-    assert parse_json('"[1,2]"') == Ok("[1,2]")
+    assert as_type[JsonText[JsonValue]](raw) == decode_json(raw)
+    assert decode_json('"[1,2]"') == Ok("[1,2]")
 
 
 def test_standalone_record_identity_is_resolved_in_the_requested_union() -> (
     None
 ):
     deleted = Deleted(id=1)
-    encoded = encoded_json(deleted)
+    encoded = encode_json(deleted)
     assert encoded == Ok('{"$type":"Deleted","id":1}')
-    decoded = encoded >> parse_json >> as_type[Event]
+    decoded = encoded >> decode_json >> as_type[Event]
     _ = assert_type(decoded, Result[Event, Malformed])
     assert isinstance(decoded, Ok)
     assert isinstance(decoded.value, Deleted)
@@ -87,16 +87,16 @@ def test_standalone_record_identity_is_resolved_in_the_requested_union() -> (
 
 def test_nested_record_identity_survives_round_trip() -> None:
     entry = EventEntry(event=Created(id=1))
-    decoded = encoded_json(entry) >> parse_json >> as_type[EventEntry]
+    decoded = encode_json(entry) >> decode_json >> as_type[EventEntry]
     assert isinstance(decoded, Ok)
     assert isinstance(decoded.value.event, Created)
     assert decoded.value.event.id == 1
 
 
 def test_untagged_ambiguous_record_is_refused_in_either_union_order() -> None:
-    encoded = encoded_json(Deleted(id=1), preserve_type=False)
+    encoded = encode_json(Deleted(id=1), preserve_type=False)
     assert encoded == Ok('{"id":1}')
-    value = encoded >> parse_json
+    value = encoded >> decode_json
     assert (value >> as_type[Deleted]) == Ok(Deleted(id=1))
     first = value >> as_type[Event]
     second = value >> as_type[Deleted | Created]
@@ -117,11 +117,11 @@ def test_ambiguous_record_is_refused_even_with_scalar_union_members() -> None:
 
 def test_a_union_uses_its_existing_literal_discriminator() -> None:
     entry = StatusEntry(status=Waiting(id=1, kind="waiting"))
-    encoded = encoded_json(entry)
+    encoded = encode_json(entry)
     assert encoded == Ok(
         '{"$type":"StatusEntry","status":{"id":1,"kind":"waiting"}}'
     )
-    decoded = encoded >> parse_json >> as_type[StatusEntry]
+    decoded = encoded >> decode_json >> as_type[StatusEntry]
     assert isinstance(decoded, Ok)
     assert isinstance(decoded.value.status, Waiting)
     assert decoded.value.status.id == 1

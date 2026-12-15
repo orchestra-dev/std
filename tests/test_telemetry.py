@@ -8,8 +8,8 @@ from typing import Final, Never, NotRequired, TypedDict, final
 
 import pytest
 
+from std.codec import as_type, decode_json
 from std.collections import FrozenList, FrozenOrderedDict
-from std.decode import decoded_json
 from std.effect import (
     Attribute,
     Cancelled,
@@ -144,7 +144,7 @@ class Request(TypedDict, closed=True):
 
 
 def linked(line: str) -> tuple[str, object]:
-    match decoded_json(line, Request):
+    match decode_json(line) >> as_type[Request]:
         case Ok(
             {
                 "resourceSpans": [

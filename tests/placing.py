@@ -7,9 +7,9 @@ from sys import argv, monitoring, setprofile, settrace, stdout
 from tempfile import TemporaryDirectory
 from typing import Final, Never
 
+from std.codec import encode_json
 from std.collections import FrozenList, FrozenOrderedDict
 from std.consumers import collect
-from std.decode import encoded_json
 from std.effect import (
     Effect,
     Exit,
@@ -149,7 +149,7 @@ def after_killing_an_idle_worker(main: int) -> Steps[Replaced, Never, Random]:
 
 def replaced_after_killing(main: int) -> str:
     found = run(after_killing_an_idle_worker(main), core_limit=2)
-    encoded = encoded_json(found.value, schema=Replaced)
+    encoded = encode_json(found.value, schema=Replaced)
     assert isinstance(encoded, Ok)
     return encoded.value
 
@@ -306,7 +306,7 @@ def placement_report() -> str:
             repr(slots_left_beside_a_pool(core_limit=None)),
         ),
     ))
-    encoded = encoded_json(found, schema=FrozenOrderedDict[str, str])
+    encoded = encode_json(found, schema=FrozenOrderedDict[str, str])
     assert isinstance(encoded, Ok)
     return encoded.value
 

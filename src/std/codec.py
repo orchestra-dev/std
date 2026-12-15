@@ -23,9 +23,9 @@ lazy from pydantic_core.core_schema import (
     ValidatorFunctionWrapHandler,
 )
 
+from std import _decode
 from std._decode import (
     adapter,
-    decoded_json,
     exact_literals,
     has_non_json_number,
     is_core_schema,
@@ -43,6 +43,9 @@ from std.schema import (
     TextForm,
     TextRepresentable,
 )
+
+type Recoverable[T] = _decode.Recoverable[T]
+validated: Final = _decode.validated
 
 _TAG: Final = "$type"
 _WIRE_SCALARS: Final = frozenset((
@@ -91,8 +94,23 @@ def decode_text(
         return Err(Malformed(message=str(error)))
 
 
-def parse_json(text: str, /) -> Result[JsonValue, Malformed]:
-    return decoded_json(text, JsonValue) >> _finite_json
+def decode_json(text: str, /) -> Result[JsonValue, Malformed]:
+    if has_non_json_number(text):
+        return Err(Malformed(message="Invalid JSON number literal"))
+    try:
+        parsed = cast(
+            "JsonValue",
+            _codec(JsonValue).validator.validate_json(text, strict=True),
+        )
+    except ValidationError as error:
+        return Err(
+            Malformed(
+                message=validation_message(
+                    "JSON", schema=JsonValue, error=error
+                )
+            )
+        )
+    return _finite_json(parsed)
 
 
 def _finite_json(value: JsonValue) -> Result[JsonValue, Malformed]:
@@ -134,7 +152,7 @@ def _is_sequence(value: object) -> TypeIs[Sequence[object]]:
 
 
 def _read_embedded(text: str, /, *, target: TypeForm[object]) -> object:
-    match found := parse_json(text):
+    match found := decode_json(text):
         case Ok(value):
             return _validated(value, target)
         case _:
@@ -776,15 +794,12 @@ def _decoder[T](
 
 
 @final
-class _AsType[T]:
+class as_type[T]:
     __class_getitem__ = staticmethod(_decoder)
 
     def __new__(cls, _value: object, /) -> Result[T, Malformed]:
         message = "select a target with as_type[T]"
         raise _invalid(message, kind="codec_target")
-
-
-as_type: Final = _AsType
 
 
 def _serialized(
@@ -823,23 +838,24 @@ def _dump_json(
     return text
 
 
-def encoded_json[T](
+def encode_json[T](
     value: T,
     /,
     *,
     schema: TypeForm[T] | None = None,
     preserve_type: bool = True,
 ) -> Result[str, Malformed]:
+    target = schema if schema is not None else type(value)
     try:
-        return Ok(
-            _dump_json(
-                value,
-                target=schema if schema is not None else type(value),
-                preserve_type=preserve_type,
-            )
+        text = _dump_json(
+            value,
+            target=target,
+            preserve_type=preserve_type,
         )
+        return Ok(text)
+    except PydanticSerializationError:
+        return Err(Malformed(message=f"Invalid data for {schema_name(target)}"))
     except (
-        PydanticSerializationError,
         SchemaError,
         ValueError,
         TypeError,

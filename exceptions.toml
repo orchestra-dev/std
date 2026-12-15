@@ -76,6 +76,6 @@ rule = "BLE001"
 reason = "shell-effect: the tracer reports exceptions from caller-supplied exporters through the event loop exception handler without changing the work's outcome. An exporter can raise any ordinary exception."
 
 [[exception]]
-path = "tests/test_codec.py"
-rule = "IMM007"
-reason = "test-only: as_type is the public name of the generic decoder class. Bracket selection exercises its target type syntax and reads no collection position."
+path = "src/std/codec.py"
+rule = "N801"
+reason = "interpreter-only: Python dispatches as_type[T] through __class_getitem__; declaring the public operation as a class lets static tools distinguish target type selection from indexing."
