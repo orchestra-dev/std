@@ -169,7 +169,11 @@ def unencodable(call: Call) -> int | Callable[[], int]:
     where = journaled(call)
     _ = worked(WORK)
     if where is Place.MOVED:
-        return lambda: call.number
+
+        def number() -> int:
+            return call.number
+
+        return number
     return call.number
 
 

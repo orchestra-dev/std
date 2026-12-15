@@ -145,11 +145,13 @@ class Stream[T, E = Never, R = Never]:
             reads = partial(_mapped_reads, self._reads, step=step)
             return Stream(partial(_read_items, reads), _reads=reads)
         following = _constant(step)
-        return Stream(
-            _each(
-                self._subscription, lambda item: item >> following >> _joining
-            )
-        )
+
+        def followed(
+            item: Effect[T, E],
+        ) -> Effect[_Joining[U, F] | U, E | F, S]:
+            return item >> following >> _joining
+
+        return Stream(_each(self._subscription, followed))
 
     @overload
     def __or__[U, F = Never, S = Never](
@@ -165,7 +167,13 @@ class Stream[T, E = Never, R = Never]:
         self, handle: Callable[[E], _Operand[U, F, S] | U] | _Operand[U, F, S]
     ) -> Stream[T | U, F, R | S]:
         handling = _handling(handle)
-        return Stream(_each(self._subscription, lambda item: item | handling))
+
+        def recovered(
+            item: Effect[T, E],
+        ) -> Effect[T | _Joining[U, F] | U, F, S]:
+            return item | handling
+
+        return Stream(_each(self._subscription, recovered))
 
     def __add__[U, F = Never, S = Never](
         self, other: _Operand[U, F, S]
@@ -180,26 +188,29 @@ class Stream[T, E = Never, R = Never]:
         return _On(self._subscription, kind=kind)
 
     def merged(self) -> Stream[T | E, Never, R]:
-        return Stream(_each(self._subscription, lambda item: item.merged()))
+        return Stream(_each(self._subscription, Effect[T, E].merged))
 
     def failing_as[F](self, convert: Callable[[E], F]) -> Stream[T, F, R]:
-        return Stream(
-            _each(self._subscription, lambda item: item.failing_as(convert))
-        )
+        def converted(item: Effect[T, E]) -> Effect[T, F]:
+            return item.failing_as(convert)
+
+        return Stream(_each(self._subscription, converted))
 
     def on_success[F = Never, S = Never](
         self, step: Callable[[T], Effect[object, F, S] | Result[object, F]]
     ) -> Stream[T, E | F, R | S]:
-        return Stream(
-            _each(self._subscription, lambda item: item.on_success(step))
-        )
+        def observed(item: Effect[T, E]) -> Effect[T, E | F, S]:
+            return item.on_success(step)
+
+        return Stream(_each(self._subscription, observed))
 
     def on_failure[F = Never, S = Never](
         self, step: Callable[[E], Effect[object, F, S] | Result[object, F]]
     ) -> Stream[T, E | F, R | S]:
-        return Stream(
-            _each(self._subscription, lambda item: item.on_failure(step))
-        )
+        def observed(item: Effect[T, E]) -> Effect[T, E | F, S]:
+            return item.on_failure(step)
+
+        return Stream(_each(self._subscription, observed))
 
     def limited(self, *, seconds: float) -> Stream[T, E | TimedOut, R]:
         return Stream(
@@ -209,13 +220,12 @@ class Stream[T, E = Never, R = Never]:
     def ensuring[S = Never](
         self, cleanup: Effect[object, Never, S]
     ) -> Stream[T, E, R | S]:
-        return Stream(
-            partial(
-                _around,
-                self._subscription,
-                around=lambda work: work.ensuring(cleanup),
-            )
-        )
+        def ensured(
+            work: Effect[None, object, object],
+        ) -> Effect[None, object, object]:
+            return work.ensuring(cleanup)
+
+        return Stream(partial(_around, self._subscription, around=ensured))
 
     def traced(
         self,
@@ -224,13 +234,12 @@ class Stream[T, E = Never, R = Never]:
         *,
         attributes: Mapping[str, Attribute] = no_attributes,
     ) -> Stream[T, E, R | Tracer]:
-        return Stream(
-            partial(
-                _around,
-                self._subscription,
-                around=lambda work: work.traced(name, attributes=attributes),
-            )
-        )
+        def traced_work(
+            work: Effect[None, object, object],
+        ) -> Effect[None, object, object]:
+            return work.traced(name, attributes=attributes)
+
+        return Stream(partial(_around, self._subscription, around=traced_work))
 
     def taken(self, count: int, /) -> Stream[T, E, R]:
         return Stream(
@@ -294,7 +303,13 @@ class _On[T, E, R, X]:
         handle: Callable[[X], _Operand[U, F, S] | U] | _Operand[U, F, S],
     ) -> Stream[T | U, F | Rest, R | S]:
         kind, handling = self._kind, _handling(handle)
-        return Stream(_each(self._found, lambda item: item.on(kind) | handling))
+
+        def recovered(
+            item: Effect[T, X | Rest],
+        ) -> Effect[T | _Joining[U, F] | U, Rest | F, S]:
+            return item.on(kind) | handling
+
+        return Stream(_each(self._found, recovered))
 
 
 @final
@@ -346,7 +361,13 @@ def _reading[T, E](reads: _Reads[T, E, object]) -> Subscription[T, E]:
 def _constant[A, U, F, S](
     step: _Step[A, U, F, S],
 ) -> Callable[[A], _Operand[U, F, S] | U]:
-    return step if callable(step) else lambda _: step
+    if callable(step):
+        return step
+
+    def constant(_: A) -> _Operand[U, F, S]:
+        return step
+
+    return constant
 
 
 def _joining[U, F](found: Stream[U, F, object] | U) -> _Joining[U, F] | U:
@@ -357,7 +378,11 @@ def _handling[X, U, F, S](
     handle: _Step[X, U, F, S],
 ) -> Callable[[X], Effect[_Joining[U, F] | U, F, S]]:
     handling = _constant(handle)
-    return lambda error: (settled(Err(error)) | handling) >> _joining
+
+    def recovered(error: X) -> Effect[_Joining[U, F] | U, F, S]:
+        return (settled(Err(error)) | handling) >> _joining
+
+    return recovered
 
 
 @asynccontextmanager
@@ -365,7 +390,7 @@ async def _read_items[T, E](
     reads: _Reads[T, E, object],
 ) -> AsyncGenerator[AsyncIterator[Result[T, E]]]:
     shared = reads()
-    source = _reading(lambda: shared)
+    source = _reading(partial(iter, shared))
     lane = take_read_lane()
     try:
         subscription = (
@@ -735,7 +760,11 @@ def _blocks(
     file: TextIOWrapper, *, block_size: int
 ) -> Stream[Sequence[str], OSError]:
     read = threaded(partial(file.readlines, block_size), catching=OSError)
-    return Stream(_reading(lambda: repeat(read))).until(not_)
+
+    def reads() -> Iterator[Effect[Sequence[str], OSError]]:
+        return repeat(read)
+
+    return Stream(_reading(reads)).until(not_)
 
 
 def _unterminated(block: Sequence[str]) -> Stream[str]:

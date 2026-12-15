@@ -634,7 +634,10 @@ def _operand[T, E, R](found: Effect[T, E, R] | Result[T, E]) -> Effect[T, E, R]:
 
 
 def settled[T = Never, E = Never](result: Result[T, E]) -> Effect[T, E]:
-    return Effect(lambda: result)
+    def completed() -> Result[T, E]:
+        return result
+
+    return Effect(completed)
 
 
 async def _provided[T, E](
@@ -815,6 +818,13 @@ def _applying[A, U, F](
     return Effect(partial(_applied, given, step=step))
 
 
+def _constant[T](value: T) -> Callable[[object], T]:
+    def constant(_: object) -> T:
+        return value
+
+    return constant
+
+
 def _as_step[A, U, F, S](
     step: Callable[[A], Effect[U, F, S] | Result[U, F] | U]
     | Effect[U, F, S]
@@ -822,7 +832,7 @@ def _as_step[A, U, F, S](
 ) -> Callable[[A], Effect[U, F, S] | Result[U, F] | U]:
     match step:
         case Effect() | Ok() | Err():
-            return lambda _: step
+            return _constant(step)
         case _:
             return step
 
@@ -1005,7 +1015,7 @@ async def _on_success[T, E, F](
     match first:
         case Ok(value):
             seen = await _applied(value, step=step)
-            return first.on_success(lambda _: seen)
+            return first.on_success(_constant(seen))
         case failure:
             return failure
 
@@ -1018,7 +1028,7 @@ async def _on_failure[T, E, F](
     match first:
         case Err(error):
             seen = await _applied(error, step=step)
-            return first.on_failure(lambda _: seen)
+            return first.on_failure(_constant(seen))
         case success:
             return success
 
