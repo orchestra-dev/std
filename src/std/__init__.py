@@ -1,1 +1,3 @@
-from std import _collection_pipeline as _collection_pipeline
+from std._collection_pipeline import install_collection_shift
+
+install_collection_shift()

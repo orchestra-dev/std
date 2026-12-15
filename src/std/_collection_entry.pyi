@@ -15,3 +15,6 @@ def shift_collection[T, U, E = Never, R = Never](
     step: Callable[[T], Stream[U, E, R] | Effect[U, E, R] | Result[U, E] | U],
     /,
 ) -> Stream[U, E, R]: ...
+def register_collection[F: Callable[[Collection[object], object], object]](
+    handler: F, /
+) -> F: ...

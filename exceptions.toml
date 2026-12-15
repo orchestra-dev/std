@@ -82,6 +82,6 @@ reason = "interpreter-only: Python dispatches the bracketed as_type and as_value
 
 
 [[exception]]
-path = "src/std/codec/__init__.py"
+path = "src/std/**/__init__.py"
 rule = "RUF067"
-reason = "interpreter-only: Python loads the package initializer to resolve std.codec.as_type[T] and std.codec.as_value[T]. Their definitions select the shell backend lazily so importing either format for its field annotations needs only core std."
+reason = "interpreter-only: Python loads the package initializer to resolve std.codec.as_type[T] and std.codec.as_value[T]. Their definitions select the shell backend lazily so importing either format for its field annotations needs only core std. The std package initializer installs the lazy collection operator before collection classes bind it."
