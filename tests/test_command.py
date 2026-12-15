@@ -92,9 +92,12 @@ def test_a_command_that_exits_zero_gives_its_output() -> None:
     assert run(command(argv)) == Ok(finished)
 
 
-def test_a_command_reads_the_given_stdin() -> None:
+@pytest.mark.parametrize(
+    "stdin", ["quiet\n", b"quiet\n"], ids=["text", "bytes"]
+)
+def test_a_command_reads_the_given_stdin(stdin: bytes | str) -> None:
     argv = [executable, "-c", "print(input().upper())"]
-    match run(command(argv, stdin="quiet\n")):
+    match run(command(argv, stdin=stdin)):
         case Ok(Finished(stdout=stdout)):
             assert stdout == "QUIET\n"
         case other:

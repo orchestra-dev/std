@@ -226,7 +226,7 @@ class Config:
 
 def test_read_bytes_reads_the_file_when_run(tmp_path: Path) -> None:
     path = tmp_path / "payload"
-    read = read_bytes(str(path))
+    read = read_bytes(path)
     missing = run(read)
     assert isinstance(missing, Err)
     assert isinstance(missing.error, FileNotFoundError)
@@ -238,7 +238,7 @@ def test_read_bytes_reads_the_file_when_run(tmp_path: Path) -> None:
 def test_write_bytes_runs_against_the_path_at_execution(tmp_path: Path) -> None:
     path = tmp_path / "missing" / "payload"
     payload = bytes((255, 0))
-    write = write_bytes(str(path), payload)
+    write = write_bytes(path, payload)
     missing = run(write)
     assert isinstance(missing, Err)
     assert isinstance(missing.error, FileNotFoundError)
@@ -260,12 +260,6 @@ def test_a_toml_file_reads_into_its_schema(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
     _ = path.write_text('name = "lane"')
     assert run(read_toml(path, Config)) == Ok(Config(name="lane"))
-
-
-def test_a_toml_file_reads_from_a_string_path(tmp_path: Path) -> None:
-    path = tmp_path / "config.toml"
-    _ = path.write_text('name = "lane"')
-    assert run(read_toml(str(path), Config)) == Ok(Config(name="lane"))
 
 
 def test_a_toml_file_refusal_starts_with_its_path(tmp_path: Path) -> None:
@@ -359,7 +353,7 @@ def test_file_kind_reports_the_resolved_target(tmp_path: Path) -> None:
     mkfifo(fifo)
     link = tmp_path / "link"
     link.symlink_to(tmp_path)
-    assert run(file_kind(str(regular))) == Ok(FileKind.REGULAR)
+    assert run(file_kind(regular)) == Ok(FileKind.REGULAR)
     assert run(file_kind(link)) == Ok(FileKind.DIRECTORY)
     assert run(file_kind(fifo)) == Ok(FileKind.OTHER)
 

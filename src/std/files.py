@@ -9,7 +9,6 @@ from stat import S_ISDIR, S_ISREG
 from tempfile import mkdtemp
 from typing import Final, final
 lazy from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, flock
-lazy from os import PathLike
 
 from std.effect import Effect, IndependentRead, Scope, effect, threaded
 from std.record import record
@@ -53,12 +52,12 @@ async def _taken(
 
 
 def locked(
-    path: str | PathLike[str], /, *, shared: bool = False, wait: bool = True
+    path: Path, /, *, shared: bool = False, wait: bool = True
 ) -> Effect[None, Held | OSError, Scope]:
     opened = threaded(
         partial(os.open, path, O_RDWR | O_CREAT, 0o644), catching=OSError
     )
-    taken = partial(_taken, path=Path(path), shared=shared, wait=wait)
+    taken = partial(_taken, path=path, shared=shared, wait=wait)
     held = opened.released(
         by=lambda descriptor, _: threaded(partial(close, descriptor))
     )
@@ -66,7 +65,7 @@ def locked(
 
 
 def allocate_directory(
-    *, prefix: str = "std-", inside: str | PathLike[str] | None = None
+    *, prefix: str = "std-", inside: Path | None = None
 ) -> Effect[Path, OSError]:
     return (
         threaded(partial(mkdtemp, prefix=prefix, dir=inside), catching=OSError)
@@ -75,7 +74,7 @@ def allocate_directory(
 
 
 def temp_directory(
-    *, prefix: str = "std-", inside: str | PathLike[str] | None = None
+    *, prefix: str = "std-", inside: Path | None = None
 ) -> Effect[Path, OSError, Scope]:
     return allocate_directory(prefix=prefix, inside=inside).released(
         by=lambda path, _: threaded(partial(rmtree, path, ignore_errors=True))
@@ -83,7 +82,7 @@ def temp_directory(
 
 
 def renamed(
-    path: str | PathLike[str], /, *, to: str | PathLike[str]
+    path: Path, /, *, to: Path
 ) -> Effect[None, OSError]:
     return threaded(partial(rename, path, to), catching=OSError)
 
@@ -106,18 +105,18 @@ def _kind(info: stat_result) -> FileKind:
     return FileKind.OTHER
 
 
-def file_kind(path: str | PathLike[str], /) -> Effect[FileKind, OSError]:
-    return _stat(Path(path)) >> _kind
+def file_kind(path: Path, /) -> Effect[FileKind, OSError]:
+    return _stat(path) >> _kind
 
 
-def read_bytes(path: str | PathLike[str], /) -> Effect[bytes, OSError]:
-    return threaded(Path(path).read_bytes, catching=OSError)
+def read_bytes(path: Path, /) -> Effect[bytes, OSError]:
+    return threaded(path.read_bytes, catching=OSError)
 
 
 def write_bytes(
-    path: str | PathLike[str], data: bytes, /
+    path: Path, data: bytes, /
 ) -> Effect[None, OSError]:
-    write = partial(Path(path).write_bytes, data)
+    write = partial(path.write_bytes, data)
     return threaded(write, catching=OSError) >> Ok(None)
 
 
@@ -130,10 +129,9 @@ def _decoded_at[T](
 
 
 def read_toml[T](
-    path: str | PathLike[str], schema: type[T], /
+    path: Path, schema: type[T], /
 ) -> Effect[T, Malformed | OSError]:
-    found = Path(path)
-    return read_bytes(found) >> partial(_decoded_at, path=found, schema=schema)
+    return read_bytes(path) >> partial(_decoded_at, path=path, schema=schema)
 
 
 def _file_size(path: Path, /) -> Effect[int, OSError]:
