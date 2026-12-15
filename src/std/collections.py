@@ -82,6 +82,40 @@ def _schema(
     }
 
 
+class Membership[T](Protocol):
+    def __contains__(self, value: T, /) -> bool: ...
+
+
+class ReadableCollection[T](Protocol):
+    def __iter__(self) -> Iterator[T]: ...
+
+    def __len__(self) -> int: ...
+
+
+class ReadableSequence[T](ReadableCollection[T], Protocol):
+    @overload
+    def __getitem__(self, index: int, /) -> T: ...
+    @overload
+    def __getitem__(self, index: slice, /) -> ReadableSequence[T]: ...
+
+
+class ReadableMapping[K, V](ReadableCollection[K], Protocol):
+    def __getitem__(self, key: K, /) -> V: ...
+
+    def __contains__(self, key: object, /) -> bool: ...
+
+    @overload
+    def get(self, key: K, /) -> V | None: ...
+    @overload
+    def get[D](self, key: K, default: D, /) -> V | D: ...
+
+    def keys(self) -> ReadableCollection[K]: ...
+
+    def items(self) -> ReadableCollection[tuple[K, V]]: ...
+
+    def values(self) -> ReadableCollection[V]: ...
+
+
 class OrderedCollection[T](Reversible[T], Collection[T], metaclass=ABCMeta):
     __slots__: Sequence[str] = ()
 
