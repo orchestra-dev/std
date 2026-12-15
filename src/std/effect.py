@@ -246,7 +246,7 @@ class Effect[T, E = Never, R = Never]:
     @overload
     def __or__[U, F = Never, S = Never](
         self,
-        handle: Callable[[E], Result[U, F] | U]
+        handle: Callable[[E], Effect[U, F, S] | Result[U, F] | U]
         | Effect[U, F, S]
         | Result[U, F],
     ) -> Effect[T | U, F, R | S]: ...
@@ -365,7 +365,7 @@ class _On[T, E, R, X]:
     @overload
     def __or__[U, F = Never, S = Never](
         self: _On[T, X, R, X],
-        handle: Callable[[X], Result[U, F] | U]
+        handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
         | Effect[U, F, S]
         | Result[U, F],
     ) -> Effect[T | U, F, R | S]: ...
@@ -373,7 +373,7 @@ class _On[T, E, R, X]:
     @overload
     def __or__[U, F = Never, S = Never, Rest = Never](
         self: _On[T, X | Rest, R, X],
-        handle: Callable[[X], Result[U, F] | U]
+        handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
         | Effect[U, F, S]
         | Result[U, F],
     ) -> Effect[T | U, F | Rest, R | S]: ...
@@ -420,9 +420,7 @@ class Service[S](Protocol):
 
     @classmethod
     def provides(cls, implementation: S) -> Provides[Self]:
-        return Provides(
-            _Build(tag=cls, build=Effect(partial(_given, Ok(implementation))))
-        )
+        return Provides(_Build(tag=cls, build=settled(Ok(implementation))))
 
     @classmethod
     def built_by[E, Rest = Never](
@@ -627,10 +625,6 @@ def annotated(
     return Effect(partial(_annotated, FrozenOrderedDict.of(attributes)))
 
 
-def _given[T, E](result: Result[T, E]) -> Result[T, E]:
-    return result
-
-
 def _operand[T, E, R](found: Effect[T, E, R] | Result[T, E]) -> Effect[T, E, R]:
     match found:
         case Effect():
@@ -640,7 +634,7 @@ def _operand[T, E, R](found: Effect[T, E, R] | Result[T, E]) -> Effect[T, E, R]:
 
 
 def settled[T = Never, E = Never](result: Result[T, E]) -> Effect[T, E]:
-    return Effect(partial(_given, result))
+    return Effect(lambda: result)
 
 
 async def _provided[T, E](
