@@ -377,7 +377,7 @@ async def _once[T, E](
 
 async def _values[T](values: Iterable[T]) -> AsyncGenerator[Result[T, Never]]:
     for value in values:
-        yield await sleep(0, Ok(value))
+        yield Ok(value)
 
 
 def _settled_inputs[T](values: Iterable[T]) -> Iterator[Effect[T]]:
@@ -501,7 +501,7 @@ async def _through_failure[T, E](
     items: AsyncIterator[Result[T, E]],
 ) -> AsyncGenerator[Result[T, E]]:
     async for item in items:
-        yield item
+        yield await sleep(0, item)
         if isinstance(item, Err):
             return
 

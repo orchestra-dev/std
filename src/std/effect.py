@@ -190,7 +190,8 @@ class Effect[T, E = Never, R = Never]:
         self._work: Final[Callable[[], Awaitable[Result[T, E]]]] = work
 
     def __await__(self) -> Generator[object, None, Result[T, E]]:
-        return self._work().__await__()
+        yield from sleep(0).__await__()
+        return (yield from self._work().__await__())
 
     def __iter__(self) -> Generator[Effect[T, E, R], None, T]:
         value = Future[T]()
@@ -408,8 +409,8 @@ def _found[A](tag: type[Service[A]]) -> A:
             raise LookupError(tag)
 
 
-async def _needed[A](tag: type[Service[A]]) -> Result[A, Never]:
-    return await sleep(0, Ok(_found(tag)))
+def _needed[A](tag: type[Service[A]]) -> Result[A, Never]:
+    return Ok(_found(tag))
 
 
 class Service[S](Protocol):
@@ -612,12 +613,12 @@ async def _traced[T, E](
     return result
 
 
-async def _annotated(
+def _annotated(
     attributes: OrderedMapping[str, Attribute],
 ) -> Result[None, Never]:
     if opened := _open_span.get():
         opened.annotate(attributes)
-    return await sleep(0, Ok(None))
+    return Ok(None)
 
 
 def annotated(
@@ -626,8 +627,8 @@ def annotated(
     return Effect(partial(_annotated, FrozenOrderedDict.of(attributes)))
 
 
-async def _given[T, E](result: Result[T, E]) -> Result[T, E]:
-    return await sleep(0, result)
+def _given[T, E](result: Result[T, E]) -> Result[T, E]:
+    return result
 
 
 def _operand[T, E, R](found: Effect[T, E, R] | Result[T, E]) -> Effect[T, E, R]:

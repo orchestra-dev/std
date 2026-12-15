@@ -22,6 +22,7 @@ from std.effect import (
     TimedOut,
     Tracer,
     annotated,
+    collected,
     each,
     effect,
     entered,
@@ -1013,3 +1014,16 @@ def test_file_lines_closes_the_file_when_stopped_early(tmp_path: Path) -> None:
         FrozenList((True,))
     )
     assert not run(_held(path)).value
+
+
+def noted_item(journal: Journal, item: str) -> str:
+    journal.put_nowait(item)
+    return item
+
+
+def test_each_item_of_a_source_yields_to_the_event_loop() -> None:
+    journal: Journal = Queue()
+    letters = streamed(("a", "b")) >> partial(noted_item, journal) ^ drain()
+    digits = streamed(("1", "2")) >> partial(noted_item, journal) ^ drain()
+    _ = run(collected((letters, digits)), core_limit=1)
+    assert read(journal) == FrozenList(("a", "1", "b", "2"))
