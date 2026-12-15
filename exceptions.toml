@@ -25,6 +25,12 @@ reason = "third-party-shape: pydantic reads a class's config only from its __pyd
 
 [[exception]]
 path = "src/std/_error_parts.py"
+rule = "PLW1641"
+names = ["PayloadError"]
+reason = "third-party-shape: defining equality keeps payload errors unhashable. Basedpyright rejects an explicit None for the inherited hash method."
+
+[[exception]]
+path = "src/std/_error_parts.py"
 rule = "no-reflection"
 reason = "third-party-shape: rebuilt makes an exception whose __init__ doesn't take its own args, so it creates the instance through the class's __new__ and skips __init__, as pickle does; copyreg's __newobj__, pickle's helper for that step, has no type in typeshed, and super().__new__ binds only the defining class"
 

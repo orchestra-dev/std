@@ -1,3 +1,4 @@
+from copy import copy
 from functools import partial
 from queue import Queue
 from typing import Final, Never, assert_never, assert_type, final
@@ -31,6 +32,16 @@ def halved(number: int) -> Result[int, str]:
     if number % 2:
         return Err(f"{number} is odd")
     return Ok(number // 2)
+
+
+def test_payload_errors_keep_their_type_and_payload_when_copied() -> None:
+    payload = object()
+    failure = FailureError(error=payload)
+    resumed = ResumedError(error=payload)
+    assert copy(failure) == failure
+    assert copy(resumed) == resumed
+    assert copy(failure).error is payload
+    assert copy(resumed).error is payload
 
 
 def described(result: Result[int, str]) -> str:

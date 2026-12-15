@@ -21,8 +21,9 @@ lazy from collections.abc import (
 
 lazy from _typeshed import DataclassInstance
 
+from std._error_parts import PayloadError, transported
 from std.collections import FrozenList
-from std.record import error, record
+from std.record import record
 
 
 @final
@@ -99,9 +100,9 @@ def _value(found: Ok[object, object]) -> object:
 
 
 @final
-@error
-class ResumedError(Exception):
-    error: object
+@transported
+class ResumedError(PayloadError):
+    pass
 
 
 @final
@@ -289,9 +290,9 @@ class Defect:
 
 
 @final
-@error
-class FailureError(Exception):
-    error: object
+@transported
+class FailureError(PayloadError):
+    pass
 
 
 def value[T](found: Result[T, Never], /) -> T:

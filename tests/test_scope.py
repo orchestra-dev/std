@@ -64,7 +64,8 @@ class History:
 @final
 @record
 class Answer:
-    slot: Slot
+    index: int
+    case: Acquisition
     ended: Exit[int, int | TimedOut]
 
 
@@ -119,7 +120,7 @@ def waited(
 
 
 def answer_for(slot: Slot, ended: Exit[int, int | TimedOut]) -> Answer:
-    return Answer(slot=slot, ended=ended)
+    return Answer(index=slot.index, case=slot.case, ended=ended)
 
 
 def answered(history: History, slot: Slot) -> Effect[Answer, Never, Scope]:
@@ -152,12 +153,12 @@ def histories(
     return scoped(opening >> scoped(collected(waiters)).exited())
 
 
-def received(slot: Slot) -> Exit[int, int | TimedOut]:
-    return Err(slot.index) if slot.case.fails else Ok(slot.index)
+def received(answer: Answer) -> Exit[int, int | TimedOut]:
+    return Err(answer.index) if answer.case.fails else Ok(answer.index)
 
 
 def expected(answer: Answer) -> bool:
-    return answer.slot.case.abandoned or answer.ended == received(answer.slot)
+    return answer.case.abandoned or answer.ended == received(answer)
 
 
 acquisitions: Final = strategies.lists(
