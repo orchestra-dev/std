@@ -44,10 +44,10 @@ rule = "fold-the-accumulator"
 reason = "shell-effect: this is the implementation of incremental fold. The accumulator advances after each asynchronous pull so an early failure can stop and close the source."
 
 [[exception]]
-path = "src/std/_consume.py"
+path = "src/std/*.py"
 rule = "unused"
-names = ["Reflected.__rxor__"]
-reason = "interpreter-only: Python invokes a consumer's reflected caret after the source returns NotImplemented. Reflected declares that operand in the type checker without duplicating interpreter dispatch."
+names = ["Reflected.__rxor__", "_Pipe.__rrshift__", "_PipelineStep.__rrshift__"]
+reason = "interpreter-only: Python dispatches ^ to a consumer's reflected caret and >> to the reflected shift on pipe or a wrapped unary step."
 
 [[exception]]
 path = "src/std/_scope.py"

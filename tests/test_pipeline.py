@@ -1,0 +1,153 @@
+from importlib.resources import files
+from pathlib import Path
+from sys import executable
+from typing import Final, assert_type, final
+
+from nodejs_wheel.executable import call_node
+
+from std.command import command_status
+from std.consumers import Empty, maximum
+from std.effect import Effect, settled
+from std.files import read_bytes, temp_directory
+from std.record import record
+from std.result import Err, Ok, Result
+from std.runtime import run
+from std.stream import file_lines, pipe, step, streamed
+from tests.test_collections import TESTS, TYPE_CHECK_BUDGET_SECONDS
+from tests.test_consumers import parse
+
+parse_step: Final = step(parse)
+
+
+def test_operator_aware_start() -> None:
+    rows = ("4", "7")
+    assert parse_step("7") == Ok(7)
+    assert (
+        ("17" >> parse_step > run)
+        == ("17" >> pipe >> parse_step > run)
+        == Ok(17)
+    )
+    direct = rows >> parse_step ^ maximum() > run
+    fallback = rows >> pipe >> parse_step ^ maximum() > run
+    assert (
+        assert_type(direct, Result[int, ValueError | Empty])
+        == fallback
+        == Ok(7)
+    )
+
+    empty: tuple[str, ...] = ()
+    assert (empty >> parse_step ^ maximum() > run) == Err(Empty())
+    assert (empty >> pipe >> parse_step ^ maximum() > run) == Err(Empty())
+
+    bad = ("4", "bad")
+    failed = bad >> parse_step ^ maximum() > run
+    explicit_failure = bad >> pipe >> parse_step ^ maximum() > run
+    assert isinstance(failed, Err)
+    assert isinstance(failed.error, ValueError)
+    assert isinstance(explicit_failure, Err)
+    assert isinstance(explicit_failure.error, ValueError)
+    assert failed.error.args == explicit_failure.error.args
+    assert (bad >> parse_step ^ maximum() | Ok(-1) > run) == Ok(-1)
+    assert (bad >> pipe >> parse_step ^ maximum() | Ok(-1) > run) == Ok(-1)
+
+
+def test_plain_step_after_operator_aware_start() -> None:
+    rows = ("4", "-7")
+    assert (rows >> parse_step >> abs ^ maximum() > run) == Ok(7)
+
+
+def test_precedence_and_recovery() -> None:
+    rows = ("4", "7")
+    result = rows >> pipe >> parse ^ maximum() | Ok(-1) > run
+    assert assert_type(result, Ok[int]) == Ok(7)
+
+    invalid = ("4", "bad")
+    recovered = invalid >> pipe >> parse ^ maximum() | Ok(-1) > run
+    assert recovered == Ok(-1)
+
+    empty: tuple[str, ...] = ()
+    missing = empty >> pipe >> parse ^ maximum() > run
+    assert assert_type(missing, Result[int, ValueError | Empty]) == Err(Empty())
+
+
+def test_single_inputs_and_reusable_plan(tmp_path: Path) -> None:
+    path = tmp_path / "payload"
+    plan = path >> pipe >> read_bytes
+    _ = assert_type(plan, Effect[bytes, OSError])
+    assert isinstance(plan > run, Err)
+    _ = path.write_bytes(b"first")
+    assert (plan > run) == Ok(b"first")
+    _ = path.write_bytes(b"second")
+    assert (str(path) >> pipe >> read_bytes > run) == Ok(b"second")
+    assert (plan > run) == Ok(b"second")
+    assert (b"data" >> pipe >> len > run) == Ok(4)
+
+
+@final
+@record
+class Label:
+    text: str
+
+
+def label_size(label: Label) -> int:
+    return len(label.text)
+
+
+def test_records_and_existing_sources() -> None:
+    label = Label(text="ready")
+    assert (label >> pipe >> label_size > run) == Ok(5)
+    measure = step(label_size)
+    assert (label >> measure > run) == Ok(5)
+    source = streamed((1, 2))
+    assert (source >> pipe) is source
+    work = settled(Ok(2))
+    assert (work >> pipe) is work
+    assert (Ok("7") >> pipe >> parse > run) == Ok(7)
+    assert (Err("stop") >> pipe > run) == Err("stop")
+
+
+def test_existing_stream(tmp_path: Path) -> None:
+    source = tmp_path / "numbers"
+    _ = source.write_text("4\n7\n")
+    result = file_lines(source) >> pipe >> parse ^ maximum() > run
+    assert result == Ok(7)
+
+
+def build(directory: Path) -> Result[str, str]:
+    return Ok("built") if directory.is_dir() else Err("stage missing")
+
+
+def refuse(directory: Path) -> Result[str, str]:
+    return Err("build failed") if directory.is_dir() else Err("stage missing")
+
+
+def test_scope_closes_after_success_and_failure(tmp_path: Path) -> None:
+    stage = temp_directory(inside=tmp_path)
+    result = stage >> pipe >> build > run
+    assert result == Ok("built")
+    assert list(tmp_path.iterdir()) == []
+
+    failed = stage >> pipe >> refuse > run
+    assert failed == Err("build failed")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_type_checker_rejects_invalid_pipelines(tmp_path: Path) -> None:
+    fixture = TESTS / "fixtures" / "invalid_pipeline.txt"
+    module = tmp_path / "invalid_pipeline.py"
+    _ = module.write_text(fixture.read_text())
+    assert (command_status((executable, str(module))) > run) == Ok(0)
+    checked = call_node(
+        str(files("basedpyright") / "index.js"),
+        "--pythonpath",
+        executable,
+        str(module),
+        cwd=TESTS.parent,
+        return_completed_process=True,
+        timeout=TYPE_CHECK_BUDGET_SECONDS,
+        capture_output=True,
+        text=True,
+    )
+    assert isinstance(checked.stdout, str)
+    assert checked.stdout.count('Operator ">" not supported') == 6
+    assert checked.stdout.count('Operator ">>" not supported') == 1
