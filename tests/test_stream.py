@@ -1027,3 +1027,20 @@ def test_each_item_of_a_source_yields_to_the_event_loop() -> None:
     digits = streamed(("1", "2")) >> partial(noted_item, journal) ^ drain()
     _ = run(collected((letters, digits)), core_limit=1)
     assert read(journal) == FrozenList(("a", "1", "b", "2"))
+
+
+def test_a_stream_of_streams_keeps_its_items_until_a_step_joins_them() -> None:
+    nested = streamed((streamed((1, 2)), streamed((3,))))
+    kept = nested.on_success(Ok) | Ok(streamed((4,)))
+    assert (
+        run(kept >> counted ^ collect()),
+        run(kept >> first_of ^ collect()),
+    ) == (Ok(FrozenList((1, 1))), Ok(FrozenList((1, 3))))
+
+
+def counted(_: Stream[int]) -> int:
+    return 1
+
+
+def first_of(found: Stream[int]) -> Stream[int]:
+    return found.taken(1)

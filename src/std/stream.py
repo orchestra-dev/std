@@ -65,7 +65,7 @@ type _Step[A, T, E, R] = (
     Callable[[A], _Operand[T, E, R] | T] | _Operand[T, E, R]
 )
 type _Each[A, X, U, F] = Callable[
-    [Effect[A, X]], Effect[Stream[U, F, object] | U, F, object]
+    [Effect[A, X]], Effect[_Joining[U, F] | U, F, object]
 ]
 type _Around = Callable[
     [Effect[None, object, object]], Effect[object, object, object]
@@ -145,7 +145,11 @@ class Stream[T, E = Never, R = Never]:
             reads = partial(_mapped_reads, self._reads, step=step)
             return Stream(partial(_read_items, reads), _reads=reads)
         following = _constant(step)
-        return Stream(_each(self._subscription, lambda item: item >> following))
+        return Stream(
+            _each(
+                self._subscription, lambda item: item >> following >> _joining
+            )
+        )
 
     @overload
     def __or__[U, F = Never, S = Never](
@@ -160,7 +164,7 @@ class Stream[T, E = Never, R = Never]:
     def __or__[U, F, S](
         self, handle: Callable[[E], _Operand[U, F, S] | U] | _Operand[U, F, S]
     ) -> Stream[T | U, F, R | S]:
-        handling = _constant(handle)
+        handling = _handling(handle)
         return Stream(_each(self._subscription, lambda item: item | handling))
 
     def __add__[U, F = Never, S = Never](
@@ -289,8 +293,17 @@ class _On[T, E, R, X]:
         self: _On[T, X | Rest, R, X],
         handle: Callable[[X], _Operand[U, F, S] | U] | _Operand[U, F, S],
     ) -> Stream[T | U, F | Rest, R | S]:
-        kind, handling = self._kind, _constant(handle)
+        kind, handling = self._kind, _handling(handle)
         return Stream(_each(self._found, lambda item: item.on(kind) | handling))
+
+
+@final
+class _Joining[T, E]:
+    __slots__: Sequence[str] = ("stream",)
+    stream: Final[Stream[T, E, object]]
+
+    def __init__(self, stream: Stream[T, E, object], /) -> None:
+        self.stream = stream
 
 
 @final
@@ -332,8 +345,19 @@ def _reading[T, E](reads: _Reads[T, E, object]) -> Subscription[T, E]:
 
 def _constant[A, U, F, S](
     step: _Step[A, U, F, S],
-) -> Callable[[A], _Operand[U, F, S] | U] | Effect[U, F, S] | Result[U, F]:
-    return (lambda _: step) if isinstance(step, Stream) else step
+) -> Callable[[A], _Operand[U, F, S] | U]:
+    return step if callable(step) else lambda _: step
+
+
+def _joining[U, F](found: Stream[U, F, object] | U) -> _Joining[U, F] | U:
+    return _Joining(found) if _is_stream(found) else found
+
+
+def _handling[X, U, F, S](
+    handle: _Step[X, U, F, S],
+) -> Callable[[X], Effect[_Joining[U, F] | U, F, S]]:
+    handling = _constant(handle)
+    return lambda error: (settled(Err(error)) | handling) >> _joining
 
 
 @asynccontextmanager
@@ -424,6 +448,12 @@ def _is_stream[T, E](
     return isinstance(found, Stream)
 
 
+def _is_joining[T, E](
+    found: _Joining[T, E] | T,
+) -> TypeIs[_Joining[T, E]]:
+    return isinstance(found, _Joining)
+
+
 async def _bound_items[A, X, U, F](
     items: AsyncIterator[Result[A, X]],
     *,
@@ -439,14 +469,16 @@ async def _bound_items[A, X, U, F](
 
 
 async def _resolved[T, E](
-    found: Result[Stream[T, E, object] | T, E],
+    found: Result[_Joining[T, E] | T, E],
     *,
     inner: AsyncExitStack[bool | None],
 ) -> AsyncGenerator[Result[T, E]]:
     match found:
         case Ok(value):
-            if _is_stream(value):
-                opened = await inner.enter_async_context(value.subscribed())
+            if _is_joining(value):
+                opened = await inner.enter_async_context(
+                    value.stream.subscribed()
+                )
                 async for item in opened:
                     yield item
                 await inner.aclose()

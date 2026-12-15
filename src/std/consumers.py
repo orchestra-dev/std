@@ -1,5 +1,4 @@
 from collections.abc import AsyncIterator, Callable
-from functools import partial
 from typing import Protocol, Self, final, overload
 
 from std._consume import Collect, FindWhere
@@ -104,15 +103,7 @@ class Drain:
     def __rxor__[T, E, R](
         self, source: Stream[T, E, R] | Effect[T, E, R], /
     ) -> Effect[None, E, R]:
-        return scoped(Effect(partial(_drained, streamed(source))))
-
-
-async def _drained[T, E](source: Stream[T, E, object]) -> Result[None, E]:
-    async with source.subscribed() as items:
-        async for item in items:
-            if isinstance(item, Err):
-                return Err(item.error)
-    return Ok(None)
+        return source ^ fold(lambda: None, step=lambda _held, _item: None)
 
 
 def drain() -> Drain:
