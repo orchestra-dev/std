@@ -18,6 +18,7 @@ from std.files import (
     file_kind,
     file_size,
     locked,
+    read_bytes,
     read_toml,
     temp_directory,
 )
@@ -193,6 +194,17 @@ def test_a_temp_directory_exists_in_its_scope_named_with_its_prefix() -> None:
 @record
 class Config:
     name: str
+
+
+def test_read_bytes_reads_the_file_when_run(tmp_path: Path) -> None:
+    path = tmp_path / "payload"
+    read = read_bytes(str(path))
+    missing = run(read)
+    assert isinstance(missing, Err)
+    assert isinstance(missing.error, FileNotFoundError)
+    payload = bytes((0, 255, 13, 10))
+    _ = path.write_bytes(payload)
+    assert run(read) == Ok(payload)
 
 
 def test_a_toml_file_reads_into_its_schema(tmp_path: Path) -> None:
