@@ -131,7 +131,7 @@ def validation_message(
 
 
 _NUMBERS: Final = (int, bool, float)
-_UNEQUAL: Final = object()
+_UNEQUAL: Final = sentinel("_UNEQUAL")
 
 
 def _exact(value: object, *, expected: Sequence[object]) -> object:
