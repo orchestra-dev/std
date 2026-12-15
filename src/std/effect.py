@@ -190,7 +190,8 @@ class Effect[T, E = Never, R = Never]:
         self._work: Final[Callable[[], Awaitable[Result[T, E]]]] = work
 
     def __await__(self) -> Generator[object, None, Result[T, E]]:
-        return self._work().__await__()
+        yield from sleep(0).__await__()
+        return (yield from self._work().__await__())
 
     def __iter__(self) -> Generator[Effect[T, E, R], None, T]:
         value = Future[T]()
@@ -245,7 +246,7 @@ class Effect[T, E = Never, R = Never]:
     @overload
     def __or__[U, F = Never, S = Never](
         self,
-        handle: Callable[[E], Result[U, F] | U]
+        handle: Callable[[E], Effect[U, F, S] | Result[U, F] | U]
         | Effect[U, F, S]
         | Result[U, F],
     ) -> Effect[T | U, F, R | S]: ...
@@ -364,7 +365,7 @@ class _On[T, E, R, X]:
     @overload
     def __or__[U, F = Never, S = Never](
         self: _On[T, X, R, X],
-        handle: Callable[[X], Result[U, F] | U]
+        handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
         | Effect[U, F, S]
         | Result[U, F],
     ) -> Effect[T | U, F, R | S]: ...
@@ -372,7 +373,7 @@ class _On[T, E, R, X]:
     @overload
     def __or__[U, F = Never, S = Never, Rest = Never](
         self: _On[T, X | Rest, R, X],
-        handle: Callable[[X], Result[U, F] | U]
+        handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
         | Effect[U, F, S]
         | Result[U, F],
     ) -> Effect[T | U, F | Rest, R | S]: ...
@@ -408,8 +409,8 @@ def _found[A](tag: type[Service[A]]) -> A:
             raise LookupError(tag)
 
 
-async def _needed[A](tag: type[Service[A]]) -> Result[A, Never]:
-    return await sleep(0, Ok(_found(tag)))
+def _needed[A](tag: type[Service[A]]) -> Result[A, Never]:
+    return Ok(_found(tag))
 
 
 class Service[S](Protocol):
@@ -419,9 +420,7 @@ class Service[S](Protocol):
 
     @classmethod
     def provides(cls, implementation: S) -> Provides[Self]:
-        return Provides(
-            _Build(tag=cls, build=Effect(partial(_given, Ok(implementation))))
-        )
+        return Provides(_Build(tag=cls, build=settled(Ok(implementation))))
 
     @classmethod
     def built_by[E, Rest = Never](
@@ -612,22 +611,18 @@ async def _traced[T, E](
     return result
 
 
-async def _annotated(
+def _annotated(
     attributes: OrderedMapping[str, Attribute],
 ) -> Result[None, Never]:
     if opened := _open_span.get():
         opened.annotate(attributes)
-    return await sleep(0, Ok(None))
+    return Ok(None)
 
 
 def annotated(
     attributes: Mapping[str, Attribute], /
 ) -> Effect[None, Never, Tracer]:
     return Effect(partial(_annotated, FrozenOrderedDict.of(attributes)))
-
-
-async def _given[T, E](result: Result[T, E]) -> Result[T, E]:
-    return await sleep(0, result)
 
 
 def _operand[T, E, R](found: Effect[T, E, R] | Result[T, E]) -> Effect[T, E, R]:
@@ -639,7 +634,7 @@ def _operand[T, E, R](found: Effect[T, E, R] | Result[T, E]) -> Effect[T, E, R]:
 
 
 def settled[T = Never, E = Never](result: Result[T, E]) -> Effect[T, E]:
-    return Effect(partial(_given, result))
+    return Effect(lambda: result)
 
 
 async def _provided[T, E](

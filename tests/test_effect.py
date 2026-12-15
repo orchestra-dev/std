@@ -1542,7 +1542,7 @@ def test_scoped_joins_a_step_that_returns_an_effect() -> None:
 def test_scoped_releases_when_a_sibling_cancels_the_work() -> None:
     journal: Journal = Queue()
     holding = resource(journal, "first") >> stalling
-    assert (run(scoped(holding & small(3))), read(journal)) == (
+    assert (run(scoped(holding & (halved(6) >> small))), read(journal)) == (
         Err(3),
         FrozenList(("open first", "close first")),
     )
@@ -1685,7 +1685,7 @@ def test_a_release_sees_how_the_work_ended() -> None:
     results = (
         run(scoped(watched(endings))),
         run(scoped(watched(endings) >> small)),
-        run(scoped(watched(endings) >> stalling_number) & small(3)),
+        run(scoped(watched(endings) >> stalling_number) & (halved(6) >> small)),
     )
     assert (results, read(endings)) == (
         (Ok(4), Err(4), Err(3)),
@@ -2198,3 +2198,27 @@ def test_a_chain_of_twenty_thousand_steps_runs(
 ) -> None:
     chain = reduce(link, range(20_000), settled(Ok(0)))
     assert run(chain) == ended
+
+
+@effect
+def noted_now(journal: Journal, entry: str) -> Result[str, Never]:
+    journal.put_nowait(entry)
+    return Ok(entry)
+
+
+def noted_twice(journal: Journal, name: str) -> Effect[str]:
+    return noted_now(journal, f"{name} once") >> noted_now(
+        journal, f"{name} twice"
+    )
+
+
+def test_an_effect_that_never_waits_still_yields_to_the_event_loop() -> None:
+    journal: Journal = Queue()
+    both = collected((noted_twice(journal, "a"), noted_twice(journal, "b")))
+    _ = run(both, core_limit=1)
+    assert read(journal) == FrozenList((
+        "a once",
+        "b once",
+        "a twice",
+        "b twice",
+    ))
