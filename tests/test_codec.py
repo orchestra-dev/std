@@ -339,7 +339,8 @@ def test_generic_embedded_documents_round_trip_through_json(
 
 def test_toml_nan_survives_a_round_trip() -> None:
     encoded = toml.encode({"values": [nan]})
-    restored = encoded >> toml.decode >> as_type[Mapping[str, list[float]]]
-    assert isinstance(restored, Ok)
-    (number,) = restored.value["values"]
-    assert isnan(number)
+    match restored := encoded >> toml.decode:
+        case Ok({"values": [float() as number]}):
+            assert isnan(number)
+        case _:
+            raise AssertionError(restored)
