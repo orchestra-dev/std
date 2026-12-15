@@ -1,11 +1,10 @@
 from collections.abc import Collection, Mapping
-from datetime import date, datetime, time
-from enum import Enum, auto
 from functools import partial
 from typing import Annotated, Final, Protocol, Self, TypeIs, final
-lazy from collections.abc import Callable, Sequence
+lazy from collections.abc import Callable
 
 from std._pydantic import configured
+from std._representations import Representation
 from std.collections import CoreSchema, FrozenOrderedSet, SchemaHandler
 from std.record import record
 from std.result import Result
@@ -17,47 +16,7 @@ class TextRepresentable(Protocol):
     def to_text(self) -> str: ...
 
 
-class _Representation(Enum):
-    JSON_TEXT = auto()
-    TEXT_FORM = auto()
-
-    def core_schema(
-        self, source: object, _handler: SchemaHandler, /
-    ) -> CoreSchema:
-        representation = (
-            JsonText if self is _Representation.JSON_TEXT else TextForm
-        )
-        return {
-            "type": "str",
-            "metadata": {"std_representation": (representation, source)},
-        }
-
-    __get_pydantic_core_schema__ = core_schema
-
-
-type JsonText[T] = Annotated[T, _Representation.JSON_TEXT]
-type TextForm[T: TextRepresentable] = Annotated[T, _Representation.TEXT_FORM]
-
-type JsonValue = (
-    bool
-    | int
-    | float
-    | str
-    | Sequence[JsonValue]
-    | Mapping[str, JsonValue]
-    | None
-)
-type TomlValue = (
-    bool
-    | int
-    | float
-    | str
-    | datetime
-    | date
-    | time
-    | Sequence[TomlValue]
-    | Mapping[str, TomlValue]
-)
+type TextForm[T: TextRepresentable] = Annotated[T, Representation.TEXT_FORM]
 
 
 @final

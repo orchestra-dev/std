@@ -4,7 +4,7 @@ from pathlib import Path
 from sys import argv, stdout
 from typing import Final, Never, final
 
-from std.codec import encode_json
+from std.codec import as_value, json
 from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import (
     Effect,
@@ -316,7 +316,7 @@ def missing_module_report(folder: Path, *, step: Callable[[int], int]) -> str:
 
 
 def encoded[T](found: T, *, schema: type[T]) -> str:
-    text = encode_json(found, schema=schema)
+    text = as_value[json.Value](found, schema=schema) >> json.encode
     assert isinstance(text, Ok)
     return text.value
 
@@ -355,7 +355,7 @@ def losing_report(folder: Path, *, parent_only: Callable[[int], int]) -> str:
         ("generated declared fields", generated_report(folder)),
         ("each", each_over_three(folder)),
     ))
-    text = encode_json(found, schema=FrozenOrderedDict[str, str])
+    text = json.encode(found)
     assert isinstance(text, Ok)
     return text.value
 

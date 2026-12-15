@@ -1,4 +1,3 @@
-import re
 from functools import cache, partial
 from typing import (
     Annotated,
@@ -26,17 +25,11 @@ from pydantic_core import (
     to_json,
 )
 from pydantic_core.core_schema import CoreSchema
-from tomli_w import dumps
 
 from std.collections import FrozenOrderedDict
 from std.record import stateful
 from std.result import Err, Ok, Result
 from std.schema import Malformed
-
-_JSON_STRING: Final = r'"(?:\\.|[^"\\])*"'
-_NON_JSON_NUMBER: Final = re.compile(
-    rf"{_JSON_STRING}|(?P<number>NaN|-?Infinity)"
-)
 
 
 def _invalid_value(_: object) -> None:
@@ -214,27 +207,7 @@ def adapter[T](
     return Ok(decoder)
 
 
-def has_non_json_number(text: str) -> bool:
-    return any(
-        match.lastgroup == "number" for match in _NON_JSON_NUMBER.finditer(text)
-    )
-
-
-def validated[T](
-    value: object, schema: typing_extensions.TypeForm[T], /
-) -> Result[T, Malformed]:
-    return _validated(value, schema=schema, origin="data")
-
-
-def _validated[T](
-    value: object, *, schema: typing_extensions.TypeForm[T], origin: str
-) -> Result[T, Malformed]:
-    return adapter(schema) >> partial(
-        _validated_by, value=value, schema=schema, origin=origin
-    )
-
-
-def _validated_by[T](
+def validated_by[T](
     decoder: _Decoder[T],
     *,
     value: object,
@@ -257,19 +230,3 @@ def _validated_by[T](
                 message=validation_message(origin, schema=schema, error=error)
             )
         )
-
-
-def _is_table(value: object) -> TypeIs[Mapping[str, object]]:
-    return is_mapping(value) and all(isinstance(key, str) for key in value)
-
-
-def toml_text(contents: object, *, schema: object) -> Result[str, Malformed]:
-    refused = Err(
-        Malformed(message=f"Invalid TOML value in {schema_name(schema)}")
-    )
-    if not _is_table(contents):
-        return refused
-    try:
-        return Ok(dumps(contents))
-    except TypeError, ValueError:
-        return refused

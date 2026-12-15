@@ -33,7 +33,7 @@ root_package = "std"
 name = "decoding builds on results and schemas, which build on records and the collections"
 type = "layers"
 containers = ["std"]
-layers = ["testing", "command", "_line_framing", "consumers", "runtime | telemetry | stream", "_workers", "_cores", "files", "_reads", "codec | effect", "_decode", "_scope | _consume", "_placement", "schema", "result | schedule", "record", "_pydantic | _error_parts", "collections"]
+layers = ["testing", "command", "_line_framing", "consumers", "runtime | telemetry | stream", "_workers", "_cores", "files", "_reads", "codec | effect", "_formats | _decode", "_scope | _consume", "_placement", "schema", "_representations", "result | schedule", "record", "_pydantic | _error_parts", "collections"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]
@@ -57,5 +57,5 @@ branch = true
 source = ["src"]
 
 [tool.standards]
-pure = ["std.record", "std._pydantic"]
-interfaces = ["std.testing", "std.consumers", "std.result", "std.record", "std.collections", "std.schema", "std.codec", "std.effect", "std.runtime", "std.schedule", "std.telemetry", "std.stream", "std.files", "std.command"]
+pure = ["std.record", "std._pydantic", "std._representations"]
+interfaces = ["std.testing", "std.consumers", "std.result", "std.record", "std.collections", "std.schema", "std.codec", "std.codec.json", "std.codec.toml", "std.effect", "std.runtime", "std.schedule", "std.telemetry", "std.stream", "std.files", "std.command"]
