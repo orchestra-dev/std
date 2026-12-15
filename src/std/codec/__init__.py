@@ -1,8 +1,6 @@
 from functools import partial
-from typing import TypedDict, TypeForm, Unpack, cast, final
+from typing import TypedDict, TypeForm, Unpack, final
 lazy from collections.abc import Callable
-
-lazy import typing_extensions
 
 from std.result import Err, Ok, Result
 from std.schema import Malformed
@@ -10,13 +8,6 @@ lazy from std import _decode
 lazy from std.codec._model import typed_value, wire_value
 
 type Recoverable[T] = _decode.Recoverable[T]
-
-
-def validated[T](value: object, schema: TypeForm[T], /) -> Result[T, Malformed]:
-    declared = cast("typing_extensions.TypeForm[T]", cast("object", schema))
-    return _decode.adapter(declared) >> partial(
-        _decode.validated_by, value=value, schema=declared, origin="data"
-    )
 
 
 def decode_text(

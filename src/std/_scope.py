@@ -140,23 +140,19 @@ class Opened:
 
 
 @final
-@stateful
 class StartGate:
-    seconds: float
-    earliest: Queue[float]
+    __slots__: Sequence[str] = ("earliest", "seconds")
+
+    def __init__(self, seconds: float, /) -> None:
+        self.seconds: Final = seconds
+        self.earliest: float = get_running_loop().time()
 
 
 async def passed(gate: StartGate) -> None:
     now = get_running_loop().time()
-    start = max(now, gate.earliest.get_nowait())
-    gate.earliest.put_nowait(start + gate.seconds)
+    start = max(now, gate.earliest)
+    gate.earliest = start + gate.seconds
     await sleep(start - now)
-
-
-def start_gate(seconds: float) -> StartGate:
-    earliest = Queue[float](maxsize=1)
-    earliest.put_nowait(get_running_loop().time())
-    return StartGate(seconds=seconds, earliest=earliest)
 
 
 no_attributes: Final[FrozenOrderedDict[str, Never]] = FrozenOrderedDict()

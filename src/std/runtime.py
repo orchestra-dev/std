@@ -16,8 +16,7 @@ lazy from collections.abc import Generator, Mapping, Sequence
 from std import _workers
 from std._cores import held_slots
 from std._placement import in_worker
-from std._reads import with_read_budget
-from std._scope import clock_work, run_with_clock
+from std._scope import clock_work, ran, run_with_clock
 from std.collections import FrozenOrderedDict
 from std.effect import Clock, Effect, Environment, Random, Scope, scoped
 from std.record import error
@@ -209,9 +208,7 @@ class _Run:
         with clock_work.set(
             clock.real_work if isinstance(clock, TestClock) else nullcontext
         ):
-            return run_with_clock(
-                partial(with_read_budget, work), loop=clock.loop
-            )
+            return run_with_clock(partial(ran, work), loop=clock.loop)
 
     __lt__ = __call__
 

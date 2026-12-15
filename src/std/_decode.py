@@ -3,7 +3,6 @@ from typing import (
     Annotated,
     Final,
     TypeIs,
-    final,
     get_args,
     get_origin,
 )
@@ -19,15 +18,11 @@ from pydantic import (
 )
 from pydantic_core import (
     ErrorDetails,
-    PydanticSerializationError,
     SchemaError,
-    SchemaValidator,
-    to_json,
 )
 from pydantic_core.core_schema import CoreSchema
 
 from std.collections import FrozenOrderedDict
-from std.record import stateful
 from std.result import Err, Ok, Result
 from std.schema import Malformed
 
@@ -48,10 +43,6 @@ def is_mapping(value: object) -> TypeIs[Mapping[object, object]]:
 
 def _is_sequence(value: object) -> TypeIs[Sequence[object]]:
     return isinstance(value, list | tuple)
-
-
-def _plain(value: object) -> object:
-    return dict(value) if is_mapping(value) else value
 
 
 def _allows_untyped(value: object) -> bool:
@@ -159,74 +150,22 @@ def is_core_schema(value: object) -> TypeIs[CoreSchema]:
     return is_mapping(value) and "type" in value
 
 
-@final
-@stateful
-class _Decoder[T]:
-    exact: SchemaValidator
-    typed: TypeAdapter[T]
-
-
-def _uses_representation(value: object) -> bool:
-    if is_mapping(value):
-        metadata = value.get("metadata")
-        return (
-            is_mapping(metadata) and "std_representation" in metadata
-        ) or any(map(_uses_representation, value.values()))
-    return _is_sequence(value) and any(map(_uses_representation, value))
-
-
 @cache
 def adapter[T](
     schema: typing_extensions.TypeForm[T],
-    *,
-    representations: bool = False,
-) -> Result[_Decoder[T], Malformed]:
+) -> Result[TypeAdapter[T], Malformed]:
     try:
         typed = TypeAdapter[T](schema)
-        exact = exact_literals(typed.core_schema)
-        decoder = _Decoder(
-            exact=SchemaValidator(
-                exact if is_core_schema(exact) else typed.core_schema
-            ),
-            typed=typed,
-        )
     except (PydanticUserError, SchemaError, RuntimeError) as error:
         return Err(
             Malformed(
                 message=f"The schema for {schema_name(schema)} doesn't compile: {error}"
             )
         )
-    if not representations and _uses_representation(typed.core_schema):
-        return Err(Malformed(message="Text representations require as_type"))
     if _allows_untyped(typed.core_schema):
         return Err(
             Malformed(
                 message=f"The schema for {schema_name(schema)} allows untyped values"
             )
         )
-    return Ok(decoder)
-
-
-def validated_by[T](
-    decoder: _Decoder[T],
-    *,
-    value: object,
-    schema: typing_extensions.TypeForm[T],
-    origin: str,
-) -> Result[T, Malformed]:
-    try:
-        decoder.exact.validate_json(
-            to_json(value, inf_nan_mode="constants", fallback=_plain),
-            strict=True,
-        )
-        return Ok(decoder.typed.validate_python(value))
-    except PydanticSerializationError:
-        return Err(
-            Malformed(message=f"Invalid {origin} for {schema_name(schema)}")
-        )
-    except ValidationError as error:
-        return Err(
-            Malformed(
-                message=validation_message(origin, schema=schema, error=error)
-            )
-        )
+    return Ok(typed)

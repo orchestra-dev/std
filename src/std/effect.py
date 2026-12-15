@@ -37,6 +37,7 @@ from std._placement import placed_call
 from std._scope import (
     FailedError,
     Opened,
+    StartGate,
     before_deadline,
     current_scope,
     finalized,
@@ -45,7 +46,6 @@ from std._scope import (
     ran,
     real_work,
     released_after,
-    start_gate,
     task_group,
     within,
 )
@@ -341,15 +341,6 @@ class Effect[T, E = Never, R = Never]:
                 attributes=FrozenOrderedDict.of(attributes),
             )
         )
-
-
-@final
-@stateful
-class IndependentRead[A, T, E, R]:
-    build: Callable[[A], Effect[T, E, R]]
-
-    def __call__(self, item: A, /) -> Effect[T, E, R]:
-        return self.build(item)
 
 
 @final
@@ -790,9 +781,7 @@ def effect[**P, T, E, X: DataclassInstance](
 ) -> object:
     if failing is not None:
         return _failing_effects(failing)
-    if work is not None:
-        return _effects(work)
-    return _effects
+    return _effects(work) if work is not None else _effects
 
 
 def _running[T, E](
@@ -976,36 +965,15 @@ def _cancelled_from_outside() -> bool:
             return task.cancelling() == 0
 
 
-@final
-@stateful
-class _Exiting[T, E]:
-    ended: Future[Exit[T, E]]
-
-    async def __aenter__(self) -> None:
-        return None
-
-    async def __aexit__(
-        self,
-        _kind: type[BaseException] | None,
-        raised: BaseException | None,
-        _trace: TracebackType | None,
-    ) -> bool:
-        match raised:
-            case CancelledError() if _cancelled_from_outside():
-                self.ended.set_result(Cancelled())
-                return True
-            case Exception():
-                self.ended.set_result(Defect(exception=raised))
-                return True
-            case _:
-                return False
-
-
 async def _exited[T, E](found: Effect[T, E, object]) -> Ok[Exit[T, E]]:
-    ended = Future[Exit[T, E]]()
-    async with _Exiting(ended=ended):
-        ended.set_result(await found)
-    return Ok(ended.result())
+    try:
+        return Ok(await found)
+    except CancelledError:
+        if _cancelled_from_outside():
+            return Ok(Cancelled())
+        raise
+    except Exception as crashed:
+        return Ok(Defect(exception=crashed))
 
 
 async def _failing_as[T, E, F](
@@ -1102,7 +1070,7 @@ async def _batch[T, E](
     stops: Callable[[Result[T, E]], bool],
 ) -> Sequence[_Done[T, E]]:
     queued = enumerate(found)
-    gate = start_gate(spaced)
+    gate = StartGate(spaced)
     completed = list[_Done[T, E]]()
     async with task_group() as group:
 

@@ -156,10 +156,16 @@ def _write_embedded(
     context = cast("_WriteMode", info.context)
     if cast("object", format_type) is Value:
         mode = _WriteMode.PLAIN if context.is_plain else _WriteMode.TAGGED
-        found = _json_document(value, target=target, mode=mode) >> json.encode
+        found = (
+            _document(value, target=target, mode=mode, fits=is_json_value)
+            >> json.encode
+        )
     else:
         mode = _WriteMode.TOML_PLAIN if context.is_plain else _WriteMode.TOML
-        found = _toml_document(value, target=target, mode=mode) >> toml.encode
+        found = (
+            _document(value, target=target, mode=mode, fits=is_toml_table)
+            >> toml.encode
+        )
     match found:
         case Ok(wire):
             return wire
@@ -347,10 +353,7 @@ def _record_schema(body: DataclassSchema) -> CoreSchema:
             ),
         )
     except SchemaError as error:
-        message = "{message}"
-        raise _invalid(
-            message, kind="codec_schema", context={"message": str(error)}
-        ) from error
+        raise _schema_error(error) from error
 
 
 def _literal_fields(record: DataclassSchema) -> Mapping[str, Sequence[object]]:
@@ -534,10 +537,7 @@ def _record_union(
             ),
         )
     except SchemaError as error:
-        message = "{message}"
-        raise _invalid(
-            message, kind="codec_schema", context={"message": str(error)}
-        ) from error
+        raise _schema_error(error) from error
 
 
 def _candidate(
@@ -601,10 +601,7 @@ def _mixed_schema(
             ref=node.get("ref"),
         )
     except SchemaError as error:
-        message = "{message}"
-        raise _invalid(
-            message, kind="codec_schema", context={"message": str(error)}
-        ) from error
+        raise _schema_error(error) from error
 
 
 def _array_as_tuple(value: object, /) -> object:
@@ -632,10 +629,7 @@ def _wire_scalar(body: CoreSchema, *, ref: str | None) -> CoreSchema:
             partial(_read_wire_scalar, validator=validator), body, ref=ref
         )
     except SchemaError as error:
-        message = "{message}"
-        raise _invalid(
-            message, kind="codec_schema", context={"message": str(error)}
-        ) from error
+        raise _schema_error(error) from error
 
 
 def _without_ref(schema: CoreSchema) -> CoreSchema:
@@ -755,8 +749,7 @@ def _schema_error(error: SchemaError, /) -> ValueError:
 
 def _schema(target: TypeForm[object], /) -> CoreSchema:
     found = adapter(
-        cast("typing_extensions.TypeForm[object]", cast("object", target)),
-        representations=True,
+        cast("typing_extensions.TypeForm[object]", cast("object", target))
     )
     if isinstance(found, Err):
         message = "{message}"
@@ -765,7 +758,7 @@ def _schema(target: TypeForm[object], /) -> CoreSchema:
             kind="codec_schema",
             context={"message": found.error.message},
         )
-    return found.value.typed.core_schema
+    return found.value.core_schema
 
 
 @cache
@@ -844,25 +837,19 @@ def _serialized(
     )
 
 
-def _json_document(
-    value: object, *, target: TypeForm[object], mode: _WriteMode
-) -> Result[Value, Malformed]:
+def _document[T](
+    value: object,
+    *,
+    target: TypeForm[object],
+    mode: _WriteMode,
+    fits: Callable[[object], TypeIs[T]],
+) -> Result[T, Malformed]:
     data = _serialized(value, target=target, mode=mode)
-    if is_json_value(data):
+    if fits(data):
         return Ok(data)
+    form = "TOML" if mode.is_toml else "JSON"
     return Err(
-        Malformed(message=f"Invalid JSON value in {schema_name(target)}")
-    )
-
-
-def _toml_document(
-    value: object, *, target: TypeForm[object], mode: _WriteMode
-) -> Result[Table, Malformed]:
-    data = _serialized(value, target=target, mode=mode)
-    if is_toml_table(data):
-        return Ok(data)
-    return Err(
-        Malformed(message=f"Invalid TOML value in {schema_name(target)}")
+        Malformed(message=f"Invalid {form} value in {schema_name(target)}")
     )
 
 
@@ -880,13 +867,13 @@ def wire_value[T](
             mode = _WriteMode.TAGGED if preserve_type else _WriteMode.PLAIN
             return cast(
                 "Result[T, Malformed]",
-                _json_document(value, target=target, mode=mode),
+                _document(value, target=target, mode=mode, fits=is_json_value),
             )
         if cast("object", format_type) is Table:
             mode = _WriteMode.TOML if preserve_type else _WriteMode.TOML_PLAIN
             return cast(
                 "Result[T, Malformed]",
-                _toml_document(value, target=target, mode=mode),
+                _document(value, target=target, mode=mode, fits=is_toml_table),
             )
         return Err(Malformed(message="Select json.Value or toml.Table"))
     except PydanticSerializationError:
