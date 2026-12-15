@@ -1,8 +1,14 @@
 from enum import Enum, auto
 from functools import cache, partial
-from tomllib import TOMLDecodeError, loads
-from typing import Final, LiteralString, TypeForm, TypeIs, cast, final
-lazy from collections.abc import Callable, Mapping, Sequence
+from typing import (
+    Final,
+    LiteralString,
+    TypeForm,
+    TypeIs,
+    cast,
+    final,
+)
+lazy from collections.abc import Callable, Collection, Mapping, Sequence
 
 import typing_extensions
 from pydantic import ValidationError
@@ -25,24 +31,20 @@ lazy from pydantic_core.core_schema import (
 
 from std._decode import (
     adapter,
-    decoded_json,
     exact_literals,
-    has_non_json_number,
     is_core_schema,
     is_mapping,
     schema_name,
-    toml_text,
     validation_message,
 )
+from std._formats import json, toml
+from std._formats._values import is_json_value, is_toml_table
+from std._representations import Representation
+from std.codec.json import Value
+from std.codec.toml import Table
 from std.record import stateful
 from std.result import Err, Ok, Result
-from std.schema import (
-    JsonText,
-    JsonValue,
-    Malformed,
-    TextForm,
-    TextRepresentable,
-)
+from std.schema import Malformed, TextRepresentable
 
 _TAG: Final = "$type"
 _WIRE_SCALARS: Final = frozenset((
@@ -60,6 +62,24 @@ class _WriteMode(Enum):
     TAGGED = auto()
     PLAIN = auto()
     TOML = auto()
+    TOML_TAGGED = auto()
+    TOML_PLAIN = auto()
+
+    @property
+    def is_toml(self) -> bool:
+        return self in {
+            _WriteMode.TOML,
+            _WriteMode.TOML_TAGGED,
+            _WriteMode.TOML_PLAIN,
+        }
+
+    @property
+    def is_plain(self) -> bool:
+        return self in {_WriteMode.PLAIN, _WriteMode.TOML_PLAIN}
+
+    @property
+    def is_tagged(self) -> bool:
+        return self in {_WriteMode.TAGGED, _WriteMode.TOML_TAGGED}
 
 
 def _invalid(
@@ -74,36 +94,6 @@ def _invalid(
         )
     except TypeError as error:
         return ValueError(str(error))
-
-
-def decode_text(
-    raw: bytes, /, *, encoding: str = "utf-8"
-) -> Result[str, Malformed]:
-    try:
-        return Ok(raw.decode(encoding))
-    except UnicodeDecodeError as error:
-        return Err(
-            Malformed(
-                message=f"Invalid {encoding.upper()} at byte {error.start}"
-            )
-        )
-    except LookupError as error:
-        return Err(Malformed(message=str(error)))
-
-
-def parse_json(text: str, /) -> Result[JsonValue, Malformed]:
-    return decoded_json(text, JsonValue) >> _finite_json
-
-
-def _finite_json(value: JsonValue) -> Result[JsonValue, Malformed]:
-    try:
-        if has_non_json_number(_json_bytes(value).decode()):
-            return Err(
-                Malformed(message="JSON number exceeds the finite float range")
-            )
-    except ValueError as error:
-        return Err(Malformed(message=str(error)))
-    return Ok(value)
 
 
 def _json_bytes(value: object, /) -> bytes:
@@ -133,15 +123,21 @@ def _is_sequence(value: object) -> TypeIs[Sequence[object]]:
     )
 
 
-def _read_embedded(text: str, /, *, target: TypeForm[object]) -> object:
-    match found := parse_json(text):
+def _read_embedded(
+    text: str,
+    /,
+    *,
+    target: TypeForm[object],
+    decode: Callable[[str], Result[object, Malformed]],
+) -> object:
+    match found := decode(text):
         case Ok(value):
             return _validated(value, target)
         case _:
             error = found.error
             message = "{message}"
             raise _invalid(
-                message, kind="json_text", context={"message": error.message}
+                message, kind="encoded_text", context={"message": error.message}
             )
 
 
@@ -151,10 +147,25 @@ def _write_embedded(
     /,
     *,
     target: TypeForm[object],
+    format_type: TypeForm[object],
 ) -> str:
-    return _dump_json(
-        value, target=target, preserve_type=info.context is not _WriteMode.PLAIN
-    )
+    context = cast("_WriteMode", info.context)
+    if cast("object", format_type) is Value:
+        mode = _WriteMode.PLAIN if context.is_plain else _WriteMode.TAGGED
+        found = _json_document(value, target=target, mode=mode) >> json.encode
+    else:
+        mode = _WriteMode.TOML_PLAIN if context.is_plain else _WriteMode.TOML
+        found = _toml_document(value, target=target, mode=mode) >> toml.encode
+    match found:
+        case Ok(wire):
+            return wire
+        case _:
+            message = "{message}"
+            raise _invalid(
+                message,
+                kind="encoded_text",
+                context={"message": found.error.message},
+            )
 
 
 def _read_text(
@@ -184,13 +195,27 @@ def _write_text(value: object, _info: SerializationInfo, /) -> str:
 
 def _field_form(kind: object, target: object, /) -> _FieldForm:
     match kind:
-        case found if found is JsonText:
+        case Representation.JSON_TEXT:
             declared = cast("TypeForm[object]", target)
             return _FieldForm(
-                read=partial(_read_embedded, target=declared),
-                write=partial(_write_embedded, target=declared),
+                read=partial(
+                    _read_embedded, target=declared, decode=json.decode
+                ),
+                write=partial(
+                    _write_embedded, target=declared, format_type=Value
+                ),
             )
-        case found if found is TextForm:
+        case Representation.TOML_TEXT:
+            declared = cast("TypeForm[object]", target)
+            return _FieldForm(
+                read=partial(
+                    _read_embedded, target=declared, decode=toml.decode
+                ),
+                write=partial(
+                    _write_embedded, target=declared, format_type=Table
+                ),
+            )
+        case Representation.TEXT_FORM:
             textual = cast("type[TextRepresentable]", target)
             return _FieldForm(
                 read=partial(_read_text, target=textual), write=_write_text
@@ -217,8 +242,10 @@ def _representation(
         raise _schema_error(error) from error
 
 
-def _record_fields(value: object, /, *, identity: str) -> object:
-    if not is_mapping(value):
+def _record_fields(
+    value: object, /, *, identity: str, owns_tag: bool
+) -> object:
+    if owns_tag or not is_mapping(value):
         return value
     if _TAG not in value or value.get(_TAG) == identity:
         return {key: field for key, field in value.items() if key != _TAG}
@@ -226,42 +253,73 @@ def _record_fields(value: object, /, *, identity: str) -> object:
     raise _invalid(message, kind="record_tag", context={"tag": identity})
 
 
+def _toml_fields(
+    fields: Mapping[object, object], /, *, omissible: Collection[str]
+) -> Mapping[object, object]:
+    if any(
+        field is None and key not in omissible for key, field in fields.items()
+    ):
+        message = "TOML cannot represent null in a required field"
+        raise _invalid(message, kind="toml_value")
+    return {key: field for key, field in fields.items() if field is not None}
+
+
+def _defaults_to_none(schema: CoreSchema, /) -> bool:
+    match schema:
+        case {"type": "default", "default": None}:
+            return True
+        case _:
+            return False
+
+
+def _record_field_names(
+    body: DataclassSchema, /
+) -> tuple[frozenset[str], bool]:
+    match body.get("schema"):
+        case {"type": "dataclass-args", "fields": fields}:
+            omissible = frozenset(
+                field.get("serialization_alias", field.get("name"))
+                for field in fields
+                if _defaults_to_none(field.get("schema"))
+            )
+            owns_tag = any(
+                field.get("serialization_alias", field.get("name")) == _TAG
+                or field.get("validation_alias", field.get("name")) == _TAG
+                for field in fields
+            )
+            return omissible, owns_tag
+        case _:
+            return frozenset(), False
+
+
 def _write_record(
-    value: object,
-    handler: SerializerFunctionWrapHandler,
-    /,
-    *,
-    identity: str,
-    preserve_type: bool,
-) -> object:
-    fields = cast("object", handler(value))
-    if is_mapping(fields):
-        if _TAG in fields:
-            message = "field collides with $type"
-            raise _invalid(message, kind="record_tag")
-        return {_TAG: identity, **fields} if preserve_type else fields
-    return fields
-
-
-def _tag_record(
     value: object,
     handler: SerializerFunctionWrapHandler,
     /,
     *info: SerializationInfo,
     identity: str,
+    omissible: Collection[str],
 ) -> object:
-    return _write_record(
-        value,
-        handler,
-        identity=identity,
-        preserve_type=next(iter(info)).context is _WriteMode.TAGGED,
+    fields = cast("object", handler(value))
+    mode = cast("_WriteMode", next(iter(info)).context)
+    if not is_mapping(fields):
+        return fields
+    represented = (
+        _toml_fields(fields, omissible=omissible) if mode.is_toml else fields
     )
+    if not mode.is_tagged:
+        return represented
+    if _TAG in represented:
+        message = "field collides with $type"
+        raise _invalid(message, kind="record_tag")
+    return {_TAG: identity, **represented}
 
 
 def _record_schema(body: DataclassSchema) -> CoreSchema:
     try:
         identity = body.get("cls").__name__
         ref = body.get("ref")
+        omissible, owns_tag = _record_field_names(body)
         schema: DataclassSchema = {
             **cast("DataclassSchema", _without_ref(body)),
             "strict": False,
@@ -275,11 +333,11 @@ def _record_schema(body: DataclassSchema) -> CoreSchema:
             python_schema=schema,
         )
         return core_schema.no_info_before_validator_function(
-            partial(_record_fields, identity=identity),
+            partial(_record_fields, identity=identity, owns_tag=owns_tag),
             validation,
             ref=ref,
             serialization=core_schema.wrap_serializer_function_ser_schema(
-                partial(_tag_record, identity=identity),
+                partial(_write_record, identity=identity, omissible=omissible),
                 schema=schema,
                 info_arg=True,
             ),
@@ -440,20 +498,15 @@ def _write_union(
     if record not in members:
         message = "unexpected record variant"
         raise _invalid(message, kind="record_variant")
-    mode = (
-        _WriteMode.PLAIN
-        if info.context is _WriteMode.PLAIN
-        else _WriteMode.TAGGED
-    )
-    fields = _serialized(
-        value, target=record, mode=mode, exclude_none=info.exclude_none
-    )
+    context = cast("_WriteMode", info.context)
+    mode = _WriteMode.TOML_TAGGED if context is _WriteMode.TOML else context
+    fields = _serialized(value, target=record, mode=mode)
     if not is_mapping(fields):
         return fields
     if discriminator is not None:
         return {key: field for key, field in fields.items() if key != _TAG}
     if (
-        info.context is not _WriteMode.PLAIN
+        not mode.is_plain
         and sum(member.__name__ == record.__name__ for member in members) > 1
     ):
         _ = _read_union(fields, members=members, discriminator=discriminator)
@@ -751,7 +804,7 @@ def _validated(value: object, target: TypeForm[object], /) -> object:
     return cast("object", validator.validate_python(value))
 
 
-def _as_type[T](
+def typed_value[T](
     value: object,
     *,
     target: TypeForm[T],
@@ -769,121 +822,70 @@ def _as_type[T](
         return Err(Malformed(message=str(error)))
 
 
-def _decoder[T](
-    target: TypeForm[T], /
-) -> Callable[[object], Result[T, Malformed]]:
-    return partial(_as_type, target=target)
-
-
-@final
-class _AsType[T]:
-    __class_getitem__ = staticmethod(_decoder)
-
-    def __new__(cls, _value: object, /) -> Result[T, Malformed]:
-        message = "select a target with as_type[T]"
-        raise _invalid(message, kind="codec_target")
-
-
-as_type: Final = _AsType
-
-
 def _serialized(
     value: object,
     *,
     target: TypeForm[object],
     mode: _WriteMode,
-    exclude_none: bool = False,
 ) -> object:
     return cast(
         "object",
         _codec(target).serializer.to_python(
             value,
+            mode="python" if mode.is_toml else "json",
             by_alias=True,
             warnings="error",
             context=mode,
-            exclude_none=exclude_none,
         ),
     )
 
 
-def _dump_json(
-    value: object,
-    *,
-    target: TypeForm[object],
-    preserve_type: bool,
-) -> str:
-    mode = _WriteMode.TAGGED if preserve_type else _WriteMode.PLAIN
+def _json_document(
+    value: object, *, target: TypeForm[object], mode: _WriteMode
+) -> Result[Value, Malformed]:
     data = _serialized(value, target=target, mode=mode)
-    text = _json_bytes(data).decode()
-    if has_non_json_number(text):
-        message = "invalid JSON number in {schema}"
-        raise _invalid(
-            message, kind="json_number", context={"schema": schema_name(target)}
-        )
-    return text
+    if is_json_value(data):
+        return Ok(data)
+    return Err(
+        Malformed(message=f"Invalid JSON value in {schema_name(target)}")
+    )
 
 
-def encoded_json[T](
-    value: T,
+def _toml_document(
+    value: object, *, target: TypeForm[object], mode: _WriteMode
+) -> Result[Table, Malformed]:
+    data = _serialized(value, target=target, mode=mode)
+    if is_toml_table(data):
+        return Ok(data)
+    return Err(
+        Malformed(message=f"Invalid TOML value in {schema_name(target)}")
+    )
+
+
+def wire_value[T](
+    value: object,
     /,
     *,
-    schema: TypeForm[T] | None = None,
+    format_type: TypeForm[T],
+    schema: TypeForm[object] | None = None,
     preserve_type: bool = True,
-) -> Result[str, Malformed]:
-    try:
-        return Ok(
-            _dump_json(
-                value,
-                target=schema if schema is not None else type(value),
-                preserve_type=preserve_type,
-            )
-        )
-    except (
-        PydanticSerializationError,
-        SchemaError,
-        ValueError,
-        TypeError,
-        RecursionError,
-    ) as error:
-        return Err(Malformed(message=str(error)))
-
-
-def decoded_toml[T](
-    text: str | bytes, schema: TypeForm[T], /
 ) -> Result[T, Malformed]:
-    if isinstance(text, str):
-        return _decode_toml(text, target=schema)
-    return decode_text(text) >> partial(_decode_toml, target=schema)
-
-
-def _decode_toml[T](
-    text: str, /, *, target: TypeForm[T]
-) -> Result[T, Malformed]:
-    try:
-        contents = loads(text)
-    except TOMLDecodeError as error:
-        return Err(
-            Malformed(
-                message=f"Invalid TOML at line {error.lineno}, column {error.colno}"
-            )
-        )
-    return _as_type(contents, target=target, origin="TOML")
-
-
-def encoded_toml[T](
-    value: T, /, *, schema: TypeForm[T] | None = None
-) -> Result[str, Malformed]:
     target = schema if schema is not None else type(value)
     try:
-        data = _serialized(
-            value, target=target, mode=_WriteMode.TOML, exclude_none=True
-        )
-    except (
-        PydanticSerializationError,
-        SchemaError,
-        ValueError,
-        TypeError,
-        RecursionError,
-    ):
+        if cast("object", format_type) is Value:
+            mode = _WriteMode.TAGGED if preserve_type else _WriteMode.PLAIN
+            return cast(
+                "Result[T, Malformed]",
+                _json_document(value, target=target, mode=mode),
+            )
+        if cast("object", format_type) is Table:
+            mode = _WriteMode.TOML if preserve_type else _WriteMode.TOML_PLAIN
+            return cast(
+                "Result[T, Malformed]",
+                _toml_document(value, target=target, mode=mode),
+            )
+        return Err(Malformed(message="Select json.Value or toml.Table"))
+    except PydanticSerializationError:
         return Err(Malformed(message=f"Invalid data for {schema_name(target)}"))
-    return toml_text(data, schema=target)
+    except (SchemaError, ValueError, TypeError, RecursionError) as error:
+        return Err(Malformed(message=str(error)))
