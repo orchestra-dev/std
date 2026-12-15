@@ -1,5 +1,4 @@
 import sys
-from asyncio import sleep
 from functools import partial
 from json import dumps
 from math import isfinite
@@ -94,9 +93,9 @@ def _line(span: Span, *, service: str) -> str:
 
 
 @effect
-async def _wrote(text: str, *, file: TextIO | None) -> Result[None, Never]:
+def _wrote(text: str, *, file: TextIO | None) -> Result[None, Never]:
     _ = (file if file is not None else sys.stderr).write(text)
-    return await sleep(0, Ok(None))
+    return Ok(None)
 
 
 def _line_written(
