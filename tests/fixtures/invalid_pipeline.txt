@@ -1,0 +1,31 @@
+import pytest
+
+from std.effect import Effect
+from std.result import Ok
+from std.runtime import run
+from std.stream import pipe
+from tests.test_consumers import parse
+from tests.test_pipeline import parse_step
+
+class Database: ...
+
+def invalid_service(needs_database: Effect[int, ValueError, Database]) -> None:
+    _ = needs_database > run
+
+
+def invalid_step() -> None:
+    _ = (1, 2) >> pipe >> parse
+
+
+if __name__ == "__main__":
+    rows = ("4", "7")
+    with pytest.raises(TypeError, match="requires an Effect"):
+        _ = rows > run
+    with pytest.raises(TypeError, match="Consume a Stream"):
+        _ = rows >> pipe > run
+    with pytest.raises(TypeError, match="Consume a Stream"):
+        _ = rows >> parse_step > run
+    with pytest.raises(TypeError, match="Consume a Stream"):
+        _ = rows >> pipe >> parse > run
+    with pytest.raises(TypeError, match="requires an Effect"):
+        _ = Ok(1) > run

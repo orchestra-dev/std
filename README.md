@@ -2,6 +2,28 @@
 
 Typed failures and effects for Python, in the spirit of [Effect](https://effect.website). Cores build results and effects; only shells run them. Depend on it as a uv git source pinned to a commit: `std = { git = "https://github.com/orchestra-dev/std.git", rev = "<sha>", extras = ["shell"] }` in a shell that decodes; a core needs no extra. For Hypothesis, install the `testing` extra and call `std.testing.register_strategies()` before using `st.from_type` with frozen collections, results or records. When reviewing a public operation, name the caller that needs it, the guarantee std supplies, and the decision the caller owns. Compare it with composing the existing API. Apply the same questions when revisiting an existing operation.
 
+A shell can start from raw data and run a completed pipeline left to right.
+
+```python
+from std.consumers import maximum
+from std.result import Ok
+from std.runtime import run
+from std.stream import pipe, step
+
+def size(text: str) -> int:
+    return len(text)
+
+rows = ("hi", "world")
+peak = rows >> pipe >> size ^ maximum() | Ok(0) > run
+assert peak == Ok(5)
+
+measure = step(size)
+assert measure("hi") == 2
+peak = rows >> measure ^ maximum() > run
+```
+
+Collections supply items. Text, bytes, paths and records used as scalar inputs supply one value. A stream needs a consumer such as `^ maximum()`, `^ collect()` or `^ drain()` before `> run`. A single effect can run directly. Both `effect > run` and `run(effect, core_limit=1)` supply a root resource scope. Use `scoped` inside the pipeline to release a resource earlier. In comparisons, parenthesize the execution, as in `assert (plan > run) == Ok(5)`.
+
 | Module | Gives | Example |
 |---|---|---|
 | [`std.result`](tests/test_result.py) | Failures as values: `Ok`, `Err`, `value(result)` for a `Result[T, Never]` whose failures have been handled, `@failing`, `outcome`, `@catching(*kinds)` (a listed exception, or a subclass of one, raised by the function becomes `Err`; what it returns passes through `outcome`), `refused` (a `str \| None` check to a result), `raised` (an `Ok`'s value, else the error raised, wrapped in `FailureError` unless it is an exception); `std.schema.Malformed` is the stock refusal record | `parsed(text) >> doubled \| zero` |

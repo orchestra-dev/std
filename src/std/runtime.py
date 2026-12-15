@@ -19,7 +19,7 @@ from std._placement import in_worker
 from std._reads import with_read_budget
 from std._scope import clock_work, run_with_clock
 from std.collections import FrozenOrderedDict
-from std.effect import Clock, Effect, Environment, Random, Scope
+from std.effect import Clock, Effect, Environment, Random, Scope, scoped
 from std.record import error
 from std.result import Ok, Result
 from std.schedule import RandomPort
@@ -147,48 +147,77 @@ def _refuse_below_one(bound: int | None) -> None:
         raise ValueError(bound)
 
 
-@overload
-def run[T](
-    found: Effect[T, Never, Clock | Random | Environment],
-    *,
-    clock: Timekeeper = _system_clock,
-    random: RandomPort = _system_random,
-    environment: Mapping[str, str] = environ,
-    core_limit: int | None = None,
-) -> Ok[T]: ...
+type _RuntimeServices = Clock | Random | Environment | Scope
 
 
-@overload
-def run[T, E](
-    found: Effect[T, E, Clock | Random | Environment],
-    *,
-    clock: Timekeeper = _system_clock,
-    random: RandomPort = _system_random,
-    environment: Mapping[str, str] = environ,
-    core_limit: int | None = None,
-) -> Result[T, E]: ...
+@final
+class _ExpectedEffectError(TypeError):
+    @override
+    def __str__(self) -> str:
+        return "run requires an Effect. Consume a Stream with ^ first."
 
 
-def run[T, E](
-    found: Effect[T, E, Clock | Random | Environment],
-    *,
-    clock: Timekeeper = _system_clock,
-    random: RandomPort = _system_random,
-    environment: Mapping[str, str] = environ,
-    core_limit: int | None = None,
-) -> Result[T, E]:
-    _refuse_below_one(core_limit)
-    _refuse_nested_run()
-    services = (
-        Clock.provides(clock)
-        & Random.provides(random)
-        & Environment.provides(environment)
-    )
-    work = _workers.ran_on_cores(services.provide(found), limit=core_limit)
-    with clock_work.set(
-        clock.real_work if isinstance(clock, TestClock) else nullcontext
-    ):
-        return run_with_clock(partial(with_read_budget, work), loop=clock.loop)
+def _require_effect(found: object) -> None:
+    if not isinstance(found, Effect):
+        raise _ExpectedEffectError
+
+
+@final
+class _Run:
+    @overload
+    def __call__[T](
+        self,
+        found: Effect[T, Never, _RuntimeServices],
+        *,
+        clock: Timekeeper = _system_clock,
+        random: RandomPort = _system_random,
+        environment: Mapping[str, str] = environ,
+        core_limit: int | None = None,
+    ) -> Ok[T]: ...
+
+    @overload
+    def __call__[T, E](
+        self,
+        found: Effect[T, E, _RuntimeServices],
+        *,
+        clock: Timekeeper = _system_clock,
+        random: RandomPort = _system_random,
+        environment: Mapping[str, str] = environ,
+        core_limit: int | None = None,
+    ) -> Result[T, E]: ...
+
+    def __call__[T, E](
+        self,
+        found: Effect[T, E, _RuntimeServices],
+        *,
+        clock: Timekeeper = _system_clock,
+        random: RandomPort = _system_random,
+        environment: Mapping[str, str] = environ,
+        core_limit: int | None = None,
+    ) -> Result[T, E]:
+        _require_effect(found)
+        _refuse_below_one(core_limit)
+        _refuse_nested_run()
+        services = (
+            Clock.provides(clock)
+            & Random.provides(random)
+            & Environment.provides(environment)
+        )
+        work = _workers.ran_on_cores(
+            services.provide(scoped(found)), limit=core_limit
+        )
+        with clock_work.set(
+            clock.real_work if isinstance(clock, TestClock) else nullcontext
+        ):
+            return run_with_clock(
+                partial(with_read_budget, work), loop=clock.loop
+            )
+
+    # Python reflects plan > run to run.__lt__(plan).
+    __lt__ = __call__
+
+
+run: Final = _Run()
 
 
 def reserved_cores(

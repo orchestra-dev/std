@@ -10,7 +10,7 @@ from std.consumers import collect, find_where, fold
 from std.effect import Effect, IndependentRead, effect, settled
 from std.result import Err, Ok, Result
 from std.runtime import run
-from std.stream import stream, streamed
+from std.stream import pipe, step, stream, streamed
 from tests import test_effect
 
 
@@ -23,8 +23,9 @@ def unchanged(value: int) -> Effect[int]:
 
 
 @pytest.mark.parametrize("fail", [False, True])
+@pytest.mark.parametrize("explicit_pipe", [False, True])
 def test_a_ready_read_is_observable_while_an_earlier_input_is_waiting(
-    *, fail: bool
+    *, fail: bool, explicit_pipe: bool
 ) -> None:
     first_started = Event()
     release_first = Event()
@@ -41,10 +42,10 @@ def test_a_ready_read_is_observable_while_an_earlier_input_is_waiting(
         return Err(item) if fail else Ok(item)
 
     lookup = IndependentRead(build=read)
+    first = step(IndependentRead(build=unchanged))
+    source = (1, 2) >> pipe >> first if explicit_pipe else (1, 2) >> first
     outcome = run(
-        streamed((1, 2)) >> IndependentRead(build=unchanged) >> lookup
-        ^ find_where(above_zero)
-        | repr,
+        source >> lookup ^ find_where(above_zero) | repr,
         core_limit=1,
     )
     assert test_effect.read(finished) == (2,)
