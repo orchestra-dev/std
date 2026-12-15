@@ -209,7 +209,15 @@ def _has_non_json_number(text: str) -> bool:
     )
 
 
-def decoded_json[T](text: str, schema: type[T], /) -> Result[T, Malformed]:
+def decoded_json[T](
+    text: str | bytes, schema: type[T], /
+) -> Result[T, Malformed]:
+    return _utf8(text) >> partial(_decoded_json_text, schema=schema)
+
+
+def _decoded_json_text[T](
+    text: str, *, schema: type[T]
+) -> Result[T, Malformed]:
     if _has_non_json_number(text):
         return Err(Malformed(message="Invalid JSON number literal"))
     return _adapter(schema) >> partial(_json_decoded, text=text, schema=schema)

@@ -507,6 +507,46 @@ def test_a_frozen_list_field_decodes_from_toml_and_json() -> None:
     assert type(value(toml).points) is type(value(json).points) is FrozenList
 
 
+def test_json_bytes_decode_as_their_text() -> None:
+    text = '{"name": "å"}'
+    expected = Ok(Owner(name="å"))
+    assert (
+        decoded_json(text.encode(), Owner)
+        == decoded_json(text, Owner)
+        == expected
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "refusal"),
+    [
+        (
+            "[",
+            "Invalid JSON for int: invalid JSON: EOF while parsing a list at line 1 column 1",
+        ),
+        ('"2"', "Invalid JSON for int: expected a valid integer"),
+        ("NaN", "Invalid JSON number literal"),
+        ("Infinity", "Invalid JSON number literal"),
+        ("-Infinity", "Invalid JSON number literal"),
+    ],
+)
+def test_json_bytes_keep_text_diagnostics(text: str, refusal: str) -> None:
+    assert (
+        message(decoded_json(text.encode(), int))
+        == message(decoded_json(text, int))
+        == refusal
+    )
+
+
+def test_json_bytes_report_invalid_utf8_before_json_or_schema_errors() -> None:
+    source = b'[NaN, "\xc3\xa5\xff"]'
+    found = decoded_json(source, object)
+    assert isinstance(found, Err)
+    assert found.error.at("tool stdout").message == (
+        "tool stdout: Invalid UTF-8 at byte 9"
+    )
+
+
 def test_toml_bytes_decode_as_their_text() -> None:
     text = '[[fault]]\ncase = "\u00e5"'
     assert decoded_toml(text.encode(), Faults) == decoded_toml(text, Faults)
