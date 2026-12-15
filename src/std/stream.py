@@ -21,7 +21,7 @@ lazy from collections.abc import (
     Sequence,
 )
 lazy from io import TextIOWrapper
-lazy from os import PathLike
+lazy from pathlib import Path
 
 from anyio import BrokenResourceError, EndOfStream
 lazy from anyio.streams.memory import (
@@ -838,7 +838,7 @@ def _unterminated(block: Sequence[str]) -> Stream[str]:
 
 
 def file_lines(
-    path: str | PathLike[str], /, *, block_size: int = _block_size
+    path: Path, /, *, block_size: int = _block_size
 ) -> Stream[str, OSError]:
     opened = entered(partial(open, path, encoding="utf-8"), catching=OSError)
     blocks = streamed(opened) >> partial(_blocks, block_size=block_size)
