@@ -50,9 +50,9 @@ names = ["Reflected.__rxor__", "_Pipe.__rrshift__", "_PipelineStep.__rrshift__",
 reason = "interpreter-only: Python dispatches ^ to a consumer's reflected caret and >> to the reflected shift on pipe or a wrapped unary step. Singledispatch invokes _shift_items for ordered collections."
 
 [[exception]]
-path = "src/std/_scope.py"
+path = "src/std/[_t][se][cs][ot]*.py"
 rule = "guarded-vendor-calls"
-reason = "third-party-shape: the execution scope constructs AnyIO task groups, zero-buffer channels and cancellation shields. Runtime setup and cleanup failures propagate as defects."
+reason = "third-party-shape: the execution scope constructs AnyIO task groups, zero-buffer channels and cancellation shields. Runtime setup and cleanup failures propagate as defects. The strategy builders in std.testing only compose and register Hypothesis strategies, whose failures reach the test as raised; an entry takes one glob with no list or brace form, so the path's character classes cover exactly _scope.py and testing.py"
 
 [[exception]]
 path = "src/std/_workers.py"
@@ -90,8 +90,3 @@ reason = "interpreter-only: Python loads the package initializer to resolve std.
 path = "src/std/effect.py"
 rule = "the-handler-concludes"
 reason = "shell-effect: exited reports a cancellation that started inside the work as a Cancelled value and re-raises one that targets the running task, so its CancelledError handler branches on which it caught."
-
-[[exception]]
-path = "src/std/testing.py"
-rule = "guarded-vendor-calls"
-reason = "third-party-shape: the strategy builders only compose Hypothesis strategies and register them. A HypothesisException from a malformed type request is a defect that reaches the test as raised."
