@@ -24,8 +24,13 @@ class _Representation(Enum):
     def core_schema(
         self, source: object, _handler: SchemaHandler, /
     ) -> CoreSchema:
-        representation = JsonText if self is _Representation.JSON_TEXT else TextForm
-        return {"type": "str", "metadata": {"std_representation": (representation, source)}}
+        representation = (
+            JsonText if self is _Representation.JSON_TEXT else TextForm
+        )
+        return {
+            "type": "str",
+            "metadata": {"std_representation": (representation, source)},
+        }
 
     __get_pydantic_core_schema__ = core_schema
 

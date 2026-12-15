@@ -34,6 +34,7 @@ from std.schema import (
     keyed,
     pascal,
 )
+from tests.codec_records import Edit
 from tests.core_records import Case
 
 TABLE: Final = '{"a": 1}'
@@ -787,6 +788,13 @@ FIELD_DECLARATIONS: Final = (
 
 def test_codec_field_declarations_work_with_only_core_std() -> None:
     assert run(exit_code(BLOCKED + FIELD_DECLARATIONS)) == Ok(0)
+
+
+def test_legacy_validation_refuses_a_codec_representation() -> None:
+    found = validated({"source": "billing.py::total"}, Edit)
+    assert found == Err(
+        Malformed(message="Text representations require std.codec")
+    )
 
 
 @given(TREES)

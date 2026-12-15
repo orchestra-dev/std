@@ -77,3 +77,9 @@ type Status = Ready | Waiting
 @record
 class StatusEntry:
     status: Status
+
+
+@final
+@record
+class EmbeddedEvent:
+    event: JsonText[Event]

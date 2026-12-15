@@ -1,7 +1,7 @@
+from enum import Enum, auto
 from functools import cache, partial
 from tomllib import TOMLDecodeError, loads
-from typing import Final, TypeIs, cast, final
-import typing_extensions
+from typing import Final, LiteralString, TypeForm, TypeIs, cast, final
 lazy from collections.abc import Callable, Mapping, Sequence
 
 from pydantic import ValidationError
@@ -30,8 +30,8 @@ from std._decode import (
     is_core_schema,
     is_mapping,
     schema_name,
-    validation_message,
     toml_text,
+    validation_message,
 )
 from std.record import stateful
 from std.result import Err, Ok, Result
@@ -55,8 +55,21 @@ _WIRE_SCALARS: Final = frozenset((
 ))
 
 
-def _invalid(kind: str, message: str, context: Mapping[str, object] | None = None) -> PydanticCustomError:
-    return PydanticCustomError(kind, message, None if context is None else dict(context))
+class _WriteMode(Enum):
+    TAGGED = auto()
+    PLAIN = auto()
+    TOML = auto()
+
+
+def _invalid(
+    message: LiteralString,
+    *,
+    kind: LiteralString,
+    context: Mapping[str, object] | None = None,
+) -> PydanticCustomError:
+    return PydanticCustomError(
+        kind, message, None if context is None else dict(context)
+    )
 
 
 def decode_text(
@@ -98,7 +111,8 @@ def _json_container(value: object, /) -> object:
         return dict(value)
     if _is_sequence(value):
         return list(value)
-    raise _invalid("json_value", "unsupported JSON value")
+    message = "unsupported JSON value"
+    raise _invalid(message, kind="json_value")
 
 
 def _is_sequence(value: object) -> TypeIs[Sequence[object]]:
@@ -107,22 +121,27 @@ def _is_sequence(value: object) -> TypeIs[Sequence[object]]:
     )
 
 
-def _read_embedded(text: str, /, *, target: typing_extensions.TypeForm[object]) -> object:
+def _read_embedded(text: str, /, *, target: TypeForm[object]) -> object:
     match parse_json(text):
         case Ok(value):
             return _validated(value, target)
         case _ as failure:
             error = failure.error
+            message = "{message}"
             raise _invalid(
-                "json_text", "{message}", {"message": error.message}
+                message, kind="json_text", context={"message": error.message}
             )
 
 
 def _write_embedded(
-    value: object, info: SerializationInfo, /, *, target: typing_extensions.TypeForm[object]
+    value: object,
+    info: SerializationInfo,
+    /,
+    *,
+    target: TypeForm[object],
 ) -> str:
     return _dump_json(
-        value, target=target, preserve_type=info.context is not False
+        value, target=target, preserve_type=info.context is not _WriteMode.PLAIN
     )
 
 
@@ -134,8 +153,9 @@ def _read_text(
             return value
         case _ as failure:
             error = failure.error
+            message = "{message}"
             raise _invalid(
-                "text_form", "{message}", {"message": str(error)}
+                message, kind="text_form", context={"message": str(error)}
             )
 
 
@@ -144,7 +164,7 @@ def _representation(
 ) -> CoreSchema:
     match kind:
         case found if found is JsonText:
-            declared = cast("typing_extensions.TypeForm[object]", target)
+            declared = cast("TypeForm[object]", target)
             read = partial(_read_embedded, target=declared)
             write = core_schema.plain_serializer_function_ser_schema(
                 partial(_write_embedded, target=declared), info_arg=True
@@ -156,9 +176,8 @@ def _representation(
                 textual.to_text
             )
         case _:
-            raise _invalid(
-                "representation", "unknown field representation"
-            )
+            message = "unknown field representation"
+            raise _invalid(message, kind="representation")
     return core_schema.no_info_after_validator_function(
         read, core_schema.str_schema(strict=True), ref=ref, serialization=write
     )
@@ -169,9 +188,8 @@ def _record_fields(value: object, /, *, identity: str) -> object:
         return value
     if _TAG not in value or value.get(_TAG) == identity:
         return {key: field for key, field in value.items() if key != _TAG}
-    raise _invalid(
-        "record_tag", "expected record tag {tag}", {"tag": identity}
-    )
+    message = "expected record tag {tag}"
+    raise _invalid(message, kind="record_tag", context={"tag": identity})
 
 
 def _write_record(
@@ -185,7 +203,8 @@ def _write_record(
     fields = cast("object", handler(value))
     if is_mapping(fields):
         if _TAG in fields:
-            raise _invalid("record_tag", "field collides with $type")
+            message = "field collides with $type"
+            raise _invalid(message, kind="record_tag")
         return {_TAG: identity, **fields} if preserve_type else fields
     return fields
 
@@ -201,7 +220,7 @@ def _tag_record(
         value,
         handler,
         identity=identity,
-        preserve_type=next(iter(info)).context is not False,
+        preserve_type=next(iter(info)).context is _WriteMode.TAGGED,
     )
 
 
@@ -209,7 +228,7 @@ def _record_schema(body: DataclassSchema) -> CoreSchema:
     identity = body.get("cls").__name__
     ref = body.get("ref")
     schema: DataclassSchema = {
-        **cast(DataclassSchema, _without_ref(body)),
+        **cast("DataclassSchema", _without_ref(body)),
         "strict": False,
         "config": {**body.get("config", {}), "strict": True},
     }
@@ -236,7 +255,9 @@ def _literal_fields(record: DataclassSchema) -> Mapping[str, Sequence[object]]:
     match record.get("schema"):
         case {"type": "dataclass-args", "fields": fields}:
             return {
-                    field.get("serialization_alias", field.get("name")): cast("Sequence[object]", schema.get("expected"))
+                field.get("serialization_alias", field.get("name")): cast(
+                    "Sequence[object]", schema.get("expected")
+                )
                 for field in fields
                 if (schema := field.get("schema")).get("type") == "literal"
                 and field.get("validation_alias", field.get("name"))
@@ -307,10 +328,9 @@ def _discriminated(
                 return _validated(value, member)
         case _:
             pass
+    message = "unknown or missing {field}"
     raise _invalid(
-        "record_variant",
-        "unknown or missing {field}",
-        {"field": discriminator.field},
+        message, kind="record_variant", context={"field": discriminator.field}
     )
 
 
@@ -319,9 +339,11 @@ def _matched(value: object, candidates: Sequence[type], /) -> object:
         case (only,):
             return only
         case ():
-            raise _invalid("record_variant", "no matching record")
+            message = "no matching record"
+            raise _invalid(message, kind="record_variant")
         case _:
-            raise _invalid("record_variant", "ambiguous record")
+            message = "ambiguous record"
+            raise _invalid(message, kind="record_variant")
 
 
 def _matched_record(value: object, candidate: type, /) -> Result[object, None]:
@@ -352,9 +374,8 @@ def _read_union(
         candidates = _candidates(value, members)
         match candidates:
             case ():
-                raise _invalid(
-                    "record_variant", "unknown record identity"
-                )
+                message = "unknown record identity"
+                raise _invalid(message, kind="record_variant")
             case (only,):
                 return _validated(value, only)
             case _ if discriminator is not None:
@@ -363,7 +384,8 @@ def _read_union(
                 )
             case _:
                 return _matched(value, candidates)
-    raise _invalid("record_variant", "expected a record")
+    message = "expected a record"
+    raise _invalid(message, kind="record_variant")
 
 
 def _write_union(
@@ -376,16 +398,22 @@ def _write_union(
 ) -> object:
     record = type(value)
     if record not in members:
-        raise _invalid("record_variant", "unexpected record variant")
+        message = "unexpected record variant"
+        raise _invalid(message, kind="record_variant")
+    mode = (
+        _WriteMode.PLAIN
+        if info.context is _WriteMode.PLAIN
+        else _WriteMode.TAGGED
+    )
     fields = _serialized(
-        value, target=record, preserve_type=info.context is not False
+        value, target=record, mode=mode, exclude_none=info.exclude_none
     )
     if not is_mapping(fields):
         return fields
     if discriminator is not None:
         return {key: field for key, field in fields.items() if key != _TAG}
     if (
-        info.context is not False
+        info.context is not _WriteMode.PLAIN
         and sum(member.__name__ == record.__name__ for member in members) > 1
     ):
         _ = _read_union(fields, members=members, discriminator=discriminator)
@@ -441,21 +469,30 @@ def _mixed_union(
     if is_mapping(value):
         candidates = _candidates(value, members)
         if _TAG in value and candidates:
-            return _matched(value, candidates) if len(candidates) != 1 else _validated(value, next(iter(candidates)))
+            return (
+                _matched(value, candidates)
+                if len(candidates) != 1
+                else _validated(value, next(iter(candidates)))
+            )
         match _matches(value, candidates):
             case (only,):
                 return only
             case (_, _, *_):
-                raise _invalid("record_variant", "ambiguous record")
+                message = "ambiguous record"
+                raise _invalid(message, kind="record_variant")
             case _:
                 pass
-    return cast(object, handler(value))
+    return cast("object", handler(value))
 
 
-def _mixed_schema(node: CoreSchema, *, records: Sequence[DataclassSchema]) -> CoreSchema:
+def _mixed_schema(
+    node: CoreSchema, *, records: Sequence[DataclassSchema]
+) -> CoreSchema:
     members = tuple(record.get("cls") for record in records)
     return core_schema.no_info_wrap_validator_function(
-        partial(_mixed_union, members=members), _without_ref(node), ref=node.get("ref"),
+        partial(_mixed_union, members=members),
+        _without_ref(node),
+        ref=node.get("ref"),
     )
 
 
@@ -528,7 +565,7 @@ def _transformed_structure(
     node: CoreSchema, *, definitions: Mapping[str, DataclassSchema]
 ) -> CoreSchema:
     if node.get("type") == "union":
-        choices = cast(Sequence[object], node.get("choices"))
+        choices = cast("Sequence[object]", node.get("choices"))
         records = _records(choices, definitions=definitions)
         if records and len(records) == len(choices):
             return _record_union(node.get("ref"), records)
@@ -539,10 +576,17 @@ def _transformed_structure(
     return _represented(_rebuilt(node, definitions=definitions))
 
 
-def _rebuilt(node: CoreSchema, *, definitions: Mapping[str, DataclassSchema]) -> CoreSchema:
-    fields = cast(Mapping[str, object], node)
+def _rebuilt(
+    node: CoreSchema, *, definitions: Mapping[str, DataclassSchema]
+) -> CoreSchema:
+    fields = cast("Mapping[str, object]", node)
     transform = partial(_transform, definitions=definitions)
-    return cast(CoreSchema, cast(object, {key: transform(value) for key, value in fields.items()}))
+    return cast(
+        "CoreSchema",
+        cast(
+            "object", {key: transform(value) for key, value in fields.items()}
+        ),
+    )
 
 
 def _transform(
@@ -580,8 +624,8 @@ class _Codec:
 
 
 @cache
-def _codec(target: typing_extensions.TypeForm[object], /) -> _Codec:
-    match adapter(target):
+def _codec(target: TypeForm[object], /) -> _Codec:
+    match adapter(target, representations=True):
         case Ok(found):
             schema = found.typed.core_schema
             transformed = _transform_schema(
@@ -596,8 +640,9 @@ def _codec(target: typing_extensions.TypeForm[object], /) -> _Codec:
             )
         case _ as failure:
             error = failure.error
+            message = "{message}"
             raise _invalid(
-                "codec_schema", "{message}", {"message": error.message}
+                message, kind="codec_schema", context={"message": error.message}
             )
 
 
@@ -616,7 +661,7 @@ def _json_shaped(value: object) -> bool:
             return False
 
 
-def _validated(value: object, target: typing_extensions.TypeForm[object], /) -> object:
+def _validated(value: object, target: TypeForm[object], /) -> object:
     validator = _codec(target).validator
     if _json_shaped(value):
         return cast(
@@ -625,7 +670,12 @@ def _validated(value: object, target: typing_extensions.TypeForm[object], /) -> 
     return cast("object", validator.validate_python(value))
 
 
-def _as_type[T](value: object, *, target: typing_extensions.TypeForm[T], origin: str = "data") -> Result[T, Malformed]:
+def _as_type[T](
+    value: object,
+    *,
+    target: TypeForm[T],
+    origin: str = "data",
+) -> Result[T, Malformed]:
     try:
         return Ok(cast("T", _validated(value, target)))
     except ValidationError as error:
@@ -641,40 +691,50 @@ def _as_type[T](value: object, *, target: typing_extensions.TypeForm[T], origin:
 @final
 class _AsType[T]:
     def __class_getitem__(
-        cls, target: typing_extensions.TypeForm[T], /
+        cls, target: TypeForm[T], /
     ) -> Callable[[object], Result[T, Malformed]]:
         return partial(_as_type, target=target)
 
     def __new__(cls, _value: object, /) -> Result[T, Malformed]:
-        raise _invalid(
-            "codec_target", "select a target with as_type[T]"
-        )
+        message = "select a target with as_type[T]"
+        raise _invalid(message, kind="codec_target")
 
 
 as_type: Final = _AsType
 
 
 def _serialized(
-    value: object, *, target: typing_extensions.TypeForm[object], preserve_type: bool, exclude_none: bool = False
+    value: object,
+    *,
+    target: TypeForm[object],
+    mode: _WriteMode,
+    exclude_none: bool = False,
 ) -> object:
     return cast(
         "object",
         _codec(target).serializer.to_python(
-            value, by_alias=True, warnings="error", context=preserve_type, exclude_none=exclude_none
+            value,
+            by_alias=True,
+            warnings="error",
+            context=mode,
+            exclude_none=exclude_none,
         ),
     )
 
 
 def _dump_json(
-    value: object, *, target: typing_extensions.TypeForm[object], preserve_type: bool
+    value: object,
+    *,
+    target: TypeForm[object],
+    preserve_type: bool,
 ) -> str:
-    data = _serialized(value, target=target, preserve_type=preserve_type)
+    mode = _WriteMode.TAGGED if preserve_type else _WriteMode.PLAIN
+    data = _serialized(value, target=target, mode=mode)
     text = _json_bytes(data).decode()
     if has_non_json_number(text):
+        message = "invalid JSON number in {schema}"
         raise _invalid(
-            "json_number",
-            "invalid JSON number in {schema}",
-            {"schema": schema_name(target)},
+            message, kind="json_number", context={"schema": schema_name(target)}
         )
     return text
 
@@ -683,7 +743,7 @@ def encoded_json[T](
     value: T,
     /,
     *,
-    schema: typing_extensions.TypeForm[T] | None = None,
+    schema: TypeForm[T] | None = None,
     preserve_type: bool = True,
 ) -> Result[str, Malformed]:
     try:
@@ -704,25 +764,42 @@ def encoded_json[T](
         return Err(Malformed(message=str(error)))
 
 
-
-def decoded_toml[T](text: str | bytes, schema: typing_extensions.TypeForm[T], /) -> Result[T, Malformed]:
+def decoded_toml[T](
+    text: str | bytes, schema: TypeForm[T], /
+) -> Result[T, Malformed]:
     if isinstance(text, str):
         return _decode_toml(text, target=schema)
     return decode_text(text) >> partial(_decode_toml, target=schema)
 
 
-def _decode_toml[T](text: str, /, *, target: typing_extensions.TypeForm[T]) -> Result[T, Malformed]:
+def _decode_toml[T](
+    text: str, /, *, target: TypeForm[T]
+) -> Result[T, Malformed]:
     try:
         contents = loads(text)
     except TOMLDecodeError as error:
-        return Err(Malformed(message=f"Invalid TOML at line {error.lineno}, column {error.colno}"))
+        return Err(
+            Malformed(
+                message=f"Invalid TOML at line {error.lineno}, column {error.colno}"
+            )
+        )
     return _as_type(contents, target=target, origin="TOML")
 
 
-def encoded_toml[T](value: T, /, *, schema: typing_extensions.TypeForm[T] | None = None) -> Result[str, Malformed]:
+def encoded_toml[T](
+    value: T, /, *, schema: TypeForm[T] | None = None
+) -> Result[str, Malformed]:
     target = schema if schema is not None else type(value)
     try:
-        data = _serialized(value, target=target, preserve_type=False, exclude_none=True)
-    except (PydanticSerializationError, SchemaError, ValueError, TypeError, RecursionError):
+        data = _serialized(
+            value, target=target, mode=_WriteMode.TOML, exclude_none=True
+        )
+    except (
+        PydanticSerializationError,
+        SchemaError,
+        ValueError,
+        TypeError,
+        RecursionError,
+    ):
         return Err(Malformed(message=f"Invalid data for {schema_name(target)}"))
     return toml_text(data, schema=target)

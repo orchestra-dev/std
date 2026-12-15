@@ -17,6 +17,7 @@ from tests.codec_records import (
     Created,
     Deleted,
     Edit,
+    EmbeddedEvent,
     Entry,
     Event,
     EventEntry,
@@ -143,8 +144,21 @@ def test_toml_reads_and_writes_through_the_codec() -> None:
     assert decoded_toml("id = 1\n", Created) == Ok(Created(id=1))
 
 
-
 def test_text_form_round_trips_through_toml() -> None:
     sample = 'source = "billing.py::total"\n'
     assert encoded_toml(Edit(source=REFERENCE)) == Ok(sample)
     assert decoded_toml(sample, Edit) == Ok(Edit(source=REFERENCE))
+
+
+def test_record_union_round_trips_through_toml() -> None:
+    entry = EventEntry(event=Deleted(id=1))
+    encoded = encoded_toml(entry)
+    assert isinstance(encoded, Ok)
+    assert decoded_toml(encoded.value, EventEntry) == Ok(entry)
+
+
+def test_embedded_record_union_round_trips_through_toml() -> None:
+    entry = EmbeddedEvent(event=Deleted(id=1))
+    encoded = encoded_toml(entry)
+    assert isinstance(encoded, Ok)
+    assert decoded_toml(encoded.value, EmbeddedEvent) == Ok(entry)

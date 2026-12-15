@@ -85,3 +85,8 @@ path = "src/std/codec.py"
 rule = "unused"
 names = ["_AsType.__class_getitem__"]
 reason = "interpreter-only: Python calls the generic decoder through class subscription, so the class hook has no direct caller."
+
+[[exception]]
+path = "tests/test_codec.py"
+rule = "IMM007"
+reason = "test-only: as_type is the public name of the generic decoder class. Bracket selection exercises its target type syntax and reads no collection position."
