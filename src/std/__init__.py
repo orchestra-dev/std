@@ -1,3 +1,13 @@
-from std._collection_pipeline import install_collection_shift
+from collections.abc import Callable, Collection
 
-install_collection_shift()
+from std._collection_entry import register_collection
+lazy from std.stream import streamed
+
+
+@register_collection
+def _shift_items[T, U](
+    items: Collection[T], step: Callable[[T], U] | object, /
+) -> object:
+    if not callable(step):
+        return NotImplemented
+    return streamed(items) >> step

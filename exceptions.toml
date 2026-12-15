@@ -46,8 +46,8 @@ reason = "shell-effect: this is the implementation of incremental fold. The accu
 [[exception]]
 path = "src/std/*.py"
 rule = "unused"
-names = ["Reflected.__rxor__", "_Pipe.__rrshift__", "_PipelineStep.__rrshift__"]
-reason = "interpreter-only: Python dispatches ^ to a consumer's reflected caret and >> to the reflected shift on pipe or a wrapped unary step."
+names = ["Reflected.__rxor__", "_Pipe.__rrshift__", "_PipelineStep.__rrshift__", "_shift_items"]
+reason = "interpreter-only: Python dispatches ^ to a consumer's reflected caret and >> to the reflected shift on pipe or a wrapped unary step. Singledispatch invokes _shift_items for ordered collections."
 
 [[exception]]
 path = "src/std/_scope.py"
