@@ -14,12 +14,13 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+      pull-requests: read
     env:
       GIT_TERMINAL_PROMPT: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 2
+          fetch-depth: ${{ vars.LIBRARIAN_OUTCOME_RETENTION == 'enabled' && '6' || '2' }}
           persist-credentials: false
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -45,6 +46,16 @@ jobs:
           uv python install "$PYTHON"
           uv sync --frozen --python "$PYTHON"
 
+      - id: outcomes
+        name: Resolve pull requests whose outcomes apply
+        if: vars.LIBRARIAN_OUTCOME_RETENTION == 'enabled'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          uv run --frozen -q --all-packages --project "$RUNNER_TEMP/standards/checks" python -I
+          -m checks.runtime.merge_group_outcomes
+
       - env:
           GH_TOKEN: ${{ github.token }}
+          LIBRARIAN_OUTCOME_SCOPE: ${{ steps.outcomes.outputs.scope || (vars.LIBRARIAN_OUTCOME_RETENTION == 'enabled' && 'main') || '' }}
         run: uv run --frozen -q --all-packages --project "$RUNNER_TEMP/standards/checks" python -I -m checks verify
