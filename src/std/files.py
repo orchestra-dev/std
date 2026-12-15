@@ -109,6 +109,13 @@ def read_bytes(path: str | PathLike[str], /) -> Effect[bytes, OSError]:
     return threaded(Path(path).read_bytes, catching=OSError)
 
 
+def write_bytes(
+    path: str | PathLike[str], data: bytes, /
+) -> Effect[None, OSError]:
+    write = partial(Path(path).write_bytes, data)
+    return threaded(write, catching=OSError) >> Ok(None)
+
+
 def _decoded_at[T](
     contents: bytes, *, path: Path, schema: type[T]
 ) -> Result[T, Malformed]:
