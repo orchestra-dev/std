@@ -76,6 +76,7 @@ description: The standards' rules for Python code. Use whenever you write or edi
 - write the keywords out after a `*`, annotate the bag `**options: Unpack[Options]` with a `TypedDict`, or forward a `ParamSpec` as `**kwargs: P.kwargs` (`keywords-are-declared`)
 - write a `def` that raises: `def fail() -> Never: raise ValueError` (`lambda-generator-throw`)
 - declare one parameter per value, or unpack the sequence with a pattern: `match args: case [first, second]: ...` (`len-arity-raise`)
+- pass an existing named callable or define a function with `def` (`named-functions`)
 - read the value from `self` in the method, or make the parameter required (`optional-param-self-getter-fallback`)
 - loop over a constant sequence of validators: `for validate in VALIDATORS: validate(x)` (`repeated-validation-calls`)
 - write a function that takes the constructor's arguments with the method's (`too-few-public-methods`)

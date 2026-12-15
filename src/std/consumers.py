@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterator, Callable
+from types import NoneType
 from typing import Protocol, Self, final, overload
 
 from std._consume import Collect, FindWhere
@@ -103,7 +104,10 @@ class Drain:
     def __rxor__[T, E, R](
         self, source: Stream[T, E, R] | Effect[T, E, R], /
     ) -> Effect[None, E, R]:
-        return source ^ fold(lambda: None, step=lambda _held, _item: None)
+        def discarded(_held: None, _item: T) -> None:
+            return None
+
+        return source ^ fold(NoneType, step=discarded)
 
 
 def drain() -> Drain:

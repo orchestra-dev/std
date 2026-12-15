@@ -389,9 +389,7 @@ def test_a_refusal_lists_ten_errors_and_counts_the_rest() -> None:
     assert found == f"Invalid JSON for list: {listed}; and 2 more"
 
 
-@given(
-    strategies.text(alphabet="xyz", min_size=1).map(lambda text: f"q{text}q")
-)
+@given(strategies.text(alphabet="xyz", min_size=1).map("q{}q".format))
 def test_a_refusal_quotes_no_value_from_the_input(text: str) -> None:
     refusal = message(
         validated(

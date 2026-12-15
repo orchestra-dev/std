@@ -90,11 +90,15 @@ def allocate_directory(
     )
 
 
+def _removed_directory(path: Path, _: Ending) -> Effect[None]:
+    return threaded(partial(rmtree, path, ignore_errors=True))
+
+
 def temp_directory(
     *, prefix: str = "std-", inside: str | PathLike[str] | None = None
 ) -> Effect[Path, OSError, Scope]:
     return allocate_directory(prefix=prefix, inside=inside).released(
-        by=lambda path, _: threaded(partial(rmtree, path, ignore_errors=True))
+        by=_removed_directory
     )
 
 
