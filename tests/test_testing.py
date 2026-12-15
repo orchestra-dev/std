@@ -3,8 +3,8 @@ from typing import Never, assert_never, final, override
 import pytest
 from hypothesis import find, given, strategies
 
+from std.codec import as_type, as_value, json
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.decode import decoded_json, encoded_json
 from std.record import record
 from std.result import Err, Ok, Result
 from std.testing import register_strategies
@@ -31,9 +31,9 @@ def test_generated_record_round_trips_through_json(
     data: strategies.DataObject,
 ) -> None:
     example = data.draw(example_strategy)
-    encoded = encoded_json(example)
+    encoded = as_value[json.Value](example) >> json.encode
     assert isinstance(encoded, Ok)
-    assert decoded_json(encoded.value, Example) == Ok(example)
+    assert (json.decode(encoded.value) >> as_type[Example]) == Ok(example)
     assert isinstance(example.values, FrozenList)
     assert all(isinstance(item, int) for item in example.values)
     assert isinstance(example.labels, FrozenOrderedSet)

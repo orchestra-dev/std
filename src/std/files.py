@@ -15,7 +15,8 @@ from std.effect import Effect, Ending, IndependentRead, Scope, effect, threaded
 from std.record import record
 from std.result import Err, Ok, Result
 from std.schema import Malformed
-lazy from std.codec import decoded_toml
+lazy from std.codec import decode_text, toml
+lazy from std.codec._model import typed_value
 
 _poll_seconds: Final = 0.05
 
@@ -140,9 +141,12 @@ def write_bytes(
 def _decoded_at[T](
     contents: bytes, *, path: Path, schema: type[T]
 ) -> Result[T, Malformed]:
-    return decoded_toml(contents, schema).failing_as(
-        partial(Malformed.at, origin=str(path))
+    decoded = (
+        decode_text(contents)
+        >> toml.decode
+        >> partial(typed_value, target=schema, origin="TOML")
     )
+    return decoded.failing_as(partial(Malformed.at, origin=str(path)))
 
 
 def read_toml[T](

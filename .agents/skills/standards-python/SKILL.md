@@ -232,7 +232,7 @@ description: The standards' rules for Python code. Use whenever you write or edi
 
 These rules apply only to core modules. A core module imports only core modules, the pure standard library modules and what its part's `[tool.standards] pure` lists. The project's settings say which modules are core:
 
-- In `.`, the layer contracts in `pyproject.toml` make `std.collections` and `std.schema` core, and `[tool.standards] pure` lists `std.record` and `std._pydantic`.
+- In `.`, the layer contracts in `pyproject.toml` make `std.collections` and `std.schema` core, and `[tool.standards] pure` lists `std.record`, `std._pydantic` and `std._representations`.
 
 ### Functions
 
