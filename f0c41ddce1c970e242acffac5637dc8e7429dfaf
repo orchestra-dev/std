@@ -1,0 +1,1 @@
+python purity tests/test_effect.py::test_entered_exits_when_a_sibling_cancels_the_work

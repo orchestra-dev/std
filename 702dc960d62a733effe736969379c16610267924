@@ -1,0 +1,1 @@
+python immutability tests/test_stream.py::test_each_ends_at_the_first_failure_in_order

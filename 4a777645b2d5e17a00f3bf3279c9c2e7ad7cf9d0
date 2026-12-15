@@ -1,0 +1,1 @@
+python purity src/std/schema.py::closed_record

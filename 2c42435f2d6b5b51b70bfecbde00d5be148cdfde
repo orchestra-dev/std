@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_effect.py::test_on_recovers_with_an_effect_or_a_result

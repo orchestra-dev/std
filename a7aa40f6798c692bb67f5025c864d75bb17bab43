@@ -1,0 +1,1 @@
+python purity src/std/command.py::_line_limit

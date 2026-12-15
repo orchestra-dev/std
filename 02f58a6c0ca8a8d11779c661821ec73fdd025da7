@@ -1,0 +1,1 @@
+python unused-tests tests/test_command.py::test_a_command_reads_the_given_stdin

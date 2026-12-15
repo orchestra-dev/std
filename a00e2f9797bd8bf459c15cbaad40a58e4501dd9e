@@ -1,0 +1,1 @@
+python unused-tests tests/test_stream.py::test_scoped_releases_when_its_consumer_is_cancelled

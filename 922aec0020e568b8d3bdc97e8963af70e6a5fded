@@ -1,0 +1,1 @@
+python immutability tests/test_stream.py::test_folded_is_the_failure_that_ends_the_stream_midway

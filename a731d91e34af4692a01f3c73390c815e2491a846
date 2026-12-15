@@ -1,0 +1,1 @@
+python structure tests/test_schedule.py::test_capped_waits_no_longer_than_its_seconds

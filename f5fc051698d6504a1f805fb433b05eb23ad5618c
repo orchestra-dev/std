@@ -1,0 +1,1 @@
+python unused-tests tests/test_stream.py::test_traced_ends_cancelled_when_its_consumer_is_cancelled

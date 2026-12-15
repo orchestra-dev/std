@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_command.py::test_command_logged_fails_with_empty_stderr

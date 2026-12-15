@@ -1,0 +1,1 @@
+python structure tests/test_effect.py::test_effect_failing_makes_a_failure_an_err_and_anything_else_ok

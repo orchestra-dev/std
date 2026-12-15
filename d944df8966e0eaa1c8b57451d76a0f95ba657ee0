@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_effect.py::test_both_hold_the_values_of_two_different_effects

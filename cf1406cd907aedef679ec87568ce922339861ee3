@@ -1,0 +1,1 @@
+python types tests/test_traced.py::test_annotated_outside_a_span_exports_nothing

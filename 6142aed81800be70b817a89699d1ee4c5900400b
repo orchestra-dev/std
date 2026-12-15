@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_effect.py::test_run_joins_a_handler_that_returns_an_effect

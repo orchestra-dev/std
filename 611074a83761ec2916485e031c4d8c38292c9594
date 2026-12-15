@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_effect.py::test_retried_on_a_kind_retries_that_failure

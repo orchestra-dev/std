@@ -1,0 +1,1 @@
+python structure tests/test_result.py::test_on_the_only_failure_leaves_none

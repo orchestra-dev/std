@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_stream.py::test_kept_drops_the_values_its_test_refuses

@@ -1,0 +1,1 @@
+python types tests/test_effect.py::test_repeated_until_ends_at_the_first_value_that_meets_it

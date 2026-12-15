@@ -1,0 +1,1 @@
+python lint tests/test_stream.py::test_every_stream_ends_at_its_first_failure_and_closes_its_source

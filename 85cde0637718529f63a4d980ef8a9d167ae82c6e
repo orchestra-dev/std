@@ -1,0 +1,1 @@
+python lint tests/test_effect.py::test_effect_catching_ends_as_a_defect_on_an_undeclared_exception

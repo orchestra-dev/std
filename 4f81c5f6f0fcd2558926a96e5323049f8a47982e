@@ -1,0 +1,1 @@
+python types tests/test_stream.py::test_chunked_groups_values_and_keeps_a_partial_chunk_before_a_failure

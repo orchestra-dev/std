@@ -1,0 +1,1 @@
+python immutability tests/test_effect.py::test_partitioned_runs_no_more_effects_at_once_than_its_bound

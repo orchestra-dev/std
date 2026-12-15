@@ -1,0 +1,1 @@
+python purity tests/test_effect.py::test_a_release_sees_how_the_work_ended

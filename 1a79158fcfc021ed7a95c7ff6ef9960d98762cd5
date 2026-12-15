@@ -1,0 +1,1 @@
+python purity tests/test_stream.py::test_shaping_and_endings_keep_failures_and_services

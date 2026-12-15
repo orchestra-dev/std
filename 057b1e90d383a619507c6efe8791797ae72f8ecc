@@ -1,0 +1,1 @@
+python lint tests/test_telemetry.py::test_traced_work_writes_its_spans_under_the_service

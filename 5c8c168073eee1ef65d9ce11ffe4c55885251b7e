@@ -1,0 +1,1 @@
+python immutability tests/test_effect.py::test_gathered_raises_the_first_crash_and_notes_the_others

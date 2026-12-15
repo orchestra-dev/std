@@ -1,0 +1,1 @@
+python structure tests/test_stream.py::test_each_run_starts_the_stream_again

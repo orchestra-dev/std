@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_effect.py::test_retried_and_repeated_need_random

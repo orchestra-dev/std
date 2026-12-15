@@ -1,0 +1,1 @@
+python purity tests/test_effect.py::test_on_failure_runs_a_step_on_a_failure_and_keeps_it

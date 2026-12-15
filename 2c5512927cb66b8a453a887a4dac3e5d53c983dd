@@ -1,0 +1,1 @@
+python types tests/test_effect.py::test_joining_an_interrupted_fork_is_cancelled

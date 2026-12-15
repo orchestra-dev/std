@@ -1,0 +1,1 @@
+python lint tests/test_effect.py::test_awaited_without_a_catch_raises_what_the_coroutine_raises

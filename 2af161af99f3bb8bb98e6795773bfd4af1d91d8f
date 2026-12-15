@@ -1,0 +1,1 @@
+python purity tests/test_schedule.py::test_times_runs_out_after_its_count_without_waiting

@@ -1,0 +1,1 @@
+python purity tests/test_effect.py::test_an_effect_step_joins_its_requirements

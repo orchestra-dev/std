@@ -1,0 +1,1 @@
+python structure tests/test_traced.py::test_traced_exports_one_span_ending_in_success

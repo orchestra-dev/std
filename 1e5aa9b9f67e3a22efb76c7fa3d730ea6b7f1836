@@ -1,0 +1,1 @@
+python lint tests/test_effect.py::test_gathered_runs_its_effects_together

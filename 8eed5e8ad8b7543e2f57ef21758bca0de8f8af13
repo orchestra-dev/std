@@ -1,0 +1,1 @@
+python purity tests/test_collections.py::test_pydantic_reads_bare_collections_as_any_items

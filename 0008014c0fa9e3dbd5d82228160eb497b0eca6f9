@@ -1,0 +1,1 @@
+python lint tests/test_effect.py::test_each_runs_a_result_step_only_when_the_effect_runs

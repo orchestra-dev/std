@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_effect.py::test_on_needs_a_handler_of_the_caught_failure

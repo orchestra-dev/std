@@ -1,0 +1,1 @@
+python types tests/test_effect.py::test_a_missing_service_fails_with_a_lookup_error

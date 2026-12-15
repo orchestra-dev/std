@@ -1,0 +1,1 @@
+python purity tests/test_collections.py::test_tally_and_grouped_scale_to_a_million_items

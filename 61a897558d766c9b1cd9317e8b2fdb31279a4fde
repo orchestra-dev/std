@@ -1,0 +1,1 @@
+python structure tests/test_stream.py::test_cleanup_at_an_early_stop_runs_inside_the_span

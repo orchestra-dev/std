@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_effect.py::test_a_step_stops_at_the_first_failure

@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_decode.py::test_toml_refuses_what_it_cannot_write

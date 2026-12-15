@@ -1,0 +1,1 @@
+python lint tests/test_result.py::test_xor_gives_the_first_success_else_the_left_failure

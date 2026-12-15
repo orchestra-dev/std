@@ -1,0 +1,1 @@
+python lint tests/test_effect.py::test_both_join_the_failures_of_their_effects

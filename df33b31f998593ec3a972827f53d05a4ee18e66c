@@ -1,0 +1,1 @@
+python lint tests/test_effect.py::test_both_cancel_the_other_effect_at_a_failure

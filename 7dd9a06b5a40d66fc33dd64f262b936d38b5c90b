@@ -1,0 +1,1 @@
+python purity tests/test_decode.py::test_only_decoding_needs_pydantic

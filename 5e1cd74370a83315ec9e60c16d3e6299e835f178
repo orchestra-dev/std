@@ -1,0 +1,1 @@
+python immutability tests/test_decode.py::test_a_mapping_decodes_into_a_record_strictly

@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_stream.py::test_race_stops_reading_both_sides_when_the_consumer_stops

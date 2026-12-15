@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_effect.py::test_scoped_takes_the_scope_out_of_the_requirements

@@ -1,0 +1,1 @@
+python purity tests/test_stream.py::test_traced_leaves_the_consumer_outside_the_span_between_pulls

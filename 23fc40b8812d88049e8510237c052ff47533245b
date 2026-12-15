@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_command.py::test_a_limited_command_ends_its_child

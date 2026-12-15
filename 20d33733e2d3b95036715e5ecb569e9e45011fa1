@@ -1,0 +1,1 @@
+python structure tests/test_effect.py::test_collected_of_results_is_an_effect

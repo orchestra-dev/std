@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_effect.py::test_a_step_joins_the_requirements_of_both_effects

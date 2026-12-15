@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_effect.py::test_awaited_raises_an_exception_it_does_not_declare

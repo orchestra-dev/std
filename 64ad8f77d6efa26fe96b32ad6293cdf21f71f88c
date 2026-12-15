@@ -1,0 +1,1 @@
+python lint tests/test_effect.py::test_on_joins_the_requirements_of_its_handler

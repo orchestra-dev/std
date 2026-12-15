@@ -1,0 +1,1 @@
+python purity tests/test_effect.py::test_a_limited_race_cancels_both

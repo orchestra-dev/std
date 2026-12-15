@@ -1,0 +1,1 @@
+python structure tests/test_effect.py::test_a_fork_left_running_is_interrupted_when_its_scope_ends

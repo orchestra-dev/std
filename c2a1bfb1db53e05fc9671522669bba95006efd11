@@ -1,0 +1,1 @@
+python types tests/test_traced.py::test_retried_exports_one_span_per_attempt

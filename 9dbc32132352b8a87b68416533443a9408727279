@@ -1,0 +1,1 @@
+python unused-tests tests/test_effect.py::test_on_the_only_failure_leaves_none

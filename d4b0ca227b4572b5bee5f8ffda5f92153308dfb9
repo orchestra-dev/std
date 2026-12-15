@@ -1,0 +1,1 @@
+python immutability tests/test_collections.py::test_pydantic_keeps_the_first_of_repeated_set_items

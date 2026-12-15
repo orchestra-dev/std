@@ -1,0 +1,1 @@
+python purity src/std/telemetry.py::_ended_as

@@ -1,0 +1,1 @@
+python types tests/test_decode.py::test_toml_syntax_error_reports_location_without_content

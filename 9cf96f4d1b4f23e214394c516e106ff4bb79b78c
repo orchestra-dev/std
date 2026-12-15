@@ -1,0 +1,1 @@
+python purity tests/test_effect.py::test_gathered_joins_the_failures_of_its_effects

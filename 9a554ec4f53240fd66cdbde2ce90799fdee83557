@@ -1,0 +1,1 @@
+python types tests/test_stream.py::test_shared_methods_join_failures_and_services_as_effects_do

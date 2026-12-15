@@ -1,0 +1,1 @@
+python lint tests/test_effect.py::test_awaiting_a_result_gives_it_back

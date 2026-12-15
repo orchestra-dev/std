@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_result.py::test_raised_raises_failure_error_holding_any_other_failure

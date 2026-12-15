@@ -1,0 +1,1 @@
+python types tests/test_effect.py::test_each_cancels_the_rest_at_the_first_failure

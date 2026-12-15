@@ -1,0 +1,1 @@
+python types tests/test_effect.py::test_awaited_returns_the_exception_it_declares

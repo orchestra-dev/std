@@ -1,0 +1,1 @@
+python purity tests/test_effect.py::kept_below_three

@@ -1,0 +1,1 @@
+python purity tests/test_result.py::test_equal_results_are_equal_and_hash_alike

@@ -1,0 +1,1 @@
+python purity tests/test_stream.py::test_traced_ends_with_the_failure_of_the_stream

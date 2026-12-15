@@ -1,0 +1,1 @@
+python lint tests/test_effect.py::test_a_race_raises_an_undeclared_exception_and_cancels_the_other

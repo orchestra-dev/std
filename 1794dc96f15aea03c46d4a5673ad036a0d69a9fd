@@ -1,0 +1,1 @@
+python lint tests/test_command.py::test_a_command_that_exits_non_zero_fails_with_its_status

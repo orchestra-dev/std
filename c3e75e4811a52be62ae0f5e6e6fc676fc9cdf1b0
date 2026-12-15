@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_stream.py::test_scoped_still_scopes_an_effect

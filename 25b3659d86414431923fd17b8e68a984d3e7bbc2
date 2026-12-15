@@ -1,0 +1,1 @@
+python types tests/test_result.py::test_collected_refusals_give_the_first_or_ok

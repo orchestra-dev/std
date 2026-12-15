@@ -1,0 +1,1 @@
+python unused-tests tests/test_result.py::test_scoped_releases_with_a_defect_and_reraises_when_the_body_raises

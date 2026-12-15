@@ -1,0 +1,1 @@
+python lint src/std/decode.py::_has_non_json_number

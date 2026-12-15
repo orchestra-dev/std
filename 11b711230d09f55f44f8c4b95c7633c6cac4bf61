@@ -1,0 +1,1 @@
+python lint tests/test_effect.py::test_partitioned_keeps_values_and_failures_in_order

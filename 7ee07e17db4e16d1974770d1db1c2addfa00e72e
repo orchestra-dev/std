@@ -1,0 +1,1 @@
+python lint src/std/decode.py::read_toml

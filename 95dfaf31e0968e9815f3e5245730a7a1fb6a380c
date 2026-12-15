@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_stream.py::test_a_step_that_returns_a_stream_flattens_inside_scoped

@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_command.py::test_command_lines_of_a_missing_program_is_not_found

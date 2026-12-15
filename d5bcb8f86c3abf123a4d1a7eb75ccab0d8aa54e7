@@ -1,0 +1,1 @@
+python immutability tests/test_laws.py::test_each_on_effects_and_on_a_stream_run_alike

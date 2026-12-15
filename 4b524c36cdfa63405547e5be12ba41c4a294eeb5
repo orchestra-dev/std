@@ -1,0 +1,1 @@
+python purity tests/test_effect.py::test_services_hold_the_tags_they_provide

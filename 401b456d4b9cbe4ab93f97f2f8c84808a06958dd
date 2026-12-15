@@ -1,0 +1,1 @@
+python structure tests/test_result.py::test_failing_keeps_the_name_of_the_function

@@ -1,0 +1,1 @@
+python purity src/std/result.py::Catching.__call__

@@ -1,0 +1,1 @@
+python lint src/std/command.py::_ended

@@ -1,0 +1,1 @@
+python structure tests/test_effect.py::test_interrupting_a_finished_fork_does_nothing

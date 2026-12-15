@@ -1,0 +1,1 @@
+python structure tests/test_result.py::test_do_closes_the_steps_at_a_failure

@@ -1,0 +1,1 @@
+python lint tests/test_result.py::test_on_recovers_one_failure_and_keeps_the_others

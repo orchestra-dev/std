@@ -1,0 +1,1 @@
+python structure tests/test_decode.py::test_a_bare_collection_is_encoded_by_its_given_schema

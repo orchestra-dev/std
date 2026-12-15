@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_decode.py::test_a_schema_that_allows_untyped_values_is_refused

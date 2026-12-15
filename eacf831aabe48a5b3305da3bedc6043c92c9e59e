@@ -1,0 +1,1 @@
+python types tests/test_collections.py::test_nested_pair_generators_type_check_within_budget

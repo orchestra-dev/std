@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_effect.py::test_effect_catching_returns_a_subclass_of_a_declared_exception

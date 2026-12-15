@@ -1,0 +1,1 @@
+python lint tests/test_result.py::test_outcome_makes_none_the_given_failure_and_anything_else_ok

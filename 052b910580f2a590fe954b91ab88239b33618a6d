@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_telemetry.py::test_written_appends_one_otlp_line_per_span

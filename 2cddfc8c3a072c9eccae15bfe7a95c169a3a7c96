@@ -1,0 +1,1 @@
+python purity tests/test_decode.py::test_a_closed_record_keeps_its_wire_keys_in_either_order

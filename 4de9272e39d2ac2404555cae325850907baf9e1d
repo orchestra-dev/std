@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_decode.py::test_a_renaming_map_renames_only_the_fields_it_lists

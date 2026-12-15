@@ -1,0 +1,1 @@
+python types tests/test_effect.py::test_a_step_joins_the_failures_of_both_effects

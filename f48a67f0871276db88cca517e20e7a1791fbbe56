@@ -1,0 +1,1 @@
+python lint tests/test_collections.py::test_dict_hash_ignores_order

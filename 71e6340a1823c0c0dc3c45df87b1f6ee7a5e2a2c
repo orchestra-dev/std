@@ -1,0 +1,1 @@
+python structure tests/test_stream.py::test_folded_steps_each_value_as_it_is_produced

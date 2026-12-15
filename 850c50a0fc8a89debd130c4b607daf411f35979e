@@ -1,0 +1,1 @@
+python immutability tests/test_effect.py::test_limited_keeps_the_outcome_of_an_effect_that_finishes

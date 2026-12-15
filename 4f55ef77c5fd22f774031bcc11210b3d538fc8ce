@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_result.py::test_and_of_known_outcomes_is_a_result

@@ -1,0 +1,1 @@
+python purity tests/test_command.py::test_command_lines_taken_ends_a_child_that_prints_forever

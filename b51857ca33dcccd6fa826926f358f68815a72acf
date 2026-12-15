@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_effect.py::test_a_build_fed_by_services_needs_nothing

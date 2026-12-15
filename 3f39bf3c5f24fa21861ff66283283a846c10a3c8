@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_effect.py::test_threaded_returns_the_exception_it_declares

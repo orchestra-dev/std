@@ -1,0 +1,1 @@
+python purity tests/test_effect.py::test_a_nested_scope_releases_when_it_ends

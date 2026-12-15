@@ -1,0 +1,1 @@
+python immutability tests/test_effect.py::test_partitioned_runs_every_effect_past_a_failure

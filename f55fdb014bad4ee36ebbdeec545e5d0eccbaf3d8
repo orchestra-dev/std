@@ -1,0 +1,1 @@
+python immutability tests/test_result.py::test_catching_succeeds_with_what_the_function_returns

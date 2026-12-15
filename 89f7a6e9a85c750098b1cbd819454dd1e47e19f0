@@ -1,0 +1,1 @@
+python immutability tests/test_collections.py::test_totals_infers_int_or_float_totals

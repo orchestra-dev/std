@@ -1,0 +1,1 @@
+python purity tests/test_effect.py::test_a_fallback_effect_runs_only_on_a_failure

@@ -1,0 +1,1 @@
+python types tests/test_stream.py::test_taken_stops_after_its_count_and_closes_the_source

@@ -1,0 +1,1 @@
+python purity src/std/collections.py::FrozenOrderedSet.__len__

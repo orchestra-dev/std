@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_effect.py::test_providing_an_unneeded_service_keeps_the_requirements

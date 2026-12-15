@@ -1,0 +1,1 @@
+python types tests/test_effect.py::test_collected_takes_effects_and_results_together

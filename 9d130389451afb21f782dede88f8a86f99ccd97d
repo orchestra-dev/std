@@ -1,0 +1,1 @@
+python purity tests/test_effect.py::test_providing_takes_one_requirement_at_a_time

@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_runtime.py::test_run_provides_the_system_clock_and_random_by_default

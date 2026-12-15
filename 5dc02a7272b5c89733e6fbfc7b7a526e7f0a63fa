@@ -1,0 +1,1 @@
+python structure tests/test_command.py::test_command_lines_gives_the_lines_in_order

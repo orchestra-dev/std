@@ -1,0 +1,1 @@
+python lint tests/test_stream.py::test_race_keeps_the_cancellation_of_its_consumer

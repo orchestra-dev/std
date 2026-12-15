@@ -1,0 +1,1 @@
+python purity tests/test_result.py::test_an_err_resumed_by_hand_raises_resumed_error

@@ -1,0 +1,1 @@
+python lint tests/test_effect.py::test_ensuring_runs_the_cleanup_when_a_sibling_cancels_it

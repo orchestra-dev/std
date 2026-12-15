@@ -1,0 +1,1 @@
+python immutability tests/test_traced.py::test_an_exception_ends_its_span_as_a_defect_and_raises

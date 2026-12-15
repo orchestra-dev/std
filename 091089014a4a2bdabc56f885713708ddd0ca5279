@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_effect.py::test_a_race_releases_the_losers_scope

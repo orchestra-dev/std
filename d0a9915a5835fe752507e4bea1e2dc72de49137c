@@ -1,0 +1,1 @@
+python immutability src/std/result.py::Err.__init__

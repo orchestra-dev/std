@@ -1,0 +1,1 @@
+python immutability tests/test_command.py::test_command_logged_appends_stdout_and_stderr

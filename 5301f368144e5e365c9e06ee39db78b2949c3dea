@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_decode.py::test_a_frozen_list_field_decodes_from_toml_and_json

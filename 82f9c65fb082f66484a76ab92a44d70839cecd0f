@@ -1,0 +1,1 @@
+python purity tests/test_effect.py::test_awaited_with_several_kinds_fails_as_their_union

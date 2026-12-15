@@ -1,0 +1,1 @@
+python lint tests/test_traced.py::test_annotated_adds_to_the_enclosing_span

@@ -1,0 +1,1 @@
+python lint tests/test_collections.py::test_tally_and_grouped_infer_their_types

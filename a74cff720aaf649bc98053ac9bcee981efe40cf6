@@ -1,0 +1,1 @@
+python lint src/std/effect.py::Provides.__and__

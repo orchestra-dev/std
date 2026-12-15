@@ -1,0 +1,1 @@
+python purity tests/test_effect.py::test_retried_and_limited_keep_the_requirements

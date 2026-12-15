@@ -1,0 +1,1 @@
+python structure tests/test_result.py::test_raised_gives_the_value_of_a_success

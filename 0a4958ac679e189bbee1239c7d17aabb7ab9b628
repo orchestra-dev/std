@@ -1,0 +1,1 @@
+python purity tests/test_result.py::test_and_pairs_two_values

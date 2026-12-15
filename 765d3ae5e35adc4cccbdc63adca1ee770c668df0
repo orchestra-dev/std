@@ -1,0 +1,1 @@
+python types tests/test_decode.py::test_json_decodes_strictly_into_any_json_value

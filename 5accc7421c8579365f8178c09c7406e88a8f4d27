@@ -1,0 +1,1 @@
+python purity tests/test_result.py::test_scoped_releases_the_resource_with_how_the_body_ended

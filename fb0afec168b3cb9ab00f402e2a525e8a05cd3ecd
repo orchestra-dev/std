@@ -1,0 +1,1 @@
+python purity src/std/_scope.py::_opened_and_released

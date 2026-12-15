@@ -1,0 +1,1 @@
+python structure tests/test_effect.py::test_threaded_without_a_catch_succeeds_with_a_plain_value

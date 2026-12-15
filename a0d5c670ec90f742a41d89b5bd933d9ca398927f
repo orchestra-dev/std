@@ -1,0 +1,1 @@
+python types tests/test_command.py::test_command_lines_ends_with_the_failure_of_a_non_zero_exit
