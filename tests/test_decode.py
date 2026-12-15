@@ -775,6 +775,20 @@ def test_only_decoding_needs_pydantic() -> None:
     assert run(exit_code(BLOCKED + DECODING)) == Ok(0)
 
 
+FIELD_DECLARATIONS: Final = (
+    "from typing import get_type_hints\n"
+    "from tests.codec_records import Edit, Entry, Reference\n"
+    "from std.schema import JsonText, TextForm\n"
+    "assert get_type_hints(Entry, include_extras=True)['edit'] == JsonText[Edit]\n"
+    "assert get_type_hints(Edit, include_extras=True)['source'] == TextForm[Reference]\n"
+    "assert 'std.codec' not in sys.modules\n"
+)
+
+
+def test_codec_field_declarations_work_with_only_core_std() -> None:
+    assert run(exit_code(BLOCKED + FIELD_DECLARATIONS)) == Ok(0)
+
+
 @given(TREES)
 def test_a_record_encoded_as_toml_decodes_back_equal(tree: Tree) -> None:
     text = value(encoded_toml(tree))

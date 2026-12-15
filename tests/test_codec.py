@@ -1,0 +1,125 @@
+from datetime import UTC, datetime
+from typing import Final, Literal, assert_type
+lazy from collections.abc import Mapping
+
+from std.codec import (
+    as_type,
+    decode_text,
+    decoded_toml,
+    encoded_json,
+    encoded_toml,
+    parse_json,
+)
+from std.collections import FrozenOrderedDict
+from std.result import Err, Ok, Result
+from std.schema import JsonText, JsonValue, Malformed
+from tests.codec_records import (
+    Created,
+    Deleted,
+    Edit,
+    Entry,
+    Event,
+    EventEntry,
+    Reference,
+    StatusEntry,
+    Waiting,
+)
+
+REFERENCE: Final = Reference(module="billing.py", symbol="total")
+ENTRY: Final = Entry(edit=Edit(source=REFERENCE))
+
+
+def test_the_codec_composes_with_byte_and_text_inputs() -> None:
+    raw = b'{"edit":"{\\"source\\":\\"billing.py::total\\"}"}'
+    decoded = decode_text(raw) >> parse_json >> as_type[Entry]
+    _ = assert_type(decoded, Result[Entry, Malformed])
+    _ = assert_type(ENTRY.edit.source, Reference)
+    assert decoded == Ok(ENTRY)
+
+
+def test_a_record_with_embedded_text_round_trips() -> None:
+    encoded = encoded_json(ENTRY, preserve_type=False)
+    assert encoded == Ok(
+        '{"edit":"{\\"source\\":\\"billing.py::total\\",\\"target\\":null}"}'
+    )
+    assert (encoded >> parse_json >> as_type[Entry]) == Ok(ENTRY)
+
+
+def test_malformed_embedded_json_has_its_field_path() -> None:
+    failure = as_type[Entry]({"edit": "{"})
+    assert isinstance(failure, Err)
+    assert "edit:" in failure.error.message
+
+
+def test_invalid_text_form_has_its_nested_field_path() -> None:
+    failure = as_type[Entry]({"edit": '{"source":"billing.py"}'})
+    assert isinstance(failure, Err)
+    assert "edit.source:" in failure.error.message
+    assert "::" in failure.error.message
+
+
+def test_text_form_requires_a_string() -> None:
+    failure = as_type[Edit]({"source": 12})
+    assert isinstance(failure, Err)
+    assert "source:" in failure.error.message
+
+
+def test_generic_embedded_json_uses_the_same_parser() -> None:
+    raw = '{"data":[1, true, null]}'
+    assert as_type[JsonText[JsonValue]](raw) == parse_json(raw)
+    assert parse_json('"[1,2]"') == Ok("[1,2]")
+
+
+def test_standalone_record_identity_is_resolved_in_the_requested_union() -> None:
+    deleted = Deleted(id=1)
+    encoded = encoded_json(deleted)
+    assert encoded == Ok('{"$type":"Deleted","id":1}')
+    decoded = encoded >> parse_json >> as_type[Event]
+    _ = assert_type(decoded, Result[Event, Malformed])
+    assert decoded == Ok(deleted)
+
+
+def test_nested_record_identity_survives_round_trip() -> None:
+    entry = EventEntry(event=Deleted(id=1))
+    assert (encoded_json(entry) >> parse_json >> as_type[EventEntry]) == Ok(entry)
+
+
+def test_untagged_ambiguous_record_is_refused_in_either_union_order() -> None:
+    encoded = encoded_json(Deleted(id=1), preserve_type=False)
+    assert encoded == Ok('{"id":1}')
+    value = encoded >> parse_json
+    assert (value >> as_type[Deleted]) == Ok(Deleted(id=1))
+    first = value >> as_type[Event]
+    second = value >> as_type[Deleted | Created]
+    assert isinstance(first, Err) and "ambiguous" in first.error.message
+    assert isinstance(second, Err) and "ambiguous" in second.error.message
+
+
+def test_a_union_uses_its_existing_literal_discriminator() -> None:
+    entry = StatusEntry(status=Waiting(id=1, kind="waiting"))
+    encoded = encoded_json(entry)
+    assert encoded == Ok('{"$type":"StatusEntry","status":{"id":1,"kind":"waiting"}}')
+    assert (encoded >> parse_json >> as_type[StatusEntry]) == Ok(entry)
+
+
+def test_native_timestamp_requires_its_own_type() -> None:
+    timestamp = datetime(2026, 1, 1, tzinfo=UTC)
+    assert as_type[datetime](timestamp) == Ok(timestamp)
+    assert isinstance(as_type[str](timestamp), Err)
+
+
+def test_frozen_mapping_obeys_the_json_mapping_contract() -> None:
+    assert as_type[Mapping[str, int]](FrozenOrderedDict.of({"count": 1})) == Ok(
+        {"count": 1}
+    )
+
+
+def test_literals_preserve_exact_types() -> None:
+    assert isinstance(as_type[Literal[1]](True), Err)
+    assert isinstance(as_type[Literal[1]](1.0), Err)
+
+
+def test_toml_reads_and_writes_through_the_codec() -> None:
+    wire = encoded_toml(Created(id=1))
+    assert wire == Ok("id = 1\n")
+    assert (wire >> (lambda text: decoded_toml(text, Created))) == Ok(Created(id=1))
