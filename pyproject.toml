@@ -57,5 +57,6 @@ branch = true
 source = ["src"]
 
 [tool.standards]
+role = "runtime"
 pure = ["std.record", "std._pydantic", "std._representations"]
 interfaces = ["std.testing", "std.consumers", "std.result", "std.record", "std.collections", "std.schema", "std.codec", "std.codec.json", "std.codec.toml", "std.effect", "std.runtime", "std.schedule", "std.telemetry", "std.stream", "std.files", "std.command"]
