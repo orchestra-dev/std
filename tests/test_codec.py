@@ -3,7 +3,7 @@ from math import isnan, nan
 from typing import Annotated, Final, Literal, assert_type, final
 lazy from collections.abc import Mapping
 
-from hypothesis import given, strategies
+from hypothesis import example, given, strategies
 
 from std.codec import (
     as_type,
@@ -328,6 +328,7 @@ class EmbeddedDocuments:
 
 
 @given(JSON_DOCUMENTS, TOML_DOCUMENTS)
+@example(None, {"": "0"})
 def test_generic_embedded_documents_round_trip_through_json(
     json_data: json.Value, toml_data: toml.Table
 ) -> None:
