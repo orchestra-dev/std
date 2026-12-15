@@ -13,6 +13,7 @@ from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import run
 from std.stream import file_lines, pipe, step, streamed
+from tests.test_collections import TESTS, TYPE_CHECK_BUDGET_SECONDS
 from tests.test_consumers import parse
 
 parse_step: Final = step(parse)
@@ -132,7 +133,7 @@ def test_scope_closes_after_success_and_failure(tmp_path: Path) -> None:
 
 
 def test_type_checker_rejects_invalid_pipelines(tmp_path: Path) -> None:
-    fixture = Path(__file__).with_name("fixtures") / "invalid_pipeline.txt"
+    fixture = TESTS / "fixtures" / "invalid_pipeline.txt"
     module = tmp_path / "invalid_pipeline.py"
     _ = module.write_text(fixture.read_text())
     assert (command_status((executable, str(module))) > run) == Ok(0)
@@ -141,9 +142,9 @@ def test_type_checker_rejects_invalid_pipelines(tmp_path: Path) -> None:
         "--pythonpath",
         executable,
         str(module),
-        cwd=fixture.parents[2],
+        cwd=TESTS.parent,
         return_completed_process=True,
-        timeout=30,
+        timeout=TYPE_CHECK_BUDGET_SECONDS,
         capture_output=True,
         text=True,
     )

@@ -564,8 +564,7 @@ def _wrapped_step[A, T, E, R](
     return isinstance(step, _PipelineStep)
 
 
-def step[A, B](call: Callable[[A], B], /) -> _PipelineStep[A, B]:
-    return _PipelineStep(call)
+step: Final = _PipelineStep
 
 
 def stream[**P, T, E](
