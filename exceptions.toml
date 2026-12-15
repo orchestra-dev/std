@@ -74,3 +74,14 @@ reason = "test-only: the missing module name and the execution locations of two 
 path = "src/std/effect.py"
 rule = "BLE001"
 reason = "shell-effect: the tracer reports exceptions from caller-supplied exporters through the event loop exception handler without changing the work's outcome. An exporter can raise any ordinary exception."
+
+[[exception]]
+path = "src/std/codec.py"
+rule = "guarded-vendor-calls"
+reason = "third-party-shape: Pydantic schema constructors build one tree inside the guarded codec calls. Its callbacks run during that same validation or serialization, where the public codec translates schema and data failures to Malformed."
+
+[[exception]]
+path = "src/std/codec.py"
+rule = "unused"
+names = ["_AsType.__class_getitem__"]
+reason = "interpreter-only: Python calls the generic decoder through class subscription, so the class hook has no direct caller."

@@ -70,7 +70,9 @@ def test_generic_embedded_json_uses_the_same_parser() -> None:
     assert parse_json('"[1,2]"') == Ok("[1,2]")
 
 
-def test_standalone_record_identity_is_resolved_in_the_requested_union() -> None:
+def test_standalone_record_identity_is_resolved_in_the_requested_union() -> (
+    None
+):
     deleted = Deleted(id=1)
     encoded = encoded_json(deleted)
     assert encoded == Ok('{"$type":"Deleted","id":1}')
@@ -81,7 +83,9 @@ def test_standalone_record_identity_is_resolved_in_the_requested_union() -> None
 
 def test_nested_record_identity_survives_round_trip() -> None:
     entry = EventEntry(event=Deleted(id=1))
-    assert (encoded_json(entry) >> parse_json >> as_type[EventEntry]) == Ok(entry)
+    assert (encoded_json(entry) >> parse_json >> as_type[EventEntry]) == Ok(
+        entry
+    )
 
 
 def test_untagged_ambiguous_record_is_refused_in_either_union_order() -> None:
@@ -91,14 +95,27 @@ def test_untagged_ambiguous_record_is_refused_in_either_union_order() -> None:
     assert (value >> as_type[Deleted]) == Ok(Deleted(id=1))
     first = value >> as_type[Event]
     second = value >> as_type[Deleted | Created]
-    assert isinstance(first, Err) and "ambiguous" in first.error.message
-    assert isinstance(second, Err) and "ambiguous" in second.error.message
+    assert isinstance(first, Err)
+    assert "ambiguous" in first.error.message
+    assert isinstance(second, Err)
+    assert "ambiguous" in second.error.message
+
+
+def test_ambiguous_record_is_refused_even_with_scalar_union_members() -> None:
+    decoder = as_type[Created | Deleted | int | None]
+    found = decoder({"id": 1})
+    assert isinstance(found, Err)
+    assert "ambiguous" in found.error.message
+    assert decoder(1) == Ok(1)
+    assert decoder(None) == Ok(None)
 
 
 def test_a_union_uses_its_existing_literal_discriminator() -> None:
     entry = StatusEntry(status=Waiting(id=1, kind="waiting"))
     encoded = encoded_json(entry)
-    assert encoded == Ok('{"$type":"StatusEntry","status":{"id":1,"kind":"waiting"}}')
+    assert encoded == Ok(
+        '{"$type":"StatusEntry","status":{"id":1,"kind":"waiting"}}'
+    )
     assert (encoded >> parse_json >> as_type[StatusEntry]) == Ok(entry)
 
 
@@ -109,17 +126,25 @@ def test_native_timestamp_requires_its_own_type() -> None:
 
 
 def test_frozen_mapping_obeys_the_json_mapping_contract() -> None:
-    assert as_type[Mapping[str, int]](FrozenOrderedDict.of({"count": 1})) == Ok(
-        {"count": 1}
-    )
+    assert as_type[Mapping[str, int]](FrozenOrderedDict.of({"count": 1})) == Ok({
+        "count": 1
+    })
 
 
 def test_literals_preserve_exact_types() -> None:
-    assert isinstance(as_type[Literal[1]](True), Err)
+    boolean = True
+    assert isinstance(as_type[Literal[1]](boolean), Err)
     assert isinstance(as_type[Literal[1]](1.0), Err)
 
 
 def test_toml_reads_and_writes_through_the_codec() -> None:
     wire = encoded_toml(Created(id=1))
     assert wire == Ok("id = 1\n")
-    assert (wire >> (lambda text: decoded_toml(text, Created))) == Ok(Created(id=1))
+    assert decoded_toml("id = 1\n", Created) == Ok(Created(id=1))
+
+
+
+def test_text_form_round_trips_through_toml() -> None:
+    sample = 'source = "billing.py::total"\n'
+    assert encoded_toml(Edit(source=REFERENCE)) == Ok(sample)
+    assert decoded_toml(sample, Edit) == Ok(Edit(source=REFERENCE))
