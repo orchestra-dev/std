@@ -8,15 +8,16 @@ from std.result import Err
 type Install[E] = Callable[[Path], Effect[None, E]]
 
 
-@do
-def publish(stage: Path, target: Path) -> Steps[None, OSError]:
-    if not (error := (yield from renamed(stage, to=target).merged())):
-        return
-    match (yield from file_kind(target) | Err(error)):
-        case FileKind.DIRECTORY:
-            return
-        case _:
-            yield from Err(error)
+def publish(stage: Path, target: Path) -> Effect[None, OSError]:
+    @do
+    def recover(error: OSError) -> Steps[None, OSError]:
+        match (yield from file_kind(target) | Err(error)):
+            case FileKind.DIRECTORY:
+                return
+            case _:
+                yield from Err(error)
+
+    return renamed(stage, to=target) | recover
 
 
 @do
