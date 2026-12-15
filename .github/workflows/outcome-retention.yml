@@ -50,25 +50,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: orchestra-dev/standards
-          ref: be4b5a8c6a8fac9ba16462d4e7438d23b5168176
+          ref: 00887f16658bcd494c22bc512d45a58eec71a1b2
           path: .standards
           persist-credentials: false
 
-      - run: cp -a .standards "$RUNNER_TEMP/standards"
-
-      - id: pins
-        run: grep -E '^[A-Z_]+=' "$RUNNER_TEMP/standards/tools.env" >> "$GITHUB_OUTPUT"
-
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
-          version: ${{ steps.pins.outputs.UV }}
-          python-version: ${{ steps.pins.outputs.PYTHON }}
+          version-file: .standards/pyproject.toml
 
-      - env:
-          PYTHON: ${{ steps.pins.outputs.PYTHON }}
-        run: |
-          uv python install "$PYTHON"
-          uv sync --frozen --python "$PYTHON"
+      - working-directory: .standards
+        run: uv python install
+
+      - run: uv sync --frozen
 
       - name: Plan current main
         if: github.event_name == 'workflow_dispatch' && inputs.migrate
@@ -76,7 +69,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REVISION: ${{ steps.main.outputs.commit }}
         run: >-
-          uv run --frozen -q --all-packages --project "$RUNNER_TEMP/standards/checks" python -I -m checks
+          uv run --frozen -q --all-packages --project .standards/checks python -I -m checks
           outcome-plan "$REVISION" > "$RUNNER_TEMP/outcome-plan.json"
 
       - name: Import legacy outcomes
@@ -84,7 +77,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-
-          uv run --frozen -q --all-packages --project "$RUNNER_TEMP/standards/checks" python -I -m librarian
+          uv run --frozen -q --all-packages --project .standards/checks python -I -m librarian
           notes publish "$RUNNER_TEMP/outcome-plan.json" --migrate
 
       - name: Import outcomes and retire the legacy ref
@@ -92,7 +85,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-
-          uv run --frozen -q --all-packages --project "$RUNNER_TEMP/standards/checks" python -I -m librarian
+          uv run --frozen -q --all-packages --project .standards/checks python -I -m librarian
           notes publish "$RUNNER_TEMP/outcome-plan.json" --migrate --retire-legacy
 
       - name: Reconcile outcome refs
@@ -100,5 +93,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-
-          uv run --frozen -q --all-packages --project "$RUNNER_TEMP/standards/checks" python -I
+          uv run --frozen -q --all-packages --project .standards/checks python -I
           -m checks.runtime.reconcile_outcomes
