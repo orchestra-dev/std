@@ -2,6 +2,7 @@ from asyncio import Queue, sleep
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from functools import partial
+from os import mkfifo
 from pathlib import Path
 from secrets import token_hex
 from tempfile import gettempdir
@@ -11,7 +12,15 @@ import pytest
 
 from std.consumers import collect
 from std.effect import Clock, ClockPort, Effect, Fork, Scope, effect
-from std.files import Held, file_size, locked, read_toml, temp_directory
+from std.files import (
+    FileKind,
+    Held,
+    file_kind,
+    file_size,
+    locked,
+    read_toml,
+    temp_directory,
+)
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import TestClock, run
@@ -162,6 +171,16 @@ def made_directory(directory: Path) -> Made:
     return Made(exists=directory.is_dir(), name=directory.name)
 
 
+def test_a_temp_directory_is_created_in_the_chosen_parent(
+    tmp_path: Path,
+) -> None:
+    match run(scoped(temp_directory(inside=tmp_path))):
+        case Ok(path):
+            assert path.parent == tmp_path
+        case other:
+            pytest.fail(f"expected a directory, got {other!r}")
+
+
 def test_a_temp_directory_exists_in_its_scope_named_with_its_prefix() -> None:
     match run(scoped(temp_directory(prefix="lane-") >> made_directory)):
         case Ok(Made(exists=True, name=name)):
@@ -270,3 +289,28 @@ def test_file_sizes_deliver_each_size_and_report_a_missing_path(
     assert isinstance(result, Err)
     assert isinstance(result.error, FileNotFoundError)
     assert str(missing) in str(result.error)
+
+
+def test_file_kind_reports_the_resolved_target(tmp_path: Path) -> None:
+    regular = tmp_path / "file"
+    regular.touch()
+    fifo = tmp_path / "fifo"
+    mkfifo(fifo)
+    link = tmp_path / "link"
+    link.symlink_to(tmp_path)
+    assert run(file_kind(str(regular))) == Ok(FileKind.REGULAR)
+    assert run(file_kind(link)) == Ok(FileKind.DIRECTORY)
+    assert run(file_kind(fifo)) == Ok(FileKind.OTHER)
+
+
+def test_file_kind_keeps_lookup_errors(tmp_path: Path) -> None:
+    link = tmp_path / "dangling"
+    link.symlink_to(tmp_path / "absent")
+    missing = run(file_kind(link))
+    assert isinstance(missing, Err)
+    assert isinstance(missing.error, FileNotFoundError)
+    regular = tmp_path / "file"
+    regular.touch()
+    blocked = run(file_kind(regular / "nested"))
+    assert isinstance(blocked, Err)
+    assert isinstance(blocked.error, NotADirectoryError)

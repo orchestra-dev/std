@@ -1,9 +1,11 @@
 import os
 from asyncio import sleep
+from enum import Enum, auto
 from functools import partial
-from os import O_CREAT, O_RDWR, close, stat_result
+from os import O_CREAT, O_RDWR, close, rename, stat_result
 from pathlib import Path
 from shutil import rmtree
+from stat import S_ISDIR, S_ISREG
 from tempfile import mkdtemp
 from typing import Final, final
 lazy from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, flock
@@ -63,11 +65,44 @@ def locked(
     return held >> taken
 
 
-def temp_directory(*, prefix: str = "std-") -> Effect[Path, OSError, Scope]:
-    made = threaded(partial(mkdtemp, prefix=prefix), catching=OSError) >> Path
+def temp_directory(
+    *, prefix: str = "std-", inside: str | PathLike[str] | None = None
+) -> Effect[Path, OSError, Scope]:
+    made = (
+        threaded(partial(mkdtemp, prefix=prefix, dir=inside), catching=OSError)
+        >> Path
+    )
     return made.released(
         by=lambda path, _: threaded(partial(rmtree, path, ignore_errors=True))
     )
+
+
+def renamed(
+    path: str | PathLike[str], /, *, to: str | PathLike[str]
+) -> Effect[None, OSError]:
+    return threaded(partial(rename, path, to), catching=OSError)
+
+
+class FileKind(Enum):
+    REGULAR = auto()
+    DIRECTORY = auto()
+    OTHER = auto()
+
+
+def _stat(path: Path) -> Effect[stat_result, OSError]:
+    return threaded(path.stat, catching=OSError)
+
+
+def _kind(info: stat_result) -> FileKind:
+    if S_ISREG(info.st_mode):
+        return FileKind.REGULAR
+    if S_ISDIR(info.st_mode):
+        return FileKind.DIRECTORY
+    return FileKind.OTHER
+
+
+def file_kind(path: str | PathLike[str], /) -> Effect[FileKind, OSError]:
+    return _stat(Path(path)) >> _kind
 
 
 def _decoded_at[T](
@@ -87,7 +122,7 @@ def read_toml[T](
 
 
 def _file_size(path: Path, /) -> Effect[int, OSError]:
-    return threaded(path.stat, catching=OSError) >> _size
+    return _stat(path) >> _size
 
 
 def _size(info: stat_result) -> int:
