@@ -73,7 +73,7 @@ reason = "test-only: the missing module name and the execution locations of two 
 [[exception]]
 path = "src/std/effect.py"
 rule = "BLE001"
-reason = "shell-effect: the tracer reports exceptions from caller-supplied exporters through the event loop exception handler without changing the work's outcome. An exporter can raise any ordinary exception."
+reason = "shell-effect: the tracer reports exceptions from caller-supplied exporters through the event loop exception handler without changing the work's outcome. An exporter can raise any ordinary exception. exited turns any ordinary exception the work raises into a Defect value."
 
 [[exception]]
 path = "src/std/codec/__init__.py"
@@ -85,3 +85,13 @@ reason = "interpreter-only: Python dispatches the bracketed as_type and as_value
 path = "src/std/**/__init__.py"
 rule = "RUF067"
 reason = "interpreter-only: Python loads the package initializer to resolve std.codec.as_type[T] and std.codec.as_value[T]. Their definitions select the shell backend lazily so importing either format for its field annotations needs only core std. The std package initializer installs the lazy collection operator before collection classes bind it."
+
+[[exception]]
+path = "src/std/effect.py"
+rule = "the-handler-concludes"
+reason = "shell-effect: exited reports a cancellation that started inside the work as a Cancelled value and re-raises one that targets the running task, so its CancelledError handler branches on which it caught."
+
+[[exception]]
+path = "src/std/testing.py"
+rule = "guarded-vendor-calls"
+reason = "third-party-shape: the strategy builders only compose Hypothesis strategies and register them. A HypothesisException from a malformed type request is a defect that reaches the test as raised."

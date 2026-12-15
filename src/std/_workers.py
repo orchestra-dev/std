@@ -103,7 +103,7 @@ def _diagnostic(raised: Exception) -> RemoteStepError:
     trace = catching(Exception)(_formatted_traceback)(raised)
     return RemoteStepError(
         qualified_type=f"{kind.__module__}.{kind.__qualname__}",
-        message=str.join("", (shown.value,))
+        message=shown.value
         if isinstance(shown, Ok)
         else "<message unavailable>",
         worker_traceback=trace.value if isinstance(trace, Ok) else "",

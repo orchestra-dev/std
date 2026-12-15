@@ -251,41 +251,28 @@ class Stream[T, E = Never, R = Never]:
 
         return Stream(partial(_around, self._subscription, around=traced_work))
 
-    def taken(self, count: int, /) -> Stream[T, E, R]:
+    def _filtered[U, F](
+        self,
+        transform: Callable[
+            [AsyncIterator[Result[T, E]]], AsyncGenerator[Result[U, F]]
+        ],
+        /,
+    ) -> Stream[U, F, R]:
         return Stream(
-            partial(
-                _filtered,
-                self._subscription,
-                transform=partial(_up_to, count=count),
-            )
+            partial(_filtered, self._subscription, transform=transform)
         )
+
+    def taken(self, count: int, /) -> Stream[T, E, R]:
+        return self._filtered(partial(_up_to, count=count))
 
     def kept(self, keeps: Callable[[T], bool], /) -> Stream[T, E, R]:
-        return Stream(
-            partial(
-                _filtered,
-                self._subscription,
-                transform=partial(_kept, keeps=keeps),
-            )
-        )
+        return self._filtered(partial(_kept, keeps=keeps))
 
     def chunked(self, size: int, /) -> Stream[FrozenList[T], E, R]:
-        return Stream(
-            partial(
-                _filtered,
-                self._subscription,
-                transform=partial(_chunked, size=size),
-            )
-        )
+        return self._filtered(partial(_chunked, size=size))
 
     def until(self, stops: Callable[[T], bool], /) -> Stream[T, E, R]:
-        return Stream(
-            partial(
-                _filtered,
-                self._subscription,
-                transform=partial(_until, stops=stops),
-            )
-        )
+        return self._filtered(partial(_until, stops=stops))
 
 
 @final

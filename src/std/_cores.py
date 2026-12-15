@@ -8,7 +8,7 @@ from typing import Final, Never
 
 from std.effect import Effect, Scope, settled, threaded
 from std.files import Held, locked
-from std.result import Err, Ok, Result, raised, value
+from std.result import Ok, Result, value
 
 _poll_seconds: Final = 0.05
 
@@ -29,7 +29,7 @@ def _created_folder(folder: Path) -> Effect[int, Never]:
 def _available_count(error: Held | OSError) -> int:
     if isinstance(error, Held):
         return 0
-    return raised(Err(error))
+    raise error
 
 
 def _taken(slot: Path) -> Effect[int, Never, Scope]:
