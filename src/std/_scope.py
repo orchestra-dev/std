@@ -29,7 +29,7 @@ from std.result import Err, FailureError, Result, value
 @final
 @transported
 class FailedError(PayloadError):
-    pass
+    error: object
 
 
 type Release = Callable[[BaseException | None], Awaitable[None] | None]

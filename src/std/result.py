@@ -102,7 +102,7 @@ def _value(found: Ok[object, object]) -> object:
 @final
 @transported
 class ResumedError(PayloadError):
-    pass
+    error: object
 
 
 @final
@@ -292,7 +292,7 @@ class Defect:
 @final
 @transported
 class FailureError(PayloadError):
-    pass
+    error: object
 
 
 def value[T](found: Result[T, Never], /) -> T:

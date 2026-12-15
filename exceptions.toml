@@ -26,7 +26,6 @@ reason = "third-party-shape: pydantic reads a class's config only from its __pyd
 [[exception]]
 path = "src/std/_error_parts.py"
 rule = "PLW1641"
-names = ["PayloadError"]
 reason = "third-party-shape: defining equality keeps payload errors unhashable. Basedpyright rejects an explicit None for the inherited hash method."
 
 [[exception]]

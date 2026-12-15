@@ -12,10 +12,8 @@ class PayloadError(Exception):
 
     @override
     def __eq__(self, other: object) -> bool:
-        if self is other:
-            return True
         if isinstance(other, PayloadError) and type(self) is type(other):
-            return self.error == other.error
+            return self is other or self.error == other.error
         return super().__eq__(other)
 
     @override
