@@ -1,12 +1,12 @@
-from asyncio import sleep
+from asyncio import Event, sleep
 from sys import argv, stdout
 from typing import Never, final
 
 from std.collections import FrozenList
-from std.effect import Effect, Scope, Steps, collected, do, effect
+from std.effect import Effect, Scope, Steps, TimedOut, collected, do, effect
 from std.record import record
 from std.result import Err, Ok, Result
-from std.runtime import reserved_cores, run
+from std.runtime import TestClock, reserved_cores, run
 from std.stream import scoped
 
 
@@ -50,8 +50,50 @@ def all_held() -> Steps[AllHeld, Never, Scope]:
     return AllHeld(held=held, left=left, squares=squares)
 
 
+@effect
+async def holding_last_slot(ready: Event) -> Result[None, Never]:
+    _ = ready.set()
+    return await sleep(0.2, Ok(None))
+
+
+@effect
+async def after_acquisition(ready: Event) -> Result[None, Never]:
+    _ = await ready.wait()
+    return Ok(None)
+
+
+@do
+def any_slot() -> Steps[tuple[None, int], TimedOut, Scope]:
+    _ = yield from reserved_cores(at_most=15)
+    ready = Event()
+    holding = scoped(reserved_cores(at_most=1) >> holding_last_slot(ready))
+    waiting = scoped(
+        after_acquisition(ready) >> reserved_cores(at_most=4, wait=True)
+    )
+    return (yield from (holding & waiting).limited(seconds=1))
+
+
+@do
+def blocked_waiter() -> Steps[int, TimedOut, Scope]:
+    _ = yield from reserved_cores()
+    return (
+        yield from reserved_cores(at_most=1, wait=True).limited(seconds=0.2)
+    )
+
+
+@do
+def after_waiter_cancelled() -> Steps[tuple[TimedOut | int, int], TimedOut]:
+    expired = yield from scoped(blocked_waiter()).merged()
+    available = yield from scoped(reserved_cores(wait=True)).limited(seconds=1)
+    return expired, available
+
+
 def scenario_named(name: str) -> Effect[object, object]:
     match name:
+        case "any-slot":
+            return scoped(any_slot())
+        case "cancelled-waiter":
+            return after_waiter_cancelled()
         case "two-leases":
             return scoped(two_leases())
         case "reservation-defect":
@@ -64,4 +106,4 @@ def scenario_named(name: str) -> Effect[object, object]:
 
 if __name__ == "__main__":
     _, scenario = argv
-    _ = stdout.write(repr(run(scenario_named(scenario))))
+    _ = stdout.write(repr(run(scenario_named(scenario), clock=TestClock())))

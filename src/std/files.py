@@ -7,11 +7,11 @@ from pathlib import Path
 from shutil import rmtree
 from stat import S_ISDIR, S_ISREG
 from tempfile import mkdtemp
-from typing import Final, final
+from typing import Final, Never, final
 lazy from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, flock
 lazy from os import PathLike
 
-from std.effect import Effect, IndependentRead, Scope, effect, threaded
+from std.effect import Effect, Ending, IndependentRead, Scope, effect, threaded
 from std.record import record
 from std.result import Err, Ok, Result
 from std.schema import Malformed
@@ -39,40 +39,61 @@ def _tried(
     return Ok(None)
 
 
+def _opened_lock(path: Path, *, shared: bool) -> Result[int, Held | OSError]:
+    descriptor = os.open(path, O_RDWR | O_CREAT, 0o644)
+    match _tried(descriptor, path=path, shared=shared):
+        case Ok():
+            return Ok(descriptor)
+        case failure:
+            close(descriptor)
+            return Err(failure.error)
+
+
 @effect
-async def _taken(
-    descriptor: int, *, path: Path, shared: bool, wait: bool
+async def _waited(
+    descriptor: int, *, path: Path, shared: bool
 ) -> Result[None, Held | OSError]:
     while True:
         tried = _tried(descriptor, path=path, shared=shared)
-        if not (
-            wait and isinstance(tried, Err) and isinstance(tried.error, Held)
-        ):
+        if not (isinstance(tried, Err) and isinstance(tried.error, Held)):
             return tried
         await sleep(_poll_seconds)
+
+
+def _closed_lock(descriptor: int, _: Ending) -> Effect[None, Never]:
+    return threaded(partial(close, descriptor))
 
 
 def locked(
     path: str | PathLike[str], /, *, shared: bool = False, wait: bool = True
 ) -> Effect[None, Held | OSError, Scope]:
+    found = Path(path)
+    if not wait:
+        tried = threaded(
+            partial(_opened_lock, found, shared=shared), catching=OSError
+        )
+        return tried.released(by=_closed_lock) >> Ok(None)
     opened = threaded(
         partial(os.open, path, O_RDWR | O_CREAT, 0o644), catching=OSError
     )
-    taken = partial(_taken, path=Path(path), shared=shared, wait=wait)
-    held = opened.released(
-        by=lambda descriptor, _: threaded(partial(close, descriptor))
+    return opened.released(by=_closed_lock) >> partial(
+        _waited, path=found, shared=shared
     )
-    return held >> taken
+
+
+def allocate_directory(
+    *, prefix: str = "std-", inside: str | PathLike[str] | None = None
+) -> Effect[Path, OSError]:
+    return (
+        threaded(partial(mkdtemp, prefix=prefix, dir=inside), catching=OSError)
+        >> Path
+    )
 
 
 def temp_directory(
     *, prefix: str = "std-", inside: str | PathLike[str] | None = None
 ) -> Effect[Path, OSError, Scope]:
-    made = (
-        threaded(partial(mkdtemp, prefix=prefix, dir=inside), catching=OSError)
-        >> Path
-    )
-    return made.released(
+    return allocate_directory(prefix=prefix, inside=inside).released(
         by=lambda path, _: threaded(partial(rmtree, path, ignore_errors=True))
     )
 
@@ -107,6 +128,13 @@ def file_kind(path: str | PathLike[str], /) -> Effect[FileKind, OSError]:
 
 def read_bytes(path: str | PathLike[str], /) -> Effect[bytes, OSError]:
     return threaded(Path(path).read_bytes, catching=OSError)
+
+
+def write_bytes(
+    path: str | PathLike[str], data: bytes, /
+) -> Effect[None, OSError]:
+    write = partial(Path(path).write_bytes, data)
+    return threaded(write, catching=OSError) >> Ok(None)
 
 
 def _decoded_at[T](

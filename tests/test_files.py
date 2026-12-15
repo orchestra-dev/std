@@ -15,12 +15,14 @@ from std.effect import Clock, ClockPort, Effect, Fork, Scope, effect
 from std.files import (
     FileKind,
     Held,
+    allocate_directory,
     file_kind,
     file_size,
     locked,
     read_bytes,
     read_toml,
     temp_directory,
+    write_bytes,
 )
 from std.record import record
 from std.result import Err, Ok, Result
@@ -172,6 +174,32 @@ def made_directory(directory: Path) -> Made:
     return Made(exists=directory.is_dir(), name=directory.name)
 
 
+def test_each_run_creates_a_directory_owned_by_the_caller(
+    tmp_path: Path,
+) -> None:
+    allocate = allocate_directory(prefix="logs-", inside=tmp_path)
+    assert not tuple(tmp_path.iterdir())
+    match run(allocate), run(allocate):
+        case Ok(first), Ok(second):
+            assert first != second
+            for path in (first, second):
+                assert path.is_dir()
+                assert path.parent == tmp_path
+                assert path.name.startswith("logs-")
+        case other:
+            pytest.fail(f"expected two directories, got {other!r}")
+
+
+def test_allocating_a_directory_reports_a_missing_parent(
+    tmp_path: Path,
+) -> None:
+    match run(allocate_directory(inside=tmp_path / "missing")):
+        case Err(FileNotFoundError()):
+            pass
+        case other:
+            pytest.fail(f"expected FileNotFoundError, got {other!r}")
+
+
 def test_a_temp_directory_is_created_in_the_chosen_parent(
     tmp_path: Path,
 ) -> None:
@@ -205,6 +233,27 @@ def test_read_bytes_reads_the_file_when_run(tmp_path: Path) -> None:
     payload = bytes((0, 255, 13, 10))
     _ = path.write_bytes(payload)
     assert run(read) == Ok(payload)
+
+
+def test_write_bytes_runs_against_the_path_at_execution(tmp_path: Path) -> None:
+    path = tmp_path / "missing" / "payload"
+    payload = bytes((255, 0))
+    write = write_bytes(str(path), payload)
+    missing = run(write)
+    assert isinstance(missing, Err)
+    assert isinstance(missing.error, FileNotFoundError)
+    path.parent.mkdir()
+    assert run(write) == Ok(None)
+    assert run(read_bytes(path)) == Ok(payload)
+
+
+def test_write_bytes_truncates_only_when_run(tmp_path: Path) -> None:
+    path = tmp_path / "payload"
+    _ = path.write_bytes(b"old")
+    empty = write_bytes(path, b"")
+    assert path.read_bytes() == b"old"
+    assert run(empty) == Ok(None)
+    assert path.read_bytes() == b""
 
 
 def test_a_toml_file_reads_into_its_schema(tmp_path: Path) -> None:
@@ -247,9 +296,13 @@ def descriptor_at(entry: Path, *, path: Path) -> bool:
         return False
 
 
-def opened_at(path: Path) -> bool:
+def count_opened_at(path: Path, _found: object = None) -> int:
     entries = Path("/proc/self/fd").iterdir()
-    return any(descriptor_at(entry, path=path) for entry in entries)
+    return sum(descriptor_at(entry, path=path) for entry in entries)
+
+
+def opened_at(path: Path) -> bool:
+    return count_opened_at(path) > 0
 
 
 @effect
@@ -268,6 +321,15 @@ def cancelled_at_the_gate(
 ) -> Effect[None, Never]:
     waiting = scoped(acquired >> slept(3600)).forked()
     return scoped(waiting >> partial(interrupted_once, done))
+
+
+def test_a_failed_probe_closes_its_descriptor_before_its_scope_closes(
+    tmp_path: Path,
+) -> None:
+    path = lock_file(tmp_path).resolve()
+    attempt = locked(path, wait=False) | Ok(None)
+    flow = locked(path) >> attempt >> partial(count_opened_at, path)
+    assert run(scoped(flow)) == Ok(1)
 
 
 def test_a_temp_directory_made_after_its_waiter_left_is_removed() -> None:
