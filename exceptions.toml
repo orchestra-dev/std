@@ -85,3 +85,9 @@ reason = "interpreter-only: Python dispatches the bracketed as_type and as_value
 path = "src/std/codec/__init__.py"
 rule = "RUF067"
 reason = "interpreter-only: Python loads the package initializer to resolve std.codec.as_type[T] and std.codec.as_value[T]. Their definitions select the shell backend lazily so importing either format for its field annotations needs only core std."
+
+[[exception]]
+path = "src/std/stream.py"
+rule = "unused"
+names = ["_Pipe.__rrshift__", "_PipelineStep.__rrshift__"]
+reason = "interpreter-only: Python dispatches raw inputs' right shift to the reflected operator on pipe or on a wrapped unary step."
