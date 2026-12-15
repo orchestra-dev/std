@@ -65,14 +65,19 @@ def locked(
     return held >> taken
 
 
-def temp_directory(
+def create_unique_directory(
     *, prefix: str = "std-", inside: str | PathLike[str] | None = None
-) -> Effect[Path, OSError, Scope]:
-    made = (
+) -> Effect[Path, OSError]:
+    return (
         threaded(partial(mkdtemp, prefix=prefix, dir=inside), catching=OSError)
         >> Path
     )
-    return made.released(
+
+
+def temp_directory(
+    *, prefix: str = "std-", inside: str | PathLike[str] | None = None
+) -> Effect[Path, OSError, Scope]:
+    return create_unique_directory(prefix=prefix, inside=inside).released(
         by=lambda path, _: threaded(partial(rmtree, path, ignore_errors=True))
     )
 
