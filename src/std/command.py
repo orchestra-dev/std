@@ -1,6 +1,6 @@
 from asyncio import create_subprocess_exec
 from asyncio.subprocess import DEVNULL, PIPE, STDOUT
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, asynccontextmanager
 from functools import partial
 from tempfile import TemporaryFile
 from typing import Final, cast, final
@@ -74,6 +74,33 @@ async def _ended(process: Process) -> None:
     await finalized(process.wait())
 
 
+def _input(stdin: bytes | str | None) -> bytes | None:
+    return stdin.encode() if isinstance(stdin, str) else stdin
+
+
+@asynccontextmanager
+async def _running(
+    argv: Sequence[str],
+    *,
+    cwd: Path | None,
+    env: Mapping[str, str] | None,
+    stdin: bytes | None,
+    output: int | None,
+) -> AsyncGenerator[Process]:
+    process = await create_subprocess_exec(
+        *argv,
+        cwd=cwd,
+        env=env,
+        stdin=PIPE if stdin is not None else DEVNULL,
+        stdout=output,
+        stderr=output,
+    )
+    try:
+        yield process
+    finally:
+        await _ended(process)
+
+
 @effect
 async def executed(
     argv: Sequence[str],
@@ -84,26 +111,37 @@ async def executed(
     stdin: bytes | str | None = None,
 ) -> Result[Exited, OSError]:
     ran = FrozenList(argv)
-    given = stdin.encode() if isinstance(stdin, str) else stdin
+    given = _input(stdin)
     try:
-        process = await create_subprocess_exec(
-            *ran,
-            cwd=cwd,
-            env=env,
-            stdin=PIPE if given is not None else DEVNULL,
-            stdout=PIPE,
-            stderr=PIPE,
-        )
+        async with _running(
+            ran, cwd=cwd, env=env, stdin=given, output=PIPE
+        ) as process:
+            stdout, stderr = await process.communicate(given)
+            status = await process.wait()
     except OSError as error:
         return Err(error)
-    try:
-        stdout, stderr = await process.communicate(given)
-        status = await process.wait()
-    except OSError as error:
-        return Err(error)
-    finally:
-        await _ended(process)
     return Ok(Exited(argv=ran, status=status, stdout=stdout, stderr=stderr))
+
+
+@effect
+async def command_status(
+    argv: Sequence[str],
+    /,
+    *,
+    cwd: Path | None = None,
+    env: Mapping[str, str] | None = None,
+    stdin: bytes | str | None = None,
+) -> Result[int, OSError]:
+    given = _input(stdin)
+    try:
+        async with _running(
+            argv, cwd=cwd, env=env, stdin=given, output=None
+        ) as process:
+            _ = await process.communicate(given)
+            status = await process.wait()
+    except OSError as error:
+        return Err(error)
+    return Ok(status)
 
 
 def _ok_on_zero(exited: Exited) -> Result[Finished, CommandFailed]:

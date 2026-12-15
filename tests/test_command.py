@@ -20,6 +20,7 @@ from std.command import (
     command,
     command_lines,
     command_logged,
+    command_status,
     executed,
 )
 from std.consumers import collect
@@ -56,6 +57,33 @@ def test_executed_closes_stdin_after_input(
     assert run(executed(argv, stdin=stdin)) == Ok(
         Exited(argv=FrozenList(argv), status=0, stdout=expected, stderr=b"")
     )
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [(None, b""), ("é", b"\xc3\xa9"), (b"\xff", b"\xff")],
+)
+def test_command_status_inherits_both_outputs_and_returns_the_exit_code(
+    payload: bytes | str | None,
+    expected: bytes,
+    capfdbinary: pytest.CaptureFixture[bytes],
+    tmp_path: Path,
+) -> None:
+    script = (
+        "import os, sys; sys.stdout.buffer.write(sys.stdin.buffer.read()); "
+        "sys.stderr.write(os.getcwd()); sys.exit(int(os.environ['STATUS']))"
+    )
+    argv = [executable, "-c", script]
+    assert run(
+        command_status(argv, stdin=payload, env={"STATUS": "9"}, cwd=tmp_path)
+    ) == Ok(9)
+    assert capfdbinary.readouterr() == (expected, str(tmp_path).encode())
+
+
+def test_a_command_status_spawn_error_keeps_its_type(tmp_path: Path) -> None:
+    result = run(command_status([str(tmp_path / "missing")]))
+    assert isinstance(result, Err)
+    assert isinstance(result.error, FileNotFoundError)
 
 
 def test_a_command_that_exits_zero_gives_its_output() -> None:
