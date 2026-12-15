@@ -9,7 +9,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-shell = ["pydantic>=2.13", "tomli-w>=1.2"]
+shell = ["pydantic>=2.13", "tomli-w>=1.2", "typing-extensions>=4.14.1"]
 testing = ["hypothesis>=6.170.15"]
 
 [build-system]

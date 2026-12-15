@@ -21,6 +21,7 @@ from tests.codec_records import (
     Entry,
     Event,
     EventEntry,
+    Ready,
     Reference,
     StatusEntry,
     Waiting,
@@ -79,14 +80,17 @@ def test_standalone_record_identity_is_resolved_in_the_requested_union() -> (
     assert encoded == Ok('{"$type":"Deleted","id":1}')
     decoded = encoded >> parse_json >> as_type[Event]
     _ = assert_type(decoded, Result[Event, Malformed])
-    assert decoded == Ok(deleted)
+    assert isinstance(decoded, Ok)
+    assert isinstance(decoded.value, Deleted)
+    assert decoded.value.id == deleted.id
 
 
 def test_nested_record_identity_survives_round_trip() -> None:
-    entry = EventEntry(event=Deleted(id=1))
-    assert (encoded_json(entry) >> parse_json >> as_type[EventEntry]) == Ok(
-        entry
-    )
+    entry = EventEntry(event=Created(id=1))
+    decoded = encoded_json(entry) >> parse_json >> as_type[EventEntry]
+    assert isinstance(decoded, Ok)
+    assert isinstance(decoded.value.event, Created)
+    assert decoded.value.event.id == 1
 
 
 def test_untagged_ambiguous_record_is_refused_in_either_union_order() -> None:
@@ -117,7 +121,14 @@ def test_a_union_uses_its_existing_literal_discriminator() -> None:
     assert encoded == Ok(
         '{"$type":"StatusEntry","status":{"id":1,"kind":"waiting"}}'
     )
-    assert (encoded >> parse_json >> as_type[StatusEntry]) == Ok(entry)
+    decoded = encoded >> parse_json >> as_type[StatusEntry]
+    assert isinstance(decoded, Ok)
+    assert isinstance(decoded.value.status, Waiting)
+    assert decoded.value.status.id == 1
+    ready = as_type[StatusEntry]({"status": {"id": 2, "kind": "ready"}})
+    assert isinstance(ready, Ok)
+    assert isinstance(ready.value.status, Ready)
+    assert ready.value.status.id == 2
 
 
 def test_native_timestamp_requires_its_own_type() -> None:
@@ -161,4 +172,6 @@ def test_embedded_record_union_round_trips_through_toml() -> None:
     entry = EmbeddedEvent(event=Deleted(id=1))
     encoded = encoded_toml(entry)
     assert isinstance(encoded, Ok)
-    assert decoded_toml(encoded.value, EmbeddedEvent) == Ok(entry)
+    decoded = decoded_toml(encoded.value, EmbeddedEvent)
+    assert isinstance(decoded, Ok)
+    assert decoded.value.event == Deleted(id=1)

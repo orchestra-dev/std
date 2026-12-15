@@ -4,6 +4,7 @@ from tomllib import TOMLDecodeError, loads
 from typing import Final, LiteralString, TypeForm, TypeIs, cast, final
 lazy from collections.abc import Callable, Mapping, Sequence
 
+import typing_extensions
 from pydantic import ValidationError
 from pydantic_core import (
     PydanticCustomError,
@@ -66,10 +67,13 @@ def _invalid(
     *,
     kind: LiteralString,
     context: Mapping[str, object] | None = None,
-) -> PydanticCustomError:
-    return PydanticCustomError(
-        kind, message, None if context is None else dict(context)
-    )
+) -> ValueError:
+    try:
+        return PydanticCustomError(
+            kind, message, dict(context) if context is not None else None
+        )
+    except TypeError as error:
+        return ValueError(str(error))
 
 
 def decode_text(
@@ -97,13 +101,21 @@ def _finite_json(value: JsonValue) -> Result[JsonValue, Malformed]:
             return Err(
                 Malformed(message="JSON number exceeds the finite float range")
             )
-    except PydanticSerializationError as error:
+    except ValueError as error:
         return Err(Malformed(message=str(error)))
     return Ok(value)
 
 
 def _json_bytes(value: object, /) -> bytes:
-    return to_json(value, fallback=_json_container, inf_nan_mode="constants")
+    try:
+        return to_json(
+            value, fallback=_json_container, inf_nan_mode="constants"
+        )
+    except PydanticSerializationError as error:
+        message = "{message}"
+        raise _invalid(
+            message, kind="json_value", context={"message": str(error)}
+        ) from error
 
 
 def _json_container(value: object, /) -> object:
@@ -122,11 +134,11 @@ def _is_sequence(value: object) -> TypeIs[Sequence[object]]:
 
 
 def _read_embedded(text: str, /, *, target: TypeForm[object]) -> object:
-    match parse_json(text):
+    match found := parse_json(text):
         case Ok(value):
             return _validated(value, target)
-        case _ as failure:
-            error = failure.error
+        case _:
+            error = found.error
             message = "{message}"
             raise _invalid(
                 message, kind="json_text", context={"message": error.message}
@@ -148,39 +160,61 @@ def _write_embedded(
 def _read_text(
     text: str, /, *, target: type[TextRepresentable]
 ) -> TextRepresentable:
-    match target.from_text(text):
+    match found := target.from_text(text):
         case Ok(value):
             return value
-        case _ as failure:
-            error = failure.error
+        case _:
+            error = found.error
             message = "{message}"
             raise _invalid(
                 message, kind="text_form", context={"message": str(error)}
             )
 
 
-def _representation(
-    kind: object, target: object, *, ref: str | None
-) -> CoreSchema:
+@final
+@stateful
+class _FieldForm:
+    read: Callable[[str], object]
+    write: Callable[[object, SerializationInfo], str]
+
+
+def _write_text(value: object, _info: SerializationInfo, /) -> str:
+    return cast("TextRepresentable", value).to_text()
+
+
+def _field_form(kind: object, target: object, /) -> _FieldForm:
     match kind:
         case found if found is JsonText:
             declared = cast("TypeForm[object]", target)
-            read = partial(_read_embedded, target=declared)
-            write = core_schema.plain_serializer_function_ser_schema(
-                partial(_write_embedded, target=declared), info_arg=True
+            return _FieldForm(
+                read=partial(_read_embedded, target=declared),
+                write=partial(_write_embedded, target=declared),
             )
         case found if found is TextForm:
             textual = cast("type[TextRepresentable]", target)
-            read = partial(_read_text, target=textual)
-            write = core_schema.plain_serializer_function_ser_schema(
-                textual.to_text
+            return _FieldForm(
+                read=partial(_read_text, target=textual), write=_write_text
             )
         case _:
             message = "unknown field representation"
             raise _invalid(message, kind="representation")
-    return core_schema.no_info_after_validator_function(
-        read, core_schema.str_schema(strict=True), ref=ref, serialization=write
-    )
+
+
+def _representation(
+    kind: object, target: object, *, ref: str | None
+) -> CoreSchema:
+    form = _field_form(kind, target)
+    try:
+        return core_schema.no_info_after_validator_function(
+            form.read,
+            core_schema.str_schema(strict=True),
+            ref=ref,
+            serialization=core_schema.plain_serializer_function_ser_schema(
+                form.write, info_arg=True
+            ),
+        )
+    except SchemaError as error:
+        raise _schema_error(error) from error
 
 
 def _record_fields(value: object, /, *, identity: str) -> object:
@@ -225,30 +259,36 @@ def _tag_record(
 
 
 def _record_schema(body: DataclassSchema) -> CoreSchema:
-    identity = body.get("cls").__name__
-    ref = body.get("ref")
-    schema: DataclassSchema = {
-        **cast("DataclassSchema", _without_ref(body)),
-        "strict": False,
-        "config": {**body.get("config", {}), "strict": True},
-    }
-    validation = core_schema.json_or_python_schema(
-        json_schema=core_schema.chain_schema([
-            core_schema.no_info_plain_validator_function(_json_bytes),
-            core_schema.json_schema(schema),
-        ]),
-        python_schema=schema,
-    )
-    return core_schema.no_info_before_validator_function(
-        partial(_record_fields, identity=identity),
-        validation,
-        ref=ref,
-        serialization=core_schema.wrap_serializer_function_ser_schema(
-            partial(_tag_record, identity=identity),
-            schema=schema,
-            info_arg=True,
-        ),
-    )
+    try:
+        identity = body.get("cls").__name__
+        ref = body.get("ref")
+        schema: DataclassSchema = {
+            **cast("DataclassSchema", _without_ref(body)),
+            "strict": False,
+            "config": {**body.get("config", {}), "strict": True},
+        }
+        validation = core_schema.json_or_python_schema(
+            json_schema=core_schema.chain_schema([
+                core_schema.no_info_plain_validator_function(_json_bytes),
+                core_schema.json_schema(schema),
+            ]),
+            python_schema=schema,
+        )
+        return core_schema.no_info_before_validator_function(
+            partial(_record_fields, identity=identity),
+            validation,
+            ref=ref,
+            serialization=core_schema.wrap_serializer_function_ser_schema(
+                partial(_tag_record, identity=identity),
+                schema=schema,
+                info_arg=True,
+            ),
+        )
+    except SchemaError as error:
+        message = "{message}"
+        raise _invalid(
+            message, kind="codec_schema", context={"message": str(error)}
+        ) from error
 
 
 def _literal_fields(record: DataclassSchema) -> Mapping[str, Sequence[object]]:
@@ -423,16 +463,24 @@ def _write_union(
 def _record_union(
     ref: str | None, records: Sequence[DataclassSchema]
 ) -> CoreSchema:
-    members = tuple(record.get("cls") for record in records)
-    discriminator = _discriminator(records)
-    return core_schema.no_info_plain_validator_function(
-        partial(_read_union, members=members, discriminator=discriminator),
-        ref=ref,
-        serialization=core_schema.plain_serializer_function_ser_schema(
-            partial(_write_union, members=members, discriminator=discriminator),
-            info_arg=True,
-        ),
-    )
+    try:
+        members = tuple(record.get("cls") for record in records)
+        discriminator = _discriminator(records)
+        return core_schema.no_info_plain_validator_function(
+            partial(_read_union, members=members, discriminator=discriminator),
+            ref=ref,
+            serialization=core_schema.plain_serializer_function_ser_schema(
+                partial(
+                    _write_union, members=members, discriminator=discriminator
+                ),
+                info_arg=True,
+            ),
+        )
+    except SchemaError as error:
+        message = "{message}"
+        raise _invalid(
+            message, kind="codec_schema", context={"message": str(error)}
+        ) from error
 
 
 def _candidate(
@@ -488,12 +536,18 @@ def _mixed_union(
 def _mixed_schema(
     node: CoreSchema, *, records: Sequence[DataclassSchema]
 ) -> CoreSchema:
-    members = tuple(record.get("cls") for record in records)
-    return core_schema.no_info_wrap_validator_function(
-        partial(_mixed_union, members=members),
-        _without_ref(node),
-        ref=node.get("ref"),
-    )
+    try:
+        members = tuple(record.get("cls") for record in records)
+        return core_schema.no_info_wrap_validator_function(
+            partial(_mixed_union, members=members),
+            _without_ref(node),
+            ref=node.get("ref"),
+        )
+    except SchemaError as error:
+        message = "{message}"
+        raise _invalid(
+            message, kind="codec_schema", context={"message": str(error)}
+        ) from error
 
 
 def _array_as_tuple(value: object, /) -> object:
@@ -515,10 +569,16 @@ def _read_wire_scalar(
 
 
 def _wire_scalar(body: CoreSchema, *, ref: str | None) -> CoreSchema:
-    validator = SchemaValidator(body)
-    return core_schema.no_info_wrap_validator_function(
-        partial(_read_wire_scalar, validator=validator), body, ref=ref
-    )
+    try:
+        validator = SchemaValidator(body)
+        return core_schema.no_info_wrap_validator_function(
+            partial(_read_wire_scalar, validator=validator), body, ref=ref
+        )
+    except SchemaError as error:
+        message = "{message}"
+        raise _invalid(
+            message, kind="codec_schema", context={"message": str(error)}
+        ) from error
 
 
 def _without_ref(schema: CoreSchema) -> CoreSchema:
@@ -535,15 +595,22 @@ def _without_ref(schema: CoreSchema) -> CoreSchema:
     )
 
 
+def _tuple_schema(body: CoreSchema, *, ref: str | None) -> CoreSchema:
+    try:
+        return core_schema.no_info_before_validator_function(
+            _array_as_tuple, _without_ref(body), ref=ref
+        )
+    except SchemaError as error:
+        raise _schema_error(error) from error
+
+
 def _represented(rebuilt: CoreSchema) -> CoreSchema:
     ref = rebuilt.get("ref")
     match rebuilt:
         case {"type": "dataclass"}:
             return _record_schema(rebuilt)
         case {"type": "tuple"}:
-            return core_schema.no_info_before_validator_function(
-                _array_as_tuple, _without_ref(rebuilt), ref=ref
-            )
+            return _tuple_schema(rebuilt, ref=ref)
         case {"type": str(kind)} if kind in _WIRE_SCALARS:
             return _wire_scalar(_without_ref(rebuilt), ref=ref)
         case _:
@@ -623,27 +690,41 @@ class _Codec:
     serializer: SchemaSerializer
 
 
+def _schema_error(error: SchemaError, /) -> ValueError:
+    return _invalid(
+        "{message}", kind="codec_schema", context={"message": str(error)}
+    )
+
+
+def _schema(target: TypeForm[object], /) -> CoreSchema:
+    found = adapter(
+        cast("typing_extensions.TypeForm[object]", cast("object", target)),
+        representations=True,
+    )
+    if isinstance(found, Err):
+        message = "{message}"
+        raise _invalid(
+            message,
+            kind="codec_schema",
+            context={"message": found.error.message},
+        )
+    return found.value.typed.core_schema
+
+
 @cache
 def _codec(target: TypeForm[object], /) -> _Codec:
-    match adapter(target, representations=True):
-        case Ok(found):
-            schema = found.typed.core_schema
-            transformed = _transform_schema(
-                schema, definitions=_definitions(schema)
-            )
-            exact = exact_literals(transformed)
-            return _Codec(
-                validator=SchemaValidator(
-                    cast("CoreSchema", exact), config={"strict": True}
-                ),
-                serializer=SchemaSerializer(transformed),
-            )
-        case _ as failure:
-            error = failure.error
-            message = "{message}"
-            raise _invalid(
-                message, kind="codec_schema", context={"message": error.message}
-            )
+    source = _schema(target)
+    transformed = _transform_schema(source, definitions=_definitions(source))
+    exact = exact_literals(transformed)
+    try:
+        return _Codec(
+            validator=SchemaValidator(
+                cast("CoreSchema", exact), config={"strict": True}
+            ),
+            serializer=SchemaSerializer(transformed),
+        )
+    except SchemaError as error:
+        raise _schema_error(error) from error
 
 
 def _json_shaped(value: object) -> bool:
@@ -688,12 +769,15 @@ def _as_type[T](
         return Err(Malformed(message=str(error)))
 
 
+def _decoder[T](
+    target: TypeForm[T], /
+) -> Callable[[object], Result[T, Malformed]]:
+    return partial(_as_type, target=target)
+
+
 @final
 class _AsType[T]:
-    def __class_getitem__(
-        cls, target: TypeForm[T], /
-    ) -> Callable[[object], Result[T, Malformed]]:
-        return partial(_as_type, target=target)
+    __class_getitem__ = staticmethod(_decoder)
 
     def __new__(cls, _value: object, /) -> Result[T, Malformed]:
         message = "select a target with as_type[T]"

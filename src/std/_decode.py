@@ -5,15 +5,14 @@ from typing import (
     Annotated,
     Final,
     Never,
-    TypeForm,
     TypeIs,
-    cast,
     final,
     get_args,
     get_origin,
 )
 lazy from collections.abc import Callable, Mapping, Sequence
 
+import typing_extensions
 from pydantic import (
     BeforeValidator,
     Field,
@@ -30,7 +29,6 @@ from pydantic_core import (
 )
 from pydantic_core.core_schema import CoreSchema
 from tomli_w import dumps
-lazy import typing_extensions
 
 from std.collections import FrozenOrderedDict
 from std.record import stateful
@@ -182,22 +180,20 @@ class _Decoder[T]:
 def _uses_representation(value: object) -> bool:
     if is_mapping(value):
         metadata = value.get("metadata")
-        if is_mapping(metadata) and "std_representation" in metadata:
-            return True
-        return any(map(_uses_representation, value.values()))
+        return (
+            is_mapping(metadata) and "std_representation" in metadata
+        ) or any(map(_uses_representation, value.values()))
     return _is_sequence(value) and any(map(_uses_representation, value))
 
 
 @cache
 def adapter[T](
-    schema: TypeForm[T],
+    schema: typing_extensions.TypeForm[T],
     *,
     representations: bool = False,
 ) -> Result[_Decoder[T], Malformed]:
     try:
-        typed = TypeAdapter[T](
-            cast("typing_extensions.TypeForm[T]", cast("object", schema))
-        )
+        typed = TypeAdapter[T](schema)
         exact = exact_literals(typed.core_schema)
         decoder = _Decoder(
             exact=SchemaValidator(
@@ -238,13 +234,13 @@ def has_non_json_number(text: str) -> bool:
 
 
 def decoded_json[T](
-    text: str | bytes, schema: TypeForm[T], /
+    text: str | bytes, schema: typing_extensions.TypeForm[T], /
 ) -> Result[T, Malformed]:
     return _utf8(text) >> partial(_decoded_json_text, schema=schema)
 
 
 def _decoded_json_text[T](
-    text: str, *, schema: TypeForm[T]
+    text: str, *, schema: typing_extensions.TypeForm[T]
 ) -> Result[T, Malformed]:
     if has_non_json_number(text):
         return Err(Malformed(message="Invalid JSON number literal"))
@@ -252,7 +248,7 @@ def _decoded_json_text[T](
 
 
 def _json_decoded[T](
-    decoder: _Decoder[T], *, text: str, schema: TypeForm[T]
+    decoder: _Decoder[T], *, text: str, schema: typing_extensions.TypeForm[T]
 ) -> Result[T, Malformed]:
     try:
         decoder.exact.validate_json(text, strict=True)
@@ -265,12 +261,14 @@ def _json_decoded[T](
         )
 
 
-def validated[T](value: object, schema: TypeForm[T], /) -> Result[T, Malformed]:
+def validated[T](
+    value: object, schema: typing_extensions.TypeForm[T], /
+) -> Result[T, Malformed]:
     return _validated(value, schema=schema, origin="data")
 
 
 def _validated[T](
-    value: object, *, schema: TypeForm[T], origin: str
+    value: object, *, schema: typing_extensions.TypeForm[T], origin: str
 ) -> Result[T, Malformed]:
     return adapter(schema) >> partial(
         _validated_by, value=value, schema=schema, origin=origin
@@ -281,7 +279,7 @@ def _validated_by[T](
     decoder: _Decoder[T],
     *,
     value: object,
-    schema: TypeForm[T],
+    schema: typing_extensions.TypeForm[T],
     origin: str,
 ) -> Result[T, Malformed]:
     try:
@@ -303,7 +301,7 @@ def _validated_by[T](
 
 
 def decoded_toml[T](
-    text: str | bytes, schema: TypeForm[T], /
+    text: str | bytes, schema: typing_extensions.TypeForm[T], /
 ) -> Result[T, Malformed]:
     return _utf8(text) >> partial(_toml_decoded, schema=schema)
 
@@ -317,7 +315,9 @@ def _utf8(text: str | bytes) -> Result[str, Malformed]:
         return Err(Malformed(message=f"Invalid UTF-8 at byte {error.start}"))
 
 
-def _toml_decoded[T](text: str, *, schema: TypeForm[T]) -> Result[T, Malformed]:
+def _toml_decoded[T](
+    text: str, *, schema: typing_extensions.TypeForm[T]
+) -> Result[T, Malformed]:
     try:
         contents: object = loads(text)
     except TOMLDecodeError as error:
@@ -338,7 +338,7 @@ def _unlike(schema: object) -> Err[Malformed, Never]:
 
 
 def encoded_json[T](
-    value: T, /, *, schema: TypeForm[T] | None = None
+    value: T, /, *, schema: typing_extensions.TypeForm[T] | None = None
 ) -> Result[str, Malformed]:
     declared = schema if schema is not None else type(value)
     return adapter(declared) >> partial(
@@ -347,7 +347,7 @@ def encoded_json[T](
 
 
 def _json_encoded[T](
-    decoder: _Decoder[T], *, value: T, schema: TypeForm[T]
+    decoder: _Decoder[T], *, value: T, schema: typing_extensions.TypeForm[T]
 ) -> Result[str, Malformed]:
     try:
         text = to_json(
@@ -363,7 +363,7 @@ def _json_encoded[T](
 
 
 def encoded_toml[T](
-    value: T, /, *, schema: TypeForm[T] | None = None
+    value: T, /, *, schema: typing_extensions.TypeForm[T] | None = None
 ) -> Result[str, Malformed]:
     declared = schema if schema is not None else type(value)
     return adapter(declared) >> partial(
@@ -372,7 +372,7 @@ def encoded_toml[T](
 
 
 def _toml_encoded[T](
-    decoder: _Decoder[T], *, value: T, schema: TypeForm[T]
+    decoder: _Decoder[T], *, value: T, schema: typing_extensions.TypeForm[T]
 ) -> Result[str, Malformed]:
     try:
         return toml_text(decoder.serialized_without_none(value), schema=schema)
