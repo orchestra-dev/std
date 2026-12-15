@@ -9,7 +9,7 @@ from functools import partial, wraps
 from itertools import repeat
 from operator import not_
 from types import NotImplementedType
-from typing import Final, Never, TypeIs, final, overload
+from typing import Final, Never, TypeGuard, TypeIs, final, overload
 lazy from collections.abc import (
     AsyncGenerator,
     AsyncIterator,
@@ -25,6 +25,7 @@ lazy from io import TextIOWrapper
 lazy from os import PathLike
 
 from anyio import BrokenResourceError, EndOfStream
+lazy from _typeshed import DataclassInstance
 lazy from anyio.streams.memory import (
     MemoryObjectReceiveStream,
     MemoryObjectSendStream,
@@ -45,7 +46,7 @@ from std._scope import (
     no_attributes,
     task_group,
 )
-from std.collections import FrozenList
+from std.collections import FrozenList, OrderedCollection
 from std.effect import (
     Attribute,
     Effect,
@@ -58,7 +59,7 @@ from std.effect import (
     threaded,
 )
 from std.record import record
-from std.result import Err, Ok, Result
+from std.result import Err, Ok, ReflectedShift, Result
 
 type _Operand[T, E, R] = Stream[T, E, R] | Effect[T, E, R] | Result[T, E]
 type _Step[A, T, E, R] = (
@@ -139,8 +140,17 @@ class Stream[T, E = Never, R = Never]:
     ) -> Stream[U, E | F, R | S]: ...
 
     def __rshift__[U, F, S](
-        self, step: Callable[[T], _Operand[U, F, S] | U] | _Operand[U, F, S]
-    ) -> Stream[U, E | F, R | S]:
+        self,
+        step: Callable[[T], _Operand[U, F, S] | U]
+        | _Operand[U, F, S]
+        | ReflectedShift,
+    ) -> NotImplementedType | Stream[U, E | F, R | S]:
+        if not callable(step) and not isinstance(
+            step, (Stream, Effect, Ok, Err)
+        ):
+            return NotImplemented
+        if _wrapped_step(step):
+            return self >> step.call
         if self._reads is not None and _independent(step):
             reads = partial(_mapped_reads, self._reads, step=step)
             return Stream(partial(_read_items, reads), _reads=reads)
@@ -435,6 +445,126 @@ def streamed[T, E, R](
                 if type(found) in {FrozenList, range, tuple}
                 else None,
             )
+
+
+type _Items[T] = (
+    tuple[T, ...]
+    | list[T]
+    | set[T]
+    | frozenset[T]
+    | Mapping[T, object]
+    | OrderedCollection[T]
+)
+type _Scalar = (
+    str
+    | bytes
+    | PathLike[str]
+    | PathLike[bytes]
+    | int
+    | float
+    | complex
+    | DataclassInstance
+    | None
+)
+
+
+def _collection[A](source: A | Collection[A]) -> TypeIs[Collection[A]]:
+    return isinstance(source, Collection)
+
+
+def _single_input[A](source: A | Collection[A]) -> TypeGuard[A]:
+    return isinstance(source, (str, bytes, PathLike))
+
+
+def _raw_input[A](source: A | Collection[A]) -> Stream[A] | Effect[A]:
+    if _single_input(source):
+        return settled(Ok(source))
+    if _collection(source):
+        return streamed(source)
+    return settled(Ok(source))
+
+
+@final
+class _Pipe:
+    @overload
+    def __rrshift__[T, E, R](
+        self, source: Stream[T, E, R], /
+    ) -> Stream[T, E, R]: ...
+
+    @overload
+    def __rrshift__[T, E, R](
+        self, source: Effect[T, E, R], /
+    ) -> Effect[T, E, R]: ...
+
+    @overload
+    def __rrshift__[T, E](self, source: Result[T, E], /) -> Effect[T, E]: ...
+
+    @overload
+    def __rrshift__[T: _Scalar](self, source: T, /) -> Effect[T]: ...
+
+    @overload
+    def __rrshift__[T](self, source: _Items[T], /) -> Stream[T]: ...
+
+    @overload
+    def __rrshift__(self, source: range, /) -> Stream[int]: ...
+
+    def __rrshift__(
+        self, source: object, /
+    ) -> Stream[object, object, object] | Effect[object, object, object]:
+        match source:
+            case Stream() | Effect():
+                return source
+            case Ok() | Err():
+                return settled(source)
+            case _:
+                return _raw_input(source)
+
+
+pipe: Final = _Pipe()
+
+
+@final
+class _PipelineStep[A, B]:
+    __slots__: Sequence[str] = ("_call",)
+
+    def __init__(self, call: Callable[[A], B], /) -> None:
+        self._call: Final = call
+
+    @property
+    def call(self) -> Callable[[A], B]:
+        return self._call
+
+    def __call__(self, value: A, /) -> B:
+        return self.call(value)
+
+    @overload
+    def __rrshift__[V, T, E = Never, R = Never](
+        self: _PipelineStep[V, _Operand[T, E, R] | T], source: _Items[V], /
+    ) -> Stream[T, E, R]: ...
+
+    @overload
+    def __rrshift__[T, E = Never, R = Never](
+        self: _PipelineStep[int, _Operand[T, E, R] | T], source: range, /
+    ) -> Stream[T, E, R]: ...
+
+    @overload
+    def __rrshift__[V: _Scalar, T, E = Never, R = Never](
+        self: _PipelineStep[V, Effect[T, E, R] | Result[T, E] | T], source: V, /
+    ) -> Effect[T, E, R]: ...
+
+    def __rrshift__[V](
+        self: _PipelineStep[V, object], source: V | Collection[V], /
+    ) -> object:
+        return _raw_input(source) >> self
+
+
+def _wrapped_step[A, T, E, R](
+    step: _Step[A, T, E, R],
+) -> TypeIs[_PipelineStep[A, _Operand[T, E, R] | T]]:
+    return isinstance(step, _PipelineStep)
+
+
+step: Final = _PipelineStep
 
 
 def stream[**P, T, E](

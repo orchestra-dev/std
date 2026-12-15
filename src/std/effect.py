@@ -51,7 +51,16 @@ from std._scope import (
 )
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 from std.record import record, stateful
-from std.result import Defect, Err, Ok, Partition, Result, failing, outcome
+from std.result import (
+    Defect,
+    Err,
+    Ok,
+    Partition,
+    ReflectedShift,
+    Result,
+    failing,
+    outcome,
+)
 from std.schedule import RandomPort, Schedule
 
 
@@ -234,8 +243,11 @@ class Effect[T, E = Never, R = Never]:
         self,
         step: Callable[[T], Effect[U, F, S] | Result[U, F] | U]
         | Effect[U, F, S]
-        | Result[U, F],
-    ) -> Effect[U, E | F, R | S]:
+        | Result[U, F]
+        | ReflectedShift,
+    ) -> NotImplementedType | Effect[U, E | F, R | S]:
+        if not callable(step) and not isinstance(step, (Effect, Ok, Err)):
+            return NotImplemented
         return Effect(_Chain(self._work, partial(_next, _as_step(step))))
 
     @overload
