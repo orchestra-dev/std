@@ -213,7 +213,6 @@ class _Run:
                 partial(with_read_budget, work), loop=clock.loop
             )
 
-    # Python reflects plan > run to run.__lt__(plan).
     __lt__ = __call__
 
 

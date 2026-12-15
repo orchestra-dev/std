@@ -2,33 +2,11 @@
 
 Typed failures and effects for Python, in the spirit of [Effect](https://effect.website). Cores build results and effects; only shells run them. Depend on it as a uv git source pinned to a commit: `std = { git = "https://github.com/orchestra-dev/std.git", rev = "<sha>", extras = ["shell"] }` in a shell that decodes; a core needs no extra. For Hypothesis, install the `testing` extra and call `std.testing.register_strategies()` before using `st.from_type` with frozen collections, results or records. When reviewing a public operation, name the caller that needs it, the guarantee std supplies, and the decision the caller owns. Compare it with composing the existing API. Apply the same questions when revisiting an existing operation.
 
-A shell can start from raw data and run a completed pipeline left to right.
-
-```python
-from std.consumers import maximum
-from std.result import Ok
-from std.runtime import run
-from std.stream import pipe, step
-
-def size(text: str) -> int:
-    return len(text)
-
-rows = ("hi", "world")
-peak = rows >> pipe >> size ^ maximum() | Ok(0) > run
-assert peak == Ok(5)
-
-measure = step(size)
-assert measure("hi") == 2
-peak = rows >> measure ^ maximum() > run
-```
-
-Collections supply items. Text, bytes, paths and records used as scalar inputs supply one value. A stream needs a consumer such as `^ maximum()`, `^ collect()` or `^ drain()` before `> run`. A single effect can run directly. Both `effect > run` and `run(effect, core_limit=1)` supply a root resource scope. Use `scoped` inside the pipeline to release a resource earlier. In comparisons, parenthesize the execution, as in `assert (plan > run) == Ok(5)`.
-
 | Module | Gives | Example |
 |---|---|---|
 | [`std.result`](tests/test_result.py) | Failures as values: `Ok`, `Err`, `value(result)` for a `Result[T, Never]` whose failures have been handled, `@failing`, `outcome`, `@catching(*kinds)` (a listed exception, or a subclass of one, raised by the function becomes `Err`; what it returns passes through `outcome`), `refused` (a `str \| None` check to a result), `raised` (an `Ok`'s value, else the error raised, wrapped in `FailureError` unless it is an exception); `std.schema.Malformed` is the stock refusal record | `parsed(text) >> doubled \| zero` |
 | [`std.effect`](tests/test_effect.py) | Lazy async work typed `Effect[value, failure, services]`; `@effect(failing=Kind)` for helpers that return a record on failure, `@catching(*kinds)` for coroutines whose listed exceptions become failures, the `async def` form of `std.result.catching`; `catching=` on `threaded` and `entered` is a `Catch`, one exception class or a tuple of them, as `except` takes | `fetched(url).retried(backoff, on=NotReady).limited(seconds=5)` |
-| operators | `+` interleaves streams, `>>` applies a step per item, `^` produces a result through a consumer, and `\|` recovers typed failure. Python groups them in that order. `&` pairs single effects or results | `readings + updates >> parsed ^ maximum() \| default_reading` |
+| [operators](tests/test_pipeline.py) | `std.stream.pipe` starts from raw inputs. Collections supply items. Text, bytes and paths supply one value. `step(f)` in the same module makes a unary callable accept a direct start. `+` interleaves streams, `>>` applies a step, `^` consumes a stream, `\|` recovers failure, and `> run` executes an effect in a root scope. Python groups them in that order. `&` pairs single effects or results | `rows >> pipe >> parse ^ maximum() \| Ok(0) > run` or, with `parse_step = step(parse)`, `rows >> parse_step ^ maximum() > run` |
 | [consumers](tests/test_consumers.py) | `collect()` materializes a `FrozenList` in arrival order, which may vary with concurrent producers. Use `(source ^ collect()) >> f` to sort or group the whole input. A function that only iterates can accept `Iterable`. `fold(initial, step=combine)`, `maximum()` and `drain()` run incrementally. `find_where(predicate)` closes upstream on any match. A stream maximum can fail with `Empty`. A search can fail with `NoMatch` | `run((paths >> file_size ^ collect()) >> sorted_sizes)` |
 | collections | `collected`, `partitioned` and `each` in `std.result`, and in `std.effect` over effects and results mixed, bounded by `at_once`, with starts `spaced` seconds apart | `each(fetched, at_once=4)(urls)` |
 | `@do` | One `yield from` per step: `std.effect`'s builds an effect typed `Steps[T, E, R]`, `std.result`'s chains plain results typed `Steps[T, E]` to a `Result` and stops at the first failure; results are iterable for `@do` only, and awaitable as finished effects | `page = yield from fetched(url)` |

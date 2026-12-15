@@ -150,7 +150,7 @@ class Stream[T, E = Never, R = Never]:
         ):
             return NotImplemented
         if _wrapped_step(step):
-            step = step.call
+            return self >> step.call
         if self._reads is not None and _independent(step):
             reads = partial(_mapped_reads, self._reads, step=step)
             return Stream(partial(_read_items, reads), _reads=reads)

@@ -1,11 +1,11 @@
 from importlib.resources import files
 from pathlib import Path
-from runpy import run_path
 from sys import executable
-from typing import Final, assert_type
+from typing import Final, assert_type, final
 
 from nodejs_wheel.executable import call_node
 
+from std.command import command_status
 from std.consumers import Empty, maximum
 from std.effect import Effect, settled
 from std.files import read_bytes, temp_directory
@@ -34,18 +34,18 @@ def test_operator_aware_start() -> None:
         == Ok(7)
     )
 
-    empty: list[str] = []
+    empty: tuple[str, ...] = ()
     assert (empty >> parse_step ^ maximum() > run) == Err(Empty())
     assert (empty >> pipe >> parse_step ^ maximum() > run) == Err(Empty())
 
     bad = ("4", "bad")
-    direct = bad >> parse_step ^ maximum() > run
-    fallback = bad >> pipe >> parse_step ^ maximum() > run
-    assert isinstance(direct, Err)
-    assert isinstance(direct.error, ValueError)
-    assert isinstance(fallback, Err)
-    assert isinstance(fallback.error, ValueError)
-    assert direct.error.args == fallback.error.args
+    failed = bad >> parse_step ^ maximum() > run
+    explicit_failure = bad >> pipe >> parse_step ^ maximum() > run
+    assert isinstance(failed, Err)
+    assert isinstance(failed.error, ValueError)
+    assert isinstance(explicit_failure, Err)
+    assert isinstance(explicit_failure.error, ValueError)
+    assert failed.error.args == explicit_failure.error.args
     assert (bad >> parse_step ^ maximum() | Ok(-1) > run) == Ok(-1)
     assert (bad >> pipe >> parse_step ^ maximum() | Ok(-1) > run) == Ok(-1)
 
@@ -60,13 +60,13 @@ def test_precedence_and_recovery() -> None:
     result = rows >> pipe >> parse ^ maximum() | Ok(-1) > run
     assert assert_type(result, Ok[int]) == Ok(7)
 
-    rows = ("4", "bad")
-    result = rows >> pipe >> parse ^ maximum() | Ok(-1) > run
-    assert result == Ok(-1)
+    invalid = ("4", "bad")
+    recovered = invalid >> pipe >> parse ^ maximum() | Ok(-1) > run
+    assert recovered == Ok(-1)
 
-    empty: list[str] = []
-    result = empty >> pipe >> parse ^ maximum() > run
-    assert assert_type(result, Result[int, ValueError | Empty]) == Err(Empty())
+    empty: tuple[str, ...] = ()
+    missing = empty >> pipe >> parse ^ maximum() > run
+    assert assert_type(missing, Result[int, ValueError | Empty]) == Err(Empty())
 
 
 def test_single_inputs_and_reusable_plan(tmp_path: Path) -> None:
@@ -82,6 +82,7 @@ def test_single_inputs_and_reusable_plan(tmp_path: Path) -> None:
     assert (b"data" >> pipe >> len > run) == Ok(4)
 
 
+@final
 @record
 class Label:
     text: str
@@ -125,8 +126,8 @@ def test_scope_closes_after_success_and_failure(tmp_path: Path) -> None:
     assert result == Ok("built")
     assert list(tmp_path.iterdir()) == []
 
-    result = stage >> pipe >> refuse > run
-    assert result == Err("build failed")
+    failed = stage >> pipe >> refuse > run
+    assert failed == Err("build failed")
     assert list(tmp_path.iterdir()) == []
 
 
@@ -134,7 +135,7 @@ def test_type_checker_rejects_invalid_pipelines(tmp_path: Path) -> None:
     fixture = Path(__file__).with_name("fixtures") / "invalid_pipeline.txt"
     module = tmp_path / "invalid_pipeline.py"
     _ = module.write_text(fixture.read_text())
-    _ = run_path(str(module), run_name="__main__")
+    assert (command_status((executable, str(module))) > run) == Ok(0)
     checked = call_node(
         str(files("basedpyright") / "index.js"),
         "--pythonpath",

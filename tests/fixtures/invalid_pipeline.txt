@@ -3,9 +3,12 @@ import pytest
 from std.effect import Effect
 from std.result import Ok
 from std.runtime import run
-from std.stream import pipe
-from tests.test_consumers import parse
-from tests.test_pipeline import parse_step
+from std.stream import pipe, step
+
+def parse(row: str) -> int:
+    return int(row)
+
+parse_step = step(parse)
 
 class Database: ...
 
