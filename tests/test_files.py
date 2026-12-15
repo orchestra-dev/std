@@ -22,6 +22,7 @@ from std.files import (
     read_bytes,
     read_toml,
     temp_directory,
+    write_bytes,
 )
 from std.record import record
 from std.result import Err, Ok, Result
@@ -232,6 +233,27 @@ def test_read_bytes_reads_the_file_when_run(tmp_path: Path) -> None:
     payload = bytes((0, 255, 13, 10))
     _ = path.write_bytes(payload)
     assert run(read) == Ok(payload)
+
+
+def test_write_bytes_runs_against_the_path_at_execution(tmp_path: Path) -> None:
+    path = tmp_path / "missing" / "payload"
+    payload = bytes((255, 0))
+    write = write_bytes(str(path), payload)
+    missing = run(write)
+    assert isinstance(missing, Err)
+    assert isinstance(missing.error, FileNotFoundError)
+    path.parent.mkdir()
+    assert run(write) == Ok(None)
+    assert run(read_bytes(path)) == Ok(payload)
+
+
+def test_write_bytes_truncates_only_when_run(tmp_path: Path) -> None:
+    path = tmp_path / "payload"
+    _ = path.write_bytes(b"old")
+    empty = write_bytes(path, b"")
+    assert path.read_bytes() == b"old"
+    assert run(empty) == Ok(None)
+    assert path.read_bytes() == b""
 
 
 def test_a_toml_file_reads_into_its_schema(tmp_path: Path) -> None:
