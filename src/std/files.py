@@ -65,7 +65,7 @@ def locked(
     return held >> taken
 
 
-def create_unique_directory(
+def allocate_directory(
     *, prefix: str = "std-", inside: str | PathLike[str] | None = None
 ) -> Effect[Path, OSError]:
     return (
@@ -77,7 +77,7 @@ def create_unique_directory(
 def temp_directory(
     *, prefix: str = "std-", inside: str | PathLike[str] | None = None
 ) -> Effect[Path, OSError, Scope]:
-    return create_unique_directory(prefix=prefix, inside=inside).released(
+    return allocate_directory(prefix=prefix, inside=inside).released(
         by=lambda path, _: threaded(partial(rmtree, path, ignore_errors=True))
     )
 

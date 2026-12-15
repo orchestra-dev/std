@@ -15,7 +15,7 @@ from std.effect import Clock, ClockPort, Effect, Fork, Scope, effect
 from std.files import (
     FileKind,
     Held,
-    create_unique_directory,
+    allocate_directory,
     file_kind,
     file_size,
     locked,
@@ -176,9 +176,9 @@ def made_directory(directory: Path) -> Made:
 def test_each_run_creates_a_directory_owned_by_the_caller(
     tmp_path: Path,
 ) -> None:
-    create = create_unique_directory(prefix="logs-", inside=tmp_path)
+    allocate = allocate_directory(prefix="logs-", inside=tmp_path)
     assert not tuple(tmp_path.iterdir())
-    match run(create), run(create):
+    match run(allocate), run(allocate):
         case Ok(first), Ok(second):
             assert first != second
             for path in (first, second):
@@ -189,10 +189,10 @@ def test_each_run_creates_a_directory_owned_by_the_caller(
             pytest.fail(f"expected two directories, got {other!r}")
 
 
-def test_creating_a_unique_directory_reports_a_missing_parent(
+def test_allocating_a_directory_reports_a_missing_parent(
     tmp_path: Path,
 ) -> None:
-    match run(create_unique_directory(inside=tmp_path / "missing")):
+    match run(allocate_directory(inside=tmp_path / "missing")):
         case Err(FileNotFoundError()):
             pass
         case other:
