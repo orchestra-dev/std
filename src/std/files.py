@@ -96,9 +96,7 @@ def temp_directory(
     )
 
 
-def renamed(
-    path: Path, /, *, to: Path
-) -> Effect[None, OSError]:
+def renamed(path: Path, /, *, to: Path) -> Effect[None, OSError]:
     return threaded(partial(rename, path, to), catching=OSError)
 
 
@@ -128,9 +126,7 @@ def read_bytes(path: Path, /) -> Effect[bytes, OSError]:
     return threaded(path.read_bytes, catching=OSError)
 
 
-def write_bytes(
-    path: Path, data: bytes, /
-) -> Effect[None, OSError]:
+def write_bytes(path: Path, data: bytes, /) -> Effect[None, OSError]:
     write = partial(path.write_bytes, data)
     return threaded(write, catching=OSError) >> Ok(None)
 
