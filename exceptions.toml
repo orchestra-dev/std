@@ -14,9 +14,9 @@ rule = "too-few-public-methods"
 reason = "third-party-shape: the virtual selector overrides DefaultSelector.select() to advance TestClock when the event loop has no ready work"
 
 [[exception]]
-path = "src/std/[cs][oc][lh][le][em]*.py"
+path = "src/std/schema.py"
 rule = "keyword-only-tail"
-reason = "third-party-shape: pydantic calls __get_pydantic_core_schema__ with the source type and its schema handler as two positional arguments, so each frozen collection's schema hook and each constraint's schema hook takes both by position; an entry takes one glob with no list or brace form, so the path's character classes cover exactly collections.py and schema.py"
+reason = "third-party-shape: pydantic calls each constraint's bound schema hook with its source type and schema handler as positional arguments"
 
 [[exception]]
 path = "src/std/_pydantic.py"
