@@ -146,7 +146,9 @@ class Stream[T, E = Never, R = Never]:
             return Stream(partial(_read_items, reads), _reads=reads)
         following = _constant(step)
 
-        def followed(item: Effect[T, E]) -> Effect[_Joining[U, F] | U, E | F, S]:
+        def followed(
+            item: Effect[T, E],
+        ) -> Effect[_Joining[U, F] | U, E | F, S]:
             return item >> following >> _joining
 
         return Stream(_each(self._subscription, followed))
@@ -166,7 +168,9 @@ class Stream[T, E = Never, R = Never]:
     ) -> Stream[T | U, F, R | S]:
         handling = _handling(handle)
 
-        def recovered(item: Effect[T, E]) -> Effect[T | _Joining[U, F] | U, F, S]:
+        def recovered(
+            item: Effect[T, E],
+        ) -> Effect[T | _Joining[U, F] | U, F, S]:
             return item | handling
 
         return Stream(_each(self._subscription, recovered))
@@ -216,7 +220,9 @@ class Stream[T, E = Never, R = Never]:
     def ensuring[S = Never](
         self, cleanup: Effect[object, Never, S]
     ) -> Stream[T, E, R | S]:
-        def ensured(work: Effect[None, object, object]) -> Effect[None, object, object]:
+        def ensured(
+            work: Effect[None, object, object],
+        ) -> Effect[None, object, object]:
             return work.ensuring(cleanup)
 
         return Stream(partial(_around, self._subscription, around=ensured))
@@ -228,7 +234,9 @@ class Stream[T, E = Never, R = Never]:
         *,
         attributes: Mapping[str, Attribute] = no_attributes,
     ) -> Stream[T, E, R | Tracer]:
-        def traced_work(work: Effect[None, object, object]) -> Effect[None, object, object]:
+        def traced_work(
+            work: Effect[None, object, object],
+        ) -> Effect[None, object, object]:
             return work.traced(name, attributes=attributes)
 
         return Stream(partial(_around, self._subscription, around=traced_work))
@@ -296,7 +304,9 @@ class _On[T, E, R, X]:
     ) -> Stream[T | U, F | Rest, R | S]:
         kind, handling = self._kind, _handling(handle)
 
-        def recovered(item: Effect[T, X | Rest]) -> Effect[T | _Joining[U, F] | U, Rest | F, S]:
+        def recovered(
+            item: Effect[T, X | Rest],
+        ) -> Effect[T | _Joining[U, F] | U, Rest | F, S]:
             return item.on(kind) | handling
 
         return Stream(_each(self._found, recovered))
