@@ -6,6 +6,7 @@ from weakref import WeakSet
 import pytest
 from hypothesis import given, settings, strategies
 
+from std.collections import FrozenList
 from std.consumers import collect, find_where, fold
 from std.effect import Effect, IndependentRead, effect, settled
 from std.result import Err, Ok, Result
@@ -71,7 +72,7 @@ def test_a_match_joins_cancelled_speculative_work() -> None:
 
     lookup = IndependentRead(build=read)
     assert run(
-        streamed((1, 2)) >> lookup ^ find_where(above_zero), core_limit=1
+        FrozenList((1, 2)) >> lookup ^ find_where(above_zero), core_limit=1
     ) == Ok(1)
     assert test_effect.read(stopped) == (1, 2)
 

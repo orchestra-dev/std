@@ -5,14 +5,15 @@ from typing import Final, assert_type, final
 
 from nodejs_wheel.executable import call_node
 
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import command_status
-from std.consumers import Empty, maximum
-from std.effect import Effect, settled
+from std.consumers import Empty, collect, maximum
+from std.effect import Effect, Environment, Unset, settled, variable
 from std.files import read_bytes, temp_directory
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import run
-from std.stream import file_lines, pipe, step, streamed
+from std.stream import Stream, file_lines, pipe, step, streamed
 from tests.test_collections import TESTS, TYPE_CHECK_BUDGET_SECONDS
 from tests.test_consumers import parse
 
@@ -150,4 +151,62 @@ def test_type_checker_rejects_invalid_pipelines(tmp_path: Path) -> None:
     )
     assert isinstance(checked.stdout, str)
     assert checked.stdout.count('Operator ">" not supported') == 6
-    assert checked.stdout.count('Operator ">>" not supported') == 1
+    assert checked.stdout.count('Operator ">>" not supported') == 2
+
+
+def test_frozen_collection_starts() -> None:
+    rows = FrozenList(("4", "7"))
+    parsed = rows >> parse
+    _ = assert_type(parsed, Stream[int, ValueError])
+    assert (
+        (parsed ^ maximum() > run)
+        == (rows >> pipe >> parse ^ maximum() > run)
+        == Ok(7)
+    )
+    assert (rows >> parse_step ^ maximum() > run) == Ok(7)
+    empty = FrozenList[str]()
+    assert (empty >> parse ^ maximum() > run) == Err(Empty())
+    failed = FrozenList(("bad",)) >> parse ^ collect() > run
+    assert isinstance(failed, Err)
+    assert isinstance(failed.error, ValueError)
+
+
+def test_ordered_set_mapping_and_views_start_from_their_items() -> None:
+    labels = FrozenOrderedSet(("abc", "d"))
+    assert (labels >> len ^ collect() > run) == Ok(FrozenList((3, 1)))
+    counts = FrozenOrderedDict.of({"abc": -8, "d": -4})
+    assert (counts >> len ^ collect() > run) == Ok(FrozenList((3, 1)))
+    assert (counts.keys() >> len ^ collect() > run) == Ok(FrozenList((3, 1)))
+    assert (counts.values() >> abs ^ collect() > run) == Ok(FrozenList((8, 4)))
+    assert (counts.items() >> len ^ collect() > run) == Ok(FrozenList((2, 2)))
+
+
+def test_collection_effect_steps_run_lazily(tmp_path: Path) -> None:
+    path = tmp_path / "input"
+    plan = FrozenList((path,)) >> read_bytes ^ collect()
+    _ = assert_type(plan, Effect[FrozenList[bytes], OSError])
+    _ = path.write_bytes(b"ready")
+    assert (plan > run) == Ok(FrozenList((b"ready",)))
+
+
+def test_collection_step_keeps_required_services() -> None:
+    keys = FrozenList(("DATA_PATH",))
+    config = keys >> variable ^ collect()
+    _ = assert_type(config, Effect[FrozenList[str], Unset, Environment])
+    assert run(config, environment={"DATA_PATH": "root"}) == Ok(
+        FrozenList(("root",))
+    )
+
+
+def test_collections_load_the_stream_runtime_on_first_shift() -> None:
+    script = (
+        "import sys\n"
+        "from std.collections import FrozenList\n"
+        "rows = FrozenList(('1',))\n"
+        "assert 'std.stream' not in sys.modules\n"
+        "assert 'std.effect' not in sys.modules\n"
+        "plan = rows >> int\n"
+        "from std.stream import Stream\n"
+        "assert isinstance(plan, Stream)\n"
+    )
+    assert (command_status((executable, "-c", script)) > run) == Ok(0)

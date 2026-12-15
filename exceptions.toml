@@ -46,8 +46,8 @@ reason = "shell-effect: this is the implementation of incremental fold. The accu
 [[exception]]
 path = "src/std/*.py"
 rule = "unused"
-names = ["Reflected.__rxor__", "_Pipe.__rrshift__", "_PipelineStep.__rrshift__"]
-reason = "interpreter-only: Python dispatches ^ to a consumer's reflected caret and >> to the reflected shift on pipe or a wrapped unary step."
+names = ["Reflected.__rxor__", "_Pipe.__rrshift__", "_PipelineStep.__rrshift__", "_shift_items"]
+reason = "interpreter-only: Python dispatches ^ to a consumer's reflected caret and >> to the reflected shift on pipe or a wrapped unary step. Singledispatch invokes _shift_items for ordered collections."
 
 [[exception]]
 path = "src/std/_scope.py"
@@ -82,6 +82,6 @@ reason = "interpreter-only: Python dispatches the bracketed as_type and as_value
 
 
 [[exception]]
-path = "src/std/codec/__init__.py"
+path = "src/std/**/__init__.py"
 rule = "RUF067"
-reason = "interpreter-only: Python loads the package initializer to resolve std.codec.as_type[T] and std.codec.as_value[T]. Their definitions select the shell backend lazily so importing either format for its field annotations needs only core std."
+reason = "interpreter-only: Python loads the package initializer to resolve std.codec.as_type[T] and std.codec.as_value[T]. Their definitions select the shell backend lazily so importing either format for its field annotations needs only core std. The std package initializer installs the lazy collection operator before collection classes bind it."

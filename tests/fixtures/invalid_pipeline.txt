@@ -1,5 +1,6 @@
 import pytest
 
+from std.collections import FrozenList
 from std.effect import Effect
 from std.result import Ok
 from std.runtime import run
@@ -18,6 +19,7 @@ def invalid_service(needs_database: Effect[int, ValueError, Database]) -> None:
 
 def invalid_step() -> None:
     _ = (1, 2) >> pipe >> parse
+    _ = FrozenList((1, 2)) >> parse
 
 
 if __name__ == "__main__":
