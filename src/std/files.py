@@ -15,7 +15,7 @@ from std.effect import Effect, Ending, IndependentRead, Scope, effect, threaded
 from std.record import record
 from std.result import Err, Ok, Result
 from std.schema import Malformed
-lazy from std.decode import decoded_toml
+lazy from std.codec import decoded_toml
 
 _poll_seconds: Final = 0.05
 
