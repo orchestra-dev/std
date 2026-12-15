@@ -1,13 +1,16 @@
+from asyncio import sleep
 from functools import partial, reduce
 from operator import add
 from os import getuid, process_cpu_count
 from pathlib import Path
 from tempfile import gettempdir
-from typing import Never
+from typing import Final, Never
 
 from std.effect import Effect, Scope, settled, threaded
 from std.files import Held, locked
-from std.result import Err, Ok, raised
+from std.result import Err, Ok, Result, raised, value
+
+_poll_seconds: Final = 0.05
 
 
 def _slot_folder() -> Path:
@@ -47,8 +50,29 @@ def _held(
     return found >> partial(_one_more, slot=slot, wanted=wanted)
 
 
-def held_slots(*, at_most: int | None) -> Effect[int, Never, Scope]:
+def _scanned(
+    folder: Path, *, size: int, wanted: int
+) -> Effect[int, Never, Scope]:
+    slots = (folder / str(index) for index in range(size))
+    return reduce(partial(_held, wanted=wanted), slots, settled(Ok(0)))
+
+
+async def _waited(scan: Effect[int, Never, Scope]) -> Result[int, Never]:
+    while True:
+        found = await scan
+        if value(found):
+            return found
+        await sleep(_poll_seconds)
+
+
+def held_slots(
+    *, at_most: int | None, wait: bool = False
+) -> Effect[int, Never, Scope]:
     folder = _slot_folder()
-    wanted = at_most if at_most is not None else _machine_cores()
-    slots = (folder / str(index) for index in range(_machine_cores()))
-    return reduce(partial(_held, wanted=wanted), slots, _created_folder(folder))
+    size = _machine_cores()
+    scan = _scanned(
+        folder, size=size, wanted=at_most if at_most is not None else size
+    )
+    return _created_folder(folder) >> (
+        Effect(partial(_waited, scan)) if wait else scan
+    )
