@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from errno import EFBIG, EIO
 from functools import partial
 from operator import neg
-from os import mkfifo
+from os import PathLike, mkfifo
 from pathlib import Path
 from resource import RLIMIT_FSIZE, getrlimit, setrlimit
 from secrets import token_hex
@@ -49,7 +49,7 @@ from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import TestClock, run
 from std.schema import Malformed
-from std.stream import streamed
+from std.stream import pipe, streamed
 
 type Ending = Callable[[Path], Effect[object, object]]
 
@@ -76,39 +76,27 @@ def lock_at(
 lock: Final = capability(Lock, type(None))
 
 
-@final
-@record
-class Increment:
-    total: Path
-    amount: int
-
-
 @do
-def acquire_lock(
-    item: Increment, *, wait: bool = True
-) -> Steps[None, Held | OSError, Scope]:
-    yield from locked(item.total.with_suffix(".lock"), wait=wait)
-
-
-@do
-def save_total(item: Increment) -> Steps[int, OSError]:
-    contents = yield from read_bytes(item.total)
-    value = int(contents) + item.amount
-    yield from write_bytes(item.total, str(value).encode())
+def increment(
+    total: str | PathLike[str], *, amount: int = 1
+) -> Steps[int, OSError]:
+    previous = yield from (total >> read_bytes >> int)
+    value = previous + amount
+    yield from (value >> pipe >> str >> str.encode >> write_bytes(total))
     return value
 
 
 def test_two_streams_update_a_total_one_item_at_a_time(tmp_path: Path) -> None:
     total = tmp_path / "total"
     _ = total.write_bytes(b"0")
-    item = Increment(total=total, amount=1)
-    write = lock(acquire_lock)[save_total]
-    left = streamed((item, item)) >> write
-    right = streamed((item, item)) >> write
+    left_items = (total, total)
+    right_items = (total, total)
+    write = lock(locked)[increment]
+    left = left_items >> write
+    right = right_items >> write
     plan = (left + right) ^ collect()
     _ = assert_type(plan, Effect[FrozenList[int], Held | OSError])
     assert total.read_bytes() == b"0"
-    assert not total.with_suffix(".lock").exists()
 
     found = plan > run
     assert isinstance(found, Ok)
@@ -116,18 +104,18 @@ def test_two_streams_update_a_total_one_item_at_a_time(tmp_path: Path) -> None:
     assert total.read_bytes() == b"4"
 
 
-def test_each_update_derives_its_own_lock_path(tmp_path: Path) -> None:
-    first = Increment(total=tmp_path / "first", amount=2)
-    second = Increment(total=tmp_path / "second", amount=5)
-    _ = first.total.write_bytes(b"0")
-    _ = second.total.write_bytes(b"0")
-    path = second.total.with_suffix(".lock")
-    write = lock(partial(acquire_lock, wait=False))[save_total]
-    work = streamed((first, second)) >> write ^ collect()
+def test_each_counter_is_locked_independently(tmp_path: Path) -> None:
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    _ = first.write_bytes(b"0")
+    _ = second.write_bytes(b"0")
+    try_lock = partial(locked, wait=False)
+    write = lock(try_lock)[partial(increment, amount=2)]
+    work = (first, second) >> write ^ collect()
 
-    assert (lock_at(path)[work] > run) == Err(Held(path=path))
-    assert first.total.read_bytes() == b"2"
-    assert second.total.read_bytes() == b"0"
+    assert (lock_at(second)[work] > run) == Err(Held(path=second))
+    assert first.read_bytes() == b"2"
+    assert second.read_bytes() == b"0"
 
 
 def test_separate_stream_locks_allow_both_items_to_be_in_flight(
@@ -145,14 +133,8 @@ def test_separate_stream_locks_allow_both_items_to_be_in_flight(
 
     first = lock_at(tmp_path / "left.lock")
     second = lock_at(tmp_path / "right.lock")
-    left = (
-        streamed((1,))
-        >> first[partial(meet, inside=left_inside, peer=right_inside)]
-    )
-    right = (
-        streamed((2,))
-        >> second[partial(meet, inside=right_inside, peer=left_inside)]
-    )
+    left = (1,) >> first[partial(meet, inside=left_inside, peer=right_inside)]
+    right = (2,) >> second[partial(meet, inside=right_inside, peer=left_inside)]
     result = (left + right ^ collect()).limited(seconds=5) > run
     assert isinstance(result, Ok)
     assert sorted(result.value) == [1, 2]
@@ -165,7 +147,7 @@ def test_item_lock_releases_before_the_next_pipeline_step(
     guard = lock_at(path)
     probe = lock_at(path, wait=False)
 
-    source = streamed((1, 2)) >> guard[neg] >> probe[neg]
+    source = (1, 2) >> guard[neg] >> probe[neg]
     assert (source ^ collect() > run) == Ok((1, 2))
 
 
@@ -174,7 +156,7 @@ def test_whole_stream_lock_releases_when_the_consumer_stops(
 ) -> None:
     path = lock_file(tmp_path)
     guard = lock_at(path)
-    guarded = guard[streamed((1, 2))]
+    guarded = guard[(1, 2) >> pipe]
 
     def probe_while_open(_: int) -> Effect[None, Held | OSError]:
         return probed(path)
@@ -208,8 +190,8 @@ def test_competing_stream_skips_its_step_on_contention(tmp_path: Path) -> None:
         entered_contender.set()
         return value
 
-    owner = streamed((1,)) >> guard[hold]
-    contender = streamed((2,)) >> after_owner >> probe[observed]
+    owner = (1,) >> guard[hold]
+    contender = (2,) >> pipe >> after_owner >> probe[observed]
     result = (owner + contender ^ collect()).limited(seconds=5) > run
     assert result == Err(Held(path=path))
     assert not entered_contender.is_set()
