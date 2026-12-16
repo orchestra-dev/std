@@ -38,7 +38,7 @@ def needed(_: int) -> Effect[int, Never, Value]:
 
 
 def test_provided_reuses_one_service_through_each_subscription() -> None:
-    events: Queue[str] = Queue()
+    events = Queue[str]()
     source = streamed(range(3)) >> needed
     found: Stream[int] = provided_stream(Value.built_by(built(events)), source)
     _ = assert_type(found, Stream[int])
@@ -53,7 +53,7 @@ def test_provided_reuses_one_service_through_each_subscription() -> None:
 
 
 def test_provided_releases_on_early_stop() -> None:
-    events: Queue[str] = Queue()
+    events = Queue[str]()
     source = streamed(range(3)) >> needed
     found: Stream[int] = provided_stream(Value.built_by(built(events)), source)
     assert run(found.taken(1) ^ collect()) == Ok(FrozenList((7,)))
@@ -64,7 +64,7 @@ def test_provided_releases_on_early_stop() -> None:
 
 
 def test_provided_releases_on_cancellation() -> None:
-    events: Queue[str] = Queue()
+    events = Queue[str]()
 
     @stream
     async def delayed() -> AsyncGenerator[Result[int, Never]]:
@@ -86,7 +86,7 @@ def failed() -> Effect[int, str, Scope]:
 
 
 def test_provided_exposes_build_failure_as_stream_failure() -> None:
-    events: Queue[str] = Queue()
+    events = Queue[str]()
 
     def read(value: int) -> Effect[int, Never, Value]:
         events.put_nowait("read")
