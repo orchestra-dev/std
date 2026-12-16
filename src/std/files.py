@@ -17,6 +17,7 @@ from std.effect import Effect, Ending, Scope, effect, threaded
 from std.record import record
 from std.result import Err, Ok, Result
 from std.schema import Malformed
+from std.stream import step
 lazy from std.codec import decode_text, toml
 lazy from std.codec._model import typed_value
 
@@ -133,8 +134,11 @@ def file_kind(path: str | PathLike[str], /) -> Effect[FileKind, OSError]:
     return _stat(Path(path)) >> _kind
 
 
-def read_bytes(path: str | PathLike[str], /) -> Effect[bytes, OSError]:
+def _read_bytes(path: str | PathLike[str], /) -> Effect[bytes, OSError]:
     return threaded(Path(path).read_bytes, catching=OSError)
+
+
+read_bytes: Final = step(_read_bytes)
 
 
 def _append(path: Path, data: bytes) -> None:

@@ -73,13 +73,14 @@ def test_precedence_and_recovery() -> None:
 
 def test_single_inputs_and_reusable_plan(tmp_path: Path) -> None:
     path = tmp_path / "payload"
-    plan = path >> pipe >> read_bytes
+    plan = path >> read_bytes
     _ = assert_type(plan, Effect[bytes, OSError])
     assert isinstance(plan > run, Err)
     _ = path.write_bytes(b"first")
     assert (plan > run) == Ok(b"first")
     _ = path.write_bytes(b"second")
-    assert (str(path) >> pipe >> read_bytes > run) == Ok(b"second")
+    assert (str(path) >> read_bytes > run) == Ok(b"second")
+    assert (path >> pipe >> read_bytes > run) == Ok(b"second")
     assert (plan > run) == Ok(b"second")
     assert (b"data" >> pipe >> len > run) == Ok(4)
 
