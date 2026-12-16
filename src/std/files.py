@@ -8,11 +8,11 @@ from pathlib import Path
 from shutil import rmtree
 from stat import S_ISDIR, S_ISREG
 from tempfile import mkdtemp
-from typing import Final, Never, final
+from typing import Final, Literal, Never, final
 lazy from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, flock
 lazy from os import PathLike
 
-from std._file_publication import publish_bytes
+from std import _file_publication
 from std.effect import Effect, Ending, Scope, effect, threaded
 from std.record import record
 from std.result import Err, Ok, Result
@@ -137,41 +137,38 @@ def read_bytes(path: str | PathLike[str], /) -> Effect[bytes, OSError]:
     return threaded(Path(path).read_bytes, catching=OSError)
 
 
-def write_bytes(
-    path: str | PathLike[str], data: bytes, /
-) -> Effect[None, OSError]:
-    write = partial(Path(path).write_bytes, data)
-    return threaded(write, catching=OSError) >> Ok(None)
-
-
 def _append(path: Path, data: bytes) -> None:
     with path.open("ab", buffering=0) as handle:
         if handle.write(data) != len(data):
             raise OSError(EIO, "short append", path)
 
 
-def append_bytes(
-    path: str | PathLike[str], data: bytes, /
+type WriteMode = Literal["truncate", "append", "exclusive", "replace"]
+
+
+def write_bytes(
+    path: str | PathLike[str], data: bytes, /, *, mode: WriteMode = "truncate"
 ) -> Effect[None, OSError]:
-    return threaded(partial(_append, Path(path), data), catching=OSError)
-
-
-def create_bytes(
-    path: str | PathLike[str], data: bytes, /
-) -> Effect[None, OSError]:
-    return threaded(
-        partial(publish_bytes, Path(path), data, exclusive=True),
-        catching=OSError,
-    )
-
-
-def replace_bytes(
-    path: str | PathLike[str], data: bytes, /
-) -> Effect[None, OSError]:
-    return threaded(
-        partial(publish_bytes, Path(path), data, exclusive=False),
-        catching=OSError,
-    )
+    target = Path(path)
+    match mode:
+        case "truncate":
+            return threaded(
+                partial(target.write_bytes, data), catching=OSError
+            ) >> Ok(None)
+        case "append":
+            return threaded(partial(_append, target, data), catching=OSError)
+        case "exclusive" | "replace":
+            return threaded(
+                partial(
+                    _file_publication.publish_bytes,
+                    target,
+                    data,
+                    exclusive=mode == "exclusive",
+                ),
+                catching=OSError,
+            )
+        case _:
+            raise ValueError(mode)
 
 
 def _decoded_at[T](
