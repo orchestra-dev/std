@@ -1,4 +1,4 @@
-from asyncio import Queue, sleep
+from asyncio import Event, Queue, sleep
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -10,13 +10,14 @@ from resource import RLIMIT_FSIZE, getrlimit, setrlimit
 from secrets import token_hex
 from signal import SIG_IGN, SIGXFSZ, signal
 from tempfile import gettempdir
-from typing import Never, final
+from typing import Never, assert_type, final
 
 import pytest
 
 from std import _subscription
 from std._file_publication import publish_bytes
 from std.capabilities import Provider
+from std.collections import FrozenList
 from std.consumers import collect
 from std.effect import (
     Clock,
@@ -67,6 +68,124 @@ def lock_at(
     path: Path, *, wait: bool = True, shared: bool = False
 ) -> Provider[Lock, Held | OSError]:
     return Provider(Lock.built_by(locked(path, wait=wait, shared=shared)))
+
+
+def increment_total(amount: int, *, total: Path) -> Effect[int, OSError]:
+    def add(contents: bytes) -> int:
+        return int(contents) + amount
+
+    def save(value: int) -> Effect[int, OSError]:
+        return write_bytes(total, str(value).encode()) >> Ok(value)
+
+    return total >> read_bytes >> add >> save
+
+
+def test_two_streams_update_a_total_one_item_at_a_time(tmp_path: Path) -> None:
+    total = tmp_path / "total"
+    _ = total.write_bytes(b"0")
+    path = lock_file(tmp_path)
+    guard = lock_at(path)
+    save_total = partial(increment_total, total=total)
+    left = streamed((1, 1)) >> guard[save_total]
+    right = streamed((1, 1)) >> guard[save_total]
+    plan = (left + right) ^ collect()
+    _ = assert_type(plan, Effect[FrozenList[int], Held | OSError])
+    assert total.read_bytes() == b"0"
+    assert not path.exists()
+
+    found = plan > run
+    assert isinstance(found, Ok)
+    assert sorted(found.value) == [1, 2, 3, 4]
+    assert total.read_bytes() == b"4"
+
+
+def test_separate_stream_locks_allow_both_items_to_be_in_flight(
+    tmp_path: Path,
+) -> None:
+    left_inside, right_inside = Event(), Event()
+
+    @effect
+    async def meet(
+        value: int, *, inside: Event, peer: Event
+    ) -> Result[int, Never]:
+        inside.set()
+        _ = await peer.wait()
+        return Ok(value)
+
+    first = lock_at(tmp_path / "left.lock")
+    second = lock_at(tmp_path / "right.lock")
+    left = (
+        streamed((1,))
+        >> first[partial(meet, inside=left_inside, peer=right_inside)]
+    )
+    right = (
+        streamed((2,))
+        >> second[partial(meet, inside=right_inside, peer=left_inside)]
+    )
+    result = (left + right ^ collect()).limited(seconds=5) > run
+    assert isinstance(result, Ok)
+    assert sorted(result.value) == [1, 2]
+
+
+def test_item_lock_releases_before_the_next_pipeline_step(
+    tmp_path: Path,
+) -> None:
+    path = lock_file(tmp_path)
+    guard = lock_at(path)
+    probe = lock_at(path, wait=False)
+
+    def unchanged(value: int) -> int:
+        return value
+
+    source = streamed((1, 2)) >> guard[unchanged] >> probe[unchanged]
+    assert (source ^ collect() > run) == Ok((1, 2))
+
+
+def test_whole_stream_lock_releases_when_the_consumer_stops(
+    tmp_path: Path,
+) -> None:
+    path = lock_file(tmp_path)
+    guard = lock_at(path)
+    guarded = guard[streamed((1, 2))]
+
+    def probe_while_open(_: int) -> Effect[None, Held | OSError]:
+        return probed(path)
+
+    assert (guarded >> probe_while_open ^ collect() > run) == Err(
+        Held(path=path)
+    )
+    assert (guarded.taken(1) ^ collect() > run) == Ok((1,))
+    assert (probed(path) > run) == Ok(None)
+
+
+def test_competing_stream_skips_its_step_on_contention(tmp_path: Path) -> None:
+    path = lock_file(tmp_path)
+    inside = Event()
+    entered_contender = Event()
+    guard = lock_at(path)
+    probe = lock_at(path, wait=False)
+
+    @effect
+    async def hold(value: int) -> Result[int, Never]:
+        inside.set()
+        _ = await Event().wait()
+        return Ok(value)
+
+    @effect
+    async def after_owner(value: int) -> Result[int, Never]:
+        _ = await inside.wait()
+        return Ok(value)
+
+    def observed(value: int) -> int:
+        entered_contender.set()
+        return value
+
+    owner = streamed((1,)) >> guard[hold]
+    contender = streamed((2,)) >> after_owner >> probe[observed]
+    result = (owner + contender ^ collect()).limited(seconds=5) > run
+    assert result == Err(Held(path=path))
+    assert not entered_contender.is_set()
+    assert (probed(path) > run) == Ok(None)
 
 
 def probed(path: Path) -> Effect[None, Held | OSError]:

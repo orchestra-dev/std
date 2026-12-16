@@ -42,9 +42,19 @@ class Provider[I, E = Never, R = Never]:
     ) -> Effect[B, E | F, R | Rest]: ...
 
     @overload
+    def __getitem__[B, F](
+        self, body: Stream[B, F], /
+    ) -> Stream[B, E | F, R]: ...
+
+    @overload
     def __getitem__[B, F, Rest = Never](
         self, body: Stream[B, F, I | Rest], /
     ) -> Stream[B, E | F, R | Rest]: ...
+
+    @overload
+    def __getitem__[A, B, F = Never](
+        self, body: Callable[[A], _Work[B, F, Never]], /
+    ) -> PipelineStep[A, Effect[B, E | F, R]]: ...
 
     @overload
     def __getitem__[A, B, F = Never, Rest = Never](
