@@ -9,7 +9,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import command_status
 from std.consumers import Empty, collect, maximum
 from std.effect import Effect, Environment, Unset, settled, variable
-from std.files import read_bytes, temp_directory
+from std.files import read_bytes, temp_directory, write_bytes
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import run
@@ -83,6 +83,24 @@ def test_single_inputs_and_reusable_plan(tmp_path: Path) -> None:
     assert (path >> pipe >> read_bytes > run) == Ok(b"second")
     assert (plan > run) == Ok(b"second")
     assert (b"data" >> pipe >> len > run) == Ok(4)
+
+
+def test_write_bytes_accepts_raw_and_upstream_bytes(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    snapshot = tmp_path / "snapshot"
+    publish = write_bytes(snapshot, mode="replace")
+    copy = source >> read_bytes >> publish
+    _ = assert_type(copy, Effect[None, OSError])
+    assert isinstance(copy > run, Err)
+    assert not snapshot.exists()
+    _ = source.write_bytes(b"updated")
+    assert (copy > run) == Ok(None)
+    assert snapshot.read_bytes() == b"updated"
+    clear = b"" >> publish
+    _ = assert_type(clear, Effect[None, OSError])
+    assert snapshot.read_bytes() == b"updated"
+    assert (clear > run) == Ok(None)
+    assert snapshot.read_bytes() == b""
 
 
 @final

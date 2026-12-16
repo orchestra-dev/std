@@ -8,7 +8,7 @@ from pathlib import Path
 from shutil import rmtree
 from stat import S_ISDIR, S_ISREG
 from tempfile import mkdtemp
-from typing import Final, Literal, Never, assert_never, final
+from typing import Final, Literal, Never, assert_never, final, overload
 lazy from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, flock
 lazy from os import PathLike
 
@@ -17,7 +17,7 @@ from std.effect import Effect, Ending, Scope, effect, threaded
 from std.record import record
 from std.result import Err, Ok, Result
 from std.schema import Malformed
-from std.stream import step
+from std.stream import PipelineStep, step
 lazy from std.codec import decode_text, toml
 lazy from std.codec._model import typed_value
 
@@ -150,10 +150,9 @@ def _append(path: Path, data: bytes) -> None:
 type WriteMode = Literal["truncate", "append", "exclusive", "replace"]
 
 
-def write_bytes(
-    path: str | PathLike[str], data: bytes, /, *, mode: WriteMode = "truncate"
+def _write_bytes(
+    target: Path, data: bytes, /, *, mode: WriteMode
 ) -> Effect[None, OSError]:
-    target = Path(path)
     match mode:
         case "truncate":
             return threaded(
@@ -173,6 +172,34 @@ def write_bytes(
             )
         case _:
             assert_never(mode)
+
+
+_NO_DATA: Final = sentinel("_NO_DATA")
+
+
+@overload
+def write_bytes(
+    path: str | PathLike[str], /, *, mode: WriteMode = "truncate"
+) -> PipelineStep[bytes, Effect[None, OSError]]: ...
+
+
+@overload
+def write_bytes(
+    path: str | PathLike[str], data: bytes, /, *, mode: WriteMode = "truncate"
+) -> Effect[None, OSError]: ...
+
+
+def write_bytes(
+    path: str | PathLike[str],
+    data: bytes | _NO_DATA = _NO_DATA,
+    /,
+    *,
+    mode: WriteMode = "truncate",
+) -> PipelineStep[bytes, Effect[None, OSError]] | Effect[None, OSError]:
+    target = Path(path)
+    if data is _NO_DATA:
+        return step(partial(_write_bytes, target, mode=mode))
+    return _write_bytes(target, data, mode=mode)
 
 
 def _decoded_at[T](
