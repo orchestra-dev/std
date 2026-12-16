@@ -340,12 +340,12 @@ def test_byte_operations_report_missing_parent(
 
 def size_limited_write(path: Path, mode: WriteMode) -> int | None:
     previous_signal = signal(SIGXFSZ, SIG_IGN)
-    limits = getrlimit(RLIMIT_FSIZE)
+    soft_limit, hard_limit = getrlimit(RLIMIT_FSIZE)
     try:
-        setrlimit(RLIMIT_FSIZE, (3, limits[1]))
+        setrlimit(RLIMIT_FSIZE, (3, hard_limit))
         result = run(write_bytes(path, b"123456", mode=mode), core_limit=1)
     finally:
-        setrlimit(RLIMIT_FSIZE, limits)
+        setrlimit(RLIMIT_FSIZE, (soft_limit, hard_limit))
         _ = signal(SIGXFSZ, previous_signal)
     assert isinstance(result, Err)
     return result.error.errno
