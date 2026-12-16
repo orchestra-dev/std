@@ -3,8 +3,8 @@ from functools import partial
 from typing import Final, Never, cast, final, overload
 lazy from collections.abc import Callable, Generator, Sequence
 
+from std import _bindings, _subscription
 from std.effect import (
-    CapabilityRequest,
     Effect,
     Provides,
     Scope,
@@ -13,7 +13,7 @@ from std.effect import (
 )
 from std.record import stateful
 from std.result import Ok, Result
-from std.stream import PipelineStep, Stream, provided_stream, step
+from std.stream import PipelineStep, Stream, step
 
 type _Work[T, E, R] = Effect[T, E, R] | Result[T, E] | T
 
@@ -30,6 +30,11 @@ class Provider[I, E = Never, R = Never]:
 
     def __init__(self, services: Provides[I, E, R], /) -> None:
         self._services: Final = services
+
+    @overload
+    def __getitem__[B, F](
+        self, body: Effect[B, F], /
+    ) -> Effect[B, E | F, R]: ...
 
     @overload
     def __getitem__[B, F, Rest = Never](
@@ -61,7 +66,13 @@ class Provider[I, E = Never, R = Never]:
             case Effect():
                 return self._services.provide(body)
             case Stream():
-                return provided_stream(self._services, body)
+                return Stream(
+                    partial(
+                        _subscription.managed,
+                        body.subscribed,
+                        around=self._services.provide,
+                    )
+                )
             case _:
 
                 def bound(value: A) -> Effect[B, E | F, R | Rest]:
@@ -96,21 +107,35 @@ class _Derived[A, I, E, R]:
 
 @final
 class Capability[T, I]:
-    __slots__: Sequence[str] = ("_request",)
+    __slots__: Sequence[str] = ("_shape", "_tag")
 
     def __init__(self, tag: type[I], shape: type[T], /) -> None:
-        self._request: Final = CapabilityRequest(tag, shape)
+        self._tag: Final = tag
+        self._shape: Final = shape
+
+    @property
+    def _effect(self) -> Effect[T, Never, I]:
+        return Effect(
+            partial(_bindings.requested, self._tag, shape=self._shape)
+        )
+
+    def _built_by[E, Rest = Never](
+        self, build: Effect[T, E, Scope | Rest]
+    ) -> Provides[I, E, Rest]:
+        return Provides(
+            _bindings.Build(tag=self._tag, build=build, shape=self._shape)
+        )
 
     def __iter__(self) -> Generator[Effect[T, Never, I], None, T]:
-        return iter(self._request.effect)
+        return iter(self._effect)
 
     def __rshift__[B, E = Never, R = Never](
         self, following: Callable[[T], _Work[B, E, R]], /
     ) -> Effect[B, E, I | R]:
-        return self._request.effect >> following
+        return self._effect >> following
 
     def _fixed(self, value: T, /) -> Provides[I]:
-        return self._request.built_by(settled(Ok(value)))
+        return self._built_by(settled(Ok(value)))
 
     def provides(self, value: T, /) -> Provider[I]:
         return Provider(self._fixed(value))
@@ -129,7 +154,7 @@ class Capability[T, I]:
             build: Effect[T, Never, Scope] = entered(
                 partial(resource, *args, **kwargs), catching=()
             )
-            return Provider(self._request.built_by(build))
+            return Provider(self._built_by(build))
 
         return configure
 
@@ -161,7 +186,7 @@ class Capability[T, I]:
 
         def bind(source: A) -> Provides[I, E, R]:
             build: Effect[T, E, Scope | R] = _plan(source, derive)
-            return self._request.built_by(build)
+            return self._built_by(build)
 
         return _Derived(bind=bind)
 

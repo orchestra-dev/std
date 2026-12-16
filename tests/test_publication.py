@@ -2,7 +2,7 @@ from errno import ELOOP
 from pathlib import Path
 from typing import Never
 
-from std.effect import Effect, scoped, settled
+from std.effect import Effect, settled
 from std.files import file_kind
 from std.result import Err, Ok
 from std.runtime import run
@@ -33,7 +33,7 @@ def refused(_: Path) -> Effect[None, str]:
 
 def test_the_staged_directory_becomes_the_target(tmp_path: Path) -> None:
     target = tmp_path / "tool"
-    assert run(scoped(staged_install(target, installed))) == Ok(None)
+    assert run(staged_install(target, installed)) == Ok(None)
     assert target.is_dir()
     assert list(tmp_path.iterdir()) == [target]
 
@@ -43,7 +43,7 @@ def test_a_failed_install_cleans_the_stage_without_publishing(
 ) -> None:
     target = tmp_path / "tool"
     target.mkdir()
-    assert run(scoped(staged_install(target, refused))) == Err("install failed")
+    assert run(staged_install(target, refused)) == Err("install failed")
     assert list(tmp_path.iterdir()) == [target]
 
 

@@ -4,6 +4,11 @@ from functools import partial
 from typing import Final, Never, Protocol, assert_type, final
 lazy from collections.abc import Generator
 
+import std.capabilities
+import std.command
+import std.effect
+import std.runtime
+import std.stream
 from std.capabilities import capability
 from std.collections import FrozenList
 from std.consumers import collect
@@ -296,3 +301,12 @@ def test_managed_provider_wraps_a_stream_subscription() -> None:
     assert opened.get_nowait() == released.get_nowait() == Discount(cents=5)
     assert opened.empty()
     assert released.empty()
+
+
+def test_scope_and_provider_internals_are_absent_from_public_modules() -> None:
+    for module in (std.effect, std.stream, std.runtime, std.command, std.capabilities):
+        assert not {
+            "scoped",
+            "provided_stream",
+            "CapabilityRequest",
+        }.intersection(vars(module))

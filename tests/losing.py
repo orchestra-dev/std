@@ -4,6 +4,7 @@ from pathlib import Path
 from sys import argv, stdout
 from typing import Final, Never, final
 
+from std import _subscription
 from std.codec import as_value, json
 from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import (
@@ -15,7 +16,6 @@ from std.effect import (
     collected,
     do,
     each,
-    scoped,
     settled,
 )
 from std.record import record
@@ -191,7 +191,7 @@ def cancelled(folder: Path) -> tuple[Lost, bool]:
     first = call(0, journal=folder / "held")
     second = call(1, journal=folder / "held")
     flow = lost(
-        scoped(cancelled_after_start(second)),
+        _subscription.effect_scope(cancelled_after_start(second)),
         first=settled(Ok(first)) >> held,
         given=first,
     )

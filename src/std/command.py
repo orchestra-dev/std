@@ -1,24 +1,23 @@
 from asyncio import create_subprocess_exec
-from asyncio.subprocess import DEVNULL, PIPE
+from asyncio.subprocess import DEVNULL, PIPE, Process
 from contextlib import AsyncExitStack, asynccontextmanager
 from functools import partial
 from tempfile import TemporaryFile
-from typing import Final, cast, final
-lazy from asyncio.subprocess import Process
+from typing import IO, Final, cast, final
 lazy from collections.abc import AsyncGenerator, Mapping, Sequence
 lazy from pathlib import Path
-lazy from typing import IO
 
 from anyio import EndOfStream, open_process
 lazy import anyio.abc
 
 from std._line_framing import framed
 from std._scope import finalized
+from std.capabilities import Provider
 from std.collections import FrozenList
-from std.effect import Effect, Scope, catching, effect, entered
+from std.effect import Effect, Scope, Service, catching, effect, entered
 from std.record import record
 from std.result import Err, Result, failing
-from std.stream import Stream, scoped, stream, streamed
+from std.stream import Stream, stream, streamed
 
 _line_limit: Final = 1 << 20
 
@@ -216,6 +215,10 @@ async def _lines(
         yield _failed(errors, argv, status=status)
 
 
+@final
+class _ErrorOutput(Service[IO[bytes]]): ...
+
+
 def command_lines(
     argv: Sequence[str],
     /,
@@ -225,7 +228,8 @@ def command_lines(
 ) -> Stream[str, CommandFailed | LineTooLong | OSError]:
     errors = entered(TemporaryFile, catching=OSError)
     lines = partial(_lines, argv=argv, cwd=cwd, env=env)
-    return scoped(streamed(errors) >> lines)
+    with_errors = Provider(_ErrorOutput.built_by(errors))
+    return with_errors[streamed(_ErrorOutput.need()) >> lines]
 
 
 @effect(failing=CommandFailed)
@@ -236,6 +240,10 @@ async def _logged_status(
     if status != 0:
         return CommandFailed(argv=FrozenList(argv), status=status, stderr="")
     return None
+
+
+@final
+class _LoggedChild(Service[Process]): ...
 
 
 def command_logged(
@@ -260,4 +268,5 @@ def command_logged(
         )
 
     opened = entered(partial(log.open, "ab"), catching=OSError)
-    return scoped(opened >> launch >> partial(_logged_status, argv=argv))
+    with_child = Provider(_LoggedChild.built_by(opened >> launch))
+    return with_child[_LoggedChild.need() >> partial(_logged_status, argv=argv)]

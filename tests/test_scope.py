@@ -8,6 +8,7 @@ lazy from types import TracebackType
 import pytest
 from hypothesis import given, strategies
 
+from std import _subscription
 from std.collections import FrozenList, FrozenOrderedSet
 from std.effect import (
     Effect,
@@ -18,7 +19,6 @@ from std.effect import (
     collected,
     effect,
     entered,
-    scoped,
 )
 from std.record import error, record, stateful
 from std.result import Defect, Err, FailureError, Ok, Result
@@ -149,7 +149,9 @@ def histories(
 ) -> Effect[Closed, Never]:
     waiters = (answered(history, slot) for slot in slots)
     opening = opened_in(order).forked()
-    return scoped(opening >> scoped(collected(waiters)).exited())
+    return _subscription.effect_scope(
+        opening >> _subscription.effect_scope(collected(waiters)).exited()
+    )
 
 
 def received(slot: Slot) -> Exit[int, int | TimedOut]:
@@ -222,7 +224,9 @@ def test_a_cancelled_acquisition_ends_with_its_caller() -> None:
     )
     slot = Slot(index=0, case=case, opened=Event())
     history = History(owned=Queue(), released=Queue())
-    closing = scoped(waited(history, slot)).limited(seconds=1)
+    closing = _subscription.effect_scope(waited(history, slot)).limited(
+        seconds=1
+    )
     opening = opened_after(slot, seconds=2)
     assert (
         run(closing & opening, clock=TestClock()),
@@ -239,7 +243,7 @@ def test_a_defect_during_acquisition_reaches_its_caller() -> None:
     slot.opened.set()
     history = History(owned=Queue(), released=Queue())
     found = crashing(slot).released(by=partial(let_go, history, fails=False))
-    assert run(scoped(found).exited()) == Ok(
+    assert run(_subscription.effect_scope(found).exited()) == Ok(
         Defect(exception=AcquireCrashedError(index=0))
     )
     assert drained(history.released) == FrozenList()
@@ -253,7 +257,7 @@ def test_a_scope_keeps_a_failed_result_alongside_a_release_failure() -> None:
     slot.opened.set()
     history = History(owned=Queue(), released=Queue())
     found = held(history, slot) >> Err("body")
-    match run(scoped(found).exited()).value:
+    match run(_subscription.effect_scope(found).exited()).value:
         case Defect(exception=ExceptionGroup() as failure):
             assert failure.exceptions == (
                 FailureError(error="body"),
@@ -302,7 +306,11 @@ def test_a_scope_keeps_release_failures_across_entered_managers() -> None:
     second = entered(
         partial(suppress_release_failure, seen), catching=OSError
     ).released(by=propagate_release_failure)
-    match run(scoped(first >> second >> held(history, slot)).exited()).value:
+    match run(
+        _subscription.effect_scope(
+            first >> second >> held(history, slot)
+        ).exited()
+    ).value:
         case Defect(exception=ExceptionGroup() as failure):
             assert failure.exceptions == (
                 ReleaseFailedError(index=1),
@@ -334,7 +342,7 @@ def test_a_scope_reports_a_suppressed_release_failure(
     history = History(owned=Queue(), released=Queue())
     seen = Queue[ReleaseFailedError]()
     outside = entered(partial(suppress_release_failure, seen), catching=OSError)
-    found = scoped(outside >> held(history, slot) >> body)
+    found = _subscription.effect_scope(outside >> held(history, slot) >> body)
     match run(found.exited()).value:
         case Defect(exception=ExceptionGroup() as failure):
             assert failure.exceptions == failures
@@ -354,14 +362,14 @@ def test_a_scope_keeps_a_body_exception_when_its_release_suppresses_it() -> (
     slot = Slot(index=0, case=case, opened=Event())
     slot.opened.set()
     outside = entered(partial(suppress, AcquireCrashedError), catching=OSError)
-    assert run(scoped(outside >> crashing(slot)).exited()) == Ok(
-        Defect(exception=AcquireCrashedError(index=0))
-    )
+    assert run(
+        _subscription.effect_scope(outside >> crashing(slot)).exited()
+    ) == Ok(Defect(exception=AcquireCrashedError(index=0)))
 
 
 def test_a_scope_keeps_a_body_failure_when_its_release_suppresses_it() -> None:
     outside = entered(partial(suppress, Exception), catching=OSError)
-    assert run(scoped(outside >> Err("body"))) == Err("body")
+    assert run(outside >> Err("body")) == Err("body")
 
 
 @final
@@ -392,7 +400,7 @@ def test_a_scope_passes_the_original_release_exception_to_outer_managers() -> (
     seen = Queue[object]()
     outside = entered(partial(suppress_stop, seen), catching=OSError)
     inside = entered(StopOnRelease, catching=OSError)
-    match run(scoped(outside >> inside).exited()).value:
+    match run(_subscription.effect_scope(outside >> inside).exited()).value:
         case Defect(exception=ExceptionGroup() as failure):
             assert failure.exceptions == (seen.get_nowait(),)
         case other:

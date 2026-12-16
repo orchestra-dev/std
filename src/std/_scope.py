@@ -206,6 +206,12 @@ async def within[T, E](
         return await found
 
 
+def scope_work[T, E](
+    found: Awaitable[Result[T, E]],
+) -> Callable[[], Awaitable[Result[T, E]]]:
+    return partial(released_after, partial(within, found=found))
+
+
 async def ran[T, E](found: Awaitable[Result[T, E]]) -> Result[T, E]:
     return await found
 

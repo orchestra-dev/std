@@ -2,8 +2,8 @@ from collections.abc import AsyncIterator, Callable
 from types import NoneType
 from typing import Protocol, Self, final, overload
 
+from std import _subscription
 from std._consume import Collect, FindWhere
-from std._subscription import consumed
 from std.effect import Effect
 from std.record import record, stateful
 from std.result import Err, Ok, Result, outcome
@@ -74,7 +74,9 @@ class Fold[A, T]:
     def __rxor__[E, R](
         self, source: Stream[T, E, R] | Effect[T, E, R], /
     ) -> Effect[A, E, R]:
-        return consumed(streamed(source).subscribed, by=self._reduce)
+        return _subscription.consumed(
+            streamed(source).subscribed, by=self._reduce
+        )
 
     async def _reduce[E](
         self, items: AsyncIterator[Result[T, E]], /

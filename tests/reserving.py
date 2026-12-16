@@ -2,12 +2,12 @@ from asyncio import Event, sleep
 from sys import argv, stdout
 from typing import Never, final
 
+from std import _subscription
 from std.collections import FrozenList
 from std.effect import Effect, Scope, Steps, TimedOut, collected, do, effect
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import TestClock, reserved_cores, run
-from std.stream import scoped
 
 
 @final
@@ -36,10 +36,12 @@ def two_leases() -> Steps[tuple[int, int], Never, Scope]:
 
 @do
 def after_failure_and_cancel() -> Steps[int, Never]:
-    _ = yield from scoped(reserved_cores() >> Err("broken")) | Ok(None)
-    cancelled = scoped(reserved_cores() >> waited_forever())
+    _ = yield from _subscription.effect_scope(
+        reserved_cores() >> Err("broken")
+    ) | Ok(None)
+    cancelled = _subscription.effect_scope(reserved_cores() >> waited_forever())
     _ = yield from cancelled.limited(seconds=0.1) | Ok(None)
-    return (yield from scoped(reserved_cores()))
+    return (yield from _subscription.effect_scope(reserved_cores()))
 
 
 @do
@@ -66,8 +68,10 @@ async def after_acquisition(ready: Event) -> Result[None, Never]:
 def any_slot() -> Steps[tuple[None, int], TimedOut, Scope]:
     _ = yield from reserved_cores(at_most=15)
     ready = Event()
-    holding = scoped(reserved_cores(at_most=1) >> holding_last_slot(ready))
-    waiting = scoped(
+    holding = _subscription.effect_scope(
+        reserved_cores(at_most=1) >> holding_last_slot(ready)
+    )
+    waiting = _subscription.effect_scope(
         after_acquisition(ready) >> reserved_cores(at_most=4, wait=True)
     )
     return (yield from (holding & waiting).limited(seconds=1))
@@ -83,25 +87,29 @@ def blocked_waiter() -> Steps[int, TimedOut, Scope]:
 
 @do
 def after_waiter_cancelled() -> Steps[tuple[TimedOut | int, int], TimedOut]:
-    expired = yield from scoped(blocked_waiter()).merged()
-    available = yield from scoped(reserved_cores(wait=True)).limited(seconds=1)
+    expired = yield from _subscription.effect_scope(blocked_waiter()).merged()
+    available = yield from _subscription.effect_scope(
+        reserved_cores(wait=True)
+    ).limited(seconds=1)
     return expired, available
 
 
 def scenario_named(name: str) -> Effect[object, object]:
     match name:
         case "any-slot":
-            return scoped(any_slot())
+            return _subscription.effect_scope(any_slot())
         case "cancelled-waiter":
             return after_waiter_cancelled()
         case "two-leases":
-            return scoped(two_leases())
+            return _subscription.effect_scope(two_leases())
         case "reservation-defect":
-            return scoped(reserved_cores(at_most=1)).exited()
+            return _subscription.effect_scope(
+                reserved_cores(at_most=1)
+            ).exited()
         case "after-failure-and-cancel":
             return after_failure_and_cancel()
         case _:
-            return scoped(all_held())
+            return _subscription.effect_scope(all_held())
 
 
 if __name__ == "__main__":

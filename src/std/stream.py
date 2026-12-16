@@ -1,4 +1,4 @@
-from asyncio import CancelledError, Event, get_running_loop, sleep
+from asyncio import get_running_loop, sleep
 from contextlib import (
     AbstractAsyncContextManager,
     AsyncExitStack,
@@ -23,14 +23,13 @@ lazy from collections.abc import (
 lazy from io import TextIOWrapper
 lazy from os import PathLike
 
-from anyio import BrokenResourceError, EndOfStream
 lazy from _typeshed import DataclassInstance
 lazy from anyio.streams.memory import (
     MemoryObjectReceiveStream,
     MemoryObjectSendStream,
 )
 
-import std.effect
+from std import _subscription
 from std._consume import (
     Collect,
     FindWhere,
@@ -44,13 +43,10 @@ from std._scope import (
     no_attributes,
     task_group,
 )
-from std._subscription import consumed
 from std.collections import FrozenList, OrderedCollection
 from std.effect import (
     Attribute,
     Effect,
-    Provides,
-    Scope,
     TimedOut,
     Tracer,
     entered,
@@ -67,7 +63,6 @@ type _Step[A, T, E, R] = (
 type _Each[A, X, U, F] = Callable[
     [Effect[A, X]], Effect[_Joining[U, F] | U, F, object]
 ]
-type _Around[E] = Callable[[Effect[None, E, object]], Effect[object, E, object]]
 
 type _Reads[T, E, R] = Callable[[], Iterator[Effect[T, E, R]]]
 
@@ -85,7 +80,7 @@ class Stream[T, E = Never, R = Never]:
     def subscribed(
         self,
     ) -> AbstractAsyncContextManager[AsyncIterator[Result[T, E]]]:
-        return _around(self._subscription)
+        return _subscription.managed(self._subscription)
 
     @overload
     def __xor__(self, finish: Collect, /) -> Effect[FrozenList[T], E, R]: ...
@@ -100,9 +95,13 @@ class Stream[T, E = Never, R = Never]:
     ) -> NotImplementedType | Effect[object, object, object]:
         match finish:
             case Collect():
-                return consumed(self._subscription, by=materialized)
+                return _subscription.consumed(
+                    self._subscription, by=materialized
+                )
             case FindWhere():
-                return consumed(self._subscription, by=finish.matching)
+                return _subscription.consumed(
+                    self._subscription, by=finish.matching
+                )
             case _:
                 return NotImplemented
 
@@ -209,7 +208,9 @@ class Stream[T, E = Never, R = Never]:
         ) -> Effect[None, E, object]:
             return work.ensuring(cleanup)
 
-        return Stream(partial(_around, self._subscription, around=ensured))
+        return Stream(
+            partial(_subscription.managed, self._subscription, around=ensured)
+        )
 
     def traced(
         self,
@@ -223,7 +224,11 @@ class Stream[T, E = Never, R = Never]:
         ) -> Effect[None, E, object]:
             return work.traced(name, attributes=attributes)
 
-        return Stream(partial(_around, self._subscription, around=traced_work))
+        return Stream(
+            partial(
+                _subscription.managed, self._subscription, around=traced_work
+            )
+        )
 
     def _filtered[U, F](
         self,
@@ -703,7 +708,7 @@ async def _limited_stream[T, E](
     subscription: Subscription[T, E], *, seconds: float
 ) -> AsyncGenerator[AsyncIterator[Result[T, E | TimedOut]]]:
     async with (
-        _around(subscription) as items,
+        _subscription.managed(subscription) as items,
         aclosing(_limited(items, seconds=seconds)) as limited,
     ):
         yield limited
@@ -724,160 +729,6 @@ async def _limited[T, E](
         yield item
         if isinstance(item, Err):
             return
-
-
-async def _supply[T, E](
-    subscription: Subscription[T, E],
-    *,
-    requests: MemoryObjectReceiveStream[None],
-    supply: MemoryObjectSendStream[Result[T, E]],
-) -> Result[None, E]:
-    if await anext(requests, _ended) is _ended:
-        return Ok(None)
-    async with subscription() as items:
-        async for item in items:
-            await supply.send(item)
-            if isinstance(item, Err):
-                return Err(item.error)
-            if await anext(requests, _ended) is _ended:
-                break
-    return Ok(None)
-
-
-async def _serve[T, E](
-    subscription: Subscription[T, E],
-    *,
-    around: _Around[E] | None,
-    requests: MemoryObjectReceiveStream[None],
-    supply: MemoryObjectSendStream[Result[T, E]],
-) -> None:
-    with requests, supply:
-        started = Event()
-
-        async def work() -> Result[None, E]:
-            started.set()
-            return await _supply(subscription, requests=requests, supply=supply)
-
-        if around is None:
-            _ = await work()
-        else:
-            result = await around(Effect(work))
-            if (
-                isinstance(result, Err)
-                and not started.is_set()
-                and await anext(requests, _ended) is not _ended
-            ):
-                await supply.send(Err(result.error))
-
-
-async def _requested[T, E](
-    supply: MemoryObjectReceiveStream[Result[T, E]],
-    *,
-    request: MemoryObjectSendStream[None],
-    pending: Event,
-) -> AsyncGenerator[Result[T, E]]:
-    try:
-        while True:
-            await request.send(None)
-            item = await supply.receive()
-            yield item
-            if isinstance(item, Err):
-                return
-    except BrokenResourceError, EndOfStream:
-        return
-    except CancelledError:
-        pending.set()
-        raise
-
-
-@asynccontextmanager
-async def _around[T, E](
-    subscription: Subscription[T, E], *, around: _Around[E] | None = None
-) -> AsyncGenerator[AsyncIterator[Result[T, E]]]:
-    request_channel: tuple[
-        MemoryObjectSendStream[None], MemoryObjectReceiveStream[None]
-    ] = memory_channel()
-    request, requests = request_channel
-    channel: tuple[
-        MemoryObjectSendStream[Result[T, E]],
-        MemoryObjectReceiveStream[Result[T, E]],
-    ] = memory_channel()
-    send, receive = channel
-    with request, requests, send, receive:
-        async with task_group() as group:
-            _ = group.start_soon(
-                partial(
-                    _serve,
-                    subscription,
-                    around=around,
-                    requests=requests,
-                    supply=send,
-                )
-            )
-            pending = Event()
-            async with aclosing(
-                _requested(receive, request=request, pending=pending)
-            ) as items:
-                try:
-                    yield items
-                finally:
-                    request.close()
-                    if pending.is_set():
-                        group.cancel()
-
-
-@overload
-def provided_stream[I, T, S](
-    provider: Provides[I, Never, S], found: Stream[T, Never, I], /
-) -> Stream[T, Never, S]: ...
-
-
-@overload
-def provided_stream[I, T, E, F, S](
-    provider: Provides[I, F, S], found: Stream[T, E, I], /
-) -> Stream[T, E | F, S]: ...
-
-
-@overload
-def provided_stream[I, T, S, Rest = Never](
-    provider: Provides[I, Never, S], found: Stream[T, Never, I | Rest], /
-) -> Stream[T, Never, S | Rest]: ...
-
-
-@overload
-def provided_stream[I, T, E = Never, F = Never, S = Never, Rest = Never](
-    provider: Provides[I, F, S], found: Stream[T, E, I | Rest], /
-) -> Stream[T, E | F, S | Rest]: ...
-
-
-def provided_stream[I, T, E, F, S, Rest](
-    provider: Provides[I, F, S], found: Stream[T, E, I | Rest], /
-) -> Stream[T, E | F, S | Rest]:
-    return Stream(partial(_around, found.subscribed, around=provider.provide))
-
-
-@overload
-def scoped[T, E, Rest = Never](
-    found: Stream[T, E, Scope | Rest],
-) -> Stream[T, E, Rest]: ...
-
-
-@overload
-def scoped[T, E, Rest = Never](
-    found: Effect[T, E, Scope | Rest],
-) -> Effect[T, E, Rest]: ...
-
-
-def scoped[T, E, Rest](
-    found: Stream[T, E, Scope | Rest] | Effect[T, E, Scope | Rest],
-) -> Stream[T, E, Rest] | Effect[T, E, Rest]:
-    match found:
-        case Stream():
-            return Stream(
-                partial(_around, found.subscribed, around=std.effect.scoped)
-            )
-        case _:
-            return std.effect.scoped(found)
 
 
 async def _offer[T, E](
@@ -934,4 +785,4 @@ def file_lines(
 ) -> Stream[str, OSError]:
     opened = entered(partial(open, path, encoding="utf-8"), catching=OSError)
     blocks = streamed(opened) >> partial(_blocks, block_size=block_size)
-    return scoped(blocks) >> _unterminated
+    return Stream(_subscription.in_scope(blocks.subscribed)) >> _unterminated

@@ -32,6 +32,7 @@ lazy from collections.abc import (
 import pytest
 from anyio import create_task_group
 
+from std import _subscription
 from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import (
     Cancelled,
@@ -54,7 +55,6 @@ from std.effect import (
     effect,
     entered,
     partitioned,
-    scoped,
     settled,
     threaded,
     variable,
@@ -1505,7 +1505,7 @@ def two_resources(journal: Journal) -> Steps[str, str, Scope]:
 
 def test_scoped_releases_in_reverse_order_once_the_work_succeeds() -> None:
     journal: Journal = Queue()
-    assert (run(scoped(two_resources(journal))), read(journal)) == (
+    assert (run(two_resources(journal)), read(journal)) == (
         Ok("first and second"),
         FrozenList((
             "open first",
@@ -1520,7 +1520,7 @@ def test_scoped_releases_in_reverse_order_once_the_work_succeeds() -> None:
 def test_scoped_releases_what_it_acquired_when_a_step_fails() -> None:
     journal: Journal = Queue()
     failing = resource(journal, "first") >> partial(broken, journal)
-    assert (run(scoped(failing)), read(journal)) == (
+    assert (run(failing), read(journal)) == (
         Err("broken would not open"),
         FrozenList(("open first", "close first")),
     )
@@ -1531,7 +1531,9 @@ type UsedInScope = Effect[str, str]
 
 def test_scoped_joins_a_step_that_returns_an_effect() -> None:
     journal: Journal = Queue()
-    held = scoped(resource(journal, "first") >> partial(used, journal))
+    held = _subscription.effect_scope(
+        resource(journal, "first") >> partial(used, journal)
+    )
     _ = assert_type(held, UsedInScope)
     assert (run(held), read(journal)) == (
         Ok("first"),
@@ -1542,7 +1544,7 @@ def test_scoped_joins_a_step_that_returns_an_effect() -> None:
 def test_scoped_releases_when_a_sibling_cancels_the_work() -> None:
     journal: Journal = Queue()
     holding = resource(journal, "first") >> stalling
-    assert (run(scoped(holding & (halved(6) >> small))), read(journal)) == (
+    assert (run(holding & (halved(6) >> small)), read(journal)) == (
         Err(3),
         FrozenList(("open first", "close first")),
     )
@@ -1551,7 +1553,10 @@ def test_scoped_releases_when_a_sibling_cancels_the_work() -> None:
 def test_scoped_releases_when_a_limit_cancels_the_work() -> None:
     journal: Journal = Queue()
     holding = resource(journal, "first") >> stalling
-    assert (run(scoped(holding).limited(seconds=0.01)), read(journal)) == (
+    assert (
+        run(_subscription.effect_scope(holding).limited(seconds=0.01)),
+        read(journal),
+    ) == (
         Err(TimedOut(seconds=0.01)),
         FrozenList(("open first", "close first")),
     )
@@ -1560,7 +1565,7 @@ def test_scoped_releases_when_a_limit_cancels_the_work() -> None:
 @do
 def inner_then_outer(journal: Journal) -> Steps[str, str, Scope]:
     outer = yield from resource(journal, "outer")
-    inner = yield from scoped(
+    inner = yield from _subscription.effect_scope(
         resource(journal, "inner") >> partial(used, journal)
     )
     return f"{outer} after {inner}"
@@ -1568,7 +1573,7 @@ def inner_then_outer(journal: Journal) -> Steps[str, str, Scope]:
 
 def test_a_nested_scope_releases_when_it_ends() -> None:
     journal: Journal = Queue()
-    assert (run(scoped(inner_then_outer(journal))), read(journal)) == (
+    assert (run(inner_then_outer(journal)), read(journal)) == (
         Ok("outer after inner"),
         FrozenList((
             "open outer",
@@ -1583,8 +1588,10 @@ def test_a_nested_scope_releases_when_it_ends() -> None:
 def test_scoped_takes_the_scope_out_of_the_requirements() -> None:
     journal: Journal = Queue()
     needing = resource(journal, "first") >> sized
-    _ = assert_type(scoped(needing), SizeNeedingRegistry)
-    assert run(tools.provide(scoped(needing))) == Err("no first")
+    _ = assert_type(_subscription.effect_scope(needing), SizeNeedingRegistry)
+    assert run(tools.provide(_subscription.effect_scope(needing))) == Err(
+        "no first"
+    )
 
 
 def test_a_release_sees_the_services_of_its_acquire() -> None:
@@ -1592,7 +1599,7 @@ def test_a_release_sees_the_services_of_its_acquire() -> None:
     acquired = at(4).provide(
         halved(8).released(by=partial(timed_release, journal))
     )
-    assert (run(scoped(acquired)), read(journal)) == (Ok(4), FrozenList(("4",)))
+    assert (run(acquired), read(journal)) == (Ok(4), FrozenList(("4",)))
 
 
 @asynccontextmanager
@@ -1628,7 +1635,7 @@ def connected(journal: Journal) -> Steps[str, OSError, Scope]:
 
 def test_entered_exits_context_managers_in_reverse_order() -> None:
     journal: Journal = Queue()
-    assert (run(scoped(connected(journal))), read(journal)) == (
+    assert (run(connected(journal)), read(journal)) == (
         Ok("db with table"),
         FrozenList((
             "lock table",
@@ -1640,9 +1647,9 @@ def test_entered_exits_context_managers_in_reverse_order() -> None:
 
 
 def test_entered_returns_the_exception_it_declares() -> None:
-    assert run(
-        scoped(entered(partial(refused, "busy"), catching=RefusedError))
-    ) == Err(RefusedError(reason="busy"))
+    assert run(entered(partial(refused, "busy"), catching=RefusedError)) == Err(
+        RefusedError(reason="busy")
+    )
 
 
 type HeldOrRefused = Effect[str, OSError | RefusedError, Scope]
@@ -1651,7 +1658,7 @@ type HeldOrRefused = Effect[str, OSError | RefusedError, Scope]
 def test_entered_with_several_kinds_fails_as_their_union() -> None:
     held = entered(partial(refused, "busy"), catching=(OSError, RefusedError))
     _ = assert_type(held, HeldOrRefused)
-    assert run(scoped(held)) == Err(RefusedError(reason="busy"))
+    assert run(held) == Err(RefusedError(reason="busy"))
 
 
 def test_entered_exits_when_a_sibling_cancels_the_work() -> None:
@@ -1660,7 +1667,7 @@ def test_entered_exits_when_a_sibling_cancels_the_work() -> None:
         entered(partial(connection, journal, "db"), catching=OSError)
         >> stalling
     )
-    assert (run(scoped(holding & small(3))), read(journal)) == (
+    assert (run(holding & small(3)), read(journal)) == (
         Err(3),
         FrozenList(("connect db", "disconnect db")),
     )
@@ -1683,9 +1690,12 @@ def watched(endings: Endings) -> Effect[int, str, Scope]:
 def test_a_release_sees_how_the_work_ended() -> None:
     endings: Endings = Queue()
     results = (
-        run(scoped(watched(endings))),
-        run(scoped(watched(endings) >> small)),
-        run(scoped(watched(endings) >> stalling_number) & (halved(6) >> small)),
+        run(watched(endings)),
+        run(watched(endings) >> small),
+        run(
+            _subscription.effect_scope(watched(endings) >> stalling_number)
+            & (halved(6) >> small)
+        ),
     )
     assert (results, read(endings)) == (
         (Ok(4), Err(4), Err(3)),
@@ -1703,7 +1713,9 @@ def crashing_number(_: int) -> Effect[int, OSError]:
 
 def test_a_release_sees_a_defect_when_the_scope_crashes() -> None:
     endings: Endings = Queue()
-    ended = run(scoped(watched(endings) >> crashing_number).exited()).value
+    ended = run(
+        _subscription.effect_scope(watched(endings) >> crashing_number).exited()
+    ).value
     assert (ended, read(endings)) == (
         Defect(exception=RefusedError(reason="closed")),
         FrozenList((Defect(exception=RefusedError(reason="closed")),)),
@@ -1785,7 +1797,7 @@ def stalling_in(_: str) -> Effect[int, str]:
 
 def test_a_transaction_commits_when_the_work_succeeds() -> None:
     journal: Journal = Queue()
-    assert (run(scoped(transacted(journal))), read(journal)) == (
+    assert (run(transacted(journal)), read(journal)) == (
         Ok("transaction"),
         FrozenList(("begin", "commit")),
     )
@@ -1793,7 +1805,7 @@ def test_a_transaction_commits_when_the_work_succeeds() -> None:
 
 def test_a_transaction_rolls_back_when_the_work_fails() -> None:
     journal: Journal = Queue()
-    assert (run(scoped(transacted(journal) >> failing_in)), read(journal)) == (
+    assert (run(transacted(journal) >> failing_in), read(journal)) == (
         Err(3),
         FrozenList(("begin", "roll back")),
     )
@@ -1802,7 +1814,10 @@ def test_a_transaction_rolls_back_when_the_work_fails() -> None:
 def test_a_transaction_rolls_back_when_the_work_is_cancelled() -> None:
     journal: Journal = Queue()
     assert (
-        run(scoped(transacted(journal) >> stalling_in) & small(3)),
+        run(
+            _subscription.effect_scope(transacted(journal) >> stalling_in)
+            & small(3)
+        ),
         read(journal),
     ) == (Err(3), FrozenList(("begin", "roll back")))
 
@@ -1923,7 +1938,7 @@ def test_the_work_acquires_into_its_own_scope_not_the_builds() -> None:
     journal: Journal = Queue()
     built = Registry.built_by(opened_registry(journal))
     holding = built.provide(resource(journal, "file")) >> partial(used, journal)
-    assert (run(scoped(holding)), read(journal)) == (
+    assert (run(holding), read(journal)) == (
         Ok("file"),
         FrozenList((
             "open registry",
@@ -2003,11 +2018,11 @@ async def signal_seen(ready: Ready) -> Result[int, Never]:
 
 def test_forked_needs_a_scope() -> None:
     _ = assert_type(halved(4).forked(), ForkedHalf)
-    assert run(scoped(halved(4).forked() >> joined_fork)) == Ok(2)
+    assert run(halved(4).forked() >> joined_fork) == Ok(2)
 
 
 def test_a_joined_fork_gives_its_failure() -> None:
-    assert run(scoped(halved(3).forked() >> joined_fork)) == Err("3 is odd")
+    assert run(halved(3).forked() >> joined_fork) == Err("3 is odd")
 
 
 @do
@@ -2022,7 +2037,7 @@ def left_running(endings: Endings, ready: Ready) -> Steps[str, str, Scope]:
 def test_a_fork_left_running_is_interrupted_when_its_scope_ends() -> None:
     endings: Endings = Queue()
     ready: Ready = Queue()
-    assert (run(scoped(left_running(endings, ready))), read(endings)) == (
+    assert (run(left_running(endings, ready)), read(endings)) == (
         Ok("left at 4"),
         FrozenList((Cancelled(),)),
     )
@@ -2045,7 +2060,7 @@ def interrupting(journal: Journal, ready: Ready) -> Steps[None, str, Scope]:
 def test_an_interrupted_fork_releases_before_the_next_step() -> None:
     journal: Journal = Queue()
     ready: Ready = Queue()
-    assert (run(scoped(interrupting(journal, ready))), read(journal)) == (
+    assert (run(interrupting(journal, ready)), read(journal)) == (
         Ok(None),
         FrozenList(("open held", "close held", "next")),
     )
@@ -2060,7 +2075,7 @@ def joined_twice() -> Steps[int, str | Cancelled, Scope]:
 
 
 def test_interrupting_a_finished_fork_does_nothing() -> None:
-    assert run(scoped(joined_twice())) == Ok(4)
+    assert run(joined_twice()) == Ok(4)
 
 
 @do
@@ -2071,7 +2086,7 @@ def joined_after_interrupting() -> Steps[int, str | Cancelled, Scope]:
 
 
 def test_joining_an_interrupted_fork_returns_a_typed_failure() -> None:
-    interrupted = scoped(joined_after_interrupting())
+    interrupted = _subscription.effect_scope(joined_after_interrupting())
     assert run(interrupted) == Err(Cancelled())
     assert run(interrupted | Ok(1)) == Ok(1)
 
@@ -2085,7 +2100,7 @@ def test_collection_propagates_cancellation_during_a_child_call() -> None:
 def test_child_cancellation_ends_its_scope_with_cancellation() -> None:
     interrupted = catching(OSError)(cancelled_elsewhere)().forked()
     with pytest.raises(CancelledError):
-        _ = run(scoped(interrupted >> stalled()))
+        _ = run(interrupted >> stalled())
 
 
 def exploding(ready: Ready, _: int) -> Effect[int, Never]:
@@ -2102,18 +2117,20 @@ def unjoined(ready: Ready) -> Steps[int, Never, Scope]:
 def test_a_fork_that_raised_unjoined_raises_when_its_scope_ends() -> None:
     ready: Ready = Queue()
     with pytest.raises(RefusedError) as raised:
-        _ = run(scoped(unjoined(ready)))
+        _ = run(unjoined(ready))
     assert raised.value == RefusedError(reason="forked")
 
 
 def test_a_fork_sees_the_provided_services() -> None:
-    forked = scoped(Clock.need().forked() >> joined_fork) >> now
+    forked = (
+        _subscription.effect_scope(Clock.need().forked() >> joined_fork) >> now
+    )
     assert run(at(2.5).provide(forked)) == Ok(2.5)
 
 
 def test_a_scope_raises_an_undeclared_exception_as_itself() -> None:
     with pytest.raises(RefusedError) as raised:
-        _ = run(scoped(crashed("closed")))
+        _ = run(crashed("closed"))
     assert raised.value == RefusedError(reason="closed")
 
 

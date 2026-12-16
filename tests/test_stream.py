@@ -8,6 +8,7 @@ from typing import Never, assert_type, final
 import pytest
 from anyio import EndOfStream, move_on_after
 
+from std import _subscription
 from std.collections import FrozenList
 from std.consumers import collect, drain, fold
 from std.effect import (
@@ -32,7 +33,14 @@ from std.effect import (
 from std.record import error, record, stateful
 from std.result import Defect, Err, Ok, Result
 from std.runtime import TestClock, run
-from std.stream import Stream, file_lines, scoped, stream, streamed
+from std.stream import Stream, file_lines, stream, streamed
+
+
+def stream_scope[T, E, Rest = Never](
+    source: Stream[T, E, Scope | Rest],
+) -> Stream[T, E, Rest]:
+    return Stream(_subscription.in_scope(source.subscribed))
+
 
 type Journal = Queue[str]
 
@@ -319,7 +327,7 @@ def test_a_step_that_returns_no_values_drops_the_value() -> None:
 
 def test_a_step_that_returns_a_stream_flattens_inside_scoped() -> None:
     journal: Journal = Queue()
-    held = scoped(streamed((2,)) >> partial(_resource_lines, journal))
+    held = stream_scope(streamed((2,)) >> partial(_resource_lines, journal))
     _ = assert_type(held, Held)
     assert run(held ^ collect()) == Ok(FrozenList(("held 0", "held 1")))
     assert read(journal) == FrozenList(("open held", "close held"))
@@ -758,7 +766,7 @@ def _numbered(name: str, *, total: int) -> Stream[str]:
 
 def test_scoped_releases_when_the_stream_ends_or_stops_early() -> None:
     journal: Journal = Queue()
-    held = scoped(_resource_lines(journal, 3))
+    held = stream_scope(_resource_lines(journal, 3))
     assert run(held.taken(1) ^ collect()) == Ok(FrozenList(("held 0",)))
     assert read(journal) == FrozenList(("open held", "close held"))
     assert run(held ^ collect()) == Ok(
@@ -769,7 +777,7 @@ def test_scoped_releases_when_the_stream_ends_or_stops_early() -> None:
 
 def test_scoped_releases_when_its_consumer_is_cancelled() -> None:
     journal: Journal = Queue()
-    held = scoped(
+    held = stream_scope(
         _resource_lines(journal, 3)
         >> partial(ticks, journal, every=10, total=1)
     )
@@ -782,9 +790,9 @@ def test_scoped_releases_when_its_consumer_is_cancelled() -> None:
     ))
 
 
-def test_scoped_still_scopes_an_effect() -> None:
+def test_run_releases_a_resource_at_exit() -> None:
     journal: Journal = Queue()
-    assert run(scoped(opened(journal, "one"))) == Ok("one")
+    assert run(opened(journal, "one")) == Ok("one")
     assert read(journal) == FrozenList(("open one", "close one"))
 
 
@@ -797,7 +805,7 @@ def _forked_half(number: int) -> Effect[int, str | Cancelled, Scope]:
 
 
 def test_forked_works_inside_a_scoped_stream() -> None:
-    flow = scoped(streamed((2, 4)) >> _forked_half)
+    flow = stream_scope(streamed((2, 4)) >> _forked_half)
     _ = assert_type(flow, ScopedHalf)
     assert run(flow ^ collect()) == Ok(FrozenList((1, 2)))
 
@@ -898,7 +906,7 @@ async def pulled_by_hand() -> Result[None, Never]:
 
 
 def test_traced_leaves_the_consumer_outside_the_span_between_pulls() -> None:
-    _, spans = recorded(scoped(pulled_by_hand()))
+    _, spans = recorded(_subscription.effect_scope(pulled_by_hand()))
     (outer,), (traced,) = named(spans, "outer"), named(spans, "stream")
     (consumer,) = named(spans, "consumer")
     probes = {"before", "between.1", "between.2", "after"}
