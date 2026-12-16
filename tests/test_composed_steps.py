@@ -1,3 +1,4 @@
+from asyncio import Queue
 from typing import assert_type, final
 
 from std.collections import FrozenList
@@ -46,11 +47,11 @@ def test_effect_steps_compose_and_remain_reusable() -> None:
 
 
 def test_composed_steps_are_lazy_and_extendable() -> None:
-    seen: list[int] = []
+    seen = Queue[int]()
 
     @step
     def first(value: int) -> int:
-        seen.append(value)
+        seen.put_nowait(value)
         return value * 2
 
     def text(value: int) -> str:
@@ -61,9 +62,10 @@ def test_composed_steps_are_lazy_and_extendable() -> None:
     combined = initial >> len
     work = 10 >> combined
     _ = assert_type(work, Effect[int])
-    assert seen == []
+    assert seen.empty()
     assert (work > run) == Ok(2)
-    assert seen == [10]
+    assert seen.get_nowait() == 10
+    assert seen.empty()
 
 
 @final

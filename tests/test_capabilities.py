@@ -1,4 +1,4 @@
-from asyncio import Event
+from asyncio import Event, Queue
 from contextlib import ExitStack, contextmanager
 from functools import partial
 from typing import Final, Never, Protocol, assert_type, final
@@ -89,22 +89,32 @@ def test_fixed_value_handles_effect_and_callable_bodies() -> None:
     assert run(initial >> prices(stored)[quoted_price]) == Ok((initial, stored))
 
 
+@final
+@record
+class NestedDiscounts:
+    before: Discount
+    inside: Discount
+    after: Discount
+
+
 @do
 def nested_discounts(
     inner: Discount,
-) -> Steps[tuple[Discount, Discount, Discount], Never, Discount]:
+) -> Steps[NestedDiscounts, Never, Discount]:
     before = yield from discounts
     nested = yield from discounts(inner)[stored_discount()]
     after = yield from discounts
-    return before, nested, after
+    return NestedDiscounts(before=before, inside=nested, after=after)
 
 
 def test_nested_binding_restores_outer_value() -> None:
     outer = Discount(cents=25)
     inner = Discount(cents=40)
     found = discounts(outer)[nested_discounts(inner)]
-    _ = assert_type(found, Effect[tuple[Discount, Discount, Discount]])
-    assert run(found) == Ok((outer, inner, outer))
+    _ = assert_type(found, Effect[NestedDiscounts])
+    assert run(found) == Ok(
+        NestedDiscounts(before=outer, inside=inner, after=outer)
+    )
 
 
 def failed_derivation(_: int) -> Effect[Discount, str]:
@@ -112,28 +122,28 @@ def failed_derivation(_: int) -> Effect[Discount, str]:
 
 
 def test_failed_derivation_skips_body() -> None:
-    seen: list[int] = []
+    seen = Queue[int]()
 
     def charge(quantity: int) -> Effect[Price, Never, Discount]:
-        seen.append(quantity)
+        seen.put_nowait(quantity)
         return price_items(quantity)
 
     work = 5 >> discounts(failed_derivation)[charge]
     _ = assert_type(work, Effect[Price, str])
     assert run(work) == Err("could not derive discount")
-    assert seen == []
+    assert seen.empty()
 
 
 @contextmanager
-def discount_resource(events: list[str], quantity: int) -> Generator[Discount]:
+def discount_resource(events: Queue[str], quantity: int) -> Generator[Discount]:
     with ExitStack() as acquired:
-        events.append("acquire")
-        _ = acquired.callback(events.append, "release")
+        events.put_nowait("acquire")
+        _ = acquired.callback(events.put_nowait, "release")
         yield Discount(cents=quantity)
 
 
 def acquired_discount(
-    events: list[str], quantity: int
+    events: Queue[str], quantity: int
 ) -> Effect[Discount, ValueError, Scope]:
     return entered(
         partial(discount_resource, events, quantity), catching=ValueError
@@ -141,30 +151,40 @@ def acquired_discount(
 
 
 def test_derived_resource_releases_before_the_next_step() -> None:
-    events: list[str] = []
+    events = Queue[str]()
 
     @do
     def body(quantity: int) -> Steps[int, str, Discount]:
         found = yield from discounts
-        events.append("body")
+        events.put_nowait("body")
         if quantity <= 0:
             yield Err("quantity must be positive")
         return quantity * 100 - found.cents
 
     def after(value: int) -> int:
-        events.append("next")
+        events.put_nowait("next")
         return value
 
     bound = discounts(partial(acquired_discount, events))[body]
     work = 5 >> bound >> after
     _ = assert_type(work, Effect[int, ValueError | str])
-    assert events == []
+    assert events.empty()
     assert run(work) == Ok(495)
-    assert events == ["acquire", "body", "release", "next"]
+    assert FrozenList(events.get_nowait() for _ in range(4)) == FrozenList((
+        "acquire",
+        "body",
+        "release",
+        "next",
+    ))
+    assert events.empty()
 
-    events.clear()
     assert run(0 >> bound >> after) == Err("quantity must be positive")
-    assert events == ["acquire", "body", "release"]
+    assert FrozenList(events.get_nowait() for _ in range(3)) == FrozenList((
+        "acquire",
+        "body",
+        "release",
+    ))
+    assert events.empty()
 
 
 @do
@@ -258,19 +278,21 @@ def test_callable_values_can_fill_distinct_roles_with_the_same_interface() -> (
 
 
 def test_managed_provider_wraps_a_stream_subscription() -> None:
-    opened: list[Discount] = []
-    released: list[Discount] = []
+    opened = Queue[Discount]()
+    released = Queue[Discount]()
 
     def acquire(cents: int) -> Discount:
         value = Discount(cents=cents)
-        opened.append(value)
+        opened.put_nowait(value)
         return value
 
-    managed = discounts.managed(acquire, released.append)
+    managed = discounts.managed(acquire, released.put_nowait)
     source = streamed((1, 2, 3)) >> price_items
     found: Stream[Price] = managed(5)[source]
-    assert opened == []
+    assert opened.empty()
     assert run(found.taken(2) ^ collect()) == Ok(
         FrozenList((Price(cents=95), Price(cents=195)))
     )
-    assert opened == released == [Discount(cents=5)]
+    assert opened.get_nowait() == released.get_nowait() == Discount(cents=5)
+    assert opened.empty()
+    assert released.empty()

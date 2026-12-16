@@ -11,6 +11,7 @@ from std.effect import (
     entered,
     settled,
 )
+from std.record import stateful
 from std.result import Ok, Result
 from std.stream import PipelineStep, Stream, provided_stream, step
 
@@ -83,16 +84,14 @@ def _segment[A, B, I, E, R, F, Rest](
 
 
 @final
+@stateful
 class _Derived[A, I, E, R]:
-    __slots__: Sequence[str] = ("_bind",)
-
-    def __init__(self, bind: Callable[[A], Provides[I, E, R]], /) -> None:
-        self._bind: Final = bind
+    bind: Callable[[A], Provides[I, E, R]]
 
     def __getitem__[B, F = Never, Rest = Never](
         self, body: Callable[[A], _Work[B, F, I | Rest]], /
     ) -> PipelineStep[A, Effect[B, E | F, R | Rest]]:
-        return _segment(self._bind, body)
+        return _segment(self.bind, body)
 
 
 @final
@@ -164,7 +163,7 @@ class Capability[T, I]:
             build: Effect[T, E, Scope | R] = _plan(source, derive)
             return self._request.built_by(build)
 
-        return _Derived(bind)
+        return _Derived(bind=bind)
 
 
 @overload
