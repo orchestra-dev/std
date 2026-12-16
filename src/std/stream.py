@@ -49,6 +49,7 @@ from std.collections import FrozenList, OrderedCollection
 from std.effect import (
     Attribute,
     Effect,
+    Provides,
     Scope,
     TimedOut,
     Tracer,
@@ -66,9 +67,7 @@ type _Step[A, T, E, R] = (
 type _Each[A, X, U, F] = Callable[
     [Effect[A, X]], Effect[_Joining[U, F] | U, F, object]
 ]
-type _Around = Callable[
-    [Effect[None, object, object]], Effect[object, object, object]
-]
+type _Around[E] = Callable[[Effect[None, E, object]], Effect[object, E, object]]
 
 type _Reads[T, E, R] = Callable[[], Iterator[Effect[T, E, R]]]
 
@@ -219,8 +218,8 @@ class Stream[T, E = Never, R = Never]:
         self, cleanup: Effect[object, Never, S]
     ) -> Stream[T, E, R | S]:
         def ensured(
-            work: Effect[None, object, object],
-        ) -> Effect[None, object, object]:
+            work: Effect[None, E, object],
+        ) -> Effect[None, E, object]:
             return work.ensuring(cleanup)
 
         return Stream(partial(_around, self._subscription, around=ensured))
@@ -233,8 +232,8 @@ class Stream[T, E = Never, R = Never]:
         attributes: Mapping[str, Attribute] = no_attributes,
     ) -> Stream[T, E, R | Tracer]:
         def traced_work(
-            work: Effect[None, object, object],
-        ) -> Effect[None, object, object]:
+            work: Effect[None, E, object],
+        ) -> Effect[None, E, object]:
             return work.traced(name, attributes=attributes)
 
         return Stream(partial(_around, self._subscription, around=traced_work))
@@ -477,6 +476,63 @@ class _PipelineStep[A, B]:
         return self.call(value)
 
     @overload
+    def __rshift__[V, T, U, E, R, F, S](
+        self: _PipelineStep[V, Effect[T, E, R]],
+        following: Callable[[T], Effect[U, F, S]],
+        /,
+    ) -> _PipelineStep[V, Effect[U, E | F, R | S]]: ...
+
+    @overload
+    def __rshift__[V, T, U, E, R, F = Never](
+        self: _PipelineStep[V, Effect[T, E, R]],
+        following: Callable[[T], Result[U, F] | U],
+        /,
+    ) -> _PipelineStep[V, Effect[U, E | F, R]]: ...
+
+    @overload
+    def __rshift__[V, T, U, F, S, E = Never](
+        self: _PipelineStep[V, Result[T, E] | T],
+        following: Callable[[T], Effect[U, F, S]],
+        /,
+    ) -> _PipelineStep[V, Effect[U, E | F, S]]: ...
+
+    @overload
+    def __rshift__[V, T, U, E, F = Never](
+        self: _PipelineStep[V, Result[T, E]],
+        following: Callable[[T], Result[U, F] | U],
+        /,
+    ) -> _PipelineStep[V, Effect[U, E | F]]: ...
+
+    @overload
+    def __rshift__[V, T, U, F](
+        self: _PipelineStep[V, T],
+        following: Callable[[T], Result[U, F]],
+        /,
+    ) -> _PipelineStep[V, Effect[U, F]]: ...
+
+    @overload
+    def __rshift__[V, T, U](
+        self: _PipelineStep[V, T],
+        following: Callable[[T], U],
+        /,
+    ) -> _PipelineStep[V, Effect[U]]: ...
+
+    def __rshift__[V, T, U, E, R, F, S](
+        self: _PipelineStep[V, Effect[T, E, R] | Result[T, E] | T],
+        following: Callable[[T], Effect[U, F, S] | Result[U, F] | U]
+        | ReflectedShift,
+        /,
+    ) -> _PipelineStep[V, Effect[U, E | F, R | S]] | NotImplementedType:
+        if not callable(following):
+            return NotImplemented
+        next_step = following.call if _wrapped_step(following) else following
+
+        def composed(value: V, /) -> Effect[U, E | F, R | S]:
+            return settled(Ok(value)) >> self.call >> next_step
+
+        return _PipelineStep(composed)
+
+    @overload
     def __rrshift__[V, T, E = Never, R = Never](
         self: _PipelineStep[V, _Operand[T, E, R] | T], source: _Items[V], /
     ) -> Stream[T, E, R]: ...
@@ -488,7 +544,9 @@ class _PipelineStep[A, B]:
 
     @overload
     def __rrshift__[V: _Scalar, T, E = Never, R = Never](
-        self: _PipelineStep[V, Effect[T, E, R] | Result[T, E] | T], source: V, /
+        self: _PipelineStep[V, Effect[T, E, R] | Result[T, E] | T],
+        source: V,
+        /,
     ) -> Effect[T, E, R]: ...
 
     def __rrshift__[V](
@@ -702,16 +760,27 @@ async def _supply[T, E](
 async def _serve[T, E](
     subscription: Subscription[T, E],
     *,
-    around: _Around | None,
+    around: _Around[E] | None,
     requests: MemoryObjectReceiveStream[None],
     supply: MemoryObjectSendStream[Result[T, E]],
 ) -> None:
     with requests, supply:
-        work = partial(_supply, subscription, requests=requests, supply=supply)
+        started = Event()
+
+        async def work() -> Result[None, E]:
+            started.set()
+            return await _supply(subscription, requests=requests, supply=supply)
+
         if around is None:
             _ = await work()
         else:
-            _ = await around(Effect(work))
+            result = await around(Effect(work))
+            if (
+                isinstance(result, Err)
+                and not started.is_set()
+                and await anext(requests, _ended) is not _ended
+            ):
+                await supply.send(Err(result.error))
 
 
 async def _requested[T, E](
@@ -736,7 +805,7 @@ async def _requested[T, E](
 
 @asynccontextmanager
 async def _around[T, E](
-    subscription: Subscription[T, E], *, around: _Around | None = None
+    subscription: Subscription[T, E], *, around: _Around[E] | None = None
 ) -> AsyncGenerator[AsyncIterator[Result[T, E]]]:
     request_channel: tuple[
         MemoryObjectSendStream[None], MemoryObjectReceiveStream[None]
@@ -768,6 +837,36 @@ async def _around[T, E](
                     request.close()
                     if pending.is_set():
                         group.cancel()
+
+
+@overload
+def provided_stream[I, T, S](
+    provider: Provides[I, Never, S], found: Stream[T, Never, I], /
+) -> Stream[T, Never, S]: ...
+
+
+@overload
+def provided_stream[I, T, E, F, S](
+    provider: Provides[I, F, S], found: Stream[T, E, I], /
+) -> Stream[T, E | F, S]: ...
+
+
+@overload
+def provided_stream[I, T, S, Rest = Never](
+    provider: Provides[I, Never, S], found: Stream[T, Never, I | Rest], /
+) -> Stream[T, Never, S | Rest]: ...
+
+
+@overload
+def provided_stream[I, T, E = Never, F = Never, S = Never, Rest = Never](
+    provider: Provides[I, F, S], found: Stream[T, E, I | Rest], /
+) -> Stream[T, E | F, S | Rest]: ...
+
+
+def provided_stream[I, T, E, F, S, Rest](
+    provider: Provides[I, F, S], found: Stream[T, E, I | Rest], /
+) -> Stream[T, E | F, S | Rest]:
+    return Stream(partial(_around, found.subscribed, around=provider.provide))
 
 
 @overload
