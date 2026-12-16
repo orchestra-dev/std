@@ -1,6 +1,7 @@
 import os
 from asyncio import sleep
 from enum import Enum, auto
+from errno import EIO
 from functools import partial
 from os import O_CREAT, O_RDWR, close, rename, stat_result
 from pathlib import Path
@@ -11,6 +12,7 @@ from typing import Final, Never, final
 lazy from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, flock
 lazy from os import PathLike
 
+from std._file_publication import publish_bytes
 from std.effect import Effect, Ending, Scope, effect, threaded
 from std.record import record
 from std.result import Err, Ok, Result
@@ -140,6 +142,36 @@ def write_bytes(
 ) -> Effect[None, OSError]:
     write = partial(Path(path).write_bytes, data)
     return threaded(write, catching=OSError) >> Ok(None)
+
+
+def _append(path: Path, data: bytes) -> None:
+    with path.open("ab", buffering=0) as handle:
+        if handle.write(data) != len(data):
+            raise OSError(EIO, "short append", path)
+
+
+def append_bytes(
+    path: str | PathLike[str], data: bytes, /
+) -> Effect[None, OSError]:
+    return threaded(partial(_append, Path(path), data), catching=OSError)
+
+
+def create_bytes(
+    path: str | PathLike[str], data: bytes, /
+) -> Effect[None, OSError]:
+    return threaded(
+        partial(publish_bytes, Path(path), data, exclusive=True),
+        catching=OSError,
+    )
+
+
+def replace_bytes(
+    path: str | PathLike[str], data: bytes, /
+) -> Effect[None, OSError]:
+    return threaded(
+        partial(publish_bytes, Path(path), data, exclusive=False),
+        catching=OSError,
+    )
 
 
 def _decoded_at[T](

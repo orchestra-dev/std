@@ -1,5 +1,6 @@
 from asyncio import Queue, sleep
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from functools import partial
 from os import mkfifo
@@ -10,17 +11,21 @@ from typing import Never, final
 
 import pytest
 
+from std._file_publication import publish_bytes
 from std.consumers import collect
 from std.effect import Clock, ClockPort, Effect, Fork, Scope, effect
 from std.files import (
     FileKind,
     Held,
     allocate_directory,
+    append_bytes,
+    create_bytes,
     file_kind,
     file_size,
     locked,
     read_bytes,
     read_toml,
+    replace_bytes,
     temp_directory,
     write_bytes,
 )
@@ -254,6 +259,84 @@ def test_write_bytes_truncates_only_when_run(tmp_path: Path) -> None:
     assert path.read_bytes() == b"old"
     assert run(empty) == Ok(None)
     assert path.read_bytes() == b""
+
+
+def test_append_creates_and_retains_existing_bytes(tmp_path: Path) -> None:
+    path = tmp_path / "log"
+    append = append_bytes(str(path), b"\xff")
+    assert not path.exists()
+    assert run(append) == Ok(None)
+    assert run(append) == Ok(None)
+    assert path.read_bytes() == b"\xff\xff"
+
+
+def test_replace_publishes_a_new_inode_with_existing_permissions(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "cache"
+    replace = replace_bytes(path, b"new")
+    assert not path.exists()
+    assert run(replace_bytes(str(path), b"old")) == Ok(None)
+    assert path.stat().st_mode & 0o077 == 0
+    path.chmod(0o640)
+    with path.open("rb") as previous:
+        assert run(replace) == Ok(None)
+        assert previous.read() == b"old"
+    assert path.stat().st_mode & 0o777 == 0o640
+    assert path.read_bytes() == b"new"
+
+
+def test_replace_swaps_a_symlink_and_preserves_its_target(
+    tmp_path: Path,
+) -> None:
+    original = tmp_path / "original"
+    original.touch(mode=0o644)
+    path = tmp_path / "cache"
+    path.symlink_to(original)
+    assert run(replace_bytes(path, b"new")) == Ok(None)
+    assert not path.is_symlink()
+    assert path.read_bytes() == b"new"
+    assert original.read_bytes() == b""
+
+
+def test_create_preserves_the_first_complete_payload(tmp_path: Path) -> None:
+    path = tmp_path / "marker"
+
+    def attempt(payload: bytes) -> tuple[bytes, Result[None, OSError]]:
+        create = create_bytes(str(path), payload)
+        return payload, run(create, core_limit=1)
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        results = tuple(workers.map(attempt, (b"first", b"second")))
+    assert [
+        payload for payload, result in results if isinstance(result, Ok)
+    ] == [path.read_bytes()]
+    assert [
+        type(result.error) for _, result in results if isinstance(result, Err)
+    ] == [FileExistsError]
+    assert tuple(tmp_path.iterdir()) == (path,)
+
+
+def test_cleanup_failure_preserves_publication_outcome(tmp_path: Path) -> None:
+    def failed_unlink(stage: Path) -> None:
+        raise PermissionError(stage)
+
+    path = tmp_path / "marker"
+    publish_bytes(path, b"winner", exclusive=True, unlink=failed_unlink)
+    with pytest.raises(FileExistsError):
+        publish_bytes(path, b"loser", exclusive=True, unlink=failed_unlink)
+    assert path.read_bytes() == b"winner"
+
+
+@pytest.mark.parametrize(
+    "operation", [create_bytes, replace_bytes, append_bytes]
+)
+def test_byte_operations_report_missing_parent(
+    operation: Callable[[Path, bytes], Effect[None, OSError]], tmp_path: Path
+) -> None:
+    result = run(operation(tmp_path / "missing" / "data", b""))
+    assert isinstance(result, Err)
+    assert isinstance(result.error, FileNotFoundError)
 
 
 def test_a_toml_file_reads_into_its_schema(tmp_path: Path) -> None:
