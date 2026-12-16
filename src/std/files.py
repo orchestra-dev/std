@@ -1,20 +1,23 @@
 import os
 from asyncio import sleep
 from enum import Enum, auto
+from errno import EIO
 from functools import partial
 from os import O_CREAT, O_RDWR, close, rename, stat_result
 from pathlib import Path
 from shutil import rmtree
 from stat import S_ISDIR, S_ISREG
 from tempfile import mkdtemp
-from typing import Final, Never, final
+from typing import Final, Literal, Never, assert_never, final, overload
 lazy from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, flock
 lazy from os import PathLike
 
+from std import _file_publication
 from std.effect import Effect, Ending, Scope, effect, threaded
 from std.record import record
 from std.result import Err, Ok, Result
 from std.schema import Malformed
+from std.stream import PipelineStep, step
 lazy from std.codec import decode_text, toml
 lazy from std.codec._model import typed_value
 
@@ -131,15 +134,72 @@ def file_kind(path: str | PathLike[str], /) -> Effect[FileKind, OSError]:
     return _stat(Path(path)) >> _kind
 
 
-def read_bytes(path: str | PathLike[str], /) -> Effect[bytes, OSError]:
+def _read_bytes(path: str | PathLike[str], /) -> Effect[bytes, OSError]:
     return threaded(Path(path).read_bytes, catching=OSError)
 
 
-def write_bytes(
-    path: str | PathLike[str], data: bytes, /
+read_bytes: Final = step(_read_bytes)
+
+
+def _append(path: Path, data: bytes) -> None:
+    with path.open("ab", buffering=0) as handle:
+        if handle.write(data) != len(data):
+            raise OSError(EIO, "short append", path)
+
+
+type WriteMode = Literal["truncate", "append", "exclusive", "replace"]
+
+
+def _write_bytes(
+    target: Path, data: bytes, /, *, mode: WriteMode
 ) -> Effect[None, OSError]:
-    write = partial(Path(path).write_bytes, data)
-    return threaded(write, catching=OSError) >> Ok(None)
+    match mode:
+        case "truncate":
+            return threaded(
+                partial(target.write_bytes, data), catching=OSError
+            ) >> Ok(None)
+        case "append":
+            return threaded(partial(_append, target, data), catching=OSError)
+        case "exclusive" | "replace":
+            return threaded(
+                partial(
+                    _file_publication.publish_bytes,
+                    target,
+                    data,
+                    exclusive=mode == "exclusive",
+                ),
+                catching=OSError,
+            )
+        case _:
+            assert_never(mode)
+
+
+_NO_DATA: Final = sentinel("_NO_DATA")
+
+
+@overload
+def write_bytes(
+    path: str | PathLike[str], /, *, mode: WriteMode = "truncate"
+) -> PipelineStep[bytes, Effect[None, OSError]]: ...
+
+
+@overload
+def write_bytes(
+    path: str | PathLike[str], data: bytes, /, *, mode: WriteMode = "truncate"
+) -> Effect[None, OSError]: ...
+
+
+def write_bytes(
+    path: str | PathLike[str],
+    data: bytes | _NO_DATA = _NO_DATA,
+    /,
+    *,
+    mode: WriteMode = "truncate",
+) -> PipelineStep[bytes, Effect[None, OSError]] | Effect[None, OSError]:
+    target = Path(path)
+    if data is _NO_DATA:
+        return step(partial(_write_bytes, target, mode=mode))
+    return _write_bytes(target, data, mode=mode)
 
 
 def _decoded_at[T](

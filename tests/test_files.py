@@ -1,20 +1,26 @@
 from asyncio import Queue, sleep
 from collections.abc import Callable
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from datetime import datetime, timedelta
+from errno import EFBIG, EIO
 from functools import partial
 from os import mkfifo
 from pathlib import Path
+from resource import RLIMIT_FSIZE, getrlimit, setrlimit
 from secrets import token_hex
+from signal import SIG_IGN, SIGXFSZ, signal
 from tempfile import gettempdir
 from typing import Never, final
 
 import pytest
 
+from std._file_publication import publish_bytes
 from std.consumers import collect
 from std.effect import Clock, ClockPort, Effect, Fork, Scope, effect
 from std.files import (
     FileKind,
     Held,
+    WriteMode,
     allocate_directory,
     file_kind,
     file_size,
@@ -254,6 +260,140 @@ def test_write_bytes_truncates_only_when_run(tmp_path: Path) -> None:
     assert path.read_bytes() == b"old"
     assert run(empty) == Ok(None)
     assert path.read_bytes() == b""
+
+
+def test_append_creates_and_retains_existing_bytes(tmp_path: Path) -> None:
+    path = tmp_path / "log"
+    append = write_bytes(str(path), b"\xff", mode="append")
+    assert not path.exists()
+    assert run(append) == Ok(None)
+    assert run(append) == Ok(None)
+    assert path.read_bytes() == b"\xff\xff"
+
+
+def test_replace_publishes_a_new_inode_with_existing_permissions(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "cache"
+    replace = write_bytes(path, b"new", mode="replace")
+    assert not path.exists()
+    assert run(write_bytes(str(path), b"old", mode="replace")) == Ok(None)
+    assert path.stat().st_mode & 0o077 == 0
+    path.chmod(0o640)
+    with path.open("rb") as previous:
+        assert run(replace) == Ok(None)
+        assert previous.read() == b"old"
+    assert path.stat().st_mode & 0o777 == 0o640
+    assert path.read_bytes() == b"new"
+
+
+def test_replace_swaps_a_symlink_and_preserves_its_target(
+    tmp_path: Path,
+) -> None:
+    original = tmp_path / "original"
+    original.touch(mode=0o644)
+    path = tmp_path / "cache"
+    path.symlink_to(original)
+    assert run(write_bytes(path, b"new", mode="replace")) == Ok(None)
+    assert not path.is_symlink()
+    assert path.read_bytes() == b"new"
+    assert original.read_bytes() == b""
+
+
+def test_create_preserves_the_first_complete_payload(tmp_path: Path) -> None:
+    path = tmp_path / "marker"
+
+    def attempt(payload: bytes) -> tuple[bytes, Result[None, OSError]]:
+        create = write_bytes(str(path), payload, mode="exclusive")
+        return payload, run(create, core_limit=1)
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        results = tuple(workers.map(attempt, (b"first", b"second")))
+    assert [
+        payload for payload, result in results if isinstance(result, Ok)
+    ] == [path.read_bytes()]
+    assert [
+        type(result.error) for _, result in results if isinstance(result, Err)
+    ] == [FileExistsError]
+    assert tuple(tmp_path.iterdir()) == (path,)
+
+
+def test_cleanup_failure_preserves_publication_outcome(tmp_path: Path) -> None:
+    def failed_unlink(stage: Path) -> None:
+        raise PermissionError(stage)
+
+    path = tmp_path / "marker"
+    publish_bytes(path, b"winner", exclusive=True, unlink=failed_unlink)
+    with pytest.raises(FileExistsError):
+        publish_bytes(path, b"loser", exclusive=True, unlink=failed_unlink)
+    assert path.read_bytes() == b"winner"
+
+
+@pytest.mark.parametrize("mode", ["truncate", "exclusive", "replace", "append"])
+def test_byte_operations_report_missing_parent(
+    mode: WriteMode, tmp_path: Path
+) -> None:
+    result = run(write_bytes(tmp_path / "missing" / "data", b"", mode=mode))
+    assert isinstance(result, Err)
+    assert isinstance(result.error, FileNotFoundError)
+
+
+def size_limited_write(path: Path, mode: WriteMode) -> int | None:
+    previous_signal = signal(SIGXFSZ, SIG_IGN)
+    soft_limit, hard_limit = getrlimit(RLIMIT_FSIZE)
+    try:
+        setrlimit(RLIMIT_FSIZE, (3, hard_limit))
+        result = run(write_bytes(path, b"123456", mode=mode), core_limit=1)
+    finally:
+        setrlimit(RLIMIT_FSIZE, (soft_limit, hard_limit))
+        _ = signal(SIGXFSZ, previous_signal)
+    assert isinstance(result, Err)
+    return result.error.errno
+
+
+@pytest.mark.parametrize(
+    ("mode", "initial", "expected", "error_number"),
+    [
+        ("truncate", b"old", b"123", EFBIG),
+        ("append", b"x", b"x12", EIO),
+        ("exclusive", None, None, EFBIG),
+        ("replace", b"old", b"old", EFBIG),
+    ],
+)
+def test_failed_write_preserves_the_mode_guarantee(
+    tmp_path: Path,
+    mode: WriteMode,
+    initial: bytes | None,
+    expected: bytes | None,
+    error_number: int,
+) -> None:
+    target = tmp_path / "payload"
+    if initial is not None:
+        _ = target.write_bytes(initial)
+    with ProcessPoolExecutor(max_workers=1) as worker:
+        assert (
+            worker.submit(size_limited_write, target, mode).result()
+            == error_number
+        )
+    if expected is None:
+        assert tuple(tmp_path.iterdir()) == ()
+    else:
+        assert tuple(tmp_path.iterdir()) == (target,)
+        assert target.read_bytes() == expected
+
+
+def test_failed_replacement_leaves_a_directory_and_its_contents(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "directory"
+    target.mkdir()
+    child = target / "original"
+    _ = child.write_bytes(b"old")
+    result = run(write_bytes(target, b"new", mode="replace"))
+    assert isinstance(result, Err)
+    assert isinstance(result.error, IsADirectoryError)
+    assert tuple(tmp_path.iterdir()) == (target,)
+    assert child.read_bytes() == b"old"
 
 
 def test_a_toml_file_reads_into_its_schema(tmp_path: Path) -> None:

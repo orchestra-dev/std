@@ -503,6 +503,9 @@ def _wrapped_step[A, T, E, R](
     return isinstance(step, _PipelineStep)
 
 
+type PipelineStep[A, B] = _PipelineStep[A, B]
+
+
 step: Final = _PipelineStep
 
 
