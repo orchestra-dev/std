@@ -82,7 +82,8 @@ def increment(
 ) -> Steps[int, OSError]:
     previous = yield from (total >> read_bytes >> int)
     value = previous + amount
-    yield from (value >> pipe >> str >> str.encode >> write_bytes(total))
+    contents = str(value).encode()
+    yield from (contents >> write_bytes(total))
     return value
 
 
