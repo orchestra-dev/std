@@ -20,14 +20,15 @@ lazy from anyio.streams.memory import (
     MemoryObjectSendStream,
 )
 
+from std._error_parts import PayloadError, transported
 from std.collections import FrozenOrderedDict
-from std.record import error, stateful
+from std.record import stateful
 from std.result import Err, FailureError, Result, value
 
 
 @final
-@error
-class FailedError(Exception):
+@transported
+class FailedError(PayloadError):
     error: object
 
 

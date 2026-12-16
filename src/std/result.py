@@ -22,8 +22,9 @@ lazy from collections.abc import (
 
 lazy from _typeshed import DataclassInstance
 
+from std._error_parts import PayloadError, transported
 from std.collections import FrozenList
-from std.record import error, record
+from std.record import record
 
 
 class ReflectedShift(Protocol):
@@ -117,8 +118,8 @@ def _value(found: Ok[object, object]) -> object:
 
 
 @final
-@error
-class ResumedError(Exception):
+@transported
+class ResumedError(PayloadError):
     error: object
 
 
@@ -320,8 +321,8 @@ class Defect:
 
 
 @final
-@error
-class FailureError(Exception):
+@transported
+class FailureError(PayloadError):
     error: object
 
 

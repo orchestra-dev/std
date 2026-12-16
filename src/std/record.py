@@ -1,10 +1,9 @@
 from collections.abc import Callable
-from copyreg import pickle
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Literal, dataclass_transform, overload
 
-from std._error_parts import by_parts
+from std._error_parts import transported
 from std._pydantic import configured
 
 
@@ -51,5 +50,4 @@ def stateful[T](cls: type[T]) -> type[T]:
 @dataclass_transform(kw_only_default=True, field_specifiers=(field,))
 def error[T: Exception](cls: type[T]) -> type[T]:
     built = dataclass(kw_only=True)(cls)
-    pickle(built, by_parts)
-    return built
+    return transported(built)
