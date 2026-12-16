@@ -1,11 +1,14 @@
 from asyncio import Queue, sleep
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from datetime import datetime, timedelta
+from errno import EFBIG, EIO
 from functools import partial
 from os import mkfifo
 from pathlib import Path
+from resource import RLIMIT_FSIZE, getrlimit, setrlimit
 from secrets import token_hex
+from signal import SIG_IGN, SIGXFSZ, signal
 from tempfile import gettempdir
 from typing import Never, final
 
@@ -333,6 +336,64 @@ def test_byte_operations_report_missing_parent(
     result = run(write_bytes(tmp_path / "missing" / "data", b"", mode=mode))
     assert isinstance(result, Err)
     assert isinstance(result.error, FileNotFoundError)
+
+
+def size_limited_write(path: Path, mode: WriteMode) -> int | None:
+    previous_signal = signal(SIGXFSZ, SIG_IGN)
+    limits = getrlimit(RLIMIT_FSIZE)
+    try:
+        setrlimit(RLIMIT_FSIZE, (3, limits[1]))
+        result = run(write_bytes(path, b"123456", mode=mode), core_limit=1)
+    finally:
+        setrlimit(RLIMIT_FSIZE, limits)
+        _ = signal(SIGXFSZ, previous_signal)
+    assert isinstance(result, Err)
+    return result.error.errno
+
+
+@pytest.mark.parametrize(
+    ("mode", "initial", "expected", "error_number"),
+    [
+        ("truncate", b"old", b"123", EFBIG),
+        ("append", b"x", b"x12", EIO),
+        ("exclusive", None, None, EFBIG),
+        ("replace", b"old", b"old", EFBIG),
+    ],
+)
+def test_failed_write_preserves_the_mode_guarantee(
+    tmp_path: Path,
+    mode: WriteMode,
+    initial: bytes | None,
+    expected: bytes | None,
+    error_number: int,
+) -> None:
+    target = tmp_path / "payload"
+    if initial is not None:
+        _ = target.write_bytes(initial)
+    with ProcessPoolExecutor(max_workers=1) as worker:
+        assert (
+            worker.submit(size_limited_write, target, mode).result()
+            == error_number
+        )
+    if expected is None:
+        assert tuple(tmp_path.iterdir()) == ()
+    else:
+        assert tuple(tmp_path.iterdir()) == (target,)
+        assert target.read_bytes() == expected
+
+
+def test_failed_replacement_leaves_a_directory_and_its_contents(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "directory"
+    target.mkdir()
+    child = target / "original"
+    _ = child.write_bytes(b"old")
+    result = run(write_bytes(target, b"new", mode="replace"))
+    assert isinstance(result, Err)
+    assert isinstance(result.error, IsADirectoryError)
+    assert tuple(tmp_path.iterdir()) == (target,)
+    assert child.read_bytes() == b"old"
 
 
 def test_a_toml_file_reads_into_its_schema(tmp_path: Path) -> None:
