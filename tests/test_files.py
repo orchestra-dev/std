@@ -1,22 +1,37 @@
-from asyncio import Queue, sleep
+from asyncio import Event, Queue, sleep
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from datetime import datetime, timedelta
 from errno import EFBIG, EIO
 from functools import partial
+from operator import neg
 from os import mkfifo
 from pathlib import Path
 from resource import RLIMIT_FSIZE, getrlimit, setrlimit
 from secrets import token_hex
 from signal import SIG_IGN, SIGXFSZ, signal
 from tempfile import gettempdir
-from typing import Never, final
+from typing import Final, Never, assert_type, final
 
 import pytest
 
+from std import _subscription
 from std._file_publication import publish_bytes
+from std.capabilities import Provider, capability
+from std.collections import FrozenList
 from std.consumers import collect
-from std.effect import Clock, ClockPort, Effect, Fork, Scope, effect
+from std.effect import (
+    Clock,
+    ClockPort,
+    Effect,
+    Fork,
+    Scope,
+    Service,
+    Steps,
+    do,
+    effect,
+    settled,
+)
 from std.files import (
     FileKind,
     Held,
@@ -34,7 +49,7 @@ from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import TestClock, run
 from std.schema import Malformed
-from std.stream import scoped, streamed
+from std.stream import pipe, streamed
 
 type Ending = Callable[[Path], Effect[object, object]]
 
@@ -48,34 +63,162 @@ def now(clock: ClockPort) -> datetime:
     return clock.now()
 
 
+@final
+class Lock(Service[None]): ...
+
+
+def lock_at(
+    path: Path, *, wait: bool = True, shared: bool = False
+) -> Provider[Lock, Held | OSError]:
+    return Provider(Lock.built_by(locked(path, wait=wait, shared=shared)))
+
+
+lock: Final = capability(Lock, type(None))
+
+
+@do
+def increment(total: Path, *, amount: int = 1) -> Steps[int, OSError]:
+    previous = yield from (total >> read_bytes >> int)
+    value = previous + amount
+    contents = str(value).encode()
+    yield from (contents >> write_bytes(total))
+    return value
+
+
+def test_two_streams_update_a_total_one_item_at_a_time(tmp_path: Path) -> None:
+    total = tmp_path / "total"
+    _ = total.write_bytes(b"0")
+    left_items = (total, total)
+    right_items = (total, total)
+    write = lock(locked)[increment]
+    left = left_items >> write
+    right = right_items >> write
+    plan = (left + right) ^ collect()
+    _ = assert_type(plan, Effect[FrozenList[int], Held | OSError])
+    assert total.read_bytes() == b"0"
+
+    found = plan > run
+    assert isinstance(found, Ok)
+    assert sorted(found.value) == [1, 2, 3, 4]
+    assert total.read_bytes() == b"4"
+
+
+def test_each_counter_is_locked_independently(tmp_path: Path) -> None:
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    _ = first.write_bytes(b"0")
+    _ = second.write_bytes(b"0")
+    try_lock = partial(locked, wait=False)
+    write = lock(try_lock)[partial(increment, amount=2)]
+    work = (first, second) >> write ^ collect()
+
+    assert (lock_at(second)[work] > run) == Err(Held(path=second))
+    assert first.read_bytes() == b"2"
+    assert second.read_bytes() == b"0"
+
+
+def test_separate_stream_locks_allow_both_items_to_be_in_flight(
+    tmp_path: Path,
+) -> None:
+    left_inside, right_inside = Event(), Event()
+
+    @effect
+    async def meet(
+        value: int, *, inside: Event, peer: Event
+    ) -> Result[int, Never]:
+        inside.set()
+        _ = await peer.wait()
+        return Ok(value)
+
+    first = lock_at(tmp_path / "left.lock")
+    second = lock_at(tmp_path / "right.lock")
+    left = (1,) >> first[partial(meet, inside=left_inside, peer=right_inside)]
+    right = (2,) >> second[partial(meet, inside=right_inside, peer=left_inside)]
+    result = (left + right ^ collect()).limited(seconds=5) > run
+    assert isinstance(result, Ok)
+    assert sorted(result.value) == [1, 2]
+
+
+def test_item_lock_releases_before_the_next_pipeline_step(
+    tmp_path: Path,
+) -> None:
+    path = lock_file(tmp_path)
+    guard = lock_at(path)
+    probe = lock_at(path, wait=False)
+
+    source = (1, 2) >> guard[neg] >> probe[neg]
+    assert (source ^ collect() > run) == Ok((1, 2))
+
+
+def test_whole_stream_lock_releases_when_the_consumer_stops(
+    tmp_path: Path,
+) -> None:
+    path = lock_file(tmp_path)
+    guard = lock_at(path)
+    guarded = guard[(1, 2) >> pipe]
+
+    def probe_while_open(_: int) -> Effect[None, Held | OSError]:
+        return probed(path)
+
+    assert (guarded >> probe_while_open ^ collect() > run) == Err(
+        Held(path=path)
+    )
+    assert (guarded.taken(1) ^ collect() > run) == Ok((1,))
+    assert (probed(path) > run) == Ok(None)
+
+
+def test_competing_stream_skips_its_step_on_contention(tmp_path: Path) -> None:
+    path = lock_file(tmp_path)
+    inside = Event()
+    entered_contender = Event()
+    guard = lock_at(path)
+    probe = lock_at(path, wait=False)
+
+    @effect
+    async def hold(value: int) -> Result[int, Never]:
+        inside.set()
+        _ = await Event().wait()
+        return Ok(value)
+
+    @effect
+    async def after_owner(value: int) -> Result[int, Never]:
+        _ = await inside.wait()
+        return Ok(value)
+
+    def observed(value: int) -> int:
+        entered_contender.set()
+        return value
+
+    owner = (1,) >> guard[hold]
+    contender = (2,) >> pipe >> after_owner >> probe[observed]
+    result = (owner + contender ^ collect()).limited(seconds=5) > run
+    assert result == Err(Held(path=path))
+    assert not entered_contender.is_set()
+    assert (probed(path) > run) == Ok(None)
+
+
 def probed(path: Path) -> Effect[None, Held | OSError]:
-    return scoped(locked(path, wait=False))
+    return lock_at(path, wait=False)[Lock.need()]
 
 
 def succeeded(path: Path) -> Effect[None, Held | OSError]:
-    return scoped(locked(path))
+    return lock_at(path)[Lock.need()]
 
 
 def failed(path: Path) -> Effect[None, Held | OSError | str]:
-    return scoped(locked(path) >> Err("broken"))
+    return lock_at(path)[settled(Err("broken"))]
 
 
 def interrupted(path: Path) -> Effect[None, object]:
-    return scoped(locked(path) >> slept(3600)).limited(seconds=1)
+    return holding(path, seconds=3600).limited(seconds=1)
 
 
 def holding(path: Path, *, seconds: float) -> Effect[None, Held | OSError]:
-    return scoped(locked(path) >> slept(seconds))
+    return lock_at(path)[slept(seconds)]
 
 
 def waiting(path: Path) -> Effect[datetime, Held | OSError, Clock]:
-    return slept(0.5) >> scoped(locked(path)) >> Clock.need() >> now
-
-
-def outside_shared(
-    path: Path, *, inner: Callable[[Path], Effect[None, Held | OSError, Scope]]
-) -> Effect[None, Held | OSError]:
-    return scoped(locked(path, shared=True) >> scoped(inner(path)))
+    return slept(0.5) >> succeeded(path) >> Clock.need() >> now
 
 
 def lock_file(directory: Path) -> Path:
@@ -84,7 +227,7 @@ def lock_file(directory: Path) -> Path:
 
 def test_a_held_lock_is_not_taken_without_waiting(tmp_path: Path) -> None:
     path = lock_file(tmp_path)
-    assert run(scoped(locked(path) >> probed(path))) == Err(Held(path=path))
+    assert run(locked(path) >> probed(path)) == Err(Held(path=path))
 
 
 def test_two_shared_locks_hold_at_once(tmp_path: Path) -> None:
@@ -92,23 +235,23 @@ def test_two_shared_locks_hold_at_once(tmp_path: Path) -> None:
     shared_twice = locked(path, shared=True) >> locked(
         path, shared=True, wait=False
     )
-    assert run(scoped(shared_twice)) == Ok(None)
+    assert run(shared_twice) == Ok(None)
 
 
-def both_shared(path: Path) -> Effect[None, Held | OSError, Scope]:
-    return locked(path, shared=True) >> probed(path)
+def both_shared(path: Path) -> Effect[None, Held | OSError]:
+    return lock_at(path, shared=True)[probed(path)]
 
 
-def outer_shared(path: Path) -> Effect[None, Held | OSError, Scope]:
-    return scoped(locked(path, shared=True)) >> probed(path)
+def outer_shared(path: Path) -> Effect[None, Held | OSError]:
+    return lock_at(path, shared=True)[Lock.need()] >> probed(path)
 
 
 @pytest.mark.parametrize("inner", [both_shared, outer_shared])
 def test_a_shared_lock_keeps_out_an_exclusive_one(
-    tmp_path: Path, inner: Callable[[Path], Effect[None, Held | OSError, Scope]]
+    tmp_path: Path, inner: Callable[[Path], Effect[None, Held | OSError]]
 ) -> None:
     path = lock_file(tmp_path)
-    assert run(outside_shared(path, inner=inner)) == Err(Held(path=path))
+    assert run(lock_at(path, shared=True)[inner(path)]) == Err(Held(path=path))
 
 
 @pytest.mark.parametrize("ended", [succeeded, failed, interrupted])
@@ -146,16 +289,18 @@ type Seen = Queue[Path]
 
 
 def made_then_succeeded(seen: Seen) -> Effect[None, OSError]:
-    return scoped(temp_directory() >> seen.put_nowait)
+    return _subscription.effect_scope(temp_directory() >> seen.put_nowait)
 
 
 def made_then_failed(seen: Seen) -> Effect[None, OSError | str]:
-    return scoped(temp_directory() >> seen.put_nowait >> Err("broken"))
+    return _subscription.effect_scope(
+        temp_directory() >> seen.put_nowait >> Err("broken")
+    )
 
 
 def made_then_interrupted(seen: Seen) -> Effect[None, object]:
     made = temp_directory() >> seen.put_nowait >> slept(3600)
-    return scoped(made).limited(seconds=1)
+    return _subscription.effect_scope(made).limited(seconds=1)
 
 
 @pytest.mark.parametrize(
@@ -209,7 +354,7 @@ def test_allocating_a_directory_reports_a_missing_parent(
 def test_a_temp_directory_is_created_in_the_chosen_parent(
     tmp_path: Path,
 ) -> None:
-    match run(scoped(temp_directory(inside=tmp_path))):
+    match run(temp_directory(inside=tmp_path)):
         case Ok(path):
             assert path.parent == tmp_path
         case other:
@@ -217,7 +362,7 @@ def test_a_temp_directory_is_created_in_the_chosen_parent(
 
 
 def test_a_temp_directory_exists_in_its_scope_named_with_its_prefix() -> None:
-    match run(scoped(temp_directory(prefix="lane-") >> made_directory)):
+    match run(temp_directory(prefix="lane-") >> made_directory):
         case Ok(Made(exists=True, name=name)):
             assert name.startswith("lane-")
         case other:
@@ -232,7 +377,7 @@ class Config:
 
 def test_read_bytes_reads_the_file_when_run(tmp_path: Path) -> None:
     path = tmp_path / "payload"
-    read = read_bytes(str(path))
+    read = read_bytes(path)
     missing = run(read)
     assert isinstance(missing, Err)
     assert isinstance(missing.error, FileNotFoundError)
@@ -244,7 +389,7 @@ def test_read_bytes_reads_the_file_when_run(tmp_path: Path) -> None:
 def test_write_bytes_runs_against_the_path_at_execution(tmp_path: Path) -> None:
     path = tmp_path / "missing" / "payload"
     payload = bytes((255, 0))
-    write = write_bytes(str(path), payload)
+    write = write_bytes(path, payload)
     missing = run(write)
     assert isinstance(missing, Err)
     assert isinstance(missing.error, FileNotFoundError)
@@ -264,7 +409,7 @@ def test_write_bytes_truncates_only_when_run(tmp_path: Path) -> None:
 
 def test_append_creates_and_retains_existing_bytes(tmp_path: Path) -> None:
     path = tmp_path / "log"
-    append = write_bytes(str(path), b"\xff", mode="append")
+    append = write_bytes(path, b"\xff", mode="append")
     assert not path.exists()
     assert run(append) == Ok(None)
     assert run(append) == Ok(None)
@@ -277,7 +422,7 @@ def test_replace_publishes_a_new_inode_with_existing_permissions(
     path = tmp_path / "cache"
     replace = write_bytes(path, b"new", mode="replace")
     assert not path.exists()
-    assert run(write_bytes(str(path), b"old", mode="replace")) == Ok(None)
+    assert run(write_bytes(path, b"old", mode="replace")) == Ok(None)
     assert path.stat().st_mode & 0o077 == 0
     path.chmod(0o640)
     with path.open("rb") as previous:
@@ -304,7 +449,7 @@ def test_create_preserves_the_first_complete_payload(tmp_path: Path) -> None:
     path = tmp_path / "marker"
 
     def attempt(payload: bytes) -> tuple[bytes, Result[None, OSError]]:
-        create = write_bytes(str(path), payload, mode="exclusive")
+        create = write_bytes(path, payload, mode="exclusive")
         return payload, run(create, core_limit=1)
 
     with ThreadPoolExecutor(max_workers=2) as workers:
@@ -402,12 +547,6 @@ def test_a_toml_file_reads_into_its_schema(tmp_path: Path) -> None:
     assert run(read_toml(path, Config)) == Ok(Config(name="lane"))
 
 
-def test_a_toml_file_reads_from_a_string_path(tmp_path: Path) -> None:
-    path = tmp_path / "config.toml"
-    _ = path.write_text('name = "lane"')
-    assert run(read_toml(str(path), Config)) == Ok(Config(name="lane"))
-
-
 def test_a_toml_file_refusal_starts_with_its_path(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
     _ = path.write_text("name = 3")
@@ -459,8 +598,10 @@ async def interrupted_once(
 def cancelled_at_the_gate(
     acquired: Effect[object, object, Scope], *, done: Callable[[], bool]
 ) -> Effect[None, Never]:
-    waiting = scoped(acquired >> slept(3600)).forked()
-    return scoped(waiting >> partial(interrupted_once, done))
+    waiting = _subscription.effect_scope(acquired >> slept(3600)).forked()
+    return _subscription.effect_scope(
+        waiting >> partial(interrupted_once, done)
+    )
 
 
 def test_a_failed_probe_closes_its_descriptor_before_its_scope_closes(
@@ -469,7 +610,7 @@ def test_a_failed_probe_closes_its_descriptor_before_its_scope_closes(
     path = lock_file(tmp_path).resolve()
     attempt = locked(path, wait=False) | Ok(None)
     flow = locked(path) >> attempt >> partial(count_opened_at, path)
-    assert run(scoped(flow)) == Ok(1)
+    assert run(flow) == Ok(1)
 
 
 def test_a_temp_directory_made_after_its_waiter_left_is_removed() -> None:
@@ -512,7 +653,7 @@ def test_file_kind_reports_the_resolved_target(tmp_path: Path) -> None:
     mkfifo(fifo)
     link = tmp_path / "link"
     link.symlink_to(tmp_path)
-    assert run(file_kind(str(regular))) == Ok(FileKind.REGULAR)
+    assert run(file_kind(regular)) == Ok(FileKind.REGULAR)
     assert run(file_kind(link)) == Ok(FileKind.DIRECTORY)
     assert run(file_kind(fifo)) == Ok(FileKind.OTHER)
 

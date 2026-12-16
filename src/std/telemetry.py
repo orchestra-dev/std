@@ -8,6 +8,7 @@ from typing import Final, Never
 lazy from collections.abc import Mapping, Sequence
 lazy from typing import TextIO
 
+from std import _blocking
 from std.codec import json
 from std.collections import FrozenList
 from std.effect import (
@@ -21,7 +22,6 @@ from std.effect import (
     TracerPort,
     effect,
     entered,
-    threaded,
 )
 from std.result import Ok, Result
 
@@ -112,7 +112,7 @@ def written(
     service: str, /, *, root: Path = TELEMETRY
 ) -> Effect[TracerPort, OSError, Scope]:
     path = root.expanduser() / service / f"traces-{getpid()}.jsonl"
-    made = threaded(
+    made = _blocking.call(
         partial(path.parent.mkdir, parents=True, exist_ok=True),
         catching=OSError,
     )

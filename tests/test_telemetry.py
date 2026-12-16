@@ -25,7 +25,6 @@ from std.effect import (
 from std.record import record
 from std.result import Defect, Err, Ok, Result
 from std.runtime import run
-from std.stream import scoped
 from std.telemetry import exported_to, printed, written
 
 FIXTURE: Final = Path(__file__).parent / "fixtures" / "traces.jsonl"
@@ -114,14 +113,14 @@ def traces(root: Path) -> Path:
 
 
 def test_written_appends_one_otlp_line_per_span(tmp_path: Path) -> None:
-    result = run(scoped(written("librarian", root=tmp_path) >> exported))
+    result = run(written("librarian", root=tmp_path) >> exported)
     assert result == Ok(None)
     assert traces(tmp_path).read_text() == FIXTURE.read_text()
 
 
 def test_written_appends_to_the_lines_already_written(tmp_path: Path) -> None:
     for _ in range(2):
-        _ = run(scoped(written("librarian", root=tmp_path) >> exported))
+        _ = run(written("librarian", root=tmp_path) >> exported)
     assert traces(tmp_path).read_text() == FIXTURE.read_text() * 2
 
 
@@ -170,7 +169,7 @@ def test_written_fails_when_its_directory_cannot_be_made(
 ) -> None:
     root = tmp_path / "file"
     _ = root.write_text("")
-    result = run(scoped(written("librarian", root=root) >> exported))
+    result = run(written("librarian", root=root) >> exported)
     assert isinstance(result, Err)
     assert isinstance(result.error, OSError)
 

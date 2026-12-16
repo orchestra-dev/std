@@ -117,15 +117,21 @@ def test_a_missing_program_is_not_found() -> None:
             pytest.fail(f"expected FileNotFoundError, got {other!r}")
 
 
-def test_a_limited_command_ends_its_child(tmp_path: Path) -> None:
+@pytest.mark.parametrize("logged", [False, True])
+def test_a_limited_command_ends_its_child(
+    tmp_path: Path, *, logged: bool
+) -> None:
     pid_file = tmp_path / "pid"
     script = (
         "import os, pathlib, time; "
         f"pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid())); "
         "time.sleep(60)"
     )
-    limited = command([executable, "-c", script]).limited(seconds=1)
-    assert run(limited) == Err(TimedOut(seconds=1))
+    argv = [executable, "-c", script]
+    work = (
+        command_logged(argv, log=tmp_path / "log") if logged else command(argv)
+    )
+    assert run(work.limited(seconds=1)) == Err(TimedOut(seconds=1))
     pid = int(pid_file.read_text())
     with pytest.raises(ProcessLookupError):
         kill(pid, 0)

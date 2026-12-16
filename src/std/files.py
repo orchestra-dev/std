@@ -10,10 +10,9 @@ from stat import S_ISDIR, S_ISREG
 from tempfile import mkdtemp
 from typing import Final, Literal, Never, assert_never, final, overload
 lazy from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, flock
-lazy from os import PathLike
 
-from std import _file_publication
-from std.effect import Effect, Ending, Scope, effect, threaded
+from std import _blocking, _file_publication
+from std.effect import Effect, Ending, Scope, effect
 from std.record import record
 from std.result import Err, Ok, Result
 from std.schema import Malformed
@@ -65,51 +64,50 @@ async def _waited(
 
 
 def _closed_lock(descriptor: int, _: Ending) -> Effect[None, Never]:
-    return threaded(partial(close, descriptor))
+    return _blocking.call(partial(close, descriptor))
 
 
 def locked(
-    path: str | PathLike[str], /, *, shared: bool = False, wait: bool = True
+    path: Path, /, *, shared: bool = False, wait: bool = True
 ) -> Effect[None, Held | OSError, Scope]:
-    found = Path(path)
     if not wait:
-        tried = threaded(
-            partial(_opened_lock, found, shared=shared), catching=OSError
+        tried = _blocking.call(
+            partial(_opened_lock, path, shared=shared), catching=OSError
         )
         return tried.released(by=_closed_lock) >> Ok(None)
-    opened = threaded(
+    opened = _blocking.call(
         partial(os.open, path, O_RDWR | O_CREAT, 0o644), catching=OSError
     )
     return opened.released(by=_closed_lock) >> partial(
-        _waited, path=found, shared=shared
+        _waited, path=path, shared=shared
     )
 
 
 def allocate_directory(
-    *, prefix: str = "std-", inside: str | PathLike[str] | None = None
+    *, prefix: str = "std-", inside: Path | None = None
 ) -> Effect[Path, OSError]:
     return (
-        threaded(partial(mkdtemp, prefix=prefix, dir=inside), catching=OSError)
+        _blocking.call(
+            partial(mkdtemp, prefix=prefix, dir=inside), catching=OSError
+        )
         >> Path
     )
 
 
 def _removed_directory(path: Path, _: Ending) -> Effect[None]:
-    return threaded(partial(rmtree, path, ignore_errors=True))
+    return _blocking.call(partial(rmtree, path, ignore_errors=True))
 
 
 def temp_directory(
-    *, prefix: str = "std-", inside: str | PathLike[str] | None = None
+    *, prefix: str = "std-", inside: Path | None = None
 ) -> Effect[Path, OSError, Scope]:
     return allocate_directory(prefix=prefix, inside=inside).released(
         by=_removed_directory
     )
 
 
-def renamed(
-    path: str | PathLike[str], /, *, to: str | PathLike[str]
-) -> Effect[None, OSError]:
-    return threaded(partial(rename, path, to), catching=OSError)
+def renamed(path: Path, /, *, to: Path) -> Effect[None, OSError]:
+    return _blocking.call(partial(rename, path, to), catching=OSError)
 
 
 class FileKind(Enum):
@@ -119,7 +117,7 @@ class FileKind(Enum):
 
 
 def _stat(path: Path) -> Effect[stat_result, OSError]:
-    return threaded(path.stat, catching=OSError)
+    return _blocking.call(path.stat, catching=OSError)
 
 
 def _kind(info: stat_result) -> FileKind:
@@ -130,12 +128,12 @@ def _kind(info: stat_result) -> FileKind:
     return FileKind.OTHER
 
 
-def file_kind(path: str | PathLike[str], /) -> Effect[FileKind, OSError]:
-    return _stat(Path(path)) >> _kind
+def file_kind(path: Path, /) -> Effect[FileKind, OSError]:
+    return _stat(path) >> _kind
 
 
-def _read_bytes(path: str | PathLike[str], /) -> Effect[bytes, OSError]:
-    return threaded(Path(path).read_bytes, catching=OSError)
+def _read_bytes(path: Path, /) -> Effect[bytes, OSError]:
+    return _blocking.call(path.read_bytes, catching=OSError)
 
 
 read_bytes: Final = step(_read_bytes)
@@ -155,13 +153,15 @@ def _write_bytes(
 ) -> Effect[None, OSError]:
     match mode:
         case "truncate":
-            return threaded(
+            return _blocking.call(
                 partial(target.write_bytes, data), catching=OSError
             ) >> Ok(None)
         case "append":
-            return threaded(partial(_append, target, data), catching=OSError)
+            return _blocking.call(
+                partial(_append, target, data), catching=OSError
+            )
         case "exclusive" | "replace":
-            return threaded(
+            return _blocking.call(
                 partial(
                     _file_publication.publish_bytes,
                     target,
@@ -179,27 +179,26 @@ _NO_DATA: Final = sentinel("_NO_DATA")
 
 @overload
 def write_bytes(
-    path: str | PathLike[str], /, *, mode: WriteMode = "truncate"
+    path: Path, /, *, mode: WriteMode = "truncate"
 ) -> PipelineStep[bytes, Effect[None, OSError]]: ...
 
 
 @overload
 def write_bytes(
-    path: str | PathLike[str], data: bytes, /, *, mode: WriteMode = "truncate"
+    path: Path, data: bytes, /, *, mode: WriteMode = "truncate"
 ) -> Effect[None, OSError]: ...
 
 
 def write_bytes(
-    path: str | PathLike[str],
+    path: Path,
     data: bytes | _NO_DATA = _NO_DATA,
     /,
     *,
     mode: WriteMode = "truncate",
 ) -> PipelineStep[bytes, Effect[None, OSError]] | Effect[None, OSError]:
-    target = Path(path)
     if data is _NO_DATA:
-        return step(partial(_write_bytes, target, mode=mode))
-    return _write_bytes(target, data, mode=mode)
+        return step(partial(_write_bytes, path, mode=mode))
+    return _write_bytes(path, data, mode=mode)
 
 
 def _decoded_at[T](
@@ -214,15 +213,14 @@ def _decoded_at[T](
 
 
 def read_toml[T](
-    path: str | PathLike[str], schema: type[T], /
+    path: Path, schema: type[T], /
 ) -> Effect[T, Malformed | OSError]:
-    found = Path(path)
-    return read_bytes(found) >> partial(_decoded_at, path=found, schema=schema)
+    return read_bytes(path) >> partial(_decoded_at, path=path, schema=schema)
 
 
 def _size(info: stat_result) -> int:
     return info.st_size
 
 
-def file_size(path: str | PathLike[str], /) -> Effect[int, OSError]:
-    return _stat(Path(path)) >> _size
+def file_size(path: Path, /) -> Effect[int, OSError]:
+    return _stat(path) >> _size

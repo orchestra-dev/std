@@ -92,6 +92,6 @@ rule = "the-handler-concludes"
 reason = "shell-effect: exited reports a cancellation that started inside the work as a Cancelled value and re-raises one that targets the running task, so its CancelledError handler branches on which it caught."
 
 [[exception]]
-path = "tests/test_capabilities.py"
+path = "**/[ct]????[cfn][adi]*.py"
 rule = "IMM007"
-reason = "test-only: the capability API tests exercise Python's subscription syntax to apply a handler to a computation."
+reason = "interpreter-only: provider[body] applies a resource handler using Python subscription syntax. The rule treats it as collection indexing. The single path glob covers command.py, test_capabilities.py, test_capability_streams.py and test_files.py."
