@@ -55,16 +55,6 @@ rule = "guarded-vendor-calls"
 reason = "third-party-shape: the execution scope constructs AnyIO task groups, zero-buffer channels and cancellation shields. Runtime setup and cleanup failures propagate as defects. The strategy builders in std.testing only compose and register Hypothesis strategies, whose failures reach the test as raised; an entry takes one glob with no list or brace form, so the path's character classes cover exactly _scope.py and testing.py"
 
 [[exception]]
-path = "src/std/_workers.py"
-rule = "S403"
-reason = "third-party-shape: workers use AnyIO's private child-process channel with pickle framing. The call's pickle must decode inside that frame to isolate import failures."
-
-[[exception]]
-path = "src/std/_workers.py"
-rule = "S301"
-reason = "third-party-shape: the decoder reads the caller's own request and its dedicated AnyIO child's reply. The process protocol needs to carry arbitrary Python callables and supported exceptions."
-
-[[exception]]
 path = "tests/losing.py"
 rule = "record-tagged-union-discriminator"
 names = ["MissingModuleRecovery"]
