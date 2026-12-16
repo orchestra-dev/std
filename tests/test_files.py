@@ -4,6 +4,7 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from datetime import datetime, timedelta
 from errno import EFBIG, EIO
 from functools import partial
+from operator import neg
 from os import mkfifo
 from pathlib import Path
 from resource import RLIMIT_FSIZE, getrlimit, setrlimit
@@ -134,10 +135,7 @@ def test_item_lock_releases_before_the_next_pipeline_step(
     guard = lock_at(path)
     probe = lock_at(path, wait=False)
 
-    def unchanged(value: int) -> int:
-        return value
-
-    source = streamed((1, 2)) >> guard[unchanged] >> probe[unchanged]
+    source = streamed((1, 2)) >> guard[neg] >> probe[neg]
     assert (source ^ collect() > run) == Ok((1, 2))
 
 
