@@ -59,7 +59,7 @@ def test_current_input_is_bound_and_forwarded() -> None:
     initial = Price(cents=75)
     work = initial >> prices[quoted_price]
     _ = assert_type(work, Effect[tuple[Price, Price]])
-    result = run(work)
+    result = work > run
     assert result == Ok((initial, initial))
 
 
@@ -71,8 +71,8 @@ def test_derived_capability_wraps_a_composed_pipeline() -> None:
     charge = discounts(derive_discount)[price_items >> apply_discounts]
     work = 5 >> charge
     _ = assert_type(work, Effect[int])
-    assert run(work) == Ok(400)
-    assert run(2 >> charge) == Ok(160)
+    assert (work > run) == Ok(400)
+    assert (2 >> charge > run) == Ok(160)
 
 
 @do
@@ -90,8 +90,11 @@ def test_fixed_value_handles_effect_and_callable_bodies() -> None:
     stored = Price(cents=20)
     standalone = prices(stored)[stored_price()]
     _ = assert_type(standalone, Effect[Price])
-    assert run(standalone) == Ok(stored)
-    assert run(initial >> prices(stored)[quoted_price]) == Ok((initial, stored))
+    assert (standalone > run) == Ok(stored)
+    assert (initial >> prices(stored)[quoted_price] > run) == Ok((
+        initial,
+        stored,
+    ))
 
 
 @final
@@ -117,7 +120,7 @@ def test_nested_binding_restores_outer_value() -> None:
     inner = Discount(cents=40)
     found = discounts(outer)[nested_discounts(inner)]
     _ = assert_type(found, Effect[NestedDiscounts])
-    assert run(found) == Ok(
+    assert (found > run) == Ok(
         NestedDiscounts(before=outer, inside=inner, after=outer)
     )
 
@@ -135,7 +138,7 @@ def test_failed_derivation_skips_body() -> None:
 
     work = 5 >> discounts(failed_derivation)[charge]
     _ = assert_type(work, Effect[Price, str])
-    assert run(work) == Err("could not derive discount")
+    assert (work > run) == Err("could not derive discount")
     assert seen.empty()
 
 
@@ -174,7 +177,7 @@ def test_derived_resource_releases_before_the_next_step() -> None:
     work = 5 >> bound >> after
     _ = assert_type(work, Effect[int, ValueError | str])
     assert events.empty()
-    assert run(work) == Ok(495)
+    assert (work > run) == Ok(495)
     assert FrozenList(events.get_nowait() for _ in range(4)) == FrozenList((
         "acquire",
         "body",
@@ -183,7 +186,7 @@ def test_derived_resource_releases_before_the_next_step() -> None:
     ))
     assert events.empty()
 
-    assert run(0 >> bound >> after) == Err("quantity must be positive")
+    assert (0 >> bound >> after > run) == Err("quantity must be positive")
     assert FrozenList(events.get_nowait() for _ in range(3)) == FrozenList((
         "acquire",
         "body",
@@ -208,7 +211,7 @@ def test_brackets_retain_other_capability_requirements() -> None:
     _ = assert_type(
         need_discount, Effect[tuple[Price, Discount], Never, Discount]
     )
-    assert run(discounts(discount)[need_discount]) == Ok((price, discount))
+    assert (discounts(discount)[need_discount] > run) == Ok((price, discount))
 
 
 @effect
@@ -233,7 +236,7 @@ def test_concurrent_bindings_are_isolated() -> None:
     first, second = Discount(cents=10), Discount(cents=20)
     left = discounts(first)[read_across_tasks(first_ready, second_ready)]
     right = discounts(second)[read_across_tasks(second_ready, first_ready)]
-    assert run((left & right).limited(seconds=2)) == Ok((
+    assert ((left & right).limited(seconds=2) > run) == Ok((
         (first, first),
         (second, second),
     ))
@@ -279,7 +282,7 @@ def test_callable_values_can_fill_distinct_roles_with_the_same_interface() -> (
     _ = assert_type(need_wholesale, Effect[tuple[int, int], Never, Wholesale])
     fully_bound = wholesale.provides(adjust_wholesale)[need_wholesale]
     _ = assert_type(fully_bound, Effect[tuple[int, int]])
-    assert run(fully_bound) == Ok((105, 90))
+    assert (fully_bound > run) == Ok((105, 90))
 
 
 def test_managed_provider_wraps_a_stream_subscription() -> None:
@@ -295,7 +298,7 @@ def test_managed_provider_wraps_a_stream_subscription() -> None:
     source = streamed((1, 2, 3)) >> price_items
     found: Stream[Price] = managed(5)[source]
     assert opened.empty()
-    assert run(found.taken(2) ^ collect()) == Ok(
+    assert (found.taken(2) ^ collect() > run) == Ok(
         FrozenList((Price(cents=95), Price(cents=195)))
     )
     assert opened.get_nowait() == released.get_nowait() == Discount(cents=5)
