@@ -5,11 +5,13 @@ from typing import Final, Never, Protocol, assert_type, final
 lazy from collections.abc import Generator
 
 from std.capabilities import capability
+from std.collections import FrozenList
+from std.consumers import collect
 from std.effect import Effect, Scope, Steps, do, effect, entered, settled
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import run
-from std.stream import step
+from std.stream import Stream, step, streamed
 
 
 @final
@@ -253,3 +255,22 @@ def test_callable_values_can_fill_distinct_roles_with_the_same_interface() -> (
     fully_bound = wholesale.provides(adjust_wholesale)[need_wholesale]
     _ = assert_type(fully_bound, Effect[tuple[int, int]])
     assert run(fully_bound) == Ok((105, 90))
+
+
+def test_managed_provider_wraps_a_stream_subscription() -> None:
+    opened: list[Discount] = []
+    released: list[Discount] = []
+
+    def acquire(cents: int) -> Discount:
+        value = Discount(cents=cents)
+        opened.append(value)
+        return value
+
+    managed = discounts.managed(acquire, released.append)
+    source = streamed((1, 2, 3)) >> price_items
+    found: Stream[Price] = managed(5)[source]
+    assert opened == []
+    assert run(found.taken(2) ^ collect()) == Ok(
+        FrozenList((Price(cents=95), Price(cents=195)))
+    )
+    assert opened == released == [Discount(cents=5)]

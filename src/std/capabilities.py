@@ -70,21 +70,29 @@ class Provider[I, E = Never, R = Never]:
                 return step(bound)
 
 
+def _segment[A, B, I, E, R, F, Rest](
+    bind: Callable[[A], Provides[I, E, R]],
+    body: Callable[[A], _Work[B, F, I | Rest]],
+    /,
+) -> PipelineStep[A, Effect[B, E | F, R | Rest]]:
+    def bound(value: A) -> Effect[B, E | F, R | Rest]:
+        plan: Effect[B, F, I | Rest] = _plan(value, body)
+        return bind(value).provide(plan)
+
+    return step(bound)
+
+
 @final
 class _Derived[A, I, E, R]:
     __slots__: Sequence[str] = ("_bind",)
 
-    def __init__(self, bind: Callable[[A], Provider[I, E, R]], /) -> None:
+    def __init__(self, bind: Callable[[A], Provides[I, E, R]], /) -> None:
         self._bind: Final = bind
 
     def __getitem__[B, F = Never, Rest = Never](
         self, body: Callable[[A], _Work[B, F, I | Rest]], /
     ) -> PipelineStep[A, Effect[B, E | F, R | Rest]]:
-        def bound(value: A) -> Effect[B, E | F, R | Rest]:
-            plan: Effect[B, F, I | Rest] = _plan(value, body)
-            return self._bind(value)[plan]
-
-        return step(bound)
+        return _segment(self._bind, body)
 
 
 @final
@@ -102,8 +110,11 @@ class Capability[T, I]:
     ) -> Effect[B, E, I | R]:
         return self._request.effect >> following
 
+    def _fixed(self, value: T, /) -> Provides[I]:
+        return self._request.built_by(settled(Ok(value)))
+
     def provides(self, value: T, /) -> Provider[I]:
-        return Provider(self._request.built_by(settled(Ok(value))))
+        return Provider(self._fixed(value))
 
     def managed[**P](
         self, acquire: Callable[P, T], release: Callable[[T], object], /
@@ -126,7 +137,7 @@ class Capability[T, I]:
     def __getitem__[B, F = Never, Rest = Never](
         self, body: Callable[[T], _Work[B, F, I | Rest]], /
     ) -> PipelineStep[T, Effect[B, F, Rest]]:
-        return _Derived(self.provides)[body]
+        return _segment(self._fixed, body)
 
     @overload
     def __call__[A, E = Never](
@@ -149,9 +160,9 @@ class Capability[T, I]:
 
         derive = cast("Callable[[A], _Work[T, E, Scope | R]]", value)
 
-        def bind(source: A) -> Provider[I, E, R]:
+        def bind(source: A) -> Provides[I, E, R]:
             build: Effect[T, E, Scope | R] = _plan(source, derive)
-            return Provider(self._request.built_by(build))
+            return self._request.built_by(build)
 
         return _Derived(bind)
 

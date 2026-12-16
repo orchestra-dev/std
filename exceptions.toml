@@ -92,16 +92,6 @@ rule = "the-handler-concludes"
 reason = "shell-effect: exited reports a cancellation that started inside the work as a Cancelled value and re-raises one that targets the running task, so its CancelledError handler branches on which it caught."
 
 [[exception]]
-path = "src/std/capabilities.py"
-rule = "IMM007"
-reason = "interpreter-only: provider[body] dispatches a capability handler through __getitem__; the operand is a computation or a pipeline step."
-
-[[exception]]
 path = "tests/test_capabilities.py"
 rule = "IMM007"
 reason = "test-only: the capability API tests exercise Python's subscription syntax to apply a handler to a computation."
-
-[[exception]]
-path = "tests/test_stream_provider.py"
-rule = "IMM007"
-reason = "test-only: the managed provider test applies provider[stream] to exercise the subscription lifetime."

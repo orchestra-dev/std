@@ -3,7 +3,6 @@ from collections.abc import AsyncGenerator
 from functools import partial
 from typing import Never, assert_type, final
 
-from std.capabilities import capability
 from std.collections import FrozenList
 from std.consumers import collect
 from std.effect import Effect, Ending, Scope, Service, TimedOut, settled
@@ -104,18 +103,3 @@ def test_provided_keeps_other_service_requirements() -> None:
     _ = assert_type(found, Stream[tuple[int, int], Never, Other])
     outer = Other.provides(9)
     assert run(outer.provide(found ^ collect())) == Ok(FrozenList(((7, 9),)))
-
-
-def test_managed_provider_wraps_a_stream_subscription() -> None:
-    events: list[str] = []
-    port = capability(Value, int)
-
-    def need_value(_: int) -> Effect[int, Never, Value]:
-        return port >> int
-
-    source = streamed(range(3)) >> need_value
-    manage = port.managed(partial(acquired, events), partial(closed, events))
-    found: Stream[int] = manage(7)[source]
-    assert events == []
-    assert run(found.taken(2) ^ collect()) == Ok(FrozenList((7, 7)))
-    assert events == ["acquired", "released"]
