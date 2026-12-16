@@ -8,7 +8,7 @@ from typing import Never, assert_type, final
 import pytest
 from anyio import EndOfStream, move_on_after
 
-from std import _subscription
+from std import _blocking, _subscription
 from std.collections import FrozenList
 from std.consumers import collect, drain, fold
 from std.effect import (
@@ -28,7 +28,6 @@ from std.effect import (
     effect,
     entered,
     settled,
-    threaded,
 )
 from std.record import error, record, stateful
 from std.result import Defect, Err, Ok, Result
@@ -1007,7 +1006,7 @@ def _held_open(path: Path) -> bool:
 
 
 def _held(path: Path) -> Effect[bool]:
-    return threaded(partial(_held_open, path))
+    return _blocking.call(partial(_held_open, path))
 
 
 def _held_while_reading(path: Path, _: str) -> Effect[bool]:

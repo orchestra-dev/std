@@ -11,6 +11,7 @@ from warnings import catch_warnings, simplefilter
 
 import pytest
 
+from std import _blocking
 from std.effect import (
     Clock,
     ClockPort,
@@ -21,7 +22,6 @@ from std.effect import (
     each,
     effect,
     settled,
-    threaded,
     variable,
 )
 from std.record import record
@@ -116,7 +116,7 @@ def test_a_test_clock_runs_timers_on_virtual_time() -> None:
 
 def test_a_test_clock_holds_time_while_blocking_work_runs() -> None:
     clock = TestClock()
-    blocking = threaded(partial(time.sleep, 0.05)).limited(seconds=0.01)
+    blocking = _blocking.call(partial(time.sleep, 0.05)).limited(seconds=0.01)
     assert run(blocking, clock=clock) == Ok(None)
     assert clock.now() == new_year
 

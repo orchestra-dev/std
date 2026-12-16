@@ -8,6 +8,7 @@ from contextlib import (
 from functools import partial, wraps
 from itertools import repeat
 from operator import not_
+from pathlib import Path
 from types import NotImplementedType
 from typing import Final, Never, TypeGuard, TypeIs, final, overload
 lazy from collections.abc import (
@@ -29,7 +30,7 @@ lazy from anyio.streams.memory import (
     MemoryObjectSendStream,
 )
 
-from std import _subscription
+from std import _blocking, _subscription
 from std._consume import (
     Collect,
     FindWhere,
@@ -51,7 +52,6 @@ from std.effect import (
     Tracer,
     entered,
     settled,
-    threaded,
 )
 from std.record import record
 from std.result import Err, Ok, ReflectedShift, Result
@@ -768,7 +768,7 @@ async def _union[T, E](
 def _blocks(
     file: TextIOWrapper, *, block_size: int
 ) -> Stream[Sequence[str], OSError]:
-    read = threaded(partial(file.readlines, block_size), catching=OSError)
+    read = _blocking.call(partial(file.readlines, block_size), catching=OSError)
 
     def reads() -> Iterator[Effect[Sequence[str], OSError]]:
         return repeat(read)
@@ -781,8 +781,8 @@ def _unterminated(block: Sequence[str]) -> Stream[str]:
 
 
 def file_lines(
-    path: str | PathLike[str], /, *, block_size: int = _block_size
+    path: Path, /, *, block_size: int = _block_size
 ) -> Stream[str, OSError]:
-    opened = entered(partial(open, path, encoding="utf-8"), catching=OSError)
+    opened = entered(partial(path.open, encoding="utf-8"), catching=OSError)
     blocks = streamed(opened) >> partial(_blocks, block_size=block_size)
     return Stream(_subscription.in_scope(blocks.subscribed)) >> _unterminated

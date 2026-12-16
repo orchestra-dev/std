@@ -314,6 +314,7 @@ def test_scope_and_provider_internals_are_absent_from_public_modules() -> None:
         std.command,
         std.capabilities,
     ):
+        assert not hasattr(module, "threaded")
         assert not hasattr(module, "scoped")
         assert not hasattr(module, "provided_stream")
         assert not hasattr(module, "CapabilityRequest")

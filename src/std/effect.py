@@ -28,7 +28,6 @@ lazy from datetime import datetime
 lazy from types import TracebackType
 
 from anyio import TaskCancelled, TaskHandle
-from anyio.to_thread import run_sync
 lazy from _typeshed import DataclassInstance
 
 import std.result
@@ -45,7 +44,6 @@ from std._scope import (
     no_attributes,
     passed,
     ran,
-    real_work,
     released_after,
     task_group,
 )
@@ -970,31 +968,6 @@ async def _on_failure[T, E, F](
             return first.on_failure(_constant(seen))
         case success:
             return success
-
-
-async def _threaded[T, E, X: Exception](
-    work: Callable[[], Result[T, E] | T], *, catching: Catch[X]
-) -> Result[T, E | X]:
-    with real_work():
-        return await _caught_by(partial(run_sync, work), catching=catching)
-
-
-@overload
-def threaded[T, E = Never](
-    work: Callable[[], Result[T, E] | T],
-) -> Effect[T, E]: ...
-
-
-@overload
-def threaded[T, X: Exception, E = Never](
-    work: Callable[[], Result[T, E] | T], *, catching: Catch[X]
-) -> Effect[T, E | X]: ...
-
-
-def threaded[T, E, X: Exception](
-    work: Callable[[], Result[T, E] | T], *, catching: Catch[X] = ()
-) -> Effect[T, E | X]:
-    return Effect(partial(_threaded, work, catching=catching))
 
 
 async def _awaited[T, X: BaseException](

@@ -32,7 +32,7 @@ lazy from collections.abc import (
 import pytest
 from anyio import create_task_group
 
-from std import _subscription
+from std import _blocking, _subscription
 from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import (
     Cancelled,
@@ -56,7 +56,6 @@ from std.effect import (
     entered,
     partitioned,
     settled,
-    threaded,
     variable,
 )
 from std.record import error, record
@@ -154,7 +153,7 @@ def test_a_partial_of_a_step_that_cannot_be_hashed_runs_as_a_step() -> None:
 
 def test_an_effect_does_nothing_until_it_runs() -> None:
     numbers = iter((1, 2, 3))
-    taken = threaded(partial(next, numbers), catching=StopIteration)
+    taken = _blocking.call(partial(next, numbers), catching=StopIteration)
     assert (run(taken), run(taken), FrozenList(numbers)) == (
         Ok(1),
         Ok(2),
@@ -162,15 +161,15 @@ def test_an_effect_does_nothing_until_it_runs() -> None:
     )
 
 
-def test_threaded_returns_the_exception_it_declares() -> None:
-    parsed = threaded(partial(int, "seven"), catching=ValueError)
+def test_blocking_call_returns_the_exception_it_declares() -> None:
+    parsed = _blocking.call(partial(int, "seven"), catching=ValueError)
     assert reason_of(run(parsed)) == (
         "invalid literal for int() with base 10: 'seven'"
     )
 
 
-def test_threaded_raises_an_exception_it_does_not_declare() -> None:
-    parsed = threaded(partial(int, "seven"), catching=KeyError)
+def test_blocking_call_raises_an_exception_it_does_not_declare() -> None:
+    parsed = _blocking.call(partial(int, "seven"), catching=KeyError)
     with pytest.raises(ValueError, match="seven"):
         _ = run(parsed)
 
@@ -178,8 +177,10 @@ def test_threaded_raises_an_exception_it_does_not_declare() -> None:
 type ParsedOrMissing = Effect[int, KeyError | ValueError]
 
 
-def test_threaded_with_several_kinds_fails_as_their_union() -> None:
-    parsed = threaded(partial(int, "seven"), catching=(KeyError, ValueError))
+def test_blocking_call_with_several_kinds_fails_as_their_union() -> None:
+    parsed = _blocking.call(
+        partial(int, "seven"), catching=(KeyError, ValueError)
+    )
     _ = assert_type(parsed, ParsedOrMissing)
     assert run(parsed).failing_as(type) == Err(ValueError)
 
@@ -190,22 +191,26 @@ def checked_half(number: int) -> Result[int, str]:
     return Ok(number // 2)
 
 
-def test_threaded_without_a_catch_gives_the_result_the_work_returns() -> None:
-    halved_on_a_thread: Effect[int, str] = threaded(partial(checked_half, 4))
+def test_blocking_call_without_a_catch_gives_the_result_the_work_returns() -> (
+    None
+):
+    halved_on_a_thread: Effect[int, str] = _blocking.call(
+        partial(checked_half, 4)
+    )
     assert (
         run(halved_on_a_thread),
-        run(threaded(partial(checked_half, 3))),
+        run(_blocking.call(partial(checked_half, 3))),
     ) == (Ok(2), Err("3 is odd"))
 
 
-def test_threaded_without_a_catch_succeeds_with_a_plain_value() -> None:
-    counted: Effect[int, Never] = threaded(partial(len, "seven"))
+def test_blocking_call_without_a_catch_succeeds_with_a_plain_value() -> None:
+    counted: Effect[int, Never] = _blocking.call(partial(len, "seven"))
     assert run(counted) == Ok(5)
 
 
-def test_threaded_raises_what_the_work_raises_off_the_event_loop() -> None:
+def test_blocking_call_raises_what_the_work_raises_off_the_event_loop() -> None:
     with pytest.raises(RuntimeError, match="no running event loop"):
-        _ = run(threaded(get_running_loop))
+        _ = run(_blocking.call(get_running_loop))
 
 
 async def ran[T, E](work: Effect[T, E]) -> Result[T, E]:
@@ -229,7 +234,7 @@ def blocked_worker(
 async def cancelled_thread(*, problem: Exception | None) -> Result[None, Never]:
     started = asyncio.Event()
     proceed = concurrent.futures.Future[None]()
-    work = threaded(
+    work = _blocking.call(
         partial(
             blocked_worker,
             get_running_loop(),
@@ -251,11 +256,13 @@ async def cancelled_thread(*, problem: Exception | None) -> Result[None, Never]:
     return Ok(None)
 
 
-def test_threaded_joins_blocking_work_before_finishing_cancellation() -> None:
+def test_blocking_call_joins_blocking_work_before_finishing_cancellation() -> (
+    None
+):
     assert run(cancelled_thread(problem=None)) == Ok(None)
 
 
-def test_threaded_observes_an_undeclared_worker_error_during_cancellation() -> (
+def test_blocking_call_observes_an_undeclared_worker_error_during_cancellation() -> (
     None
 ):
     with pytest.RaisesGroup(RefusedError) as refusal:
@@ -458,7 +465,7 @@ def test_each_runs_a_step_on_every_value_in_order() -> None:
 
 
 def test_each_takes_the_values_of_a_step() -> None:
-    summed = threaded(partial(range, 2, 9, 2), catching=ValueError)
+    summed = _blocking.call(partial(range, 2, 9, 2), catching=ValueError)
     assert run(summed >> each(halved) >> sum) == Ok(10)
 
 
@@ -1129,7 +1136,7 @@ def test_on_joins_the_requirements_of_its_handler() -> None:
 
 def test_a_fallback_effect_runs_only_on_a_failure() -> None:
     numbers = iter((7, 9))
-    fallback = threaded(partial(next, numbers), catching=StopIteration)
+    fallback = _blocking.call(partial(next, numbers), catching=StopIteration)
     recovered: Effect[int, StopIteration] = halved(3) | fallback
     assert (run(recovered), run(halved(8) | fallback), FrozenList(numbers)) == (
         Ok(7),

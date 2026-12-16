@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from errno import EFBIG, EIO
 from functools import partial
 from operator import neg
-from os import PathLike, mkfifo
+from os import mkfifo
 from pathlib import Path
 from resource import RLIMIT_FSIZE, getrlimit, setrlimit
 from secrets import token_hex
@@ -77,9 +77,7 @@ lock: Final = capability(Lock, type(None))
 
 
 @do
-def increment(
-    total: str | PathLike[str], *, amount: int = 1
-) -> Steps[int, OSError]:
+def increment(total: Path, *, amount: int = 1) -> Steps[int, OSError]:
     previous = yield from (total >> read_bytes >> int)
     value = previous + amount
     contents = str(value).encode()
@@ -379,7 +377,7 @@ class Config:
 
 def test_read_bytes_reads_the_file_when_run(tmp_path: Path) -> None:
     path = tmp_path / "payload"
-    read = read_bytes(str(path))
+    read = read_bytes(path)
     missing = run(read)
     assert isinstance(missing, Err)
     assert isinstance(missing.error, FileNotFoundError)
@@ -391,7 +389,7 @@ def test_read_bytes_reads_the_file_when_run(tmp_path: Path) -> None:
 def test_write_bytes_runs_against_the_path_at_execution(tmp_path: Path) -> None:
     path = tmp_path / "missing" / "payload"
     payload = bytes((255, 0))
-    write = write_bytes(str(path), payload)
+    write = write_bytes(path, payload)
     missing = run(write)
     assert isinstance(missing, Err)
     assert isinstance(missing.error, FileNotFoundError)
@@ -411,7 +409,7 @@ def test_write_bytes_truncates_only_when_run(tmp_path: Path) -> None:
 
 def test_append_creates_and_retains_existing_bytes(tmp_path: Path) -> None:
     path = tmp_path / "log"
-    append = write_bytes(str(path), b"\xff", mode="append")
+    append = write_bytes(path, b"\xff", mode="append")
     assert not path.exists()
     assert run(append) == Ok(None)
     assert run(append) == Ok(None)
@@ -424,7 +422,7 @@ def test_replace_publishes_a_new_inode_with_existing_permissions(
     path = tmp_path / "cache"
     replace = write_bytes(path, b"new", mode="replace")
     assert not path.exists()
-    assert run(write_bytes(str(path), b"old", mode="replace")) == Ok(None)
+    assert run(write_bytes(path, b"old", mode="replace")) == Ok(None)
     assert path.stat().st_mode & 0o077 == 0
     path.chmod(0o640)
     with path.open("rb") as previous:
@@ -451,7 +449,7 @@ def test_create_preserves_the_first_complete_payload(tmp_path: Path) -> None:
     path = tmp_path / "marker"
 
     def attempt(payload: bytes) -> tuple[bytes, Result[None, OSError]]:
-        create = write_bytes(str(path), payload, mode="exclusive")
+        create = write_bytes(path, payload, mode="exclusive")
         return payload, run(create, core_limit=1)
 
     with ThreadPoolExecutor(max_workers=2) as workers:
@@ -547,12 +545,6 @@ def test_a_toml_file_reads_into_its_schema(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
     _ = path.write_text('name = "lane"')
     assert run(read_toml(path, Config)) == Ok(Config(name="lane"))
-
-
-def test_a_toml_file_reads_from_a_string_path(tmp_path: Path) -> None:
-    path = tmp_path / "config.toml"
-    _ = path.write_text('name = "lane"')
-    assert run(read_toml(str(path), Config)) == Ok(Config(name="lane"))
 
 
 def test_a_toml_file_refusal_starts_with_its_path(tmp_path: Path) -> None:
@@ -661,7 +653,7 @@ def test_file_kind_reports_the_resolved_target(tmp_path: Path) -> None:
     mkfifo(fifo)
     link = tmp_path / "link"
     link.symlink_to(tmp_path)
-    assert run(file_kind(str(regular))) == Ok(FileKind.REGULAR)
+    assert run(file_kind(regular)) == Ok(FileKind.REGULAR)
     assert run(file_kind(link)) == Ok(FileKind.DIRECTORY)
     assert run(file_kind(fifo)) == Ok(FileKind.OTHER)
 

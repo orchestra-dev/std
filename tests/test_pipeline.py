@@ -79,7 +79,7 @@ def test_single_inputs_and_reusable_plan(tmp_path: Path) -> None:
     _ = path.write_bytes(b"first")
     assert (plan > run) == Ok(b"first")
     _ = path.write_bytes(b"second")
-    assert (str(path) >> read_bytes > run) == Ok(b"second")
+    assert (path >> read_bytes > run) == Ok(b"second")
     assert (path >> pipe >> read_bytes > run) == Ok(b"second")
     assert (plan > run) == Ok(b"second")
     assert (b"data" >> pipe >> len > run) == Ok(4)
