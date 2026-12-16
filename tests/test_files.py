@@ -11,13 +11,13 @@ from resource import RLIMIT_FSIZE, getrlimit, setrlimit
 from secrets import token_hex
 from signal import SIG_IGN, SIGXFSZ, signal
 from tempfile import gettempdir
-from typing import Never, assert_type, final
+from typing import Final, Never, assert_type, final
 
 import pytest
 
 from std import _subscription
 from std._file_publication import publish_bytes
-from std.capabilities import Provider
+from std.capabilities import Provider, capability
 from std.collections import FrozenList
 from std.consumers import collect
 from std.effect import (
@@ -47,7 +47,7 @@ from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import TestClock, run
 from std.schema import Malformed
-from std.stream import streamed
+from std.stream import step, streamed
 
 type Ending = Callable[[Path], Effect[object, object]]
 
@@ -71,33 +71,61 @@ def lock_at(
     return Provider(Lock.built_by(locked(path, wait=wait, shared=shared)))
 
 
-def increment_total(amount: int, *, total: Path) -> Effect[int, OSError]:
+lock: Final = capability(Lock, type(None))
+
+
+@final
+@record
+class Update:
+    total: Path
+    amount: int
+
+
+@step
+def lock_path(update: Update) -> Path:
+    return update.total.with_suffix(".lock")
+
+
+def save_total(update: Update) -> Effect[int, OSError]:
     def add(contents: bytes) -> int:
-        return int(contents) + amount
+        return int(contents) + update.amount
 
     def save(value: int) -> Effect[int, OSError]:
-        return write_bytes(total, str(value).encode()) >> Ok(value)
+        return write_bytes(update.total, str(value).encode()) >> Ok(value)
 
-    return total >> read_bytes >> add >> save
+    return update.total >> read_bytes >> add >> save
 
 
 def test_two_streams_update_a_total_one_item_at_a_time(tmp_path: Path) -> None:
     total = tmp_path / "total"
     _ = total.write_bytes(b"0")
-    path = lock_file(tmp_path)
-    guard = lock_at(path)
-    save_total = partial(increment_total, total=total)
-    left = streamed((1, 1)) >> guard[save_total]
-    right = streamed((1, 1)) >> guard[save_total]
+    update = Update(total=total, amount=1)
+    write = lock(lock_path >> locked)[save_total]
+    left = streamed((update, update)) >> write
+    right = streamed((update, update)) >> write
     plan = (left + right) ^ collect()
     _ = assert_type(plan, Effect[FrozenList[int], Held | OSError])
     assert total.read_bytes() == b"0"
-    assert not path.exists()
+    assert not total.with_suffix(".lock").exists()
 
     found = plan > run
     assert isinstance(found, Ok)
     assert sorted(found.value) == [1, 2, 3, 4]
     assert total.read_bytes() == b"4"
+
+
+def test_each_update_derives_its_own_lock_path(tmp_path: Path) -> None:
+    first = Update(total=tmp_path / "first", amount=2)
+    second = Update(total=tmp_path / "second", amount=5)
+    _ = first.total.write_bytes(b"0")
+    _ = second.total.write_bytes(b"0")
+    path = second.total.with_suffix(".lock")
+    write = lock(lock_path >> partial(locked, wait=False))[save_total]
+    work = streamed((first, second)) >> write ^ collect()
+
+    assert (lock_at(path)[work] > run) == Err(Held(path=path))
+    assert first.total.read_bytes() == b"2"
+    assert second.total.read_bytes() == b"0"
 
 
 def test_separate_stream_locks_allow_both_items_to_be_in_flight(

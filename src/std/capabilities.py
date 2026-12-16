@@ -109,6 +109,16 @@ def _segment[A, B, I, E, R, F, Rest](
 class _Derived[A, I, E, R]:
     bind: Callable[[A], Provides[I, E, R]]
 
+    @overload
+    def __getitem__[B, F = Never](
+        self, body: Callable[[A], Effect[B, F]], /
+    ) -> PipelineStep[A, Effect[B, E | F, R]]: ...
+
+    @overload
+    def __getitem__[B, F = Never, Rest = Never](
+        self, body: Callable[[A], _Work[B, F, I | Rest]], /
+    ) -> PipelineStep[A, Effect[B, E | F, R | Rest]]: ...
+
     def __getitem__[B, F = Never, Rest = Never](
         self, body: Callable[[A], _Work[B, F, I | Rest]], /
     ) -> PipelineStep[A, Effect[B, E | F, R | Rest]]:
