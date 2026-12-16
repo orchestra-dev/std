@@ -304,9 +304,13 @@ def test_managed_provider_wraps_a_stream_subscription() -> None:
 
 
 def test_scope_and_provider_internals_are_absent_from_public_modules() -> None:
-    for module in (std.effect, std.stream, std.runtime, std.command, std.capabilities):
-        assert not {
-            "scoped",
-            "provided_stream",
-            "CapabilityRequest",
-        }.intersection(vars(module))
+    for module in (
+        std.effect,
+        std.stream,
+        std.runtime,
+        std.command,
+        std.capabilities,
+    ):
+        assert not hasattr(module, "scoped")
+        assert not hasattr(module, "provided_stream")
+        assert not hasattr(module, "CapabilityRequest")
