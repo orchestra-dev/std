@@ -13,7 +13,6 @@ from typing import Final, Never, TypeGuard, TypeIs, final, overload
 lazy from collections.abc import (
     AsyncGenerator,
     AsyncIterator,
-    Awaitable,
     Callable,
     Collection,
     Iterable,
@@ -45,6 +44,7 @@ from std._scope import (
     no_attributes,
     task_group,
 )
+from std._subscription import consumed
 from std.collections import FrozenList, OrderedCollection
 from std.effect import (
     Attribute,
@@ -87,19 +87,6 @@ class Stream[T, E = Never, R = Never]:
     ) -> AbstractAsyncContextManager[AsyncIterator[Result[T, E]]]:
         return _around(self._subscription)
 
-    def _consumed[U, F](
-        self,
-        consume: Callable[
-            [AsyncIterator[Result[T, E]]], Awaitable[Result[U, F]]
-        ],
-        /,
-    ) -> Effect[U, F, R]:
-        async def reduced() -> Result[U, F]:
-            async with self._subscription() as items:
-                return await consume(items)
-
-        return std.effect.scoped(Effect(reduced))
-
     @overload
     def __xor__(self, finish: Collect, /) -> Effect[FrozenList[T], E, R]: ...
 
@@ -113,9 +100,9 @@ class Stream[T, E = Never, R = Never]:
     ) -> NotImplementedType | Effect[object, object, object]:
         match finish:
             case Collect():
-                return self._consumed(materialized)
+                return consumed(self._subscription, by=materialized)
             case FindWhere():
-                return self._consumed(finish.matching)
+                return consumed(self._subscription, by=finish.matching)
             case _:
                 return NotImplemented
 

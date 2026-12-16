@@ -3,7 +3,8 @@ from types import NoneType
 from typing import Protocol, Self, final, overload
 
 from std._consume import Collect, FindWhere
-from std.effect import Effect, scoped
+from std._subscription import consumed
+from std.effect import Effect
 from std.record import record, stateful
 from std.result import Err, Ok, Result, outcome
 from std.stream import Stream, streamed
@@ -73,30 +74,23 @@ class Fold[A, T]:
     def __rxor__[E, R](
         self, source: Stream[T, E, R] | Effect[T, E, R], /
     ) -> Effect[A, E, R]:
-        async def reduced() -> Result[A, E]:
-            async with streamed(source).subscribed() as items:
-                return await _folded(
-                    items, start=self.initial(), step=self.step
-                )
+        return consumed(streamed(source).subscribed, by=self._reduce)
 
-        return scoped(Effect(reduced))
+    async def _reduce[E](
+        self, items: AsyncIterator[Result[T, E]], /
+    ) -> Result[A, E]:
+        held = self.initial()
+        async for item in items:
+            if isinstance(item, Err):
+                return Err(item.error)
+            held = self.step(held, item.value)
+        return Ok(held)
 
 
 def fold[A, T](
     initial: Callable[[], A], *, step: Callable[[A, T], A]
 ) -> Fold[A, T]:
     return Fold(initial=initial, step=step)
-
-
-async def _folded[A, T, E](
-    items: AsyncIterator[Result[T, E]], *, start: A, step: Callable[[A, T], A]
-) -> Result[A, E]:
-    held = start
-    async for item in items:
-        if isinstance(item, Err):
-            return Err(item.error)
-        held = step(held, item.value)
-    return Ok(held)
 
 
 @final

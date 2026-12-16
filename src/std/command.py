@@ -1,5 +1,5 @@
 from asyncio import create_subprocess_exec
-from asyncio.subprocess import DEVNULL, PIPE, STDOUT
+from asyncio.subprocess import DEVNULL, PIPE
 from contextlib import AsyncExitStack, asynccontextmanager
 from functools import partial
 from tempfile import TemporaryFile
@@ -15,9 +15,9 @@ lazy import anyio.abc
 from std._line_framing import framed
 from std._scope import finalized
 from std.collections import FrozenList
-from std.effect import Effect, effect, entered
+from std.effect import Effect, Scope, catching, effect, entered
 from std.record import record
-from std.result import Err, Ok, Result
+from std.result import Err, Result, failing
 from std.stream import Stream, scoped, stream, streamed
 
 _line_limit: Final = 1 << 20
@@ -85,7 +85,7 @@ async def _running(
     cwd: Path | None,
     env: Mapping[str, str] | None,
     stdin: bytes | None,
-    output: int | None,
+    output: int | IO[bytes] | None,
 ) -> AsyncGenerator[Process]:
     process = await create_subprocess_exec(
         *argv,
@@ -101,7 +101,7 @@ async def _running(
         await _ended(process)
 
 
-@effect
+@catching(OSError)
 async def executed(
     argv: Sequence[str],
     /,
@@ -109,21 +109,18 @@ async def executed(
     cwd: Path | None = None,
     env: Mapping[str, str] | None = None,
     stdin: bytes | str | None = None,
-) -> Result[Exited, OSError]:
+) -> Exited:
     ran = FrozenList(argv)
     given = _input(stdin)
-    try:
-        async with _running(
-            ran, cwd=cwd, env=env, stdin=given, output=PIPE
-        ) as process:
-            stdout, stderr = await process.communicate(given)
-            status = await process.wait()
-    except OSError as error:
-        return Err(error)
-    return Ok(Exited(argv=ran, status=status, stdout=stdout, stderr=stderr))
+    async with _running(
+        ran, cwd=cwd, env=env, stdin=given, output=PIPE
+    ) as process:
+        stdout, stderr = await process.communicate(given)
+        status = await process.wait()
+    return Exited(argv=ran, status=status, stdout=stdout, stderr=stderr)
 
 
-@effect
+@catching(OSError)
 async def command_status(
     argv: Sequence[str],
     /,
@@ -131,31 +128,23 @@ async def command_status(
     cwd: Path | None = None,
     env: Mapping[str, str] | None = None,
     stdin: bytes | str | None = None,
-) -> Result[int, OSError]:
+) -> int:
     given = _input(stdin)
-    try:
-        async with _running(
-            argv, cwd=cwd, env=env, stdin=given, output=None
-        ) as process:
-            _ = await process.communicate(given)
-            status = await process.wait()
-    except OSError as error:
-        return Err(error)
-    return Ok(status)
+    async with _running(
+        argv, cwd=cwd, env=env, stdin=given, output=None
+    ) as process:
+        _ = await process.communicate(given)
+        return await process.wait()
 
 
-def _ok_on_zero(exited: Exited) -> Result[Finished, CommandFailed]:
+@failing(CommandFailed)
+def _ok_on_zero(exited: Exited) -> Finished | CommandFailed:
     stdout, stderr = _text(exited.stdout), _text(exited.stderr)
     if exited.status != 0:
-        return Err(
-            CommandFailed(
-                argv=exited.argv,
-                status=exited.status,
-                stdout=stdout,
-                stderr=stderr,
-            )
+        return CommandFailed(
+            argv=exited.argv, status=exited.status, stdout=stdout, stderr=stderr
         )
-    return Ok(Finished(argv=exited.argv, stdout=stdout, stderr=stderr))
+    return Finished(argv=exited.argv, stdout=stdout, stderr=stderr)
 
 
 def command(
@@ -239,37 +228,36 @@ def command_lines(
     return scoped(streamed(errors) >> lines)
 
 
-@effect
-async def command_logged(
+@effect(failing=CommandFailed)
+async def _logged_status(
+    process: Process, *, argv: Sequence[str]
+) -> CommandFailed | None:
+    status = await process.wait()
+    if status != 0:
+        return CommandFailed(argv=FrozenList(argv), status=status, stderr="")
+    return None
+
+
+def command_logged(
     argv: Sequence[str],
     /,
     *,
     log: Path,
     cwd: Path | None = None,
     env: Mapping[str, str] | None = None,
-) -> Result[None, CommandFailed | OSError]:
-    try:
-        output = log.open("ab")
-    except OSError as error:
-        return Err(error)
-    with output:
-        try:
-            process = await create_subprocess_exec(
-                *argv,
+) -> Effect[None, CommandFailed | OSError]:
+    def launch(output: IO[bytes]) -> Effect[Process, OSError, Scope]:
+        return entered(
+            partial(
+                _running,
+                argv,
                 cwd=cwd,
                 env=env,
-                stdin=DEVNULL,
-                stdout=output,
-                stderr=STDOUT,
-            )
-        except OSError as error:
-            return Err(error)
-        try:
-            status = await process.wait()
-        finally:
-            await _ended(process)
-    if status != 0:
-        return Err(
-            CommandFailed(argv=FrozenList(argv), status=status, stderr="")
+                stdin=None,
+                output=output,
+            ),
+            catching=OSError,
         )
-    return Ok(None)
+
+    opened = entered(partial(log.open, "ab"), catching=OSError)
+    return scoped(opened >> launch >> partial(_logged_status, argv=argv))
