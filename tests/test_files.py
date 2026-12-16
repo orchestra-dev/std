@@ -27,6 +27,8 @@ from std.effect import (
     Fork,
     Scope,
     Service,
+    Steps,
+    do,
     effect,
     settled,
 )
@@ -47,7 +49,7 @@ from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import TestClock, run
 from std.schema import Malformed
-from std.stream import step, streamed
+from std.stream import streamed
 
 type Ending = Callable[[Path], Effect[object, object]]
 
@@ -76,33 +78,33 @@ lock: Final = capability(Lock, type(None))
 
 @final
 @record
-class Update:
+class Increment:
     total: Path
     amount: int
 
 
-@step
-def lock_path(update: Update) -> Path:
-    return update.total.with_suffix(".lock")
+@do
+def acquire_lock(
+    item: Increment, *, wait: bool = True
+) -> Steps[None, Held | OSError, Scope]:
+    yield from locked(item.total.with_suffix(".lock"), wait=wait)
 
 
-def save_total(update: Update) -> Effect[int, OSError]:
-    def add(contents: bytes) -> int:
-        return int(contents) + update.amount
-
-    def save(value: int) -> Effect[int, OSError]:
-        return write_bytes(update.total, str(value).encode()) >> Ok(value)
-
-    return update.total >> read_bytes >> add >> save
+@do
+def save_total(item: Increment) -> Steps[int, OSError]:
+    contents = yield from read_bytes(item.total)
+    value = int(contents) + item.amount
+    yield from write_bytes(item.total, str(value).encode())
+    return value
 
 
 def test_two_streams_update_a_total_one_item_at_a_time(tmp_path: Path) -> None:
     total = tmp_path / "total"
     _ = total.write_bytes(b"0")
-    update = Update(total=total, amount=1)
-    write = lock(lock_path >> locked)[save_total]
-    left = streamed((update, update)) >> write
-    right = streamed((update, update)) >> write
+    item = Increment(total=total, amount=1)
+    write = lock(acquire_lock)[save_total]
+    left = streamed((item, item)) >> write
+    right = streamed((item, item)) >> write
     plan = (left + right) ^ collect()
     _ = assert_type(plan, Effect[FrozenList[int], Held | OSError])
     assert total.read_bytes() == b"0"
@@ -115,12 +117,12 @@ def test_two_streams_update_a_total_one_item_at_a_time(tmp_path: Path) -> None:
 
 
 def test_each_update_derives_its_own_lock_path(tmp_path: Path) -> None:
-    first = Update(total=tmp_path / "first", amount=2)
-    second = Update(total=tmp_path / "second", amount=5)
+    first = Increment(total=tmp_path / "first", amount=2)
+    second = Increment(total=tmp_path / "second", amount=5)
     _ = first.total.write_bytes(b"0")
     _ = second.total.write_bytes(b"0")
     path = second.total.with_suffix(".lock")
-    write = lock(lock_path >> partial(locked, wait=False))[save_total]
+    write = lock(partial(acquire_lock, wait=False))[save_total]
     work = streamed((first, second)) >> write ^ collect()
 
     assert (lock_at(path)[work] > run) == Err(Held(path=path))
