@@ -1,5 +1,6 @@
 import pytest
 
+from std.capabilities import capability
 from std.collections import FrozenList
 from std.effect import Effect
 from std.result import Ok
@@ -15,6 +16,16 @@ class Database: ...
 
 def invalid_service(needs_database: Effect[int, ValueError, Database]) -> None:
     _ = needs_database > run
+
+
+class Retail: ...
+
+class Wholesale: ...
+
+retail = capability(Retail, str)
+
+def invalid_capability(needs_wholesale: Effect[int, ValueError, Wholesale]) -> None:
+    _ = retail("retail")[needs_wholesale] > run
 
 
 def invalid_step() -> None:

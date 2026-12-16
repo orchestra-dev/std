@@ -82,15 +82,22 @@ type Catch[X] = type[X] | tuple[type[X], ...]
 
 @final
 class _Provided[A]:
-    __slots__: Sequence[str] = ("_implementation", "_tag")
+    __slots__: Sequence[str] = ("_implementation", "_shape", "_tag")
 
-    def __init__(self, *, tag: type, implementation: A) -> None:
+    def __init__(
+        self, *, tag: type, shape: type | None, implementation: A
+    ) -> None:
         self._tag: Final[type] = tag
+        self._shape: Final[type | None] = shape
         self._implementation: Final[A] = implementation
 
     @property
     def tag(self) -> type:
         return self._tag
+
+    @property
+    def shape(self) -> type | None:
+        return self._shape
 
     @property
     def implementation(self) -> A:
@@ -102,18 +109,25 @@ type _Services = FrozenOrderedDict[type, _Provided[object]]
 
 @final
 class _Build[E]:
-    __slots__: Sequence[str] = ("_build", "_tag")
+    __slots__: Sequence[str] = ("_build", "_shape", "_tag")
 
-    def __init__(self, *, tag: type, build: Effect[object, E, object]) -> None:
+    def __init__(
+        self,
+        *,
+        tag: type,
+        build: Effect[object, E, object],
+        shape: type | None = None,
+    ) -> None:
         self._tag: Final[type] = tag
         self._build: Final[Effect[object, E, object]] = build
+        self._shape: Final[type | None] = shape
 
     def tags(self) -> Iterator[type]:
         yield self._tag
 
     async def services(self, scope: Opened) -> Result[_Services, E]:
         return await within(scope, found=self._build) >> partial(
-            _serving, tag=self._tag
+            _serving, tag=self._tag, shape=self._shape
         )
 
 
@@ -400,7 +414,7 @@ _provided_services: Final[ContextVar[_Services]] = ContextVar(
 def _serves[A](
     found: _Provided[object], *, tag: type[Service[A]]
 ) -> TypeIs[_Provided[A]]:
-    return found.tag is tag
+    return found.tag is tag and found.shape is None
 
 
 def _found[A](tag: type[Service[A]]) -> A:
@@ -430,6 +444,41 @@ class Service[S](Protocol):
         cls, build: Effect[S, E, Scope | Rest]
     ) -> Provides[Self, E, Rest]:
         return Provides(_Build(tag=cls, build=build))
+
+
+def _serves_capability[T](
+    found: _Provided[object], *, tag: type, shape: type[T]
+) -> TypeIs[_Provided[T]]:
+    return found.tag is tag and found.shape is shape
+
+
+def _needed_capability[T](tag: type, *, shape: type[T]) -> Result[T, Never]:
+    services = _provided_services.get()
+    match services.get(tag):
+        case _Provided() as found if _serves_capability(
+            found, tag=tag, shape=shape
+        ):
+            return Ok(found.implementation)
+        case _:
+            raise LookupError(tag)
+
+
+@final
+class CapabilityRequest[T, I]:
+    __slots__: Sequence[str] = ("_shape", "_tag")
+
+    def __init__(self, tag: type[I], shape: type[T]) -> None:
+        self._tag: Final[type[I]] = tag
+        self._shape: Final[type[T]] = shape
+
+    @property
+    def effect(self) -> Effect[T, Never, I]:
+        return Effect(partial(_needed_capability, self._tag, shape=self._shape))
+
+    def built_by[E, Rest = Never](
+        self, build: Effect[T, E, Scope | Rest]
+    ) -> Provides[I, E, Rest]:
+        return Provides(_Build(tag=self._tag, build=build, shape=self._shape))
 
 
 class ClockPort(Protocol):
@@ -653,9 +702,11 @@ async def _provided[T, E](
         _provided_services.reset(token)
 
 
-def _serving(implementation: object, *, tag: type) -> _Services:
+def _serving(
+    implementation: object, *, tag: type, shape: type | None
+) -> _Services:
     return FrozenOrderedDict.of({
-        tag: _Provided(tag=tag, implementation=implementation)
+        tag: _Provided(tag=tag, shape=shape, implementation=implementation)
     })
 
 

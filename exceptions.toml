@@ -90,3 +90,8 @@ reason = "interpreter-only: Python loads the package initializer to resolve std.
 path = "src/std/effect.py"
 rule = "the-handler-concludes"
 reason = "shell-effect: exited reports a cancellation that started inside the work as a Cancelled value and re-raises one that targets the running task, so its CancelledError handler branches on which it caught."
+
+[[exception]]
+path = "tests/test_capabilities.py"
+rule = "IMM007"
+reason = "test-only: the capability API tests exercise Python's subscription syntax to apply a handler to a computation."

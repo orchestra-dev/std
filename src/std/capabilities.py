@@ -1,0 +1,182 @@
+from contextlib import ExitStack, contextmanager
+from functools import partial
+from typing import Final, Never, cast, final, overload
+lazy from collections.abc import Callable, Generator, Sequence
+
+from std.effect import (
+    CapabilityRequest,
+    Effect,
+    Provides,
+    Scope,
+    entered,
+    settled,
+)
+from std.record import stateful
+from std.result import Ok, Result
+from std.stream import PipelineStep, Stream, provided_stream, step
+
+type _Work[T, E, R] = Effect[T, E, R] | Result[T, E] | T
+
+
+def _plan[A, B, E, R](
+    source: A, body: Callable[[A], _Work[B, E, R]]
+) -> Effect[B, E, R]:
+    return settled(Ok(source)) >> body
+
+
+@final
+class Provider[I, E = Never, R = Never]:
+    __slots__: Sequence[str] = ("_services",)
+
+    def __init__(self, services: Provides[I, E, R], /) -> None:
+        self._services: Final = services
+
+    @overload
+    def __getitem__[B, F, Rest = Never](
+        self, body: Effect[B, F, I | Rest], /
+    ) -> Effect[B, E | F, R | Rest]: ...
+
+    @overload
+    def __getitem__[B, F, Rest = Never](
+        self, body: Stream[B, F, I | Rest], /
+    ) -> Stream[B, E | F, R | Rest]: ...
+
+    @overload
+    def __getitem__[A, B, F = Never, Rest = Never](
+        self, body: Callable[[A], _Work[B, F, I | Rest]], /
+    ) -> PipelineStep[A, Effect[B, E | F, R | Rest]]: ...
+
+    def __getitem__[A, B, F, Rest](
+        self,
+        body: Effect[B, F, I | Rest]
+        | Stream[B, F, I | Rest]
+        | Callable[[A], _Work[B, F, I | Rest]],
+        /,
+    ) -> (
+        Effect[B, E | F, R | Rest]
+        | Stream[B, E | F, R | Rest]
+        | PipelineStep[A, Effect[B, E | F, R | Rest]]
+    ):
+        match body:
+            case Effect():
+                return self._services.provide(body)
+            case Stream():
+                return provided_stream(self._services, body)
+            case _:
+
+                def bound(value: A) -> Effect[B, E | F, R | Rest]:
+                    plan: Effect[B, F, I | Rest] = _plan(value, body)
+                    return self._services.provide(plan)
+
+                return step(bound)
+
+
+def _segment[A, B, I, E, R, F, Rest](
+    bind: Callable[[A], Provides[I, E, R]],
+    body: Callable[[A], _Work[B, F, I | Rest]],
+    /,
+) -> PipelineStep[A, Effect[B, E | F, R | Rest]]:
+    def bound(value: A) -> Effect[B, E | F, R | Rest]:
+        plan: Effect[B, F, I | Rest] = _plan(value, body)
+        return bind(value).provide(plan)
+
+    return step(bound)
+
+
+@final
+@stateful
+class _Derived[A, I, E, R]:
+    bind: Callable[[A], Provides[I, E, R]]
+
+    def __getitem__[B, F = Never, Rest = Never](
+        self, body: Callable[[A], _Work[B, F, I | Rest]], /
+    ) -> PipelineStep[A, Effect[B, E | F, R | Rest]]:
+        return _segment(self.bind, body)
+
+
+@final
+class Capability[T, I]:
+    __slots__: Sequence[str] = ("_request",)
+
+    def __init__(self, tag: type[I], shape: type[T], /) -> None:
+        self._request: Final = CapabilityRequest(tag, shape)
+
+    def __iter__(self) -> Generator[Effect[T, Never, I], None, T]:
+        return iter(self._request.effect)
+
+    def __rshift__[B, E = Never, R = Never](
+        self, following: Callable[[T], _Work[B, E, R]], /
+    ) -> Effect[B, E, I | R]:
+        return self._request.effect >> following
+
+    def _fixed(self, value: T, /) -> Provides[I]:
+        return self._request.built_by(settled(Ok(value)))
+
+    def provides(self, value: T, /) -> Provider[I]:
+        return Provider(self._fixed(value))
+
+    def managed[**P](
+        self, acquire: Callable[P, T], release: Callable[[T], object], /
+    ) -> Callable[P, Provider[I]]:
+        @contextmanager
+        def resource(*args: P.args, **kwargs: P.kwargs) -> Generator[T]:
+            with ExitStack() as exits:
+                value = acquire(*args, **kwargs)
+                _ = exits.callback(release, value)
+                yield value
+
+        def configure(*args: P.args, **kwargs: P.kwargs) -> Provider[I]:
+            build: Effect[T, Never, Scope] = entered(
+                partial(resource, *args, **kwargs), catching=()
+            )
+            return Provider(self._request.built_by(build))
+
+        return configure
+
+    def __getitem__[B, F = Never, Rest = Never](
+        self, body: Callable[[T], _Work[B, F, I | Rest]], /
+    ) -> PipelineStep[T, Effect[B, F, Rest]]:
+        return _segment(self._fixed, body)
+
+    @overload
+    def __call__[A, E = Never](
+        self, derive: Callable[[A], _Work[T, E, Scope]], /
+    ) -> _Derived[A, I, E, Never]: ...
+
+    @overload
+    def __call__[A, E = Never, R = Never](
+        self, derive: Callable[[A], _Work[T, E, Scope | R]], /
+    ) -> _Derived[A, I, E, R]: ...
+
+    @overload
+    def __call__(self, value: T, /) -> Provider[I]: ...
+
+    def __call__[A, E, R](
+        self, value: Callable[[A], _Work[T, E, Scope | R]] | T, /
+    ) -> _Derived[A, I, E, R] | Provider[I]:
+        if not callable(value):
+            return self.provides(value)
+
+        derive = cast("Callable[[A], _Work[T, E, Scope | R]]", value)
+
+        def bind(source: A) -> Provides[I, E, R]:
+            build: Effect[T, E, Scope | R] = _plan(source, derive)
+            return self._request.built_by(build)
+
+        return _Derived(bind=bind)
+
+
+@overload
+def capability[T](tag: type[T], /) -> Capability[T, T]: ...
+
+
+@overload
+def capability[T, I](tag: type[I], shape: type[T], /) -> Capability[T, I]: ...
+
+
+def capability[T, I](
+    tag: type[I], shape: type[T] | None = None, /
+) -> Capability[T, I] | Capability[I, I]:
+    if shape is None:
+        return Capability(tag, tag)
+    return Capability(tag, shape)
