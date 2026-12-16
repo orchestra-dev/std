@@ -8,7 +8,7 @@ from pathlib import Path
 from shutil import rmtree
 from stat import S_ISDIR, S_ISREG
 from tempfile import mkdtemp
-from typing import Final, Literal, Never, final
+from typing import Final, Literal, Never, assert_never, final
 lazy from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, flock
 lazy from os import PathLike
 
@@ -168,7 +168,7 @@ def write_bytes(
                 catching=OSError,
             )
         case _:
-            raise ValueError(mode)
+            assert_never(mode)
 
 
 def _decoded_at[T](
