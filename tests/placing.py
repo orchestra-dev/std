@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from typing import Final, Never
 
 from std import _subscription
-from std.codec import as_value, json
+from std.codec import Json, encode
 from std.collections import FrozenList, FrozenOrderedDict
 from std.consumers import collect
 from std.effect import (
@@ -150,7 +150,7 @@ def after_killing_an_idle_worker(main: int) -> Steps[Replaced, Never, Random]:
 
 def replaced_after_killing(main: int) -> str:
     found = run(after_killing_an_idle_worker(main), core_limit=2)
-    encoded = as_value[json.Value](found.value) >> json.encode
+    encoded = found >> encode(Json(Replaced))
     assert isinstance(encoded, Ok)
     return encoded.value
 
@@ -310,7 +310,7 @@ def placement_report() -> str:
             repr(slots_left_beside_a_pool(core_limit=None)),
         ),
     ))
-    encoded = json.encode(found)
+    encoded = encode(Json)(found)
     assert isinstance(encoded, Ok)
     return encoded.value
 

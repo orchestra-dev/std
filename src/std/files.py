@@ -13,6 +13,7 @@ from typing import (
     Final,
     Literal,
     Never,
+    TypeIs,
     assert_never,
     final,
     overload,
@@ -24,13 +25,12 @@ lazy from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, flock
 from std import _blocking, _file_publication, _scope
 from std._steps import require_step
 from std.capabilities import Derived, Provider, capability
+from std.codec import Codec, Utf8
 from std.effect import Effect, Ending, Scope, effect
 from std.record import record, stateful
 from std.result import Err, Ok, Result
 from std.schema import Malformed
 from std.stream import PipelineStep, PipelineWriter, step
-lazy from std.codec import decode_text, toml
-lazy from std.codec._model import typed_value
 
 _poll_seconds: Final = 0.05
 
@@ -250,9 +250,6 @@ def _read_bytes(path: Path, /) -> Effect[bytes, OSError]:
     return _blocking.call(path.read_bytes, catching=OSError)
 
 
-read_bytes: Final = step(_read_bytes)
-
-
 def _append(path: Path, data: bytes) -> None:
     with path.open("ab", buffering=0) as handle:
         if handle.write(data) != len(data):
@@ -292,7 +289,7 @@ def _write_bytes(
 class _ExpectedPathError(TypeError):
     @override
     def __str__(self) -> str:
-        return "write_bytes requires a Path after >>."
+        return "write requires a Path after >>."
 
 
 def _destination(path: object) -> Path:
@@ -301,36 +298,142 @@ def _destination(path: object) -> Path:
     raise _ExpectedPathError
 
 
-def write_bytes(
-    *, mode: WriteMode = "truncate"
-) -> PipelineWriter[bytes, Path, OSError]:
+def _binary_writer(*, mode: WriteMode) -> PipelineWriter[bytes, Path, OSError]:
     def bind(target: Path) -> PipelineStep[bytes, Effect[None, OSError]]:
         return step(partial(_write_bytes, _destination(target), mode=mode))
 
     return PipelineWriter(bind)
 
 
-def _decoded_at[T](
-    contents: bytes, *, path: Path, schema: type[T]
-) -> Result[T, Malformed]:
-    decoded = (
-        decode_text(contents)
-        >> toml.decode
-        >> partial(typed_value, target=schema, origin="TOML")
+def _bytes(target: object) -> TypeIs[type[bytes]]:
+    return isinstance(target, type) and issubclass(target, bytes)
+
+
+def _text(target: object) -> TypeIs[type[str]]:
+    return isinstance(target, type) and issubclass(target, str)
+
+
+@final
+@stateful
+class _DocumentBytes[T]:
+    text: Codec[str, T]
+
+    def parse(self, data: bytes, /) -> Result[T, Malformed]:
+        return Utf8.parse(data) >> self.text.parse
+
+    def render(self, value: T, /) -> Result[bytes, Malformed]:
+        return self.text.render(value) >> Utf8.render
+
+
+def _is_text_codec(target: object) -> bool:
+    return (
+        target is not Utf8
+        and not isinstance(target, type)
+        and isinstance(target, Codec)
     )
-    return decoded.failing_as(partial(Malformed.at, origin=str(path)))
 
 
-def _read_toml[T](
-    path: Path, /, *, schema: type[T]
-) -> Effect[T, Malformed | OSError]:
-    return read_bytes(path) >> partial(_decoded_at, path=path, schema=schema)
+def _file_codec[T](target: Codec[str, T], /) -> _DocumentBytes[T]:
+    if not _is_text_codec(target):
+        message = "Select bytes, str or a text codec."
+        raise TypeError(message)
+    return _DocumentBytes(text=target)
 
 
-def read_toml[T](
-    schema: type[T], /
-) -> PipelineStep[Path, Effect[T, Malformed | OSError]]:
-    return step(partial(_read_toml, schema=schema))
+def _converted[A, T](
+    data: A,
+    /,
+    *,
+    path: Path,
+    convert: Callable[[A], Result[T, Malformed]],
+) -> Result[T, Malformed]:
+    return convert(data).failing_as(partial(Malformed.at, origin=str(path)))
+
+
+def _reader[T](
+    convert: Callable[[bytes], Result[T, Malformed]],
+) -> PipelineStep[Path, Effect[T, OSError | Malformed]]:
+    def at(path: Path) -> Effect[T, OSError | Malformed]:
+        return _read_bytes(path) >> partial(
+            _converted, path=path, convert=convert
+        )
+
+    return step(at)
+
+
+@overload
+def read(
+    source: type[bytes], /
+) -> PipelineStep[Path, Effect[bytes, OSError]]: ...
+
+
+@overload
+def read(
+    source: type[str], /
+) -> PipelineStep[Path, Effect[str, OSError | Malformed]]: ...
+
+
+@overload
+def read[T](
+    source: Codec[str, T], /
+) -> PipelineStep[Path, Effect[T, OSError | Malformed]]: ...
+
+
+def read[T](
+    source: type[bytes | str] | Codec[str, T], /
+) -> PipelineStep[Path, Effect[T | str | bytes, OSError | Malformed]]:
+    if _bytes(source):
+        return step(_read_bytes)
+    if _text(source):
+        return _reader(Utf8.parse)
+    return _reader(_file_codec(source).parse)
+
+
+def _writer[T](
+    convert: Callable[[T], Result[bytes, Malformed]], *, mode: WriteMode
+) -> PipelineWriter[T, Path, OSError | Malformed]:
+    def bind(path: Path) -> PipelineStep[T, Effect[None, OSError | Malformed]]:
+        target = _destination(path)
+        return step(
+            partial(_converted, path=target, convert=convert)
+        ) >> partial(_write_bytes, target, mode=mode)
+
+    return PipelineWriter(bind)
+
+
+@overload
+def write(
+    target: type[bytes], /, *, mode: WriteMode = "truncate"
+) -> PipelineWriter[bytes, Path, OSError]: ...
+
+
+@overload
+def write(
+    target: type[str], /, *, mode: WriteMode = "truncate"
+) -> PipelineWriter[str, Path, OSError | Malformed]: ...
+
+
+@overload
+def write[T](
+    target: Codec[str, T], /, *, mode: WriteMode = "truncate"
+) -> PipelineWriter[T, Path, OSError | Malformed]: ...
+
+
+def write[T](
+    target: type[bytes | str] | Codec[str, T],
+    /,
+    *,
+    mode: WriteMode = "truncate",
+) -> (
+    PipelineWriter[bytes, Path, OSError]
+    | PipelineWriter[str, Path, OSError | Malformed]
+    | PipelineWriter[T, Path, OSError | Malformed]
+):
+    if _bytes(target):
+        return _binary_writer(mode=mode)
+    if _text(target):
+        return _writer(Utf8.render, mode=mode)
+    return _writer(_file_codec(target).render, mode=mode)
 
 
 def _size(info: stat_result) -> int:

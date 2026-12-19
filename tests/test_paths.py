@@ -15,10 +15,10 @@ from std.files import (
     file_kind,
     file_size,
     file_stat,
-    read_bytes,
+    read,
     resolved_path,
     unlinked,
-    write_bytes,
+    write,
 )
 from std.result import Err, Ok
 from std.runtime import run
@@ -97,10 +97,10 @@ def test_resolving_dependencies_preserves_input_order(tmp_path: Path) -> None:
     pending = tmp_path / "missing"
     places = collected(map(resolved_path, (pending, alias)))
     assert (places > run) == Ok(FrozenList((pending, file)))
-    read = (
-        b"ready" >> write_bytes() >> file >> resolved_path(alias) >> read_bytes
+    contents = (
+        b"ready" >> write(bytes) >> file >> resolved_path(alias) >> read(bytes)
     )
-    assert (read > run) == Ok(b"ready")
+    assert (contents > run) == Ok(b"ready")
 
 
 def test_unlink_removes_a_live_or_dangling_link_only(tmp_path: Path) -> None:
@@ -153,7 +153,7 @@ def test_directory_preparation_is_lazy_and_reusable(tmp_path: Path) -> None:
     prepare = folder >> ensured_directory
     _ = assert_type(prepare, Effect[None, OSError])
     report = folder / "timing"
-    save = prepare >> (b"data" >> write_bytes(mode="replace") >> report)
+    save = prepare >> (b"data" >> write(bytes, mode="replace") >> report)
     assert not folder.parent.exists()
     assert (save > run) == Ok(None)
     before = folder.stat().st_ino
@@ -179,7 +179,7 @@ def test_directory_creators_can_compete_before_locking(tmp_path: Path) -> None:
 def test_failed_preparation_skips_the_next_write(tmp_path: Path) -> None:
     file = tmp_path / "file"
     _ = file.write_bytes(b"kept")
-    save = b"lost" >> write_bytes(mode="replace") >> file
+    save = b"lost" >> write(bytes, mode="replace") >> file
     occupied = ensured_directory(file) >> save
     assert (occupied > run).failing_as(type) == Err(FileExistsError)
     blocked = ensured_directory(file / "child") >> save

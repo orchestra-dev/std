@@ -4,11 +4,12 @@ from pathlib import Path
 import pytest
 
 from std.capabilities import capability, retry
+from std.codec import Json, Toml, Utf8, decode, encode
 from std.collections import FrozenList
 from std.command import command, command_lines, command_logged, command_status, executed
 from std.consumers import drain
 from std.effect import Effect, variable
-from std.files import exclusive, locked, read_bytes, with_suffix, write_bytes
+from std.files import exclusive, locked, read, with_suffix, write
 from std.result import Err, Ok
 from std.runtime import run
 from std.schedule import Linear, Times
@@ -38,11 +39,29 @@ def invalid_capability(needs_wholesale: Effect[int, ValueError, Wholesale]) -> N
 def invalid_step() -> None:
     _ = (1, 2) >> pipe >> parse
     _ = FrozenList((1, 2)) >> parse
-    copy = read_bytes >> write_bytes(mode="replace")
+    copy = read(bytes) >> write(bytes, mode="replace")
     _ = "source" >> copy >> Path("target")
 
 
+def invalid_conversions() -> None:
+    _ = read(bytes) >> decode(Json(int))
+    _ = read(str) >> decode(Utf8)
+    _ = read(Toml(int)) >> write(Json(str))
+    _ = read(Json(int)) >> write(bytes)
+    _ = Ok(3) >> encode(Json(str))
+    _ = read(Json(str)) >> write(str) >> "target"
+    _ = encode(int)
+
+
 if __name__ == "__main__":
+    with pytest.raises(TypeError, match="Select bytes, str or a text codec"):
+        _ = read(int)
+    with pytest.raises(TypeError, match="Select bytes, str or a text codec"):
+        _ = read("JSON")
+    with pytest.raises(TypeError, match="Select bytes, str or a text codec"):
+        _ = write(Utf8)
+    with pytest.raises(TypeError, match="write requires a Path"):
+        _ = write(str) >> "output"
     argv = ("git", "rev-parse", "HEAD")
     log = Path(__file__).with_suffix(".log")
     with pytest.raises(TypeError, match="argument vector of strings"):
@@ -77,7 +96,7 @@ if __name__ == "__main__":
     with pytest.raises(TypeError, match="Supply the body"):
         _ = empty >> locked[exclusive()]
     with pytest.raises(TypeError, match="Supply the body"):
-        _ = read_bytes >> retry[Times(count=1)]
+        _ = read(bytes) >> retry[Times(count=1)]
     with pytest.raises(TypeError, match="Supply the body"):
         _ = step(variable) >> retry[Times(count=1)]
     with pytest.raises(TypeError, match="Supply the body"):
@@ -85,7 +104,7 @@ if __name__ == "__main__":
     with pytest.raises(TypeError, match="Supply the body"):
         _ = retail[locked[exclusive()]]
     with pytest.raises(TypeError, match="Supply the body"):
-        _ = read_bytes(log) >> locked[exclusive()]
+        _ = read(bytes)(log) >> locked[exclusive()]
     with pytest.raises(TypeError, match="Expected an Effect or a step"):
         _ = retry[Times(count=1)](rows >> pipe)
     with pytest.raises(TypeError, match="Expected an Effect or a step"):
@@ -93,18 +112,18 @@ if __name__ == "__main__":
     with pytest.raises(TypeError, match="Expected an Effect or a step"):
         _ = locked[log]
     with pytest.raises(TypeError, match="locked requires"):
-        _ = log >> locked[with_suffix(".lock")](read_bytes) > run
+        _ = log >> locked[with_suffix(".lock")](read(bytes)) > run
     with pytest.raises(TypeError, match="locked requires"):
-        _ = locked[read_bytes(Path(__file__))](read_bytes(log)) > run
-    copy = read_bytes >> write_bytes(mode="replace")
-    with pytest.raises(TypeError, match="write_bytes requires a Path"):
+        _ = locked[read(bytes)(Path(__file__))](read(bytes)(log)) > run
+    copy = read(bytes) >> write(bytes, mode="replace")
+    with pytest.raises(TypeError, match="write requires a Path"):
         _ = log >> copy >> "target"
-    with pytest.raises(TypeError, match="write_bytes requires a Path"):
-        _ = b"data" >> write_bytes() >> "target"
-    with pytest.raises(TypeError, match="write_bytes requires a Path"):
-        _ = write_bytes(mode="replace") >> str.encode
+    with pytest.raises(TypeError, match="write requires a Path"):
+        _ = b"data" >> write(bytes) >> "target"
+    with pytest.raises(TypeError, match="write requires a Path"):
+        _ = write(bytes, mode="replace") >> str.encode
     with pytest.raises(TypeError, match="requires an Effect"):
-        _ = b"data" >> write_bytes() > run
+        _ = b"data" >> write(bytes) > run
     with pytest.raises(TypeError, match="unsupported operand"):
         _ = log >> pipe >> log
     with pytest.raises(TypeError):

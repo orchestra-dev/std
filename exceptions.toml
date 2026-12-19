@@ -76,15 +76,9 @@ rule = "BLE001"
 reason = "shell-effect: the tracer reports exceptions from caller-supplied exporters through the event loop exception handler without changing the work's outcome. An exporter can raise any ordinary exception. exited turns any ordinary exception the work raises into a Defect value."
 
 [[exception]]
-path = "src/std/codec/__init__.py"
-rule = "N801"
-reason = "interpreter-only: Python dispatches the bracketed as_type and as_value operations through __class_getitem__; declaring the public operation as a class lets static tools distinguish target type selection from indexing."
-
-
-[[exception]]
 path = "src/std/**/__init__.py"
 rule = "RUF067"
-reason = "interpreter-only: Python loads the package initializer to resolve std.codec.as_type[T] and std.codec.as_value[T]. Their definitions select the shell backend lazily so importing either format for its field annotations needs only core std. The std package initializer installs the lazy collection operator before collection classes bind it."
+reason = "interpreter-only: The codec initializer defines the pipeline steps and loads the record backend lazily so importing either format for its field annotations needs only core std. The std package initializer installs the lazy collection operator before collection classes bind it."
 
 [[exception]]
 path = "src/std/effect.py"
@@ -95,8 +89,3 @@ reason = "shell-effect: exited reports a cancellation that started inside the wo
 path = "tests/t????[cf][ai]*.py"
 rule = "IMM007"
 reason = "interpreter-only: key[acquire](body), locked[acquire](body) and retry(on=kind)[schedule](body) use subscription syntax to bind resources or schedules. The rule treats them as collection indexing."
-
-[[exception]]
-path = "tests/tool_files.py"
-rule = "pure-import-time"
-reason = "test-only: export_config composes std.files.write_bytes at import time. The rule also matches this lazy step by name. The plan has no paths until the caller supplies them and only run performs I/O."

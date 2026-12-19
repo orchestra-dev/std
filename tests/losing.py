@@ -2,10 +2,10 @@ from collections.abc import Callable, Sequence
 from os import getpid
 from pathlib import Path
 from sys import argv, stdout
-from typing import Final, Never, final
+from typing import Final, Never, TypeForm, final
 
 from std import _subscription
-from std.codec import as_value, json
+from std.codec import Json, encode
 from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import (
     Effect,
@@ -317,8 +317,8 @@ def missing_module_report(folder: Path, *, step: Callable[[int], int]) -> str:
     return repr(run(flow.exited(), core_limit=CORE_LIMIT).value)
 
 
-def encoded[T](found: T, *, schema: type[T]) -> str:
-    text = as_value[json.Value](found, schema=schema) >> json.encode
+def encoded[T](found: T, *, schema: TypeForm[T]) -> str:
+    text = encode(Json(schema))(found)
     assert isinstance(text, Ok)
     return text.value
 
@@ -375,6 +375,6 @@ if __name__ == "__main__":
             report = raising_report(Path(folder))
         case _:
             raise ValueError(group)
-    text = json.encode(report)
+    text = encode(Json)(report)
     assert isinstance(text, Ok)
     _ = stdout.write(text.value)

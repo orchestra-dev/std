@@ -3,15 +3,8 @@ from sys import argv
 from typing import Final, final
 
 from std.capabilities import retry
-from std.codec import as_value, json
-from std.files import (
-    Held,
-    exclusive,
-    locked,
-    read_toml,
-    with_suffix,
-    write_bytes,
-)
+from std.codec import Json, Toml
+from std.files import Held, exclusive, locked, read, with_suffix, write
 from std.record import record
 from std.runtime import exit_status, run
 from std.schedule import Linear, take
@@ -23,15 +16,11 @@ class Config:
     name: str
 
 
-export_config: Final = (
-    retry(on=(Held, FileNotFoundError))[Linear(seconds=0.002) >> take(2)](
-        locked[with_suffix(".lock") >> exclusive(wait=False)](read_toml(Config))
-    )
-    >> as_value[json.Value]
-    >> json.encode
-    >> str.encode
-    >> write_bytes(mode="replace")
-)
+export_config: Final = retry(on=(Held, FileNotFoundError))[
+    Linear(seconds=0.002) >> take(2)
+](
+    locked[with_suffix(".lock") >> exclusive(wait=False)](read(Toml(Config)))
+) >> write(Json(Config), mode="replace")
 
 
 if __name__ == "__main__":

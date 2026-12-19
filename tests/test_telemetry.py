@@ -8,7 +8,7 @@ from typing import Final, Never, NotRequired, TypedDict, final
 
 import pytest
 
-from std.codec import as_type, json
+from std.codec import Json, JsonValue, decode
 from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import (
     Attribute,
@@ -124,16 +124,16 @@ def test_written_appends_to_the_lines_already_written(tmp_path: Path) -> None:
     assert traces(tmp_path).read_text() == FIXTURE.read_text() * 2
 
 
-class Written(TypedDict, extra_items=json.Value):
+class Written(TypedDict, extra_items=JsonValue):
     spanId: str
     parentSpanId: NotRequired[str]
 
 
-class Scope(TypedDict, extra_items=json.Value):
+class Scope(TypedDict, extra_items=JsonValue):
     spans: Sequence[Written]
 
 
-class Resource(TypedDict, extra_items=json.Value):
+class Resource(TypedDict, extra_items=JsonValue):
     scopeSpans: Sequence[Scope]
 
 
@@ -142,7 +142,7 @@ class Request(TypedDict, closed=True):
 
 
 def linked(line: str) -> tuple[str, object]:
-    match json.decode(line) >> as_type[Request]:
+    match decode(Json(Request))(line):
         case Ok(
             {
                 "resourceSpans": [

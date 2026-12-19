@@ -8,7 +8,7 @@ from typing import Final, Never
 lazy from collections.abc import Mapping, Sequence
 lazy from typing import TextIO
 
-from std.codec import json
+from std.codec import JsonValue
 from std.collections import FrozenList
 from std.effect import (
     Attribute,
@@ -34,7 +34,7 @@ _OK: Final = 1
 _ERROR: Final = 2
 
 
-def _value(value: Attribute) -> json.Value:
+def _value(value: Attribute) -> JsonValue:
     match value:
         case str():
             return {"stringValue": value}
@@ -46,7 +46,7 @@ def _value(value: Attribute) -> json.Value:
             return {"doubleValue": value if isfinite(value) else dumps(value)}
 
 
-def _attributes(attributes: Mapping[str, Attribute]) -> json.Value:
+def _attributes(attributes: Mapping[str, Attribute]) -> JsonValue:
     return FrozenList(
         {"key": key, "value": _value(value)}
         for key, value in attributes.items()
@@ -63,13 +63,13 @@ def _code(ending: SpanEnding) -> int:
             return _ERROR
 
 
-def _parent(span: Span) -> Mapping[str, json.Value]:
+def _parent(span: Span) -> Mapping[str, JsonValue]:
     return (
         {"parentSpanId": span.parent_id} if span.parent_id is not None else {}
     )
 
 
-def _span(span: Span) -> json.Value:
+def _span(span: Span) -> JsonValue:
     return {
         "traceId": span.trace_id,
         "spanId": span.span_id,
