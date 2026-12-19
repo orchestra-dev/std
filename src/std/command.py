@@ -269,7 +269,7 @@ def command_lines[S: str](
     errors = entered(TemporaryFile, catching=OSError)
     lines = partial(_lines, invocation=_invocation(argv, cwd=cwd, env=env))
     with_errors = Provider(_ErrorOutput.built_by(errors))
-    return with_errors[streamed(_ErrorOutput.need()) >> lines]
+    return with_errors(streamed(_ErrorOutput.need()) >> lines)
 
 
 @effect(failing=CommandFailed)
@@ -304,6 +304,6 @@ def command_logged[S: str](
 
     opened = entered(partial(log.open, "ab"), catching=OSError)
     with_child = Provider(_LoggedChild.built_by(opened >> launch))
-    return with_child[
+    return with_child(
         _LoggedChild.need() >> partial(_logged_status, invocation=invocation)
-    ]
+    )

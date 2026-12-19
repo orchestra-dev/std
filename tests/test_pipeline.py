@@ -266,10 +266,10 @@ def test_type_checker_rejects_invalid_pipelines(tmp_path: Path) -> None:
     )
     assert isinstance(checked.stdout, str)
     assert checked.stdout.count('cannot be assigned to parameter "argv"') == 5
-    assert checked.stdout.count('No overloads for "__getitem__"') == 2
-    assert checked.stdout.count('No overloads for "locked"') == 3
+    assert checked.stdout.count('No overloads for "__call__"') == 2
+    assert checked.stdout.count('No overloads for "__getitem__"') == 4
     assert checked.stdout.count('Operator ">" not supported') == 8
-    assert checked.stdout.count('Operator ">>" not supported') == 14
+    assert checked.stdout.count('Operator ">>" not supported') == 18
 
 
 def test_frozen_collection_starts() -> None:

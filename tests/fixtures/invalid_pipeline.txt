@@ -7,12 +7,12 @@ from std.capabilities import capability, retry
 from std.collections import FrozenList
 from std.command import command, command_lines, command_logged, command_status, executed
 from std.consumers import drain
-from std.effect import Effect
+from std.effect import Effect, variable
 from std.files import exclusive, locked, read_bytes, with_suffix, write_bytes
-from std.result import Ok
+from std.result import Err, Ok
 from std.runtime import run
 from std.schedule import Linear, Times
-from std.stream import pipe, step
+from std.stream import pipe, step, streamed
 
 def parse(row: str) -> int:
     return int(row)
@@ -32,7 +32,7 @@ class Wholesale: ...
 retail = capability(Retail, str)
 
 def invalid_capability(needs_wholesale: Effect[int, ValueError, Wholesale]) -> None:
-    _ = retail("retail")[needs_wholesale] > run
+    _ = retail["retail"](needs_wholesale) > run
 
 
 def invalid_step() -> None:
@@ -63,22 +63,35 @@ if __name__ == "__main__":
     with pytest.raises(TypeError, match="nonempty argument vector"):
         _ = argv >> pipe >> executed ^ drain() > run
     rows = ("4", "7")
-    with pytest.raises(TypeError, match="unsupported operand"):
-        _ = rows >> pipe >> retry(Times(count=1))
-    with pytest.raises(TypeError, match="unsupported operand"):
-        _ = Ok(1) >> retry(Times(count=1))
-    with pytest.raises(TypeError, match="unsupported operand"):
-        _ = (log,) >> pipe >> locked(exclusive())
+    empty = streamed((log,)).taken(0)
+    with pytest.raises(TypeError, match="Supply the body"):
+        _ = rows >> pipe >> retry()[Times(count=1)]
+    with pytest.raises(TypeError, match="Supply the body"):
+        _ = Err[str, Path]("earlier") >> locked()[exclusive()]
+    with pytest.raises(TypeError, match="Supply the body"):
+        _ = Ok(1) >> retry()[Times(count=1)]
+    with pytest.raises(TypeError, match="Supply the body"):
+        _ = empty >> locked()[exclusive()]
+    with pytest.raises(TypeError, match="Supply the body"):
+        _ = read_bytes >> retry()[Times(count=1)]
+    with pytest.raises(TypeError, match="Supply the body"):
+        _ = step(variable) >> retry()[Times(count=1)]
+    with pytest.raises(TypeError, match="Supply the body"):
+        _ = step(retry()[Times(count=1)])
+    with pytest.raises(TypeError, match="Supply the body"):
+        _ = retail[locked()[exclusive()]]
+    with pytest.raises(TypeError, match="Supply the body"):
+        _ = read_bytes(log) >> locked()[exclusive()]
     with pytest.raises(TypeError, match="Expected an Effect or a step"):
-        _ = retry(Times(count=1))[rows >> pipe]
+        _ = retry()[Times(count=1)](rows >> pipe)
     with pytest.raises(TypeError, match="Expected an Effect or a step"):
-        _ = retry(Times(count=1))[Ok(1)]
+        _ = retry()[Times(count=1)](Ok(1))
     with pytest.raises(TypeError, match="Expected an Effect or a step"):
-        _ = locked(log)
+        _ = locked()[log]
     with pytest.raises(TypeError, match="locked requires"):
-        _ = log >> locked(with_suffix(".lock"))[read_bytes] > run
+        _ = log >> locked()[with_suffix(".lock")](read_bytes) > run
     with pytest.raises(TypeError, match="locked requires"):
-        _ = locked(read_bytes(Path(__file__)))[read_bytes(log)] > run
+        _ = locked()[read_bytes(Path(__file__))](read_bytes(log)) > run
     copy = read_bytes >> write_bytes(mode="replace")
     with pytest.raises(TypeError, match="write_bytes requires a Path"):
         _ = log >> copy >> "target"

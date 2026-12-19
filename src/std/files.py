@@ -22,7 +22,7 @@ lazy from collections.abc import Callable
 lazy from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, flock
 
 from std import _blocking, _file_publication, _scope
-from std._consume import require_step
+from std._steps import require_step
 from std.capabilities import Derived, Provider, capability
 from std.effect import Effect, Ending, Scope, effect
 from std.record import record, stateful
@@ -123,9 +123,6 @@ def with_suffix(suffix: str, /) -> PipelineStep[Path, Path]:
     return step(partial(Path.with_suffix, suffix=suffix))
 
 
-_locks: Final = capability(_Lock)
-
-
 @final
 class _ExpectedLockError(TypeError):
     @override
@@ -146,27 +143,33 @@ def _current_lock(found: object) -> Effect[_Lock]:
     return Effect(partial(_checked_lock, found))
 
 
-@overload
-def locked[E, R = Never](
-    acquire: Effect[_Lock, E, Scope | R], /
-) -> Provider[_Lock, E, R]: ...
+@final
+class _Locking:
+    _locks: Final = capability(_Lock)
+
+    @overload
+    def __getitem__[E, R = Never](
+        self, acquire: Effect[_Lock, E, Scope | R]
+    ) -> Provider[_Lock, E, R]: ...
+
+    @overload
+    def __getitem__[A, E, R = Never](
+        self, acquire: Callable[[A], Effect[_Lock, E, Scope | R]]
+    ) -> Derived[A, _Lock, E, R]: ...
+
+    def __getitem__[A, E, R = Never](
+        self,
+        acquire: Effect[_Lock, E, Scope | R]
+        | Callable[[A], Effect[_Lock, E, Scope | R]],
+    ) -> Provider[_Lock, E, R] | Derived[A, _Lock, E, R]:
+        if isinstance(acquire, Effect):
+            return self._locks.built_by(acquire >> _current_lock)
+        require_step(acquire)
+        return self._locks[step(acquire) >> _current_lock]
 
 
-@overload
-def locked[A, E, R = Never](
-    acquire: Callable[[A], Effect[_Lock, E, Scope | R]], /
-) -> Derived[A, _Lock, E, R]: ...
-
-
-def locked[A, E, R = Never](
-    acquire: Effect[_Lock, E, Scope | R]
-    | Callable[[A], Effect[_Lock, E, Scope | R]],
-    /,
-) -> Provider[_Lock, E, R] | Derived[A, _Lock, E, R]:
-    if isinstance(acquire, Effect):
-        return _locks.built_by(acquire >> _current_lock)
-    require_step(acquire)
-    return _locks(step(acquire) >> _current_lock)
+def locked() -> _Locking:
+    return _Locking()
 
 
 def allocate_directory(

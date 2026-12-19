@@ -44,6 +44,7 @@ from std._scope import (
     no_attributes,
     task_group,
 )
+from std._steps import require_body
 from std.collections import FrozenList, OrderedCollection
 from std.effect import (
     Attribute,
@@ -122,6 +123,7 @@ class Stream[T, E = Never, R = Never]:
         | _Operand[U, F, S]
         | ReflectedShift,
     ) -> NotImplementedType | Stream[U, E | F, R | S]:
+        require_body(step)
         if not callable(step) and not isinstance(
             step, (Stream, Effect, Ok, Err)
         ):
@@ -467,6 +469,7 @@ class _PipelineStep[A, B]:
     __slots__: Sequence[str] = ("_call",)
 
     def __init__(self, call: Callable[[A], B], /) -> None:
+        require_body(call)
         self._call: Final = call
 
     @property
@@ -492,7 +495,7 @@ class _PipelineStep[A, B]:
 
     @overload
     def __rshift__[V, T, U, F, S, E = Never](
-        self: _PipelineStep[V, Result[T, E] | T],
+        self: _PipelineStep[V, Effect[T, E, S] | Result[T, E] | T],
         following: Callable[[T], Effect[U, F, S]],
         /,
     ) -> _PipelineStep[V, Effect[U, E | F, S]]: ...
@@ -505,18 +508,18 @@ class _PipelineStep[A, B]:
     ) -> _PipelineStep[V, Effect[U, E | F]]: ...
 
     @overload
-    def __rshift__[V, T, U, F](
-        self: _PipelineStep[V, T],
+    def __rshift__[V, T, U, F, E = Never, R = Never](
+        self: _PipelineStep[V, Effect[T, E, R] | Result[T, E] | T],
         following: Callable[[T], Result[U, F]],
         /,
-    ) -> _PipelineStep[V, Effect[U, F]]: ...
+    ) -> _PipelineStep[V, Effect[U, E | F, R]]: ...
 
     @overload
-    def __rshift__[V, T, U](
-        self: _PipelineStep[V, T],
+    def __rshift__[V, T, U, E = Never, R = Never](
+        self: _PipelineStep[V, Effect[T, E, R] | Result[T, E] | T],
         following: Callable[[T], U],
         /,
-    ) -> _PipelineStep[V, Effect[U]]: ...
+    ) -> _PipelineStep[V, Effect[U, E, R]]: ...
 
     def __rshift__[V, T, U, E, R, F, S](
         self: _PipelineStep[V, Effect[T, E, R] | Result[T, E] | T],
@@ -524,6 +527,7 @@ class _PipelineStep[A, B]:
         | ReflectedShift,
         /,
     ) -> _PipelineStep[V, Effect[U, E | F, R | S]] | NotImplementedType:
+        require_body(following)
         if not callable(following):
             return NotImplemented
         next_step = following.call if _wrapped_step(following) else following

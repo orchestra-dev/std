@@ -22,6 +22,7 @@ lazy from collections.abc import (
 
 lazy from _typeshed import DataclassInstance
 
+from std._steps import require_body
 from std.collections import FrozenList
 from std.record import error, record
 
@@ -76,6 +77,7 @@ class Ok[T, E = Never]:
         self,
         step: Callable[[T], Result[U, F] | U] | Result[U, F] | ReflectedShift,
     ) -> Result[U, E | F] | NotImplementedType:
+        require_body(step)
         if not callable(step) and not isinstance(step, (Ok, Err)):
             return NotImplemented
         return _continued(self._value, step=step)
@@ -168,6 +170,7 @@ class Err[E, T = Never]:
         self,
         step: Callable[[T], Result[U, F] | U] | Result[U, F] | ReflectedShift,
     ) -> Result[U, E | F] | NotImplementedType:
+        require_body(step)
         if not callable(step) and not isinstance(step, (Ok, Err)):
             return NotImplemented
         return Err(self._error)

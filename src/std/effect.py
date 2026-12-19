@@ -47,6 +47,7 @@ from std._scope import (
     released_after,
     task_group,
 )
+from std._steps import require_body
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 from std.record import record, stateful
 from std.result import (
@@ -208,6 +209,7 @@ class Effect[T, E = Never, R = Never]:
         | Result[U, F]
         | ReflectedShift,
     ) -> NotImplementedType | Effect[U, E | F, R | S]:
+        require_body(step)
         if not callable(step) and not isinstance(step, (Effect, Ok, Err)):
             return NotImplemented
         return Effect(_Chain(self._work, partial(_next, _as_step(step))))

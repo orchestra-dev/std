@@ -4,7 +4,7 @@ from typing import Final, Never, cast, final, overload
 lazy from collections.abc import Callable, Generator, Sequence
 
 from std import _bindings, _scope, _subscription
-from std._consume import require_step
+from std._steps import NeedsBody, require_body, require_step
 from std.effect import (
     Catch,
     Effect,
@@ -28,6 +28,7 @@ def _plan[A, B, E, R](
     return settled(Ok(source)) >> body
 
 
+@NeedsBody.register
 @final
 class Provider[I, E = Never, R = Never]:
     __slots__: Sequence[str] = ("_services",)
@@ -36,36 +37,32 @@ class Provider[I, E = Never, R = Never]:
         self._services: Final = services
 
     @overload
-    def __getitem__[B, F](
-        self, body: Effect[B, F], /
-    ) -> Effect[B, E | F, R]: ...
+    def __call__[B, F](self, body: Effect[B, F], /) -> Effect[B, E | F, R]: ...
 
     @overload
-    def __getitem__[B, F, Rest = Never](
+    def __call__[B, F, Rest = Never](
         self, body: Effect[B, F, I | Rest], /
     ) -> Effect[B, E | F, R | Rest]: ...
 
     @overload
-    def __getitem__[B, F](
-        self, body: Stream[B, F], /
-    ) -> Stream[B, E | F, R]: ...
+    def __call__[B, F](self, body: Stream[B, F], /) -> Stream[B, E | F, R]: ...
 
     @overload
-    def __getitem__[B, F, Rest = Never](
+    def __call__[B, F, Rest = Never](
         self, body: Stream[B, F, I | Rest], /
     ) -> Stream[B, E | F, R | Rest]: ...
 
     @overload
-    def __getitem__[A, B, F = Never](
+    def __call__[A, B, F = Never](
         self, body: Callable[[A], _Work[B, F, Never]], /
     ) -> PipelineStep[A, Effect[B, E | F, R]]: ...
 
     @overload
-    def __getitem__[A, B, F = Never, Rest = Never](
+    def __call__[A, B, F = Never, Rest = Never](
         self, body: Callable[[A], _Work[B, F, I | Rest]], /
     ) -> PipelineStep[A, Effect[B, E | F, R | Rest]]: ...
 
-    def __getitem__[A, B, F, Rest](
+    def __call__[A, B, F, Rest](
         self,
         body: Effect[B, F, I | Rest]
         | Stream[B, F, I | Rest]
@@ -88,6 +85,7 @@ class Provider[I, E = Never, R = Never]:
                     )
                 )
             case _:
+                require_step(body)
 
                 def bound(value: A) -> Effect[B, E | F, R | Rest]:
                     plan: Effect[B, F, I | Rest] = _plan(value, body)
@@ -108,27 +106,30 @@ def _segment[A, B, I, E, R, F, Rest](
     return step(bound)
 
 
+@NeedsBody.register
 @final
 @stateful
 class Derived[A, I, E, R]:
     bind: Callable[[A], Provides[I, E, R]]
 
     @overload
-    def __getitem__[B, F = Never](
+    def __call__[B, F = Never](
         self, body: Callable[[A], Effect[B, F]], /
     ) -> PipelineStep[A, Effect[B, E | F, R]]: ...
 
     @overload
-    def __getitem__[B, F = Never, Rest = Never](
+    def __call__[B, F = Never, Rest = Never](
         self, body: Callable[[A], _Work[B, F, I | Rest]], /
     ) -> PipelineStep[A, Effect[B, E | F, R | Rest]]: ...
 
-    def __getitem__[B, F = Never, Rest = Never](
+    def __call__[B, F = Never, Rest = Never](
         self, body: Callable[[A], _Work[B, F, I | Rest]], /
     ) -> PipelineStep[A, Effect[B, E | F, R | Rest]]:
+        require_step(body)
         return _segment(self.bind, body)
 
 
+@NeedsBody.register
 @final
 class Capability[T, I]:
     __slots__: Sequence[str] = ("_shape", "_tag")
@@ -187,30 +188,32 @@ class Capability[T, I]:
 
         return configure
 
-    def __getitem__[B, F = Never, Rest = Never](
+    def __call__[B, F = Never, Rest = Never](
         self, body: Callable[[T], _Work[B, F, I | Rest]], /
     ) -> PipelineStep[T, Effect[B, F, Rest]]:
+        require_step(body)
         return _segment(self._fixed, body)
 
     @overload
-    def __call__[A, E = Never](
+    def __getitem__[A, E = Never](
         self, derive: Callable[[A], _Work[T, E, Scope]], /
     ) -> Derived[A, I, E, Never]: ...
 
     @overload
-    def __call__[A, E = Never, R = Never](
+    def __getitem__[A, E = Never, R = Never](
         self, derive: Callable[[A], _Work[T, E, Scope | R]], /
     ) -> Derived[A, I, E, R]: ...
 
     @overload
-    def __call__(self, value: T, /) -> Provider[I]: ...
+    def __getitem__(self, value: T, /) -> Provider[I]: ...
 
-    def __call__[A, E, R](
+    def __getitem__[A, E, R](
         self, value: Callable[[A], _Work[T, E, Scope | R]] | T, /
     ) -> Derived[A, I, E, R] | Provider[I]:
         if not callable(value):
             return self.provides(value)
 
+        require_body(value)
         derive = cast("Callable[[A], _Work[T, E, Scope | R]]", value)
 
         def bind(source: A) -> Provides[I, E, R]:
@@ -236,6 +239,7 @@ def capability[T, I](
     return Capability(tag, shape)
 
 
+@NeedsBody.register
 @final
 @record
 class _Retry:
@@ -259,16 +263,16 @@ class _Retry:
         )
 
     @overload
-    def __getitem__[T, E, R](
+    def __call__[T, E, R](
         self, body: Effect[T, E, R], /
     ) -> Effect[T, E, R | Random]: ...
 
     @overload
-    def __getitem__[A, T, E, R = Never](
+    def __call__[A, T, E, R = Never](
         self, body: Callable[[A], Effect[T, E, R] | Result[T, E]], /
     ) -> PipelineStep[A, Effect[T, E, R | Random]]: ...
 
-    def __getitem__[A, T, E, R = Never](
+    def __call__[A, T, E, R = Never](
         self,
         body: Effect[T, E, R] | Callable[[A], Effect[T, E, R] | Result[T, E]],
         /,
@@ -285,5 +289,14 @@ class _Retry:
         return step(bound)
 
 
-def retry(schedule: Schedule, /, *, on: Catch[object] = object) -> _Retry:
-    return _Retry(schedule=schedule, kinds=on)
+@final
+@record
+class _Retrying:
+    kinds: Catch[object]
+
+    def __getitem__(self, schedule: Schedule, /) -> _Retry:
+        return _Retry(schedule=schedule, kinds=self.kinds)
+
+
+def retry(*, on: Catch[object] = object) -> _Retrying:
+    return _Retrying(kinds=on)

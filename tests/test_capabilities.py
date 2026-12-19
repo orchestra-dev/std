@@ -57,7 +57,7 @@ def quoted_price(price: Price) -> Steps[tuple[Price, Price], Never, Price]:
 
 def test_current_input_is_bound_and_forwarded() -> None:
     initial = Price(cents=75)
-    work = initial >> prices[quoted_price]
+    work = initial >> prices(quoted_price)
     _ = assert_type(work, Effect[tuple[Price, Price]])
     result = work > run
     assert result == Ok((initial, initial))
@@ -68,7 +68,7 @@ def derive_discount(quantity: int) -> Effect[Discount]:
 
 
 def test_derived_capability_wraps_a_composed_pipeline() -> None:
-    charge = discounts(derive_discount)[price_items >> apply_discounts]
+    charge = discounts[derive_discount](price_items >> apply_discounts)
     work = 5 >> charge
     _ = assert_type(work, Effect[int])
     assert (work > run) == Ok(400)
@@ -88,10 +88,10 @@ def stored_discount() -> Steps[Discount, Never, Discount]:
 def test_fixed_value_handles_effect_and_callable_bodies() -> None:
     initial = Price(cents=75)
     stored = Price(cents=20)
-    standalone = prices(stored)[stored_price()]
+    standalone = prices[stored](stored_price())
     _ = assert_type(standalone, Effect[Price])
     assert (standalone > run) == Ok(stored)
-    assert (initial >> prices(stored)[quoted_price] > run) == Ok((
+    assert (initial >> prices[stored](quoted_price) > run) == Ok((
         initial,
         stored,
     ))
@@ -110,7 +110,7 @@ def nested_discounts(
     inner: Discount,
 ) -> Steps[NestedDiscounts, Never, Discount]:
     before = yield from discounts
-    nested = yield from discounts(inner)[stored_discount()]
+    nested = yield from discounts[inner](stored_discount())
     after = yield from discounts
     return NestedDiscounts(before=before, inside=nested, after=after)
 
@@ -118,7 +118,7 @@ def nested_discounts(
 def test_nested_binding_restores_outer_value() -> None:
     outer = Discount(cents=25)
     inner = Discount(cents=40)
-    found = discounts(outer)[nested_discounts(inner)]
+    found = discounts[outer](nested_discounts(inner))
     _ = assert_type(found, Effect[NestedDiscounts])
     assert (found > run) == Ok(
         NestedDiscounts(before=outer, inside=inner, after=outer)
@@ -136,7 +136,7 @@ def test_failed_derivation_skips_body() -> None:
         seen.put_nowait(quantity)
         return price_items(quantity)
 
-    work = 5 >> discounts(failed_derivation)[charge]
+    work = 5 >> discounts[failed_derivation](charge)
     _ = assert_type(work, Effect[Price, str])
     assert (work > run) == Err("could not derive discount")
     assert seen.empty()
@@ -173,7 +173,7 @@ def test_derived_resource_releases_before_the_next_step() -> None:
         events.put_nowait("next")
         return value
 
-    bound = discounts(partial(acquired_discount, events))[body]
+    bound = discounts[partial(acquired_discount, events)](body)
     work = 5 >> bound >> after
     _ = assert_type(work, Effect[int, ValueError | str])
     assert events.empty()
@@ -204,14 +204,14 @@ def both_capabilities(
     return price, discount
 
 
-def test_brackets_retain_other_capability_requirements() -> None:
+def test_binding_the_input_retains_other_capability_requirements() -> None:
     price = Price(cents=75)
     discount = Discount(cents=20)
-    need_discount = price >> prices[both_capabilities]
+    need_discount = price >> prices(both_capabilities)
     _ = assert_type(
         need_discount, Effect[tuple[Price, Discount], Never, Discount]
     )
-    assert (discounts(discount)[need_discount] > run) == Ok((price, discount))
+    assert (discounts[discount](need_discount) > run) == Ok((price, discount))
 
 
 @effect
@@ -234,8 +234,8 @@ def read_across_tasks(
 def test_concurrent_bindings_are_isolated() -> None:
     first_ready, second_ready = Event(), Event()
     first, second = Discount(cents=10), Discount(cents=20)
-    left = discounts(first)[read_across_tasks(first_ready, second_ready)]
-    right = discounts(second)[read_across_tasks(second_ready, first_ready)]
+    left = discounts[first](read_across_tasks(first_ready, second_ready))
+    right = discounts[second](read_across_tasks(second_ready, first_ready))
     assert ((left & right).limited(seconds=2) > run) == Ok((
         (first, first),
         (second, second),
@@ -278,9 +278,9 @@ def adjust_wholesale(cents: int, /) -> int:
 def test_callable_values_can_fill_distinct_roles_with_the_same_interface() -> (
     None
 ):
-    need_wholesale = retail.provides(adjust_retail)[adjustments(100)]
+    need_wholesale = retail.provides(adjust_retail)(adjustments(100))
     _ = assert_type(need_wholesale, Effect[tuple[int, int], Never, Wholesale])
-    fully_bound = wholesale.provides(adjust_wholesale)[need_wholesale]
+    fully_bound = wholesale.provides(adjust_wholesale)(need_wholesale)
     _ = assert_type(fully_bound, Effect[tuple[int, int]])
     assert (fully_bound > run) == Ok((105, 90))
 
@@ -296,7 +296,7 @@ def test_managed_provider_wraps_a_stream_subscription() -> None:
 
     managed = discounts.managed(acquire, released.put_nowait)
     source = streamed((1, 2, 3)) >> price_items
-    found: Stream[Price] = managed(5)[source]
+    found: Stream[Price] = managed(5)(source)
     assert opened.empty()
     assert (found.taken(2) ^ collect() > run) == Ok(
         FrozenList((Price(cents=95), Price(cents=195)))

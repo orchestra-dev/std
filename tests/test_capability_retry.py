@@ -23,13 +23,13 @@ from tests.test_traced import read, recorded
 
 def test_retry_runs_again_until_it_succeeds() -> None:
     outcomes = iter((Err("first"), Err("second"), Ok(3)))
-    assert run(retry(Times(count=2))[replayed(outcomes)]) == Ok(3)
+    assert run(retry()[Times(count=2)](replayed(outcomes))) == Ok(3)
 
 
 def test_retry_gives_the_last_failure_when_its_schedule_runs_out() -> None:
     outcomes = iter((Err("first"), Err("second"), Ok(3)))
     assert (
-        run(retry(Times(count=1))[replayed(outcomes)]),
+        run(retry()[Times(count=1)](replayed(outcomes))),
         FrozenList(outcomes),
     ) == (Err("second"), FrozenList((Ok(3),)))
 
@@ -37,7 +37,7 @@ def test_retry_gives_the_last_failure_when_its_schedule_runs_out() -> None:
 def test_retry_on_an_empty_schedule_runs_once() -> None:
     outcomes = iter((Err("first"), Ok(2)))
     assert (
-        run(retry(Times(count=0))[replayed(outcomes)]),
+        run(retry()[Times(count=0)](replayed(outcomes))),
         FrozenList(outcomes),
     ) == (Err("first"), FrozenList((Ok(2),)))
 
@@ -45,7 +45,7 @@ def test_retry_on_an_empty_schedule_runs_once() -> None:
 def test_retry_stops_at_the_first_success() -> None:
     outcomes = iter((Ok(1), Ok(2)))
     assert (
-        run(retry(Times(count=2))[replayed(outcomes)]),
+        run(retry()[Times(count=2)](replayed(outcomes))),
         FrozenList(outcomes),
     ) == (Ok(1), FrozenList((Ok(2),)))
 
@@ -72,7 +72,7 @@ def test_retry_on_a_kind_retries_that_failure() -> None:
     clock = TestClock()
     start = clock.now()
     outcomes = iter((Err(NotReady()), Err(NotReady()), Ok(3)))
-    retried = retry(Spaced(seconds=1), on=NotReady)[polled(outcomes)]
+    retried = retry(on=NotReady)[Spaced(seconds=1)](polled(outcomes))
     assert (run(retried, clock=clock), clock.now() - start) == (
         Ok(3),
         timedelta(seconds=2),
@@ -83,7 +83,7 @@ def test_retry_on_a_kind_ends_at_another_failure() -> None:
     clock = TestClock()
     start = clock.now()
     outcomes = iter((Err(Broken()), Ok(2)))
-    retried = retry(Spaced(seconds=1), on=NotReady)[polled(outcomes)]
+    retried = retry(on=NotReady)[Spaced(seconds=1)](polled(outcomes))
     assert (
         run(retried, clock=clock),
         clock.now() - start,
@@ -95,14 +95,29 @@ def test_one_schedule_can_serve_different_failure_selections() -> None:
     clock = TestClock()
     start = clock.now()
     backoff = Linear(seconds=1) >> take(2)
-    polling = retry(backoff, on=NotReady)[polled]
-    once = retry(backoff, on=())[polled]
+    polling = retry(on=NotReady)[backoff](polled)
+    once = retry(on=())[backoff](polled)
     pending = Err(NotReady())
     outcomes = (pending, pending, Ok(3))
 
     assert run(once(iter(outcomes)), clock=clock) == pending
     assert clock.now() == start
     assert run(polling(iter(outcomes)), clock=clock) == Ok(3)
+    assert clock.now() - start == timedelta(seconds=3)
+
+
+def test_one_failure_selection_can_use_different_schedules() -> None:
+    clock = TestClock()
+    start = clock.now()
+    pending = Err(NotReady())
+    outcomes = (pending, pending, Ok(3))
+    polling = retry(on=NotReady)
+    quick = polling[Times(count=1)](polled)
+    patient = polling[Linear(seconds=1) >> take(2)](polled)
+
+    assert run(quick(iter(outcomes)), clock=clock) == pending
+    assert clock.now() == start
+    assert run(patient(iter(outcomes)), clock=clock) == Ok(3)
     assert clock.now() - start == timedelta(seconds=3)
 
 
@@ -115,7 +130,7 @@ def test_retry_backs_off_on_virtual_time() -> None:
     clock = TestClock()
     start = clock.now()
     backoff = Exponential(seconds=1) >> take(3)
-    assert run(retry(backoff)[refused()], clock=clock) == Err("refused")
+    assert run(retry()[backoff](refused()), clock=clock) == Err("refused")
     assert clock.now() - start == timedelta(seconds=7)
 
 
@@ -127,7 +142,7 @@ def test_jitter_is_reproducible_with_a_seeded_random(
     start = clock.now()
     jittered = Spaced(seconds=10) >> jitter >> take(3)
     waited = sum(jittered.delays(copy(seeded)))
-    assert run(retry(jittered)[refused()], clock=clock, random=seeded) == Err(
+    assert run(retry()[jittered](refused()), clock=clock, random=seeded) == Err(
         "refused"
     )
     assert clock.now() - start == timedelta(seconds=waited)
@@ -146,16 +161,16 @@ class Draws:
 def test_jitter_only_draws_for_a_delay_that_will_be_used() -> None:
     draws = Draws(seen=Queue())
     clock = TestClock()
-    policy = retry(Spaced(seconds=1) >> jitter >> take(2), on=NotReady)
+    policy = retry(on=NotReady)[Spaced(seconds=1) >> jitter >> take(2)]
     done = iter((Ok(1),))
     broken = iter((Err(Broken()),))
     busy = iter((Err(NotReady()), Ok(2)))
-    assert run(policy[polled(done)], clock=clock, random=draws) == Ok(1)
-    assert run(policy[polled(broken)], clock=clock, random=draws) == Err(
+    assert run(policy(polled(done)), clock=clock, random=draws) == Ok(1)
+    assert run(policy(polled(broken)), clock=clock, random=draws) == Err(
         Broken()
     )
     assert draws.seen.empty()
-    assert run(policy[polled(busy)], clock=clock, random=draws) == Ok(2)
+    assert run(policy(polled(busy)), clock=clock, random=draws) == Ok(2)
     assert draws.seen.qsize() == 1
 
 
@@ -163,7 +178,7 @@ def test_retry_exports_one_span_per_attempt() -> None:
     busy = Failed(error_type="str")
     outcomes = iter((Err("busy"), Err("busy"), Ok(1)))
     result, spans = recorded(
-        retry(Times(count=2))[replayed(outcomes).traced("try")]
+        retry()[Times(count=2)](replayed(outcomes).traced("try"))
     )
     assert (result, FrozenList(span.ending for span in read(spans))) == (
         Ok(1),
@@ -188,9 +203,9 @@ def test_retry_keeps_the_price_and_starts_a_new_budget_for_each_item() -> None:
             return settled(Err(BlockingIOError()))
         return apply_discounts(cents)
 
-    work = (1, 2) >> price >> retry(Times(count=1), on=BlockingIOError)[
+    work = (1, 2) >> price >> retry(on=BlockingIOError)[Times(count=1)](
         discount
-    ] ^ collect()
+    ) ^ collect()
     _ = assert_type(
         work,
         Effect[
@@ -212,7 +227,7 @@ def test_retry_keeps_the_price_and_starts_a_new_budget_for_each_item() -> None:
 
 
 def test_retry_keeps_the_body_requirements_and_adds_random() -> None:
-    work = retry(Times(count=1))[sized("uv")]
+    work = retry()[Times(count=1)](sized("uv"))
     _ = assert_type(work, Effect[int, str, Registry | Random])
     assert run(tools.provide(work)) == Ok(7)
 
@@ -223,6 +238,6 @@ def test_retry_calls_a_result_step_again_for_the_same_input() -> None:
     def checked(quantity: int) -> Result[int, BlockingIOError]:
         return Err(BlockingIOError()) if next(busy) else Ok(quantity)
 
-    work = 3 >> retry(Times(count=1), on=BlockingIOError)[checked]
+    work = 3 >> retry(on=BlockingIOError)[Times(count=1)](checked)
     _ = assert_type(work, Effect[int, BlockingIOError, Random])
     assert run(work, core_limit=1) == Ok(3)

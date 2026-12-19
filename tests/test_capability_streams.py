@@ -41,7 +41,7 @@ def needed(_: int) -> Effect[int, Never, Value]:
 def test_provided_reuses_one_service_through_each_subscription() -> None:
     events = Queue[str]()
     source = streamed(range(3)) >> needed
-    found: Stream[int] = Provider(Value.built_by(built(events)))[source]
+    found: Stream[int] = Provider(Value.built_by(built(events)))(source)
     _ = assert_type(found, Stream[int])
     for _ in range(2):
         assert run(found ^ collect()) == Ok(FrozenList((7, 7, 7)))
@@ -56,7 +56,7 @@ def test_provided_reuses_one_service_through_each_subscription() -> None:
 def test_provided_releases_on_early_stop() -> None:
     events = Queue[str]()
     source = streamed(range(3)) >> needed
-    found: Stream[int] = Provider(Value.built_by(built(events)))[source]
+    found: Stream[int] = Provider(Value.built_by(built(events)))(source)
     assert run(found.taken(1) ^ collect()) == Ok(FrozenList((7,)))
     assert tuple(events.get_nowait() for _ in range(events.qsize())) == (
         "acquired",
@@ -72,7 +72,7 @@ def test_provided_releases_on_cancellation() -> None:
         yield await sleep(10, Ok(1))
 
     source = delayed() >> needed
-    found: Stream[int] = Provider(Value.built_by(built(events)))[source]
+    found: Stream[int] = Provider(Value.built_by(built(events)))(source)
     assert run(
         (found ^ collect()).limited(seconds=1), clock=TestClock()
     ) == Err(TimedOut(seconds=1))
@@ -94,7 +94,7 @@ def test_provided_exposes_build_failure_as_stream_failure() -> None:
         return needed(value)
 
     source = streamed(range(1)) >> read
-    found = Provider(Value.built_by(failed()))[source]
+    found = Provider(Value.built_by(failed()))(source)
     _ = assert_type(found, Stream[int, str])
     assert run(found ^ collect()) == Err("could not build")
     assert run(found.taken(0) ^ collect()) == Ok(FrozenList())
@@ -111,7 +111,7 @@ def needed_together(_: int) -> Effect[tuple[int, int], Never, Value | Other]:
 
 def test_provided_keeps_other_service_requirements() -> None:
     source = streamed(range(1)) >> needed_together
-    found = Provider(Value.provides(7))[source]
+    found = Provider(Value.provides(7))(source)
     _ = assert_type(found, Stream[tuple[int, int], Never, Other])
     outer = Other.provides(9)
     assert run(outer.provide(found ^ collect())) == Ok(FrozenList(((7, 9),)))
