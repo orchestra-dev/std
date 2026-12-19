@@ -84,7 +84,7 @@ def test_two_streams_update_a_total_one_item_at_a_time(tmp_path: Path) -> None:
     _ = total.write_bytes(b"0")
     left_items = (total, total)
     right_items = (total, total)
-    write = locked()[exclusive()](increment)
+    write = locked[exclusive()](increment)
     left = left_items >> write
     right = right_items >> write
     plan = (left + right) ^ collect()
@@ -102,18 +102,16 @@ def test_each_counter_is_locked_independently(tmp_path: Path) -> None:
     second = tmp_path / "second"
     _ = first.write_bytes(b"0")
     _ = second.write_bytes(b"0")
-    write = locked()[exclusive(wait=False)](partial(increment, amount=2))
+    write = locked[exclusive(wait=False)](partial(increment, amount=2))
     work = (first, second) >> write ^ collect()
 
-    assert (locked()[second >> exclusive()](work) > run) == Err(
-        Held(path=second)
-    )
+    assert (locked[second >> exclusive()](work) > run) == Err(Held(path=second))
     assert first.read_bytes() == b"2"
     assert second.read_bytes() == b"0"
 
 
 update_counter: Final = retry(on=Held)[Linear(seconds=0.002) >> take(3)](
-    locked()[exclusive(wait=False)](partial(increment, amount=2))
+    locked[exclusive(wait=False)](partial(increment, amount=2))
 )
 
 
@@ -149,8 +147,8 @@ def test_separate_stream_locks_allow_both_items_to_be_in_flight(
         _ = await peer.wait()
         return Ok(value)
 
-    first = locked()[tmp_path / "left.lock" >> exclusive()]
-    second = locked()[tmp_path / "right.lock" >> exclusive()]
+    first = locked[tmp_path / "left.lock" >> exclusive()]
+    second = locked[tmp_path / "right.lock" >> exclusive()]
     left = (1,) >> first(partial(meet, inside=left_inside, peer=right_inside))
     right = (2,) >> second(partial(meet, inside=right_inside, peer=left_inside))
     result = (left + right ^ collect()).limited(seconds=5) > run
@@ -162,8 +160,8 @@ def test_item_lock_releases_before_the_next_pipeline_step(
     tmp_path: Path,
 ) -> None:
     path = lock_file(tmp_path)
-    guard = locked()[path >> exclusive()]
-    probe = locked()[path >> exclusive(wait=False)]
+    guard = locked[path >> exclusive()]
+    probe = locked[path >> exclusive(wait=False)]
 
     source = (1, 2) >> guard(neg) >> probe(neg)
     assert (source ^ collect() > run) == Ok((1, 2))
@@ -173,7 +171,7 @@ def test_whole_stream_lock_releases_when_the_consumer_stops(
     tmp_path: Path,
 ) -> None:
     path = lock_file(tmp_path)
-    guard = locked()[path >> exclusive()]
+    guard = locked[path >> exclusive()]
     guarded = guard((1, 2) >> pipe)
 
     def probe_while_open(_: int) -> Effect[None, Held | OSError]:
@@ -190,8 +188,8 @@ def test_competing_stream_skips_its_step_on_contention(tmp_path: Path) -> None:
     path = lock_file(tmp_path)
     inside = Event()
     entered_contender = Event()
-    guard = locked()[path >> exclusive()]
-    probe = locked()[path >> exclusive(wait=False)]
+    guard = locked[path >> exclusive()]
+    probe = locked[path >> exclusive(wait=False)]
 
     @effect
     async def hold(value: int) -> Result[int, Never]:
@@ -217,15 +215,15 @@ def test_competing_stream_skips_its_step_on_contention(tmp_path: Path) -> None:
 
 
 def probed(path: Path) -> Effect[None, Held | OSError]:
-    return locked()[path >> exclusive(wait=False)](settled(Ok(None)))
+    return locked[path >> exclusive(wait=False)](settled(Ok(None)))
 
 
 def succeeded(path: Path) -> Effect[None, Held | OSError]:
-    return locked()[path >> exclusive()](settled(Ok(None)))
+    return locked[path >> exclusive()](settled(Ok(None)))
 
 
 def failed(path: Path) -> Effect[None, Held | OSError | str]:
-    return locked()[path >> exclusive()](settled(Err("broken")))
+    return locked[path >> exclusive()](settled(Err("broken")))
 
 
 def interrupted(path: Path) -> Effect[None, object]:
@@ -233,7 +231,7 @@ def interrupted(path: Path) -> Effect[None, object]:
 
 
 def holding(path: Path, *, seconds: float) -> Effect[None, Held | OSError]:
-    return locked()[path >> exclusive()](slept(seconds))
+    return locked[path >> exclusive()](slept(seconds))
 
 
 def waiting(path: Path) -> Effect[datetime, Held | OSError, Clock]:
@@ -258,7 +256,7 @@ def test_a_completed_acquisition_cannot_guard_another_scope(
     target = tmp_path / "output"
     write = b"unprotected" >> write_bytes() >> target
     with pytest.raises(TypeError, match="locked requires"):
-        _ = locked()[settled(previous)](write) > run
+        _ = locked[settled(previous)](write) > run
     assert not target.exists()
 
 
@@ -269,11 +267,11 @@ def test_two_shared_locks_hold_at_once(tmp_path: Path) -> None:
 
 
 def both_shared(path: Path) -> Effect[None, Held | OSError]:
-    return locked()[path >> shared()](probed(path))
+    return locked[path >> shared()](probed(path))
 
 
 def outer_shared(path: Path) -> Effect[None, Held | OSError]:
-    return locked()[path >> shared()](settled(Ok(None))) >> probed(path)
+    return locked[path >> shared()](settled(Ok(None))) >> probed(path)
 
 
 @pytest.mark.parametrize("inner", [both_shared, outer_shared])
@@ -281,7 +279,7 @@ def test_a_shared_lock_keeps_out_an_exclusive_one(
     tmp_path: Path, inner: Callable[[Path], Effect[None, Held | OSError]]
 ) -> None:
     path = lock_file(tmp_path)
-    assert run(locked()[path >> shared()](inner(path))) == Err(Held(path=path))
+    assert run(locked[path >> shared()](inner(path))) == Err(Held(path=path))
 
 
 @pytest.mark.parametrize("ended", [succeeded, failed, interrupted])
@@ -613,7 +611,7 @@ def test_the_reader_retries_a_busy_lock_then_a_missing_config(
     path = tmp_path / "tool.toml"
     gate = path.with_suffix(".lock")
     owner = holding(gate, seconds=0.002)
-    writer = slept(0.005) >> locked()[gate >> exclusive(wait=False)](
+    writer = slept(0.005) >> locked[gate >> exclusive(wait=False)](
         b'name = "lane"' >> write_bytes(mode="replace") >> path
     )
     target = tmp_path / "tool.json"
@@ -638,12 +636,12 @@ def test_a_lock_pipeline_can_follow_a_link_and_keep_the_input_path(
     gate = actual.with_suffix(".lock")
     alias.symlink_to(actual)
     _ = actual.write_bytes(b"name = 3")
-    read = alias >> locked()[
+    read = alias >> locked[
         resolved_path >> with_suffix(".lock") >> shared(wait=False)
     ](read_toml(Config))
     _ = assert_type(read, Effect[Config, Held | OSError | Malformed])
     assert not gate.exists()
-    assert run(locked()[gate >> exclusive()](read), core_limit=1) == Err(
+    assert run(locked[gate >> exclusive()](read), core_limit=1) == Err(
         Held(path=gate)
     )
     refused = run(read, core_limit=1)

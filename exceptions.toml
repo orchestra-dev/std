@@ -94,7 +94,7 @@ reason = "shell-effect: exited reports a cancellation that started inside the wo
 [[exception]]
 path = "tests/t????[cf][ai]*.py"
 rule = "IMM007"
-reason = "interpreter-only: key[acquire](body), locked()[acquire](body) and retry(on=kind)[schedule](body) use subscription syntax to bind resources or schedules. The rule treats them as collection indexing."
+reason = "interpreter-only: key[acquire](body), locked[acquire](body) and retry(on=kind)[schedule](body) use subscription syntax to bind resources or schedules. The rule treats them as collection indexing."
 
 [[exception]]
 path = "tests/tool_files.py"

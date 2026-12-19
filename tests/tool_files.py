@@ -25,9 +25,7 @@ class Config:
 
 export_config: Final = (
     retry(on=(Held, FileNotFoundError))[Linear(seconds=0.002) >> take(2)](
-        locked()[with_suffix(".lock") >> exclusive(wait=False)](
-            read_toml(Config)
-        )
+        locked[with_suffix(".lock") >> exclusive(wait=False)](read_toml(Config))
     )
     >> as_value[json.Value]
     >> json.encode

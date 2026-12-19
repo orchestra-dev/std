@@ -1,4 +1,5 @@
 from contextlib import ExitStack, contextmanager
+from dataclasses import replace
 from functools import partial
 from typing import Final, Never, cast, final, overload
 lazy from collections.abc import Callable, Generator, Sequence
@@ -289,14 +290,17 @@ class _Retry:
         return step(bound)
 
 
+@NeedsBody.register
 @final
 @record
 class _Retrying:
     kinds: Catch[object]
 
+    def __call__(self, *, on: Catch[object]) -> _Retrying:
+        return replace(self, kinds=on)
+
     def __getitem__(self, schedule: Schedule, /) -> _Retry:
         return _Retry(schedule=schedule, kinds=self.kinds)
 
 
-def retry(*, on: Catch[object] = object) -> _Retrying:
-    return _Retrying(kinds=on)
+retry: Final = _Retrying(kinds=object)

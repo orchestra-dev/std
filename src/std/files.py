@@ -168,8 +168,7 @@ class _Locking:
         return self._locks[step(acquire) >> _current_lock]
 
 
-def locked() -> _Locking:
-    return _Locking()
+locked: Final = _Locking()
 
 
 def allocate_directory(

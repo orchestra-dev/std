@@ -65,33 +65,37 @@ if __name__ == "__main__":
     rows = ("4", "7")
     empty = streamed((log,)).taken(0)
     with pytest.raises(TypeError, match="Supply the body"):
-        _ = rows >> pipe >> retry()[Times(count=1)]
+        _ = empty >> retry
     with pytest.raises(TypeError, match="Supply the body"):
-        _ = Err[str, Path]("earlier") >> locked()[exclusive()]
+        _ = empty >> retry(on=OSError)
     with pytest.raises(TypeError, match="Supply the body"):
-        _ = Ok(1) >> retry()[Times(count=1)]
+        _ = rows >> pipe >> retry[Times(count=1)]
     with pytest.raises(TypeError, match="Supply the body"):
-        _ = empty >> locked()[exclusive()]
+        _ = Err[str, Path]("earlier") >> locked[exclusive()]
     with pytest.raises(TypeError, match="Supply the body"):
-        _ = read_bytes >> retry()[Times(count=1)]
+        _ = Ok(1) >> retry[Times(count=1)]
     with pytest.raises(TypeError, match="Supply the body"):
-        _ = step(variable) >> retry()[Times(count=1)]
+        _ = empty >> locked[exclusive()]
     with pytest.raises(TypeError, match="Supply the body"):
-        _ = step(retry()[Times(count=1)])
+        _ = read_bytes >> retry[Times(count=1)]
     with pytest.raises(TypeError, match="Supply the body"):
-        _ = retail[locked()[exclusive()]]
+        _ = step(variable) >> retry[Times(count=1)]
     with pytest.raises(TypeError, match="Supply the body"):
-        _ = read_bytes(log) >> locked()[exclusive()]
+        _ = step(retry[Times(count=1)])
+    with pytest.raises(TypeError, match="Supply the body"):
+        _ = retail[locked[exclusive()]]
+    with pytest.raises(TypeError, match="Supply the body"):
+        _ = read_bytes(log) >> locked[exclusive()]
     with pytest.raises(TypeError, match="Expected an Effect or a step"):
-        _ = retry()[Times(count=1)](rows >> pipe)
+        _ = retry[Times(count=1)](rows >> pipe)
     with pytest.raises(TypeError, match="Expected an Effect or a step"):
-        _ = retry()[Times(count=1)](Ok(1))
+        _ = retry[Times(count=1)](Ok(1))
     with pytest.raises(TypeError, match="Expected an Effect or a step"):
-        _ = locked()[log]
+        _ = locked[log]
     with pytest.raises(TypeError, match="locked requires"):
-        _ = log >> locked()[with_suffix(".lock")](read_bytes) > run
+        _ = log >> locked[with_suffix(".lock")](read_bytes) > run
     with pytest.raises(TypeError, match="locked requires"):
-        _ = locked()[read_bytes(Path(__file__))](read_bytes(log)) > run
+        _ = locked[read_bytes(Path(__file__))](read_bytes(log)) > run
     copy = read_bytes >> write_bytes(mode="replace")
     with pytest.raises(TypeError, match="write_bytes requires a Path"):
         _ = log >> copy >> "target"
