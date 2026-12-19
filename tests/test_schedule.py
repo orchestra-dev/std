@@ -20,6 +20,7 @@ from std.schedule import (
     Either,
     Exponential,
     Jittered,
+    Linear,
     Schedule,
     Spaced,
     Then,
@@ -45,6 +46,11 @@ def first(schedule: Schedule, count: int) -> FrozenList[float]:
 
 def test_spaced_waits_the_same_seconds_every_time() -> None:
     assert first(Spaced(seconds=5), 3) == FrozenList((5, 5, 5))
+
+
+def test_linear_backoff_uses_the_retry_number_then_respects_the_cap() -> None:
+    backoff = Linear(seconds=0.5).capped(seconds=1.75) & Times(count=5)
+    assert first(backoff, 6) == FrozenList((0.5, 1, 1.5, 1.75, 1.75))
 
 
 def test_exponential_multiplies_its_delay_by_its_factor() -> None:

@@ -1,4 +1,5 @@
-from itertools import accumulate, chain, repeat, zip_longest
+from functools import partial
+from itertools import accumulate, chain, count, repeat, zip_longest
 from math import inf
 from operator import mul
 from typing import Final, Protocol, final, override
@@ -41,6 +42,16 @@ class Spaced(Combinable):
     @override
     def delays(self, random: RandomPort, /) -> Iterator[float]:
         return repeat(self.seconds)
+
+
+@final
+@record
+class Linear(Combinable):
+    seconds: float
+
+    @override
+    def delays(self, random: RandomPort, /) -> Iterator[float]:
+        return map(partial(mul, self.seconds), count(1))
 
 
 @final
@@ -138,5 +149,13 @@ class Jittered(Combinable):
 
 
 type Schedule = (
-    Spaced | Exponential | Times | Both | Either | Then | Capped | Jittered
+    Spaced
+    | Linear
+    | Exponential
+    | Times
+    | Both
+    | Either
+    | Then
+    | Capped
+    | Jittered
 )

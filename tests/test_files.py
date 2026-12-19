@@ -25,6 +25,7 @@ from std.effect import (
     ClockPort,
     Effect,
     Fork,
+    Random,
     Scope,
     Service,
     Steps,
@@ -48,6 +49,7 @@ from std.files import (
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import TestClock, run
+from std.schedule import Linear, Times
 from std.schema import Malformed
 from std.stream import pipe, streamed
 
@@ -115,6 +117,36 @@ def test_each_counter_is_locked_independently(tmp_path: Path) -> None:
     assert (lock_at(second)[work] > run) == Err(Held(path=second))
     assert first.read_bytes() == b"2"
     assert second.read_bytes() == b"0"
+
+
+def updated_counters(
+    first: Path, second: Path
+) -> Effect[FrozenList[int], Held | OSError, Random]:
+    pauses = Linear(seconds=0.002) & Times(count=3)
+
+    def acquire(path: Path) -> Effect[None, Held | OSError, Scope | Random]:
+        return locked(path, wait=False).retried(pauses, on=Held)
+
+    update = lock(acquire)[partial(increment, amount=2)]
+    return (first, second) >> update ^ collect()
+
+
+def test_retrying_the_second_lock_keeps_the_first_increment_once(
+    tmp_path: Path,
+) -> None:
+    first, second = tmp_path / "first", tmp_path / "second"
+    _ = first.write_bytes(b"0")
+    _ = second.write_bytes(b"0")
+    clock = TestClock()
+    start = clock.now()
+    owner = holding(second, seconds=0.008)
+    updates = slept(0.001) >> updated_counters(first, second)
+    assert run(owner & updates, clock=clock, core_limit=1) == Ok((
+        None,
+        FrozenList((2, 2)),
+    ))
+    assert clock.now() - start == timedelta(milliseconds=13)
+    assert first.read_bytes() == second.read_bytes() == b"2"
 
 
 def test_separate_stream_locks_allow_both_items_to_be_in_flight(
