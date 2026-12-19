@@ -3,7 +3,7 @@ from itertools import accumulate, chain, count, repeat, zip_longest
 from math import inf
 from operator import mul
 from typing import Final, Protocol, final, override
-lazy from collections.abc import Iterator
+lazy from collections.abc import Callable, Iterator
 
 from std.record import record
 
@@ -24,14 +24,10 @@ class Combinable(Protocol):
     def __or__(self: Schedule, other: Schedule) -> Either:
         return Either(left=self, right=other)
 
-    def __rshift__(self: Schedule, other: Schedule) -> Then:
-        return Then(first=self, then=other)
-
-    def capped(self: Schedule, *, seconds: float) -> Capped:
-        return Capped(schedule=self, seconds=seconds)
-
-    def jittered(self: Schedule) -> Jittered:
-        return Jittered(schedule=self)
+    def __rshift__[S: Schedule](
+        self: Schedule, transform: Callable[[Schedule], S], /
+    ) -> S:
+        return transform(self)
 
 
 @final
@@ -159,3 +155,28 @@ type Schedule = (
     | Capped
     | Jittered
 )
+
+
+def take(count: int, /) -> Callable[[Schedule], Both]:
+    def bounded(schedule: Schedule) -> Both:
+        return Times(count=count) & schedule
+
+    return bounded
+
+
+def cap(*, seconds: float) -> Callable[[Schedule], Capped]:
+    def capped(schedule: Schedule) -> Capped:
+        return Capped(schedule=schedule, seconds=seconds)
+
+    return capped
+
+
+def jitter(schedule: Schedule, /) -> Jittered:
+    return Jittered(schedule=schedule)
+
+
+def then(following: Schedule, /) -> Callable[[Schedule], Then]:
+    def combined(schedule: Schedule) -> Then:
+        return Then(first=schedule, then=following)
+
+    return combined

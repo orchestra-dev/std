@@ -225,3 +225,27 @@ def capability[T, I](
     if shape is None:
         return Capability(tag, tag)
     return Capability(tag, shape)
+
+
+@final
+class _Scoped:
+    @overload
+    @staticmethod
+    def transform_effect[T, E](
+        work: Effect[T, E, Scope], /
+    ) -> Effect[T, E]: ...
+
+    @overload
+    @staticmethod
+    def transform_effect[T, E, R](
+        work: Effect[T, E, Scope | R], /
+    ) -> Effect[T, E, R]: ...
+
+    @staticmethod
+    def transform_effect[T, E, R = Never](
+        work: Effect[T, E, Scope | R], /
+    ) -> Effect[T, E, R]:
+        return _subscription.effect_scope(work)
+
+
+scoped: Final = _Scoped()

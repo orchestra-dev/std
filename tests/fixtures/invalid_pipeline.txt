@@ -7,9 +7,10 @@ from std.capabilities import capability
 from std.collections import FrozenList
 from std.command import command, command_lines, command_logged, command_status, executed
 from std.consumers import drain
-from std.effect import Effect
+from std.effect import Effect, retry
 from std.result import Ok
 from std.runtime import run
+from std.schedule import Linear, Times
 from std.stream import pipe, step
 
 def parse(row: str) -> int:
@@ -59,6 +60,12 @@ if __name__ == "__main__":
     with pytest.raises(TypeError, match="nonempty argument vector"):
         _ = argv >> pipe >> executed ^ drain() > run
     rows = ("4", "7")
+    with pytest.raises(TypeError, match="unsupported operand"):
+        _ = rows >> pipe >> retry(Times(count=1))
+    with pytest.raises(TypeError, match="unsupported operand"):
+        _ = Ok(1) >> retry(Times(count=1))
+    with pytest.raises(TypeError):
+        _ = Linear(seconds=1) >> Times(count=1)
     with pytest.raises(TypeError, match="requires an Effect"):
         _ = rows > run
     with pytest.raises(TypeError, match="Consume a Stream"):

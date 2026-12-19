@@ -17,7 +17,7 @@ import pytest
 
 from std import _subscription
 from std._file_publication import publish_bytes
-from std.capabilities import Provider, capability
+from std.capabilities import Provider, capability, scoped
 from std.codec import as_type, as_value, decode_text, json
 from std.collections import FrozenList
 from std.consumers import collect
@@ -32,6 +32,7 @@ from std.effect import (
     Steps,
     do,
     effect,
+    retry,
     settled,
 )
 from std.files import (
@@ -50,9 +51,9 @@ from std.files import (
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import TestClock, run
-from std.schedule import Linear, Times
+from std.schedule import Linear, take
 from std.schema import Malformed
-from std.stream import pipe, streamed
+from std.stream import pipe, step, streamed
 
 type Ending = Callable[[Path], Effect[object, object]]
 
@@ -120,16 +121,17 @@ def test_each_counter_is_locked_independently(tmp_path: Path) -> None:
     assert second.read_bytes() == b"0"
 
 
+@step
+def add_two(total: Path) -> Effect[int, Held | OSError, Scope]:
+    return locked(total, wait=False) >> increment(total, amount=2)
+
+
 def updated_counters(
     first: Path, second: Path
 ) -> Effect[FrozenList[int], Held | OSError, Random]:
-    pauses = Linear(seconds=0.002) & Times(count=3)
-
-    def acquire(path: Path) -> Effect[None, Held | OSError, Scope | Random]:
-        return locked(path, wait=False).retried(pauses, on=Held)
-
-    update = lock(acquire)[partial(increment, amount=2)]
-    return (first, second) >> update ^ collect()
+    return (first, second) >> (
+        add_two >> scoped >> retry(Linear(seconds=0.002) >> take(3), on=Held)
+    ) ^ collect()
 
 
 def test_retrying_the_second_lock_keeps_the_first_increment_once(
@@ -578,10 +580,11 @@ def export_config(
     source: Path, target: Path
 ) -> Effect[None, Held | OSError | Malformed, Random]:
     return (
-        lock_at(source.with_suffix(".lock"), wait=False, shared=True)[
-            read_toml(source, Config)
-        ].retried(
-            Linear(seconds=0.002) & Times(count=2),
+        locked(source.with_suffix(".lock"), wait=False, shared=True)
+        >> read_toml(source, Config)
+        >> scoped
+        >> retry(
+            Linear(seconds=0.002) >> take(2),
             on=(Held, FileNotFoundError),
         )
         >> as_value[json.Value]
@@ -597,10 +600,12 @@ def test_the_reader_retries_a_busy_lock_then_a_missing_config(
     path = tmp_path / "tool.toml"
     gate = path.with_suffix(".lock")
     owner = holding(gate, seconds=0.002)
-    publish = lock_at(gate, wait=False)[
-        write_bytes(path, b'name = "lane"', mode="replace")
-    ]
-    writer = slept(0.005) >> publish
+    writer = (
+        slept(0.005)
+        >> locked(gate, wait=False)
+        >> write_bytes(path, b'name = "lane"', mode="replace")
+        >> scoped
+    )
     target = tmp_path / "tool.json"
     reader = slept(0.001) >> export_config(path, target)
     clock = TestClock()

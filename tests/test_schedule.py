@@ -10,7 +10,7 @@ lazy from collections.abc import Iterator
 from hypothesis import given, strategies
 
 from std.collections import FrozenList
-from std.effect import Clock, ClockPort, effect
+from std.effect import Clock, ClockPort, effect, retry
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import TestClock, run
@@ -25,6 +25,10 @@ from std.schedule import (
     Spaced,
     Then,
     Times,
+    cap,
+    jitter,
+    take,
+    then,
 )
 
 new_year: Final = datetime(2026, 1, 1, tzinfo=UTC)
@@ -49,7 +53,7 @@ def test_spaced_waits_the_same_seconds_every_time() -> None:
 
 
 def test_linear_backoff_uses_the_retry_number_then_respects_the_cap() -> None:
-    backoff = Linear(seconds=0.5).capped(seconds=1.75) & Times(count=5)
+    backoff = Linear(seconds=0.5) >> cap(seconds=1.75) >> take(5)
     assert first(backoff, 6) == FrozenList((0.5, 1, 1.5, 1.75, 1.75))
 
 
@@ -82,7 +86,7 @@ def test_either_continues_while_either_does_with_the_shorter_delay() -> None:
 
 
 def test_then_follows_the_first_schedule_with_the_other() -> None:
-    assert first(Times(count=2) >> Spaced(seconds=3), 4) == FrozenList((
+    assert first(Times(count=2) >> then(Spaced(seconds=3)), 4) == FrozenList((
         0,
         0,
         3,
@@ -91,7 +95,7 @@ def test_then_follows_the_first_schedule_with_the_other() -> None:
 
 
 def test_capped_waits_no_longer_than_its_seconds() -> None:
-    assert first(Exponential(seconds=1).capped(seconds=3), 4) == FrozenList((
+    assert first(Exponential(seconds=1) >> cap(seconds=3), 4) == FrozenList((
         1,
         2,
         3,
@@ -102,7 +106,7 @@ def test_capped_waits_no_longer_than_its_seconds() -> None:
 def test_jittered_scales_each_delay_by_eighty_to_a_hundred_twenty_percent() -> (
     None
 ):
-    jittered = Spaced(seconds=10).jittered()
+    jittered = Spaced(seconds=10) >> jitter
     assert FrozenList(
         round(next(jittered.delays(FixedRandom(drawn=drawn))), 9)
         for drawn in (0, 0.5, 1)
@@ -115,9 +119,9 @@ def test_operators_build_the_records() -> None:
     assert (
         spaced & times,
         spaced | times,
-        spaced >> times,
-        spaced.capped(seconds=3),
-        spaced.jittered(),
+        spaced >> then(times),
+        spaced >> cap(seconds=3),
+        spaced >> jitter,
     ) == (
         Both(left=spaced, right=times),
         Either(left=spaced, right=times),
@@ -132,19 +136,19 @@ async def refused() -> Result[int, str]:
     return await sleep(0, Err("refused"))
 
 
-def test_retried_backs_off_on_virtual_time() -> None:
+def test_retry_backs_off_on_virtual_time() -> None:
     clock = TestClock()
-    backoff = Exponential(seconds=1) & Times(count=3)
-    assert run(refused().retried(backoff), clock=clock) == Err("refused")
+    backoff = Exponential(seconds=1) >> take(3)
+    assert run(refused() >> retry(backoff), clock=clock) == Err("refused")
     assert clock.now() == new_year + timedelta(seconds=7)
 
 
 @given(strategies.randoms())
 def test_jitter_is_reproducible_with_a_seeded_random(seeded: Random) -> None:
     clock = TestClock()
-    jittered = Spaced(seconds=10).jittered() & Times(count=3)
+    jittered = Spaced(seconds=10) >> jitter >> take(3)
     waited = sum(jittered.delays(copy(seeded)))
-    assert run(refused().retried(jittered), clock=clock, random=seeded) == Err(
+    assert run(refused() >> retry(jittered), clock=clock, random=seeded) == Err(
         "refused"
     )
     assert clock.now() == new_year + timedelta(seconds=waited)
@@ -156,7 +160,7 @@ def stamped(clock: ClockPort, *, stamps: Queue[datetime]) -> None:
 
 def test_repeated_runs_again_on_its_schedule() -> None:
     stamps = Queue[datetime]()
-    every_minute = Spaced(seconds=60) & Times(count=2)
+    every_minute = Spaced(seconds=60) >> take(2)
     found = Clock.need() >> partial(stamped, stamps=stamps)
     assert run(found.repeated(every_minute), clock=TestClock()) == Ok(None)
     assert FrozenList(

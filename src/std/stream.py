@@ -50,6 +50,7 @@ from std.effect import (
     Effect,
     TimedOut,
     Tracer,
+    Transform,
     entered,
     settled,
 )
@@ -509,20 +510,42 @@ class _PipelineStep[A, B]:
         /,
     ) -> _PipelineStep[V, Effect[U]]: ...
 
-    def __rshift__[V, T, U, E, R, F, S](
+    @overload
+    def __rshift__[V, T, E, R, W: Effect[object, object, object]](
+        self: _PipelineStep[V, Effect[T, E, R]],
+        following: Transform[Effect[T, E, R], W],
+        /,
+    ) -> _PipelineStep[V, W]: ...
+
+    def __rshift__[V, T, U, E, R, F, S, W: Effect[object, object, object]](
         self: _PipelineStep[V, Effect[T, E, R] | Result[T, E] | T],
         following: Callable[[T], Effect[U, F, S] | Result[U, F] | U]
+        | Transform[Effect[T, E, R], W]
         | ReflectedShift,
         /,
-    ) -> _PipelineStep[V, Effect[U, E | F, R | S]] | NotImplementedType:
-        if not callable(following):
-            return NotImplemented
-        next_step = following.call if _wrapped_step(following) else following
+    ) -> (
+        _PipelineStep[V, Effect[U, E | F, R | S]]
+        | _PipelineStep[V, W]
+        | NotImplementedType
+    ):
+        if callable(following):
+            next_step = (
+                following.call if _wrapped_step(following) else following
+            )
 
-        def composed(value: V, /) -> Effect[U, E | F, R | S]:
-            return settled(Ok(value)) >> self.call >> next_step
+            def composed(value: V, /) -> Effect[U, E | F, R | S]:
+                return settled(Ok(value)) >> self.call >> next_step
 
-        return _PipelineStep(composed)
+            return _PipelineStep(composed)
+        if isinstance(following, Transform):
+
+            def transformed(value: V, /) -> W:
+                return following.transform_effect(
+                    settled(Ok(value)) >> self.call
+                )
+
+            return _PipelineStep(transformed)
+        return NotImplemented
 
     @overload
     def __rrshift__[V, T, E = Never, R = Never](
