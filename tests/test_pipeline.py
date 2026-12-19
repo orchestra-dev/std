@@ -170,7 +170,7 @@ def test_type_checker_rejects_invalid_pipelines(tmp_path: Path) -> None:
     )
     assert isinstance(checked.stdout, str)
     assert checked.stdout.count('Operator ">" not supported') == 7
-    assert checked.stdout.count('Operator ">>" not supported') == 2
+    assert checked.stdout.count('Operator ">>" not supported') == 5
 
 
 def test_frozen_collection_starts() -> None:

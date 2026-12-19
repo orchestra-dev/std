@@ -2,6 +2,8 @@ import pytest
 
 from std.capabilities import capability
 from std.collections import FrozenList
+from std.command import executed
+from std.consumers import drain
 from std.effect import Effect
 from std.result import Ok
 from std.runtime import run
@@ -34,6 +36,13 @@ def invalid_step() -> None:
 
 
 if __name__ == "__main__":
+    argv = ("git", "rev-parse", "HEAD")
+    with pytest.raises(TypeError, match="unsupported operand"):
+        _ = argv >> executed
+    with pytest.raises(TypeError, match="nonempty argument vector"):
+        _ = FrozenList(argv) >> executed ^ drain() > run
+    with pytest.raises(TypeError, match="nonempty argument vector"):
+        _ = argv >> pipe >> executed ^ drain() > run
     rows = ("4", "7")
     with pytest.raises(TypeError, match="requires an Effect"):
         _ = rows > run

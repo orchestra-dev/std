@@ -5,6 +5,7 @@ from itertools import accumulate, pairwise
 from os import kill
 from pathlib import Path
 from sys import executable, platform
+from typing import assert_type
 
 import pytest
 from anyio.lowlevel import checkpoint
@@ -24,9 +25,78 @@ from std.command import (
     executed,
 )
 from std.consumers import collect
-from std.effect import TimedOut
+from std.effect import Effect, TimedOut
 from std.result import Err, Ok, Result
 from std.runtime import run
+
+
+def test_one_vector_describes_one_lazy_command(tmp_path: Path) -> None:
+    marker = tmp_path / "started"
+    script = (
+        "import sys\n"
+        "with open(sys.argv[1], 'ab') as marker: marker.write(b'x')\n"
+        "sys.stdout.buffer.write(b'\\x00'.join(arg.encode() for arg in sys.argv[2:]))\n"
+        "sys.stderr.buffer.write(b'\\xff')\n"
+        "sys.exit(7)"
+    )
+    argv = [executable, "-c", script, str(marker), "two words", "", "last"]
+    expected = Exited(
+        argv=FrozenList(argv),
+        status=7,
+        stdout=b"two words\x00\x00last",
+        stderr=b"\xff",
+    )
+    plan = executed(argv)
+    _ = assert_type(plan, Effect[Exited, OSError])
+    argv.clear()
+    assert not marker.exists()
+    assert (plan > run) == Ok(expected)
+    assert marker.read_bytes() == b"x"
+    assert (executed(expected.argv) > run) == Ok(expected)
+    assert marker.read_bytes() == b"xx"
+
+
+def test_a_stream_supplies_one_complete_command_per_item() -> None:
+    first = (executable, "-c", "print('first')")
+    second = (executable, "-c", "print('second')")
+    commands = FrozenList((first, second))
+    plan = commands >> executed ^ collect()
+    _ = assert_type(plan, Effect[FrozenList[Exited], OSError])
+    assert (plan > run) == Ok(
+        FrozenList((
+            Exited(
+                argv=FrozenList(first), status=0, stdout=b"first\n", stderr=b""
+            ),
+            Exited(
+                argv=FrozenList(second),
+                status=0,
+                stdout=b"second\n",
+                stderr=b"",
+            ),
+        ))
+    )
+
+
+def test_empty_command_has_no_program(tmp_path: Path) -> None:
+    log = tmp_path / "log"
+    with pytest.raises(TypeError, match="nonempty argument vector"):
+        _ = command_logged((), log=log)
+    assert not log.exists()
+
+
+def test_a_command_uses_its_declared_environment() -> None:
+    script = "import os; print(os.getenv('PROFILE'), os.getenv('PARENT'))"
+    argv = (executable, "-c", script)
+    environment = {"PROFILE": "review"}
+    configured = executed(argv, env=environment)
+    environment.clear()
+    for plan, expected in (
+        (configured, b"review None\n"),
+        (executed(argv, env={}), b"None None\n"),
+    ):
+        found = run(plan, environment={"PARENT": "hidden"})
+        assert isinstance(found, Ok)
+        assert found.value.stdout == expected
 
 
 @pytest.mark.parametrize("status", [0, 3])

@@ -3,8 +3,8 @@ from asyncio.subprocess import DEVNULL, PIPE, Process
 from contextlib import AsyncExitStack, asynccontextmanager
 from functools import partial
 from tempfile import TemporaryFile
-from typing import IO, Final, cast, final
-lazy from collections.abc import AsyncGenerator, Mapping, Sequence
+from typing import IO, Final, cast, final, override
+lazy from collections.abc import AsyncGenerator, Mapping
 lazy from pathlib import Path
 
 from anyio import EndOfStream, open_process
@@ -13,13 +13,44 @@ lazy import anyio.abc
 from std._line_framing import framed
 from std._scope import finalized
 from std.capabilities import Provider
-from std.collections import FrozenList
+from std.collections import FrozenList, FrozenOrderedDict, OrderedSequence
 from std.effect import Effect, Scope, Service, catching, effect, entered
 from std.record import record
 from std.result import Err, Result, failing
 from std.stream import Stream, stream, streamed
 
 _line_limit: Final = 1 << 20
+
+type Argv = tuple[str, ...] | list[str] | OrderedSequence[str]
+
+
+@final
+class _ExpectedArgumentsError(TypeError):
+    @override
+    def __str__(self) -> str:
+        return "A command requires a nonempty argument vector. Use executed(argv) for one command."
+
+
+@final
+@record
+class _Invocation:
+    argv: FrozenList[str]
+    cwd: Path | None
+    env: FrozenOrderedDict[str, str] | None
+
+
+def _invocation(
+    argv: Argv, /, *, cwd: Path | None, env: Mapping[str, str] | None
+) -> _Invocation:
+    match argv:
+        case [str(), *_]:
+            return _Invocation(
+                argv=FrozenList(argv),
+                cwd=cwd,
+                env=FrozenOrderedDict.of(env) if env is not None else None,
+            )
+        case _:
+            raise _ExpectedArgumentsError
 
 
 @final
@@ -79,17 +110,15 @@ def _input(stdin: bytes | str | None) -> bytes | None:
 
 @asynccontextmanager
 async def _running(
-    argv: Sequence[str],
+    invocation: _Invocation,
     *,
-    cwd: Path | None,
-    env: Mapping[str, str] | None,
     stdin: bytes | None,
     output: int | IO[bytes] | None,
 ) -> AsyncGenerator[Process]:
     process = await create_subprocess_exec(
-        *argv,
-        cwd=cwd,
-        env=env,
+        *invocation.argv,
+        cwd=invocation.cwd,
+        env=invocation.env,
         stdin=PIPE if stdin is not None else DEVNULL,
         stdout=output,
         stderr=output,
@@ -101,39 +130,46 @@ async def _running(
 
 
 @catching(OSError)
-async def executed(
-    argv: Sequence[str],
+async def _captured(
+    invocation: _Invocation, *, stdin: bytes | str | None
+) -> Exited:
+    given = _input(stdin)
+    async with _running(invocation, stdin=given, output=PIPE) as process:
+        stdout, stderr = await process.communicate(given)
+        status = await process.wait()
+    return Exited(
+        argv=invocation.argv, status=status, stdout=stdout, stderr=stderr
+    )
+
+
+def executed(
+    argv: Argv,
     /,
     *,
     cwd: Path | None = None,
     env: Mapping[str, str] | None = None,
     stdin: bytes | str | None = None,
-) -> Exited:
-    ran = FrozenList(argv)
-    given = _input(stdin)
-    async with _running(
-        ran, cwd=cwd, env=env, stdin=given, output=PIPE
-    ) as process:
-        stdout, stderr = await process.communicate(given)
-        status = await process.wait()
-    return Exited(argv=ran, status=status, stdout=stdout, stderr=stderr)
+) -> Effect[Exited, OSError]:
+    return _captured(_invocation(argv, cwd=cwd, env=env), stdin=stdin)
 
 
 @catching(OSError)
-async def command_status(
-    argv: Sequence[str],
+async def _status(invocation: _Invocation, *, stdin: bytes | str | None) -> int:
+    given = _input(stdin)
+    async with _running(invocation, stdin=given, output=None) as process:
+        _ = await process.communicate(given)
+        return await process.wait()
+
+
+def command_status(
+    argv: Argv,
     /,
     *,
     cwd: Path | None = None,
     env: Mapping[str, str] | None = None,
     stdin: bytes | str | None = None,
-) -> int:
-    given = _input(stdin)
-    async with _running(
-        argv, cwd=cwd, env=env, stdin=given, output=None
-    ) as process:
-        _ = await process.communicate(given)
-        return await process.wait()
+) -> Effect[int, OSError]:
+    return _status(_invocation(argv, cwd=cwd, env=env), stdin=stdin)
 
 
 @failing(CommandFailed)
@@ -147,7 +183,7 @@ def _ok_on_zero(exited: Exited) -> Finished | CommandFailed:
 
 
 def command(
-    argv: Sequence[str],
+    argv: Argv,
     /,
     *,
     cwd: Path | None = None,
@@ -164,12 +200,12 @@ async def _closed(process: anyio.abc.Process) -> None:
 
 
 def _failed(
-    errors: IO[bytes], argv: Sequence[str], *, status: int
+    errors: IO[bytes], invocation: _Invocation, *, status: int
 ) -> Err[CommandFailed]:
     _ = errors.seek(0)
     return Err(
         CommandFailed(
-            argv=FrozenList(argv), status=status, stderr=_text(errors.read())
+            argv=invocation.argv, status=status, stderr=_text(errors.read())
         )
     )
 
@@ -179,15 +215,13 @@ async def _lines(
     errors: IO[bytes],
     /,
     *,
-    argv: Sequence[str],
-    cwd: Path | None,
-    env: Mapping[str, str] | None,
+    invocation: _Invocation,
 ) -> AsyncGenerator[Result[str, CommandFailed | LineTooLong | OSError]]:
     try:
         process = await open_process(
-            FrozenList(argv),
-            cwd=cwd,
-            env=env,
+            invocation.argv,
+            cwd=invocation.cwd,
+            env=invocation.env,
             stdin=DEVNULL,
             stdout=PIPE,
             stderr=errors,
@@ -212,7 +246,7 @@ async def _lines(
     finally:
         await resources.aclose()
     if status != 0:
-        yield _failed(errors, argv, status=status)
+        yield _failed(errors, invocation, status=status)
 
 
 @final
@@ -220,25 +254,25 @@ class _ErrorOutput(Service[IO[bytes]]): ...
 
 
 def command_lines(
-    argv: Sequence[str],
+    argv: Argv,
     /,
     *,
     cwd: Path | None = None,
     env: Mapping[str, str] | None = None,
 ) -> Stream[str, CommandFailed | LineTooLong | OSError]:
     errors = entered(TemporaryFile, catching=OSError)
-    lines = partial(_lines, argv=argv, cwd=cwd, env=env)
+    lines = partial(_lines, invocation=_invocation(argv, cwd=cwd, env=env))
     with_errors = Provider(_ErrorOutput.built_by(errors))
     return with_errors[streamed(_ErrorOutput.need()) >> lines]
 
 
 @effect(failing=CommandFailed)
 async def _logged_status(
-    process: Process, *, argv: Sequence[str]
+    process: Process, *, invocation: _Invocation
 ) -> CommandFailed | None:
     status = await process.wait()
     if status != 0:
-        return CommandFailed(argv=FrozenList(argv), status=status, stderr="")
+        return CommandFailed(argv=invocation.argv, status=status, stderr="")
     return None
 
 
@@ -247,26 +281,23 @@ class _LoggedChild(Service[Process]): ...
 
 
 def command_logged(
-    argv: Sequence[str],
+    argv: Argv,
     /,
     *,
     log: Path,
     cwd: Path | None = None,
     env: Mapping[str, str] | None = None,
 ) -> Effect[None, CommandFailed | OSError]:
+    invocation = _invocation(argv, cwd=cwd, env=env)
+
     def launch(output: IO[bytes]) -> Effect[Process, OSError, Scope]:
         return entered(
-            partial(
-                _running,
-                argv,
-                cwd=cwd,
-                env=env,
-                stdin=None,
-                output=output,
-            ),
+            partial(_running, invocation, stdin=None, output=output),
             catching=OSError,
         )
 
     opened = entered(partial(log.open, "ab"), catching=OSError)
     with_child = Provider(_LoggedChild.built_by(opened >> launch))
-    return with_child[_LoggedChild.need() >> partial(_logged_status, argv=argv)]
+    return with_child[
+        _LoggedChild.need() >> partial(_logged_status, invocation=invocation)
+    ]
