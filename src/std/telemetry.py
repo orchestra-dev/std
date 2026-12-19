@@ -8,7 +8,6 @@ from typing import Final, Never
 lazy from collections.abc import Mapping, Sequence
 lazy from typing import TextIO
 
-from std import _blocking
 from std.codec import json
 from std.collections import FrozenList
 from std.effect import (
@@ -23,6 +22,7 @@ from std.effect import (
     effect,
     entered,
 )
+from std.files import ensured_directory
 from std.result import Ok, Result
 
 TELEMETRY: Final = Path("~", ".local", "share", "telemetry")
@@ -112,14 +112,14 @@ def written(
     service: str, /, *, root: Path = TELEMETRY
 ) -> Effect[TracerPort, OSError, Scope]:
     path = root.expanduser() / service / f"traces-{getpid()}.jsonl"
-    made = _blocking.call(
-        partial(path.parent.mkdir, parents=True, exist_ok=True),
-        catching=OSError,
-    )
     opened = entered(
         partial(path.open, "a", buffering=1, encoding="utf-8"), catching=OSError
     )
-    return made >> opened >> partial(_exporter, service=service)
+    return (
+        ensured_directory(path.parent)
+        >> opened
+        >> partial(_exporter, service=service)
+    )
 
 
 def _ended_as(span: Span) -> str:

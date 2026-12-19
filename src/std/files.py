@@ -4,6 +4,7 @@ from enum import Enum, auto
 from errno import EIO
 from functools import partial
 from os import O_CREAT, O_RDWR, close, rename, stat_result
+from os.path import ALLOW_MISSING, realpath
 from pathlib import Path
 from shutil import rmtree
 from stat import S_ISDIR, S_ISREG
@@ -110,14 +111,34 @@ def renamed(path: Path, /, *, to: Path) -> Effect[None, OSError]:
     return _blocking.call(partial(rename, path, to), catching=OSError)
 
 
+@step
+def unlinked(path: Path, /) -> Effect[None, OSError]:
+    return _blocking.call(path.unlink, catching=OSError)
+
+
+@step
+def ensured_directory(path: Path, /) -> Effect[None, OSError]:
+    make = partial(path.mkdir, parents=True, exist_ok=True)
+    return _blocking.call(make, catching=OSError)
+
+
+@step
+def resolved_path(path: Path, /) -> Effect[Path, OSError]:
+    resolve = partial(realpath, path, strict=ALLOW_MISSING)
+    return _blocking.call(resolve, catching=OSError) >> Path
+
+
 class FileKind(Enum):
     REGULAR = auto()
     DIRECTORY = auto()
     OTHER = auto()
 
 
-def _stat(path: Path) -> Effect[stat_result, OSError]:
-    return _blocking.call(path.stat, catching=OSError)
+def file_stat(
+    path: Path, /, *, follow_symlinks: bool
+) -> Effect[stat_result, OSError]:
+    observe = partial(path.stat, follow_symlinks=follow_symlinks)
+    return _blocking.call(observe, catching=OSError)
 
 
 def _kind(info: stat_result) -> FileKind:
@@ -129,14 +150,12 @@ def _kind(info: stat_result) -> FileKind:
 
 
 def file_kind(path: Path, /) -> Effect[FileKind, OSError]:
-    return _stat(path) >> _kind
+    return file_stat(path, follow_symlinks=True) >> _kind
 
 
-def _read_bytes(path: Path, /) -> Effect[bytes, OSError]:
+@step
+def read_bytes(path: Path, /) -> Effect[bytes, OSError]:
     return _blocking.call(path.read_bytes, catching=OSError)
-
-
-read_bytes: Final = step(_read_bytes)
 
 
 def _append(path: Path, data: bytes) -> None:
@@ -223,4 +242,4 @@ def _size(info: stat_result) -> int:
 
 
 def file_size(path: Path, /) -> Effect[int, OSError]:
-    return _stat(path) >> _size
+    return file_stat(path, follow_symlinks=True) >> _size
