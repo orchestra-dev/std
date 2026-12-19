@@ -169,6 +169,7 @@ def test_type_checker_rejects_invalid_pipelines(tmp_path: Path) -> None:
         text=True,
     )
     assert isinstance(checked.stdout, str)
+    assert checked.stdout.count('cannot be assigned to parameter "argv"') == 5
     assert checked.stdout.count('Operator ">" not supported') == 7
     assert checked.stdout.count('Operator ">>" not supported') == 5
 

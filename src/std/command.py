@@ -3,8 +3,8 @@ from asyncio.subprocess import DEVNULL, PIPE, Process
 from contextlib import AsyncExitStack, asynccontextmanager
 from functools import partial
 from tempfile import TemporaryFile
-from typing import IO, Final, cast, final, override
-lazy from collections.abc import AsyncGenerator, Mapping
+from typing import IO, Final, TypeIs, cast, final, override
+lazy from collections.abc import AsyncGenerator, Mapping, Sequence
 lazy from pathlib import Path
 
 from anyio import EndOfStream, open_process
@@ -21,14 +21,14 @@ from std.stream import Stream, stream, streamed
 
 _line_limit: Final = 1 << 20
 
-type Argv = tuple[str, ...] | list[str] | OrderedSequence[str]
+type Argv[S: str = str] = tuple[S, ...] | list[S] | OrderedSequence[S]
 
 
 @final
 class _ExpectedArgumentsError(TypeError):
     @override
     def __str__(self) -> str:
-        return "A command requires a nonempty argument vector. Use executed(argv) for one command."
+        return "A command requires a nonempty argument vector of strings."
 
 
 @final
@@ -39,13 +39,19 @@ class _Invocation:
     env: FrozenOrderedDict[str, str] | None
 
 
+def _strings(values: Sequence[object]) -> TypeIs[Sequence[str]]:
+    return all(isinstance(value, str) for value in values)
+
+
 def _invocation(
-    argv: Argv, /, *, cwd: Path | None, env: Mapping[str, str] | None
+    argv: Sequence[str], /, *, cwd: Path | None, env: Mapping[str, str] | None
 ) -> _Invocation:
     match argv:
-        case [str(), *_]:
+        case tuple() | list() | OrderedSequence() if (
+            arguments := FrozenList(argv)
+        ) and _strings(arguments):
             return _Invocation(
-                argv=FrozenList(argv),
+                argv=arguments,
                 cwd=cwd,
                 env=FrozenOrderedDict.of(env) if env is not None else None,
             )
@@ -142,8 +148,8 @@ async def _captured(
     )
 
 
-def executed(
-    argv: Argv,
+def executed[S: str](
+    argv: Argv[S],
     /,
     *,
     cwd: Path | None = None,
@@ -161,8 +167,8 @@ async def _status(invocation: _Invocation, *, stdin: bytes | str | None) -> int:
         return await process.wait()
 
 
-def command_status(
-    argv: Argv,
+def command_status[S: str](
+    argv: Argv[S],
     /,
     *,
     cwd: Path | None = None,
@@ -182,8 +188,8 @@ def _ok_on_zero(exited: Exited) -> Finished | CommandFailed:
     return Finished(argv=exited.argv, stdout=stdout, stderr=stderr)
 
 
-def command(
-    argv: Argv,
+def command[S: str](
+    argv: Argv[S],
     /,
     *,
     cwd: Path | None = None,
@@ -253,8 +259,8 @@ async def _lines(
 class _ErrorOutput(Service[IO[bytes]]): ...
 
 
-def command_lines(
-    argv: Argv,
+def command_lines[S: str](
+    argv: Argv[S],
     /,
     *,
     cwd: Path | None = None,
@@ -280,8 +286,8 @@ async def _logged_status(
 class _LoggedChild(Service[Process]): ...
 
 
-def command_logged(
-    argv: Argv,
+def command_logged[S: str](
+    argv: Argv[S],
     /,
     *,
     log: Path,

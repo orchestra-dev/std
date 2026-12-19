@@ -1,8 +1,11 @@
+from collections import deque
+from pathlib import Path
+
 import pytest
 
 from std.capabilities import capability
 from std.collections import FrozenList
-from std.command import executed
+from std.command import command, command_lines, command_logged, command_status, executed
 from std.consumers import drain
 from std.effect import Effect
 from std.result import Ok
@@ -37,6 +40,18 @@ def invalid_step() -> None:
 
 if __name__ == "__main__":
     argv = ("git", "rev-parse", "HEAD")
+    log = Path(__file__).with_suffix(".log")
+    with pytest.raises(TypeError, match="argument vector of strings"):
+        _ = executed("git")
+    with pytest.raises(TypeError, match="argument vector of strings"):
+        _ = command_logged(("git", log), log=log)
+    assert not log.exists()
+    with pytest.raises(TypeError, match="argument vector of strings"):
+        _ = command_lines(["git", b"status"])
+    with pytest.raises(TypeError, match="argument vector of strings"):
+        _ = command_status(FrozenList(("git", 1)))
+    with pytest.raises(TypeError, match="argument vector of strings"):
+        _ = command(deque(argv))
     with pytest.raises(TypeError, match="unsupported operand"):
         _ = argv >> executed
     with pytest.raises(TypeError, match="nonempty argument vector"):

@@ -5,7 +5,7 @@ from itertools import accumulate, pairwise
 from os import kill
 from pathlib import Path
 from sys import executable, platform
-from typing import assert_type
+from typing import LiteralString, assert_type
 
 import pytest
 from anyio.lowlevel import checkpoint
@@ -85,14 +85,17 @@ def test_empty_command_has_no_program(tmp_path: Path) -> None:
 
 
 def test_a_command_uses_its_declared_environment() -> None:
-    script = "import os; print(os.getenv('PROFILE'), os.getenv('PARENT'))"
+    script = (
+        "import os; print(os.getenv('PROFILE'), os.getenv('PARENT'), "
+        "'PATH' in os.environ)"
+    )
     argv = (executable, "-c", script)
     environment = {"PROFILE": "review"}
     configured = executed(argv, env=environment)
     environment.clear()
     for plan, expected in (
-        (configured, b"review None\n"),
-        (executed(argv, env={}), b"None None\n"),
+        (configured, b"review None False\n"),
+        (executed(argv, env={}), b"None None False\n"),
     ):
         found = run(plan, environment={"PARENT": "hidden"})
         assert isinstance(found, Ok)
@@ -172,7 +175,12 @@ def test_a_command_reads_the_given_stdin() -> None:
 
 
 def test_a_command_that_exits_non_zero_fails_with_its_status() -> None:
-    argv = ["sh", "-c", "echo out; echo no >&2; exit 3"]
+    parts: tuple[LiteralString, ...] = (
+        "sh",
+        "-c",
+        "echo out; echo no >&2; exit 3",
+    )
+    argv = list(parts)
     failed = CommandFailed(
         argv=FrozenList(argv), status=3, stdout="out\n", stderr="no\n"
     )

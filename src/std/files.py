@@ -111,21 +111,27 @@ def renamed(path: Path, /, *, to: Path) -> Effect[None, OSError]:
     return _blocking.call(partial(rename, path, to), catching=OSError)
 
 
-@step
-def unlinked(path: Path, /) -> Effect[None, OSError]:
+def _unlinked(path: Path, /) -> Effect[None, OSError]:
     return _blocking.call(path.unlink, catching=OSError)
 
 
-@step
-def ensured_directory(path: Path, /) -> Effect[None, OSError]:
+unlinked: Final = step(_unlinked)
+
+
+def _ensured_directory(path: Path, /) -> Effect[None, OSError]:
     make = partial(path.mkdir, parents=True, exist_ok=True)
     return _blocking.call(make, catching=OSError)
 
 
-@step
-def resolved_path(path: Path, /) -> Effect[Path, OSError]:
+ensured_directory: Final = step(_ensured_directory)
+
+
+def _resolved_path(path: Path, /) -> Effect[Path, OSError]:
     resolve = partial(realpath, path, strict=ALLOW_MISSING)
     return _blocking.call(resolve, catching=OSError) >> Path
+
+
+resolved_path: Final = step(_resolved_path)
 
 
 class FileKind(Enum):
@@ -153,9 +159,11 @@ def file_kind(path: Path, /) -> Effect[FileKind, OSError]:
     return file_stat(path, follow_symlinks=True) >> _kind
 
 
-@step
-def read_bytes(path: Path, /) -> Effect[bytes, OSError]:
+def _read_bytes(path: Path, /) -> Effect[bytes, OSError]:
     return _blocking.call(path.read_bytes, catching=OSError)
+
+
+read_bytes: Final = step(_read_bytes)
 
 
 def _append(path: Path, data: bytes) -> None:
