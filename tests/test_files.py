@@ -573,6 +573,58 @@ def test_failed_replacement_leaves_a_directory_and_its_contents(
     assert child.read_bytes() == b"old"
 
 
+def published_config(
+    path: Path,
+) -> Effect[Config, Held | OSError | Malformed, Random]:
+    guard = lock_at(path.with_suffix(".lock"), wait=False, shared=True)
+    read = guard[read_toml(path, Config)]
+    backoff = Linear(seconds=0.002) & Times(count=2)
+    return read.retried(backoff, on=(Held, FileNotFoundError))
+
+
+def test_the_reader_retries_a_busy_lock_then_a_missing_config(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "tool.toml"
+    gate = path.with_suffix(".lock")
+    owner = holding(gate, seconds=0.002)
+    publish = lock_at(gate, wait=False)[
+        write_bytes(path, b'name = "lane"', mode="replace")
+    ]
+    writer = slept(0.005) >> publish
+    reader = slept(0.001) >> published_config(path)
+    clock = TestClock()
+    start = clock.now()
+    found = run((owner & writer) & reader, clock=clock, core_limit=1)
+    assert found == Ok(((None, None), Config(name="lane")))
+    assert clock.now() - start == timedelta(milliseconds=7)
+    assert run(probed(gate), core_limit=1) == Ok(None)
+
+
+def test_a_malformed_config_does_not_consume_a_retry(tmp_path: Path) -> None:
+    path = tmp_path / "tool.toml"
+    _ = path.write_bytes(b"name = 3")
+    clock = TestClock()
+    start = clock.now()
+    found = run(published_config(path), clock=clock, core_limit=1)
+    assert isinstance(found, Err)
+    assert isinstance(found.error, Malformed)
+    assert clock.now() == start
+
+
+def test_the_last_error_survives_a_change_in_failure_kind(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "tool.toml"
+    owner = holding(path.with_suffix(".lock"), seconds=0.002)
+    reader = slept(0.001) >> published_config(path)
+    clock = TestClock()
+    start = clock.now()
+    found = run(owner & reader, clock=clock, core_limit=1)
+    assert found.failing_as(type) == Err(FileNotFoundError)
+    assert clock.now() - start == timedelta(milliseconds=7)
+
+
 def test_a_toml_file_reads_into_its_schema(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
     _ = path.write_text('name = "lane"')

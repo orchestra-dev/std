@@ -261,7 +261,7 @@ class Effect[T, E = Never, R = Never]:
         return Effect(partial(_exited, self))
 
     def retried(
-        self, schedule: Schedule, /, *, on: type[object] = object
+        self, schedule: Schedule, /, *, on: Catch[object] = object
     ) -> Effect[T, E, R | Random]:
         again = partial(_failed_with, kind=on)
         return Effect(partial(_rerun, self, schedule=schedule, again=again))
@@ -1208,7 +1208,7 @@ async def _rerun[T, E](
     return await found
 
 
-def _failed_with(ran: Result[object, object], *, kind: type[object]) -> bool:
+def _failed_with(ran: Result[object, object], *, kind: Catch[object]) -> bool:
     return isinstance(ran, Err) and isinstance(ran.error, kind)
 
 
