@@ -25,12 +25,10 @@ from std.effect import (
     collected,
     do,
     effect,
-    retry,
 )
 from std.record import error
 from std.result import Defect, Err, Ok, Result
 from std.runtime import TestClock, run
-from std.schedule import Times
 from std.stream import streamed
 
 type Spans = Queue[Span]
@@ -317,25 +315,6 @@ def test_a_forked_span_nests_under_the_span_that_forked_it() -> None:
     assert (forked.parent_id, forked.trace_id) == (
         forking.span_id,
         forking.trace_id,
-    )
-
-
-@effect
-async def replayed(outcomes: Queue[Result[int, str]]) -> Result[int, str]:
-    return await sleep(0, outcomes.get_nowait())
-
-
-def test_retry_exports_one_span_per_attempt() -> None:
-    busy = Failed(error_type="str")
-    outcomes = Queue[Result[int, str]]()
-    for outcome in (Err("busy"), Err("busy"), Ok(1)):
-        outcomes.put_nowait(outcome)
-    result, spans = recorded(
-        replayed(outcomes).traced("try") >> retry(Times(count=2))
-    )
-    assert (result, FrozenList(span.ending for span in read(spans))) == (
-        Ok(1),
-        FrozenList((busy, busy, Succeeded())),
     )
 
 

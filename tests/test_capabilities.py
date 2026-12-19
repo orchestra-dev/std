@@ -9,7 +9,7 @@ import std.command
 import std.effect
 import std.runtime
 import std.stream
-from std.capabilities import capability, scoped
+from std.capabilities import capability
 from std.collections import FrozenList
 from std.consumers import collect
 from std.effect import Effect, Scope, Steps, do, effect, entered, settled
@@ -306,28 +306,7 @@ def test_managed_provider_wraps_a_stream_subscription() -> None:
     assert released.empty()
 
 
-def test_scoped_releases_the_resource_before_the_next_step() -> None:
-    events = Queue[str]()
-
-    def publish(discount: Discount) -> int:
-        events.put_nowait("publish")
-        return discount.cents
-
-    work = acquired_discount(events, 5) >> scoped >> publish
-    _ = assert_type(work, Effect[int, ValueError])
-    assert events.empty()
-    assert run(work, core_limit=1) == Ok(5)
-    assert tuple(events.get_nowait() for _ in range(events.qsize())) == (
-        "acquire",
-        "release",
-        "publish",
-    )
-
-
 def test_scope_and_provider_internals_are_absent_from_public_modules() -> None:
-    for shell in (std.effect, std.stream, std.runtime, std.command):
-        assert not hasattr(shell, "scoped")
-    assert not callable(scoped)
     for module in (
         std.effect,
         std.stream,
@@ -336,5 +315,6 @@ def test_scope_and_provider_internals_are_absent_from_public_modules() -> None:
         std.capabilities,
     ):
         assert not hasattr(module, "threaded")
+        assert not hasattr(module, "scoped")
         assert not hasattr(module, "provided_stream")
         assert not hasattr(module, "CapabilityRequest")

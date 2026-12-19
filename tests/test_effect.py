@@ -55,7 +55,6 @@ from std.effect import (
     effect,
     entered,
     partitioned,
-    retry,
     settled,
     variable,
 )
@@ -776,53 +775,6 @@ def test_a_limited_collection_cancels_both_children() -> None:
     )
 
 
-def test_retry_runs_again_until_it_succeeds() -> None:
-    outcomes = iter((Err("first"), Err("second"), Ok(3)))
-    assert run(replayed(outcomes) >> retry(Times(count=2))) == Ok(3)
-
-
-def test_retry_gives_the_last_failure_when_its_schedule_runs_out() -> None:
-    outcomes = iter((Err("first"), Err("second"), Ok(3)))
-    assert (
-        run(replayed(outcomes) >> retry(Times(count=1))),
-        FrozenList(outcomes),
-    ) == (Err("second"), FrozenList((Ok(3),)))
-
-
-def test_retry_on_an_empty_schedule_runs_once() -> None:
-    outcomes = iter((Err("first"), Ok(2)))
-    assert (
-        run(replayed(outcomes) >> retry(Times(count=0))),
-        FrozenList(outcomes),
-    ) == (Err("first"), FrozenList((Ok(2),)))
-
-
-def test_retry_stops_at_the_first_success() -> None:
-    outcomes = iter((Ok(1), Ok(2)))
-    assert (
-        run(replayed(outcomes) >> retry(Times(count=2))),
-        FrozenList(outcomes),
-    ) == (Ok(1), FrozenList((Ok(2),)))
-
-
-@final
-@record
-class NotReady: ...
-
-
-@final
-@record
-class Broken: ...
-
-
-type Polled = Result[int, NotReady | Broken]
-
-
-@effect
-async def polled(outcomes: Iterator[Polled]) -> Polled:
-    return await sleep(0, next(outcomes))
-
-
 @effect
 async def counted(numbers: Iterator[int]) -> Result[int, str]:
     return await sleep(0, Ok(next(numbers)))
@@ -833,27 +785,6 @@ def at_least_three(number: int) -> bool:
 
 
 start: Final = datetime(2026, 1, 1, tzinfo=UTC)
-
-
-def test_retry_on_a_kind_retries_that_failure() -> None:
-    clock = TestClock(start=start)
-    outcomes = iter((Err(NotReady()), Err(NotReady()), Ok(3)))
-    retried = polled(outcomes) >> retry(Spaced(seconds=1), on=NotReady)
-    assert (run(retried, clock=clock), clock.now() - start) == (
-        Ok(3),
-        timedelta(seconds=2),
-    )
-
-
-def test_retry_on_a_kind_ends_at_another_failure() -> None:
-    clock = TestClock(start=start)
-    outcomes = iter((Err(Broken()), Ok(2)))
-    retried = polled(outcomes) >> retry(Spaced(seconds=1), on=NotReady)
-    assert (
-        run(retried, clock=clock),
-        clock.now() - start,
-        FrozenList(outcomes),
-    ) == (Err(Broken()), timedelta(0), FrozenList((Ok(2),)))
 
 
 def test_repeated_until_ends_at_the_first_value_that_meets_it() -> None:
@@ -897,12 +828,10 @@ def test_repeated_runs_again_while_it_succeeds() -> None:
     ) == (Ok(3), 4)
 
 
-type Retried = Effect[int, str, Random]
-
-
-def test_retry_and_repeated_need_random() -> None:
-    _ = assert_type(replayed(iter(())) >> retry(Times(count=0)), Retried)
-    _ = assert_type(replayed(iter(())).repeated(Times(count=0)), Retried)
+def test_repeated_needs_random() -> None:
+    _ = assert_type(
+        replayed(iter(())).repeated(Times(count=0)), Effect[int, str, Random]
+    )
 
 
 def test_limited_fails_an_effect_that_outlasts_its_seconds() -> None:
@@ -1329,17 +1258,11 @@ def test_each_and_gathered_see_the_services_in_their_tasks() -> None:
     ) == (Ok(FrozenList((41, 7))), Ok(FrozenList((3, 3))))
 
 
-def test_retry_and_limited_keep_the_requirements() -> None:
-    retried: Effect[int, str, Registry | Random] = sized("uv") >> retry(
-        Times(count=1)
-    )
+def test_limited_keeps_the_requirements() -> None:
     limited: Effect[int, str | TimedOut, Registry] = sized("uv").limited(
         seconds=60
     )
-    assert (run(tools.provide(retried)), run(tools.provide(limited))) == (
-        Ok(7),
-        Ok(7),
-    )
+    assert run(tools.provide(limited)) == Ok(7)
 
 
 @do

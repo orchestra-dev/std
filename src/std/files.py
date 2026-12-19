@@ -9,15 +9,26 @@ from pathlib import Path
 from shutil import rmtree
 from stat import S_ISDIR, S_ISREG
 from tempfile import mkdtemp
-from typing import Final, Literal, Never, assert_never, final, overload
+from typing import (
+    Final,
+    Literal,
+    Never,
+    assert_never,
+    final,
+    overload,
+    override,
+)
+lazy from collections.abc import Callable
 lazy from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, flock
 
-from std import _blocking, _file_publication
+from std import _blocking, _file_publication, _scope
+from std._consume import require_step
+from std.capabilities import Derived, Provider, capability
 from std.effect import Effect, Ending, Scope, effect
-from std.record import record
+from std.record import record, stateful
 from std.result import Err, Ok, Result
 from std.schema import Malformed
-from std.stream import PipelineStep, step
+from std.stream import PipelineStep, PipelineWriter, step
 lazy from std.codec import decode_text, toml
 lazy from std.codec._model import typed_value
 
@@ -68,20 +79,94 @@ def _closed_lock(descriptor: int, _: Ending) -> Effect[None, Never]:
     return _blocking.call(partial(close, descriptor))
 
 
-def locked(
-    path: Path, /, *, shared: bool = False, wait: bool = True
-) -> Effect[None, Held | OSError, Scope]:
+@final
+@stateful
+class _Lock:
+    owner: object
+
+
+def _owned_lock() -> Ok[_Lock]:
+    return Ok(_Lock(owner=_scope.current_scope.get().identity))
+
+
+def _lock(
+    path: Path, /, *, shared: bool, wait: bool
+) -> Effect[_Lock, Held | OSError, Scope]:
     if not wait:
         tried = _blocking.call(
             partial(_opened_lock, path, shared=shared), catching=OSError
         )
-        return tried.released(by=_closed_lock) >> Ok(None)
+        return tried.released(by=_closed_lock) >> Effect(_owned_lock)
     opened = _blocking.call(
         partial(os.open, path, O_RDWR | O_CREAT, 0o644), catching=OSError
     )
-    return opened.released(by=_closed_lock) >> partial(
-        _waited, path=path, shared=shared
+    return (
+        opened.released(by=_closed_lock)
+        >> partial(_waited, path=path, shared=shared)
+        >> Effect(_owned_lock)
     )
+
+
+def exclusive(
+    *, wait: bool = True
+) -> PipelineStep[Path, Effect[_Lock, Held | OSError, Scope]]:
+    return step(partial(_lock, shared=False, wait=wait))
+
+
+def shared(
+    *, wait: bool = True
+) -> PipelineStep[Path, Effect[_Lock, Held | OSError, Scope]]:
+    return step(partial(_lock, shared=True, wait=wait))
+
+
+def with_suffix(suffix: str, /) -> PipelineStep[Path, Path]:
+    return step(partial(Path.with_suffix, suffix=suffix))
+
+
+_locks: Final = capability(_Lock)
+
+
+@final
+class _ExpectedLockError(TypeError):
+    @override
+    def __str__(self) -> str:
+        return "locked requires shared() or exclusive() in this scope."
+
+
+def _checked_lock(found: object) -> Ok[_Lock]:
+    if (
+        isinstance(found, _Lock)
+        and found.owner is _scope.current_scope.get().identity
+    ):
+        return Ok(found)
+    raise _ExpectedLockError
+
+
+def _current_lock(found: object) -> Effect[_Lock]:
+    return Effect(partial(_checked_lock, found))
+
+
+@overload
+def locked[E, R = Never](
+    acquire: Effect[_Lock, E, Scope | R], /
+) -> Provider[_Lock, E, R]: ...
+
+
+@overload
+def locked[A, E, R = Never](
+    acquire: Callable[[A], Effect[_Lock, E, Scope | R]], /
+) -> Derived[A, _Lock, E, R]: ...
+
+
+def locked[A, E, R = Never](
+    acquire: Effect[_Lock, E, Scope | R]
+    | Callable[[A], Effect[_Lock, E, Scope | R]],
+    /,
+) -> Provider[_Lock, E, R] | Derived[A, _Lock, E, R]:
+    if isinstance(acquire, Effect):
+        return _locks.built_by(acquire >> _current_lock)
+    require_step(acquire)
+    return _locks(step(acquire) >> _current_lock)
 
 
 def allocate_directory(
@@ -201,31 +286,26 @@ def _write_bytes(
             assert_never(mode)
 
 
-_NO_DATA: Final = sentinel("_NO_DATA")
+@final
+class _ExpectedPathError(TypeError):
+    @override
+    def __str__(self) -> str:
+        return "write_bytes requires a Path after >>."
 
 
-@overload
-def write_bytes(
-    path: Path, /, *, mode: WriteMode = "truncate"
-) -> PipelineStep[bytes, Effect[None, OSError]]: ...
-
-
-@overload
-def write_bytes(
-    path: Path, data: bytes, /, *, mode: WriteMode = "truncate"
-) -> Effect[None, OSError]: ...
+def _destination(path: object) -> Path:
+    if isinstance(path, Path):
+        return path
+    raise _ExpectedPathError
 
 
 def write_bytes(
-    path: Path,
-    data: bytes | _NO_DATA = _NO_DATA,
-    /,
-    *,
-    mode: WriteMode = "truncate",
-) -> PipelineStep[bytes, Effect[None, OSError]] | Effect[None, OSError]:
-    if data is _NO_DATA:
-        return step(partial(_write_bytes, path, mode=mode))
-    return _write_bytes(path, data, mode=mode)
+    *, mode: WriteMode = "truncate"
+) -> PipelineWriter[bytes, Path, OSError]:
+    def bind(target: Path) -> PipelineStep[bytes, Effect[None, OSError]]:
+        return step(partial(_write_bytes, _destination(target), mode=mode))
+
+    return PipelineWriter(bind)
 
 
 def _decoded_at[T](
@@ -239,10 +319,16 @@ def _decoded_at[T](
     return decoded.failing_as(partial(Malformed.at, origin=str(path)))
 
 
-def read_toml[T](
-    path: Path, schema: type[T], /
+def _read_toml[T](
+    path: Path, /, *, schema: type[T]
 ) -> Effect[T, Malformed | OSError]:
     return read_bytes(path) >> partial(_decoded_at, path=path, schema=schema)
+
+
+def read_toml[T](
+    schema: type[T], /
+) -> PipelineStep[Path, Effect[T, Malformed | OSError]]:
+    return step(partial(_read_toml, schema=schema))
 
 
 def _size(info: stat_result) -> int:

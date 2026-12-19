@@ -1,5 +1,5 @@
 from contextlib import AbstractAsyncContextManager
-from typing import Final, Never, Protocol, final
+from typing import Final, Never, Protocol, final, override
 lazy from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 
 from std.collections import FrozenList
@@ -8,6 +8,18 @@ from std.result import Err, Ok, Result
 type Subscription[T, E] = Callable[
     [], AbstractAsyncContextManager[AsyncIterator[Result[T, E]]]
 ]
+
+
+@final
+class _ExpectedWorkError(TypeError):
+    @override
+    def __str__(self) -> str:
+        return "Expected an Effect or a step."
+
+
+def require_step(body: object) -> None:
+    if not callable(body):
+        raise _ExpectedWorkError
 
 
 class Reflected(Protocol):

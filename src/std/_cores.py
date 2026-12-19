@@ -8,7 +8,7 @@ from typing import Final, Never
 
 from std import _blocking
 from std.effect import Effect, Scope, settled
-from std.files import Held, locked
+from std.files import Held, exclusive
 from std.result import Ok, Result, value
 
 _poll_seconds: Final = 0.05
@@ -34,7 +34,7 @@ def _available_count(error: Held | OSError) -> int:
 
 
 def _taken(slot: Path) -> Effect[int, Never, Scope]:
-    return locked(slot, wait=False) >> Ok(1) | _available_count
+    return slot >> exclusive(wait=False) >> Ok(1) | _available_count
 
 
 def _one_more(

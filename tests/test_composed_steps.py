@@ -3,21 +3,10 @@ from typing import assert_type, final
 
 from std.collections import FrozenList
 from std.consumers import collect
-from std.effect import (
-    Effect,
-    Environment,
-    Random,
-    Steps,
-    Unset,
-    do,
-    retry,
-    settled,
-    variable,
-)
+from std.effect import Effect, Environment, Steps, Unset, do, variable
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import run
-from std.schedule import Times
 from std.stream import PipelineStep, Stream, step
 
 
@@ -77,46 +66,6 @@ def test_composed_steps_are_lazy_and_extendable() -> None:
     assert (work > run) == Ok(2)
     assert seen.get_nowait() == 10
     assert seen.empty()
-
-
-def test_retry_keeps_the_price_and_starts_a_new_budget_for_each_item() -> None:
-    priced = Queue[int]()
-    attempts = Queue[int]()
-    busy = iter((True, False, True, False))
-
-    @step
-    def price(quantity: int) -> Effect[int, ValueError]:
-        priced.put_nowait(quantity)
-        return price_items(quantity)
-
-    @step
-    def discount(cents: int) -> Effect[float, BlockingIOError | OverflowError]:
-        attempts.put_nowait(cents)
-        if next(busy):
-            return settled(Err(BlockingIOError()))
-        return apply_discounts(cents)
-
-    work = (1, 2) >> price >> (
-        discount >> retry(Times(count=1), on=BlockingIOError)
-    ) ^ collect()
-    _ = assert_type(
-        work,
-        Effect[
-            FrozenList[float],
-            ValueError | BlockingIOError | OverflowError,
-            Random,
-        ],
-    )
-    assert priced.empty()
-    assert attempts.empty()
-    assert (work > run) == Ok(FrozenList((9.0, 18.0)))
-    assert tuple(priced.get_nowait() for _ in range(priced.qsize())) == (1, 2)
-    assert tuple(attempts.get_nowait() for _ in range(attempts.qsize())) == (
-        10,
-        10,
-        20,
-        20,
-    )
 
 
 @final

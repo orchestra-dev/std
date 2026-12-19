@@ -3,11 +3,12 @@ from pathlib import Path
 
 import pytest
 
-from std.capabilities import capability
+from std.capabilities import capability, retry
 from std.collections import FrozenList
 from std.command import command, command_lines, command_logged, command_status, executed
 from std.consumers import drain
-from std.effect import Effect, retry
+from std.effect import Effect
+from std.files import locked, read_bytes, with_suffix, write_bytes
 from std.result import Ok
 from std.runtime import run
 from std.schedule import Linear, Times
@@ -37,6 +38,8 @@ def invalid_capability(needs_wholesale: Effect[int, ValueError, Wholesale]) -> N
 def invalid_step() -> None:
     _ = (1, 2) >> pipe >> parse
     _ = FrozenList((1, 2)) >> parse
+    copy = read_bytes >> write_bytes(mode="replace")
+    _ = "source" >> copy >> Path("target")
 
 
 if __name__ == "__main__":
@@ -64,6 +67,27 @@ if __name__ == "__main__":
         _ = rows >> pipe >> retry(Times(count=1))
     with pytest.raises(TypeError, match="unsupported operand"):
         _ = Ok(1) >> retry(Times(count=1))
+    with pytest.raises(TypeError, match="Expected an Effect or a step"):
+        _ = retry(Times(count=1))[rows >> pipe]
+    with pytest.raises(TypeError, match="Expected an Effect or a step"):
+        _ = retry(Times(count=1))[Ok(1)]
+    with pytest.raises(TypeError, match="Expected an Effect or a step"):
+        _ = locked(log)
+    with pytest.raises(TypeError, match="locked requires"):
+        _ = log >> locked(with_suffix(".lock"))[read_bytes] > run
+    with pytest.raises(TypeError, match="locked requires"):
+        _ = locked(read_bytes(Path(__file__)))[read_bytes(log)] > run
+    copy = read_bytes >> write_bytes(mode="replace")
+    with pytest.raises(TypeError, match="write_bytes requires a Path"):
+        _ = log >> copy >> "target"
+    with pytest.raises(TypeError, match="write_bytes requires a Path"):
+        _ = b"data" >> write_bytes() >> "target"
+    with pytest.raises(TypeError, match="write_bytes requires a Path"):
+        _ = write_bytes(mode="replace") >> str.encode
+    with pytest.raises(TypeError, match="requires an Effect"):
+        _ = b"data" >> write_bytes() > run
+    with pytest.raises(TypeError, match="unsupported operand"):
+        _ = log >> pipe >> log
     with pytest.raises(TypeError):
         _ = Linear(seconds=1) >> Times(count=1)
     with pytest.raises(TypeError, match="requires an Effect"):

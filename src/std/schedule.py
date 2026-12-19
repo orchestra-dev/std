@@ -24,7 +24,7 @@ class Combinable(Protocol):
     def __or__(self: Schedule, other: Schedule) -> Either:
         return Either(left=self, right=other)
 
-    def __rshift__[S: Schedule](
+    def __rshift__[S](
         self: Schedule, transform: Callable[[Schedule], S], /
     ) -> S:
         return transform(self)

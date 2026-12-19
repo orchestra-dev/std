@@ -11,10 +11,10 @@ from std.effect import Effect, collected
 from std.files import (
     FileKind,
     ensured_directory,
+    exclusive,
     file_kind,
     file_size,
     file_stat,
-    locked,
     read_bytes,
     resolved_path,
     unlinked,
@@ -97,7 +97,9 @@ def test_resolving_dependencies_preserves_input_order(tmp_path: Path) -> None:
     pending = tmp_path / "missing"
     places = collected(map(resolved_path, (pending, alias)))
     assert (places > run) == Ok(FrozenList((pending, file)))
-    read = write_bytes(file, b"ready") >> resolved_path(alias) >> read_bytes
+    read = (
+        b"ready" >> write_bytes() >> file >> resolved_path(alias) >> read_bytes
+    )
     assert (read > run) == Ok(b"ready")
 
 
@@ -151,7 +153,7 @@ def test_directory_preparation_is_lazy_and_reusable(tmp_path: Path) -> None:
     prepare = folder >> ensured_directory
     _ = assert_type(prepare, Effect[None, OSError])
     report = folder / "timing"
-    save = prepare >> write_bytes(report, b"data", mode="replace")
+    save = prepare >> (b"data" >> write_bytes(mode="replace") >> report)
     assert not folder.parent.exists()
     assert (save > run) == Ok(None)
     before = folder.stat().st_ino
@@ -166,16 +168,18 @@ def test_directory_creators_can_compete_before_locking(tmp_path: Path) -> None:
     assert (ensure & ensure > run) == Ok((None, None))
     alias = tmp_path / "alias"
     alias.symlink_to(folder)
-    acquire = ensured_directory(alias) >> locked(alias / "lock", wait=False)
-    assert (acquire > run) == Ok(None)
+    acquire = ensured_directory(alias) >> (
+        alias / "lock" >> exclusive(wait=False)
+    )
+    assert isinstance(acquire > run, Ok)
     assert alias.is_symlink()
-    assert (locked(folder / "lock", wait=False) > run) == Ok(None)
+    assert isinstance(folder / "lock" >> exclusive(wait=False) > run, Ok)
 
 
 def test_failed_preparation_skips_the_next_write(tmp_path: Path) -> None:
     file = tmp_path / "file"
     _ = file.write_bytes(b"kept")
-    save = write_bytes(file, b"lost", mode="replace")
+    save = b"lost" >> write_bytes(mode="replace") >> file
     occupied = ensured_directory(file) >> save
     assert (occupied > run).failing_as(type) == Err(FileExistsError)
     blocked = ensured_directory(file / "child") >> save

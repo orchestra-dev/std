@@ -14,16 +14,7 @@ from operator import attrgetter
 from secrets import token_hex
 from time import time_ns
 from types import NotImplementedType
-from typing import (
-    Final,
-    Never,
-    Protocol,
-    Self,
-    TypeIs,
-    final,
-    overload,
-    runtime_checkable,
-)
+from typing import Final, Never, Protocol, Self, TypeIs, final, overload
 lazy from collections.abc import (
     Awaitable,
     Callable,
@@ -161,11 +152,6 @@ def _singleton[T](value: T) -> FrozenList[T]:
     return FrozenList((value,))
 
 
-@runtime_checkable
-class Transform[Source, Target](Protocol):
-    def transform_effect(self, work: Source, /) -> Target: ...
-
-
 @final
 class Effect[T, E = Never, R = Never]:
     __slots__: Sequence[str] = ("_work",)
@@ -215,24 +201,16 @@ class Effect[T, E = Never, R = Never]:
         | Result[U, F],
     ) -> Effect[U, E | F, R | S]: ...
 
-    @overload
-    def __rshift__[W: Effect[object, object, object]](
-        self, step: Transform[Effect[T, E, R], W], /
-    ) -> W: ...
-
-    def __rshift__[U, F, S, W: Effect[object, object, object]](
+    def __rshift__[U, F, S](
         self,
         step: Callable[[T], Effect[U, F, S] | Result[U, F] | U]
         | Effect[U, F, S]
         | Result[U, F]
-        | ReflectedShift
-        | Transform[Effect[T, E, R], W],
-    ) -> NotImplementedType | Effect[U, E | F, R | S] | W:
-        if callable(step) or isinstance(step, (Effect, Ok, Err)):
-            return Effect(_Chain(self._work, partial(_next, _as_step(step))))
-        if isinstance(step, Transform):
-            return step.transform_effect(self)
-        return NotImplemented
+        | ReflectedShift,
+    ) -> NotImplementedType | Effect[U, E | F, R | S]:
+        if not callable(step) and not isinstance(step, (Effect, Ok, Err)):
+            return NotImplemented
+        return Effect(_Chain(self._work, partial(_next, _as_step(step))))
 
     @overload
     def __or__[U, F = Never, S = Never](
@@ -286,7 +264,15 @@ class Effect[T, E = Never, R = Never]:
         self, schedule: Schedule, /, *, until: Callable[[T], bool] | None = None
     ) -> Effect[T, E, R | Random]:
         again = partial(_unmet, until=until)
-        return Effect(partial(_rerun, self, schedule=schedule, again=again))
+        return Effect(
+            partial(
+                _scope.rerun,
+                self,
+                schedule=schedule,
+                random=Random.need(),
+                again=again,
+            )
+        )
 
     def limited(self, *, seconds: float) -> Effect[T, E | TimedOut, R]:
         return Effect(partial(_limited, self, seconds=seconds))
@@ -1207,44 +1193,6 @@ def do[**P, T, E, R = Never](
         return Effect(partial(_done, partial(steps, *args, **kwargs)))
 
     return made
-
-
-@final
-@record
-class _Retry:
-    schedule: Schedule
-    on: Catch[object]
-
-    def transform_effect[T, E, R](
-        self, work: Effect[T, E, R], /
-    ) -> Effect[T, E, R | Random]:
-        again = partial(_failed_with, kind=self.on)
-        return Effect(
-            partial(_rerun, work, schedule=self.schedule, again=again)
-        )
-
-
-def retry(schedule: Schedule, /, *, on: Catch[object] = object) -> _Retry:
-    return _Retry(schedule=schedule, on=on)
-
-
-async def _rerun[T, E](
-    found: Effect[T, E, object],
-    *,
-    schedule: Schedule,
-    again: Callable[[Result[T, E]], bool],
-) -> Result[T, E]:
-    for delay in schedule.delays(_found(Random)):
-        match await found:
-            case ran if again(ran):
-                await sleep(delay)
-            case ended:
-                return ended
-    return await found
-
-
-def _failed_with(ran: Result[object, object], *, kind: Catch[object]) -> bool:
-    return isinstance(ran, Err) and isinstance(ran.error, kind)
 
 
 def _unmet[T](

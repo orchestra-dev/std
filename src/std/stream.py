@@ -50,14 +50,14 @@ from std.effect import (
     Effect,
     TimedOut,
     Tracer,
-    Transform,
     entered,
     settled,
 )
-from std.record import record
+from std.record import record, stateful
 from std.result import Err, Ok, ReflectedShift, Result
 
 type _Operand[T, E, R] = Stream[T, E, R] | Effect[T, E, R] | Result[T, E]
+type _Input[A, E, R] = A | Collection[A] | _Operand[A, E, R]
 type _Step[A, T, E, R] = (
     Callable[[A], _Operand[T, E, R] | T] | _Operand[T, E, R]
 )
@@ -442,13 +442,21 @@ class _Pipe:
     def __rrshift__(
         self, source: object, /
     ) -> Stream[object, object, object] | Effect[object, object, object]:
-        match source:
-            case Stream() | Effect():
-                return source
-            case Ok() | Err():
-                return settled(source)
-            case _:
-                return _raw_input(source)
+        return _started(source)
+
+
+def _is_operand[A, E, R](source: _Input[A, E, R]) -> TypeIs[_Operand[A, E, R]]:
+    return isinstance(source, (Stream, Effect, Ok, Err))
+
+
+def _started[A, E, R](
+    source: _Input[A, E, R], /
+) -> Stream[A, E, R] | Effect[A, E, R]:
+    if _is_operand(source):
+        if isinstance(source, (Ok, Err)):
+            return settled(source)
+        return source
+    return _raw_input(source)
 
 
 pipe: Final = _Pipe()
@@ -510,42 +518,20 @@ class _PipelineStep[A, B]:
         /,
     ) -> _PipelineStep[V, Effect[U]]: ...
 
-    @overload
-    def __rshift__[V, T, E, R, W: Effect[object, object, object]](
-        self: _PipelineStep[V, Effect[T, E, R]],
-        following: Transform[Effect[T, E, R], W],
-        /,
-    ) -> _PipelineStep[V, W]: ...
-
-    def __rshift__[V, T, U, E, R, F, S, W: Effect[object, object, object]](
+    def __rshift__[V, T, U, E, R, F, S](
         self: _PipelineStep[V, Effect[T, E, R] | Result[T, E] | T],
         following: Callable[[T], Effect[U, F, S] | Result[U, F] | U]
-        | Transform[Effect[T, E, R], W]
         | ReflectedShift,
         /,
-    ) -> (
-        _PipelineStep[V, Effect[U, E | F, R | S]]
-        | _PipelineStep[V, W]
-        | NotImplementedType
-    ):
-        if callable(following):
-            next_step = (
-                following.call if _wrapped_step(following) else following
-            )
+    ) -> _PipelineStep[V, Effect[U, E | F, R | S]] | NotImplementedType:
+        if not callable(following):
+            return NotImplemented
+        next_step = following.call if _wrapped_step(following) else following
 
-            def composed(value: V, /) -> Effect[U, E | F, R | S]:
-                return settled(Ok(value)) >> self.call >> next_step
+        def composed(value: V, /) -> Effect[U, E | F, R | S]:
+            return settled(Ok(value)) >> self.call >> next_step
 
-            return _PipelineStep(composed)
-        if isinstance(following, Transform):
-
-            def transformed(value: V, /) -> W:
-                return following.transform_effect(
-                    settled(Ok(value)) >> self.call
-                )
-
-            return _PipelineStep(transformed)
-        return NotImplemented
+        return _PipelineStep(composed)
 
     @overload
     def __rrshift__[V, T, E = Never, R = Never](
@@ -580,6 +566,89 @@ type PipelineStep[A, B] = _PipelineStep[A, B]
 
 
 step: Final = _PipelineStep
+
+
+type _ProducerStep[V, A, F, S] = (
+    PipelineStep[V, A]
+    | PipelineStep[V, Result[A, F]]
+    | PipelineStep[V, Effect[A, F, S]]
+)
+
+
+def _is_producer_step[V, X, F, S](
+    source: _Input[X, F, S] | _ProducerStep[V, X, F, S], /
+) -> TypeIs[_ProducerStep[V, X, F, S]]:
+    return isinstance(source, _PipelineStep)
+
+
+@final
+@stateful
+class _Destination[D, T]:
+    finish: Callable[[D], T]
+
+    def __rshift__(self, target: D, /) -> T:
+        return self.finish(target)
+
+
+@final
+class PipelineWriter[A, D, E = Never, R = Never]:
+    __slots__: Sequence[str] = ("_bind",)
+
+    def __init__(
+        self, bind: Callable[[D], PipelineStep[A, Effect[None, E, R]]]
+    ) -> None:
+        self._bind: Final = bind
+
+    def __rshift__(self, target: D, /) -> PipelineStep[A, Effect[None, E, R]]:
+        return self._bind(target)
+
+    @overload
+    def __rrshift__(
+        self: PipelineWriter[int, D, E, R], source: range, /
+    ) -> _Destination[D, Stream[None, E, R]]: ...
+
+    @overload
+    def __rrshift__[X, F = Never, S = Never](
+        self: PipelineWriter[X, D, E, R], source: _Items[X] | Stream[X, F, S], /
+    ) -> _Destination[D, Stream[None, E | F, R | S]]: ...
+
+    @overload
+    def __rrshift__[X: _Scalar](
+        self: PipelineWriter[X, D, E, R], source: X, /
+    ) -> _Destination[D, Effect[None, E, R]]: ...
+
+    @overload
+    def __rrshift__[X, F = Never, S = Never](
+        self: PipelineWriter[X, D, E, R],
+        source: Result[X, F] | Effect[X, F, S],
+        /,
+    ) -> _Destination[D, Effect[None, E | F, R | S]]: ...
+
+    @overload
+    def __rrshift__[X, V, F = Never, S = Never](
+        self: PipelineWriter[X, D, E, R], source: _ProducerStep[V, X, F, S], /
+    ) -> PipelineWriter[V, D, E | F, R | S]: ...
+
+    def __rrshift__[X, V, F, S](
+        self: PipelineWriter[X, D, E, R],
+        source: _Input[X, F, S] | _ProducerStep[V, X, F, S],
+        /,
+    ) -> object:
+        if _is_producer_step(source):
+
+            def bind(
+                target: D,
+            ) -> PipelineStep[V, Effect[None, E | F, R | S]]:
+                return source >> (self >> target)
+
+            return PipelineWriter(bind)
+
+        def finish(
+            target: D,
+        ) -> Effect[None, E | F, R | S] | Stream[None, E | F, R | S]:
+            return _started(source) >> (self >> target)
+
+        return _Destination(finish=finish)
 
 
 def stream[**P, T, E](

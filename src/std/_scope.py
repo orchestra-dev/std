@@ -23,6 +23,7 @@ lazy from anyio.streams.memory import (
 from std.collections import FrozenOrderedDict
 from std.record import error, stateful
 from std.result import Err, FailureError, Result, value
+lazy from std.schedule import RandomPort, Schedule
 
 
 @final
@@ -135,6 +136,7 @@ def _release_failure(
 @final
 @stateful
 class Opened:
+    identity: object
     releases: Releases
     forks: anyio.abc.TaskGroup
 
@@ -179,6 +181,26 @@ def memory_channel[T]() -> tuple[
     MemoryObjectSendStream[T], MemoryObjectReceiveStream[T]
 ]:
     return anyio.create_memory_object_stream()
+
+
+async def rerun[T, E](
+    work: Awaitable[Result[T, E]],
+    /,
+    *,
+    schedule: Schedule,
+    random: Awaitable[Result[RandomPort, Never]],
+    again: Callable[[Result[T, E]], bool],
+) -> Result[T, E]:
+    delays = schedule.delays(value(await random))
+    while True:
+        found = await work
+        if not again(found):
+            return found
+        match next(delays, None):
+            case None:
+                return found
+            case delay:
+                await sleep(delay)
 
 
 async def before_deadline[T, F](
@@ -236,7 +258,9 @@ async def _running[T, E](
     work: Callable[[Opened], Awaitable[Result[T, E]]], *, releases: Releases
 ) -> Result[T, E]:
     async with task_group() as forks:
-        result = await work(Opened(releases=releases, forks=forks))
+        result = await work(
+            Opened(identity=object(), releases=releases, forks=forks)
+        )
         forks.cancel()
         return result
 

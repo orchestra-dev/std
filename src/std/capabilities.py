@@ -3,16 +3,20 @@ from functools import partial
 from typing import Final, Never, cast, final, overload
 lazy from collections.abc import Callable, Generator, Sequence
 
-from std import _bindings, _subscription
+from std import _bindings, _scope, _subscription
+from std._consume import require_step
 from std.effect import (
+    Catch,
     Effect,
     Provides,
+    Random,
     Scope,
     entered,
     settled,
 )
-from std.record import stateful
-from std.result import Ok, Result
+from std.record import record, stateful
+from std.result import Err, Ok, Result
+from std.schedule import Schedule
 from std.stream import PipelineStep, Stream, step
 
 type _Work[T, E, R] = Effect[T, E, R] | Result[T, E] | T
@@ -106,7 +110,7 @@ def _segment[A, B, I, E, R, F, Rest](
 
 @final
 @stateful
-class _Derived[A, I, E, R]:
+class Derived[A, I, E, R]:
     bind: Callable[[A], Provides[I, E, R]]
 
     @overload
@@ -160,6 +164,11 @@ class Capability[T, I]:
     def provides(self, value: T, /) -> Provider[I]:
         return Provider(self._fixed(value))
 
+    def built_by[E, R = Never](
+        self, acquire: Effect[T, E, Scope | R], /
+    ) -> Provider[I, E, R]:
+        return Provider(self._built_by(acquire))
+
     def managed[**P](
         self, acquire: Callable[P, T], release: Callable[[T], object], /
     ) -> Callable[P, Provider[I]]:
@@ -174,7 +183,7 @@ class Capability[T, I]:
             build: Effect[T, Never, Scope] = entered(
                 partial(resource, *args, **kwargs), catching=()
             )
-            return Provider(self._built_by(build))
+            return self.built_by(build)
 
         return configure
 
@@ -186,19 +195,19 @@ class Capability[T, I]:
     @overload
     def __call__[A, E = Never](
         self, derive: Callable[[A], _Work[T, E, Scope]], /
-    ) -> _Derived[A, I, E, Never]: ...
+    ) -> Derived[A, I, E, Never]: ...
 
     @overload
     def __call__[A, E = Never, R = Never](
         self, derive: Callable[[A], _Work[T, E, Scope | R]], /
-    ) -> _Derived[A, I, E, R]: ...
+    ) -> Derived[A, I, E, R]: ...
 
     @overload
     def __call__(self, value: T, /) -> Provider[I]: ...
 
     def __call__[A, E, R](
         self, value: Callable[[A], _Work[T, E, Scope | R]] | T, /
-    ) -> _Derived[A, I, E, R] | Provider[I]:
+    ) -> Derived[A, I, E, R] | Provider[I]:
         if not callable(value):
             return self.provides(value)
 
@@ -208,7 +217,7 @@ class Capability[T, I]:
             build: Effect[T, E, Scope | R] = _plan(source, derive)
             return self._built_by(build)
 
-        return _Derived(bind=bind)
+        return Derived(bind=bind)
 
 
 @overload
@@ -228,24 +237,72 @@ def capability[T, I](
 
 
 @final
-class _Scoped:
-    @overload
-    @staticmethod
-    def transform_effect[T, E](
-        work: Effect[T, E, Scope], /
-    ) -> Effect[T, E]: ...
+@record
+class _Policy:
+    schedule: Schedule
+    kinds: Catch[object] = object
+
+    def matches(self, result: Result[object, object]) -> bool:
+        return isinstance(result, Err) and isinstance(result.error, self.kinds)
+
+
+def on(
+    kind: type[object], /, *others: type[object]
+) -> Callable[[Schedule], _Policy]:
+    def filtered(schedule: Schedule) -> _Policy:
+        return _Policy(schedule=schedule, kinds=(kind, *others))
+
+    return filtered
+
+
+@final
+@record
+class _Retry:
+    policy: _Policy
+
+    def _applied[T, E, R](
+        self, work: Effect[T, E, R]
+    ) -> Effect[T, E, R | Random]:
+        return Effect(
+            partial(
+                _scope.rerun,
+                work,
+                schedule=self.policy.schedule,
+                random=Random.need(),
+                again=self.policy.matches,
+            )
+        )
 
     @overload
-    @staticmethod
-    def transform_effect[T, E, R](
-        work: Effect[T, E, Scope | R], /
-    ) -> Effect[T, E, R]: ...
+    def __getitem__[T, E, R](
+        self, body: Effect[T, E, R], /
+    ) -> Effect[T, E, R | Random]: ...
 
-    @staticmethod
-    def transform_effect[T, E, R = Never](
-        work: Effect[T, E, Scope | R], /
-    ) -> Effect[T, E, R]:
-        return _subscription.effect_scope(work)
+    @overload
+    def __getitem__[A, T, E, R = Never](
+        self, body: Callable[[A], Effect[T, E, R] | Result[T, E]], /
+    ) -> PipelineStep[A, Effect[T, E, R | Random]]: ...
+
+    def __getitem__[A, T, E, R = Never](
+        self,
+        body: Effect[T, E, R] | Callable[[A], Effect[T, E, R] | Result[T, E]],
+        /,
+    ) -> Effect[T, E, R | Random] | PipelineStep[A, Effect[T, E, R | Random]]:
+        if isinstance(body, Effect):
+            return self._applied(body)
+
+        require_step(body)
+
+        def bound(value: A) -> Effect[T, E, R | Random]:
+            work: Effect[T, E, R] = _plan(value, body)
+            return self._applied(work)
+
+        return step(bound)
 
 
-scoped: Final = _Scoped()
+def retry(policy: Schedule | _Policy, /) -> _Retry:
+    return _Retry(
+        policy=policy
+        if isinstance(policy, _Policy)
+        else _Policy(schedule=policy)
+    )

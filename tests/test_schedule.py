@@ -1,16 +1,12 @@
 from asyncio import Queue, sleep
-from copy import copy
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from itertools import islice
-from random import Random
 from typing import Final, final
 lazy from collections.abc import Iterator
 
-from hypothesis import given, strategies
-
 from std.collections import FrozenList
-from std.effect import Clock, ClockPort, effect, retry
+from std.effect import Clock, ClockPort, effect
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import TestClock, run
@@ -129,29 +125,6 @@ def test_operators_build_the_records() -> None:
         Capped(schedule=spaced, seconds=3),
         Jittered(schedule=spaced),
     )
-
-
-@effect
-async def refused() -> Result[int, str]:
-    return await sleep(0, Err("refused"))
-
-
-def test_retry_backs_off_on_virtual_time() -> None:
-    clock = TestClock()
-    backoff = Exponential(seconds=1) >> take(3)
-    assert run(refused() >> retry(backoff), clock=clock) == Err("refused")
-    assert clock.now() == new_year + timedelta(seconds=7)
-
-
-@given(strategies.randoms())
-def test_jitter_is_reproducible_with_a_seeded_random(seeded: Random) -> None:
-    clock = TestClock()
-    jittered = Spaced(seconds=10) >> jitter >> take(3)
-    waited = sum(jittered.delays(copy(seeded)))
-    assert run(refused() >> retry(jittered), clock=clock, random=seeded) == Err(
-        "refused"
-    )
-    assert clock.now() == new_year + timedelta(seconds=waited)
 
 
 def stamped(clock: ClockPort, *, stamps: Queue[datetime]) -> None:
