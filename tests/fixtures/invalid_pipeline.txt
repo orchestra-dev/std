@@ -8,7 +8,7 @@ from std.collections import FrozenList
 from std.command import command, command_lines, command_logged, command_status, executed
 from std.consumers import drain
 from std.effect import Effect
-from std.files import locked, read_bytes, with_suffix, write_bytes
+from std.files import exclusive, locked, read_bytes, with_suffix, write_bytes
 from std.result import Ok
 from std.runtime import run
 from std.schedule import Linear, Times
@@ -67,6 +67,8 @@ if __name__ == "__main__":
         _ = rows >> pipe >> retry(Times(count=1))
     with pytest.raises(TypeError, match="unsupported operand"):
         _ = Ok(1) >> retry(Times(count=1))
+    with pytest.raises(TypeError, match="unsupported operand"):
+        _ = (log,) >> pipe >> locked(exclusive())
     with pytest.raises(TypeError, match="Expected an Effect or a step"):
         _ = retry(Times(count=1))[rows >> pipe]
     with pytest.raises(TypeError, match="Expected an Effect or a step"):

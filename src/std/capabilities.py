@@ -238,27 +238,12 @@ def capability[T, I](
 
 @final
 @record
-class _Policy:
-    schedule: Schedule
-    kinds: Catch[object] = object
-
-    def matches(self, result: Result[object, object]) -> bool:
-        return isinstance(result, Err) and isinstance(result.error, self.kinds)
-
-
-def on(
-    kind: type[object], /, *others: type[object]
-) -> Callable[[Schedule], _Policy]:
-    def filtered(schedule: Schedule) -> _Policy:
-        return _Policy(schedule=schedule, kinds=(kind, *others))
-
-    return filtered
-
-
-@final
-@record
 class _Retry:
-    policy: _Policy
+    schedule: Schedule
+    kinds: Catch[object]
+
+    def _matches(self, result: Result[object, object]) -> bool:
+        return isinstance(result, Err) and isinstance(result.error, self.kinds)
 
     def _applied[T, E, R](
         self, work: Effect[T, E, R]
@@ -267,9 +252,9 @@ class _Retry:
             partial(
                 _scope.rerun,
                 work,
-                schedule=self.policy.schedule,
+                schedule=self.schedule,
                 random=Random.need(),
-                again=self.policy.matches,
+                again=self._matches,
             )
         )
 
@@ -300,9 +285,5 @@ class _Retry:
         return step(bound)
 
 
-def retry(policy: Schedule | _Policy, /) -> _Retry:
-    return _Retry(
-        policy=policy
-        if isinstance(policy, _Policy)
-        else _Policy(schedule=policy)
-    )
+def retry(schedule: Schedule, /, *, on: Catch[object] = object) -> _Retry:
+    return _Retry(schedule=schedule, kinds=on)

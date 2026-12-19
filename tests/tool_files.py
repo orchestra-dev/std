@@ -2,7 +2,7 @@ from pathlib import Path
 from sys import argv
 from typing import Final, final
 
-from std.capabilities import on, retry
+from std.capabilities import retry
 from std.codec import as_value, json
 from std.files import (
     Held,
@@ -24,8 +24,13 @@ class Config:
 
 
 export_config: Final = (
-    retry(Linear(seconds=0.002) >> take(2) >> on(Held, FileNotFoundError))[
-        locked(with_suffix(".lock") >> exclusive(wait=False))[read_toml(Config)]
+    retry(
+        Linear(seconds=0.002) >> take(2),
+        on=(Held, FileNotFoundError),
+    )[
+        locked(
+            with_suffix(".lock") >> exclusive(wait=False),
+        )[read_toml(Config)]
     ]
     >> as_value[json.Value]
     >> json.encode

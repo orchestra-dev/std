@@ -17,7 +17,7 @@ import pytest
 
 from std import _subscription
 from std._file_publication import publish_bytes
-from std.capabilities import on, retry
+from std.capabilities import retry
 from std.codec import as_type, decode_text, json
 from std.collections import FrozenList
 from std.consumers import collect
@@ -110,7 +110,7 @@ def test_each_counter_is_locked_independently(tmp_path: Path) -> None:
     assert second.read_bytes() == b"0"
 
 
-update_counter: Final = retry(Linear(seconds=0.002) >> take(3) >> on(Held))[
+update_counter: Final = retry(Linear(seconds=0.002) >> take(3), on=Held)[
     locked(exclusive(wait=False))[partial(increment, amount=2)]
 ]
 
