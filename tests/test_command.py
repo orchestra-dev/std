@@ -14,10 +14,16 @@ from hypothesis import given, strategies
 from std._line_framing import framed
 from std.collections import FrozenList
 from std.command import (
+    CAPTURE,
+    DISCARD,
+    INHERIT,
+    MERGED,
+    PARENT_STDERR,
     CommandFailed,
     Exited,
     Finished,
     LineTooLong,
+    ToFile,
     command,
     command_lines,
     command_logged,
@@ -26,7 +32,7 @@ from std.command import (
 )
 from std.consumers import collect
 from std.effect import Effect, Environment, TimedOut
-from std.result import Err, Ok, Result
+from std.result import Err, Ok, Result, raised
 from std.runtime import run
 from std.stream import Stream
 
@@ -36,6 +42,14 @@ PROFILE: Final = (
     (
         "import os; print(os.getenv('PROFILE'), os.getenv('PARENT'), "
         "'PATH' in os.environ)"
+    ),
+)
+INTERLEAVED: Final = (
+    executable,
+    "-c",
+    (
+        "import os\nos.write(1, b'a')\nos.write(2, bytes([255]))\n"
+        "os.write(1, b'b')\nraise SystemExit(7)"
     ),
 )
 
@@ -198,6 +212,128 @@ def test_executed_closes_stdin_after_input(
     assert run(executed(argv, stdin=stdin)) == Ok(
         Exited(argv=FrozenList(argv), status=0, stdout=expected, stderr=b"")
     )
+
+
+def test_inheritance_preserves_stdin_bytes_and_uses_the_parent_directory(
+    tmp_path: Path,
+) -> None:
+    child = tmp_path / "child"
+    child.mkdir()
+    script = """
+from pathlib import Path
+from sys import executable
+from std.command import INHERIT, MERGED, ToFile, executed
+from std.result import raised
+from std.runtime import run
+
+echo = (executable, "-c", "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())")
+assert raised(executed(echo) > run).stdout == b""
+assert raised(executed(echo, stdin="inherit") > run).stdout == b"inherit"
+copy = executed(
+    echo, cwd=Path("child"), stdin=INHERIT,
+    stdout=ToFile(path=Path("copy")), stderr=MERGED,
+)
+assert raised(copy > run).status == 0
+"""
+    data = b"\xff\x00\r\n"
+    outer = executed((executable, "-c", script), cwd=tmp_path, stdin=data)
+    done = raised(outer > run)
+    assert done.status == 0, done.stderr
+    assert (tmp_path / "copy").read_bytes() == data
+    assert not (child / "copy").exists()
+
+
+def test_merged_capture_keeps_the_order_of_child_writes() -> None:
+    work = executed(INTERLEAVED, stderr=MERGED)
+    _ = assert_type(work, Effect[Exited, OSError, Environment])
+    assert (work > run) == Ok(
+        Exited(
+            argv=FrozenList(INTERLEAVED),
+            status=7,
+            stdout=b"a\xffb",
+            stderr=b"",
+        )
+    )
+
+
+def test_a_command_can_keep_parent_stdout_free_for_a_protocol(
+    capfdbinary: pytest.CaptureFixture[bytes],
+) -> None:
+    work = executed(INTERLEAVED, stdout=PARENT_STDERR, stderr=INHERIT, env={})
+    _ = assert_type(work, Effect[Exited, OSError])
+    done = raised(work > run)
+    assert (done.status, done.stdout, done.stderr) == (7, b"", b"")
+    assert capfdbinary.readouterr() == (b"", b"a\xffb")
+    inherited = executed(INTERLEAVED, stdout=INHERIT, stderr=MERGED)
+    assert raised(inherited > run) == done
+    assert capfdbinary.readouterr() == (b"a\xffb", b"")
+
+
+def test_each_stream_can_be_captured_or_discarded_independently() -> None:
+    output = executed(INTERLEAVED, stdout=CAPTURE, stderr=DISCARD)
+    errors = executed(INTERLEAVED, stdout=DISCARD, stderr=CAPTURE)
+    first, second = raised((output & errors) > run)
+    assert (first.stdout, first.stderr) == (b"ab", b"")
+    assert (second.stdout, second.stderr) == (b"", b"\xff")
+
+
+def test_each_file_route_opens_at_execution_with_its_own_mode(
+    tmp_path: Path,
+) -> None:
+    output, errors = tmp_path / "report", tmp_path / "diagnostics"
+    work = executed(
+        INTERLEAVED,
+        stdout=ToFile(path=output),
+        stderr=ToFile(path=errors, mode="append"),
+    )
+    assert not output.exists()
+    assert not errors.exists()
+    _ = output.write_bytes(b"previous")
+    _ = errors.write_bytes(b"before")
+    for _ in range(2):
+        done = raised(work > run)
+        assert (done.status, done.stdout, done.stderr) == (7, b"", b"")
+    assert output.read_bytes() == b"ab"
+    assert errors.read_bytes() == b"before\xff\xff"
+    combined = executed(
+        INTERLEAVED, stdout=ToFile(path=output, mode="append"), stderr=MERGED
+    )
+    assert (combined > run) == Ok(
+        Exited(argv=FrozenList(INTERLEAVED), status=7, stdout=b"", stderr=b"")
+    )
+    assert output.read_bytes() == b"aba\xffb"
+
+
+def test_one_file_for_both_streams_requires_merged(tmp_path: Path) -> None:
+    log = tmp_path / "log"
+    alias = tmp_path / "alias"
+    other = tmp_path / "other"
+    shared = ToFile(path=log)
+    work = executed(INTERLEAVED, stdout=shared, stderr=shared)
+    with pytest.raises(ValueError, match="MERGED"):
+        _ = work > run
+    assert not log.exists()
+    _ = log.write_bytes(b"prior")
+    alias.symlink_to(log)
+    other.hardlink_to(log)
+    for path in (alias, other):
+        with pytest.raises(ValueError, match="MERGED"):
+            _ = (
+                executed(INTERLEAVED, stdout=shared, stderr=ToFile(path=path))
+                > run
+            )
+    assert log.read_bytes() == b"prior"
+
+
+def test_file_routes_open_before_launch(tmp_path: Path) -> None:
+    missing = tmp_path / "missing"
+    blocked = executed(INTERLEAVED, stderr=ToFile(path=missing / "log"))
+    assert (blocked > run).failing_as(type) == Err(FileNotFoundError)
+    log = tmp_path / "log"
+    _ = log.write_bytes(b"prior")
+    refused = executed((str(missing),), stdout=ToFile(path=log))
+    assert (refused > run).failing_as(type) == Err(FileNotFoundError)
+    assert log.read_bytes() == b""
 
 
 @pytest.mark.parametrize(
@@ -443,7 +579,16 @@ def test_command_logged_to_a_missing_folder_is_not_found(
 @pytest.mark.skipif(platform != "linux", reason="adopts grandchildren on Linux")
 @pytest.mark.parametrize(
     "mode",
-    ["captured", "exited", "escape", "direct", "lines", "logged", "status"],
+    [
+        "captured",
+        "exited",
+        "escape",
+        "direct",
+        "lines",
+        "logged",
+        "redirected",
+        "status",
+    ],
 )
 def test_cancellation_respects_the_owned_process_group(
     tmp_path: Path, mode: str

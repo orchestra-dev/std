@@ -1,13 +1,14 @@
 import os
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, ExitStack, asynccontextmanager
 from functools import partial
 from pathlib import Path
-from subprocess import DEVNULL, PIPE, Popen
+from subprocess import DEVNULL, PIPE, STDOUT, Popen
 from sys import executable
 from tempfile import TemporaryFile
 from typing import (
     IO,
     Final,
+    Literal,
     Never,
     TypedDict,
     TypeIs,
@@ -147,22 +148,75 @@ def _text(output: bytes) -> str:
     return output.decode(errors="replace")
 
 
-def _input(stdin: bytes | str | None) -> bytes | None:
-    return stdin.encode() if isinstance(stdin, str) else stdin
+CAPTURE: Final = sentinel("CAPTURE")
+INHERIT: Final = sentinel("INHERIT")
+DISCARD: Final = sentinel("DISCARD")
+PARENT_STDERR: Final = sentinel("PARENT_STDERR")
+MERGED: Final = sentinel("MERGED")
+
+
+@final
+@record
+class ToFile:
+    path: Path
+    mode: Literal["truncate", "append"] = "truncate"
+
+
+type _Input = bytes | str | INHERIT | None
+type _Sink = CAPTURE | INHERIT | DISCARD | ToFile
+type _Output = _Sink | PARENT_STDERR
+type _Errors = _Sink | MERGED
+type _Descriptor = int | IO[bytes] | None
+
+
+def _same_file(first: Path, second: Path) -> bool:
+    try:
+        return first.samefile(second)
+    except FileNotFoundError:
+        return first.resolve() == second.resolve()
+
+
+def _destination(route: _Sink, files: ExitStack) -> _Descriptor:
+    match route:
+        case ToFile(path=path, mode="append"):
+            return files.enter_context(path.open("ab"))
+        case ToFile(path=path, mode="truncate"):
+            return files.enter_context(path.open("wb"))
+        case _ if route is CAPTURE:
+            return PIPE
+        case _ if route is INHERIT:
+            return None
+        case _ if route is DISCARD:
+            return DEVNULL
+        case _:
+            message = "Expected a command output route"
+            raise TypeError(message)
+
+
+def _input(stdin: _Input) -> tuple[int | None, bytes | None]:
+    if stdin is INHERIT:
+        return None, None
+    match stdin:
+        case None:
+            return DEVNULL, None
+        case str():
+            return PIPE, stdin.encode()
+        case _:
+            return PIPE, stdin
 
 
 def _started(
     invocation: _Invocation,
     *,
-    stdin: bytes | None,
-    stdout: int | IO[bytes] | None,
-    stderr: int | IO[bytes] | None,
+    stdin: int | None,
+    stdout: _Descriptor,
+    stderr: _Descriptor,
 ) -> Popen[bytes]:
     return Popen(
         invocation.argv,
         cwd=invocation.cwd,
         env=invocation.env,
-        stdin=PIPE if stdin is not None else DEVNULL,
+        stdin=stdin,
         stdout=stdout,
         stderr=stderr,
         bufsize=0,
@@ -174,9 +228,9 @@ def _started(
 async def _running(
     invocation: _Invocation,
     *,
-    stdin: bytes | None = None,
-    stdout: int | IO[bytes] | None = None,
-    stderr: int | IO[bytes] | None = None,
+    stdin: int | None = DEVNULL,
+    stdout: _Descriptor = None,
+    stderr: _Descriptor = None,
 ) -> AsyncGenerator[Popen[bytes]]:
     with _started(
         invocation, stdin=stdin, stdout=stdout, stderr=stderr
@@ -188,27 +242,37 @@ async def _running(
 
 
 @catching(OSError)
-async def _captured(
-    invocation: _Invocation, *, stdin: bytes | str | None
+async def _executed(
+    invocation: _Invocation,
+    *,
+    stdin: _Input,
+    stdout: _Output = CAPTURE,
+    stderr: _Errors = CAPTURE,
 ) -> Exited:
-    given = _input(stdin)
-    async with _running(
-        invocation, stdin=given, stdout=PIPE, stderr=PIPE
-    ) as child:
-        async with task_group() as tasks:
-            stdout = tasks.start_soon(
-                _child_process.drained, cast("IO[bytes]", child.stdout)
-            )
-            stderr = tasks.start_soon(
-                _child_process.drained, cast("IO[bytes]", child.stderr)
-            )
-            await _child_process.fed(child.stdin, given)
-        status = await _child_process.waited(child)
+    if (
+        isinstance(stdout, ToFile)
+        and isinstance(stderr, ToFile)
+        and _same_file(stdout.path, stderr.path)
+    ):
+        message = "Use stderr=MERGED for a single output file"
+        raise ValueError(message)
+    source, given = _input(stdin)
+    with ExitStack() as files:
+        output = 2 if stdout is PARENT_STDERR else _destination(stdout, files)
+        errors = STDOUT if stderr is MERGED else _destination(stderr, files)
+        async with _running(
+            invocation, stdin=source, stdout=output, stderr=errors
+        ) as child:
+            async with task_group() as tasks:
+                out = tasks.start_soon(_child_process.drained, child.stdout)
+                err = tasks.start_soon(_child_process.drained, child.stderr)
+                await _child_process.fed(child.stdin, given)
+            status = await _child_process.waited(child)
     return Exited(
         argv=invocation.argv,
         status=status,
-        stdout=stdout.return_value,
-        stderr=stderr.return_value,
+        stdout=out.return_value,
+        stderr=err.return_value,
     )
 
 
@@ -221,7 +285,9 @@ def executed[S: str](
     group: bool = False,
     env: Mapping[str, str],
     env_add: None = None,
-    stdin: bytes | str | None = None,
+    stdin: _Input = None,
+    stdout: _Output = CAPTURE,
+    stderr: _Errors = CAPTURE,
 ) -> Effect[Exited, OSError]: ...
 
 
@@ -234,7 +300,9 @@ def executed[S: str](
     group: bool = False,
     env: None = None,
     env_add: Mapping[str, str] | None = None,
-    stdin: bytes | str | None = None,
+    stdin: _Input = None,
+    stdout: _Output = CAPTURE,
+    stderr: _Errors = CAPTURE,
 ) -> Effect[Exited, OSError, Environment]: ...
 
 
@@ -242,19 +310,19 @@ def executed[S: str](
     argv: Argv[S],
     /,
     *,
-    stdin: bytes | str | None = None,
+    stdin: _Input = None,
+    stdout: _Output = CAPTURE,
+    stderr: _Errors = CAPTURE,
     **options: Unpack[_Options],
 ) -> Effect[Exited, OSError, Environment]:
     planned = _planned(argv, **options)
-    return planned >> partial(_captured, stdin=stdin)
+    return planned >> partial(
+        _executed, stdin=stdin, stdout=stdout, stderr=stderr
+    )
 
 
-@catching(OSError)
-async def _status(invocation: _Invocation, *, stdin: bytes | str | None) -> int:
-    given = _input(stdin)
-    async with _running(invocation, stdin=given) as child:
-        await _child_process.fed(child.stdin, given)
-        return await _child_process.waited(child)
+def _status(exited: Exited) -> int:
+    return exited.status
 
 
 @overload
@@ -291,7 +359,8 @@ def command_status[S: str](
     **options: Unpack[_Options],
 ) -> Effect[int, OSError, Environment]:
     planned = _planned(argv, **options)
-    return planned >> partial(_status, stdin=stdin)
+    inherited = partial(_executed, stdin=stdin, stdout=INHERIT, stderr=INHERIT)
+    return planned >> inherited >> _status
 
 
 @failing(CommandFailed)
@@ -338,7 +407,7 @@ def command[S: str](
     **options: Unpack[_Options],
 ) -> Effect[Finished, CommandFailed | OSError, Environment]:
     planned = _planned(argv, **options)
-    return planned >> partial(_captured, stdin=stdin) >> _ok_on_zero
+    return planned >> partial(_executed, stdin=stdin) >> _ok_on_zero
 
 
 def _failed(

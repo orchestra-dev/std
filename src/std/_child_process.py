@@ -42,7 +42,9 @@ async def chunks(pipe: IO[bytes]) -> AsyncGenerator[bytes]:
         yield chunk
 
 
-async def drained(pipe: IO[bytes]) -> bytes:
+async def drained(pipe: IO[bytes] | None) -> bytes:
+    if pipe is None:
+        return b""
     output = BytesIO()
     async for chunk in chunks(pipe):
         _ = output.write(chunk)

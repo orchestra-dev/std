@@ -9,6 +9,8 @@ from typing import Final
 
 from std.capabilities import retry
 from std.command import (
+    MERGED,
+    ToFile,
     command,
     command_lines,
     command_logged,
@@ -68,9 +70,19 @@ def exercised(folder: Path, *, mode: str) -> None:
         case "lines":
             lines = command_lines(args, cwd=folder, group=True).taken(1)
             assert run(lines ^ collect()) == Ok(("ready",))
-        case "logged":
+        case "logged" | "redirected":
             log = folder / "log"
-            logged = command_logged(args, log=log, cwd=folder, group=True)
+            logged = (
+                command_logged(args, log=log, cwd=folder, group=True)
+                if mode == "logged"
+                else executed(
+                    args,
+                    cwd=folder,
+                    group=True,
+                    stdout=ToFile(path=log),
+                    stderr=MERGED,
+                )
+            )
             assert run(interrupted(logged, folder=folder)) == Ok(None)
             assert log.read_bytes() == b"diagnostic\nready\n"
         case "status":
