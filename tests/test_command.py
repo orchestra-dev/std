@@ -438,3 +438,40 @@ def test_command_logged_to_a_missing_folder_is_not_found(
             pass
         case other:
             pytest.fail(f"expected FileNotFoundError, got {other!r}")
+
+
+@pytest.mark.skipif(platform != "linux", reason="adopts grandchildren on Linux")
+@pytest.mark.parametrize(
+    "mode",
+    ["captured", "exited", "escape", "direct", "lines", "logged", "status"],
+)
+def test_cancellation_respects_the_owned_process_group(
+    tmp_path: Path, mode: str
+) -> None:
+    args = (executable, "-m", "tests.process_groups", str(tmp_path), mode)
+    observed = run(executed(args).limited(seconds=15), core_limit=1)
+    assert isinstance(observed, Ok)
+    assert observed.value.status == 0, observed.value.stderr
+
+
+def test_a_grouped_command_handles_full_pipes_in_both_directions() -> None:
+    script = (
+        "import sys\n"
+        "sys.stderr.buffer.write(b'x' * 1048576)\n"
+        "sys.stdout.buffer.write(sys.stdin.buffer.read())\n"
+        "raise SystemExit(17)"
+    )
+    args = (executable, "-c", script)
+    data = b"\xff" * 1048576
+    work = executed(args, stdin=data, env={}, group=True)
+    _ = assert_type(work, Effect[Exited, OSError])
+    assert run(work.limited(seconds=10)) == Ok(
+        Exited(
+            argv=FrozenList(args), status=17, stdout=data, stderr=b"x" * 1048576
+        )
+    )
+
+
+def test_grouped_commands_preserve_launch_errors(tmp_path: Path) -> None:
+    missing = command((str(tmp_path / "missing"),), group=True)
+    assert run(missing).failing_as(type) == Err(FileNotFoundError)

@@ -1,19 +1,27 @@
 import os
-from asyncio import create_subprocess_exec
-from asyncio.subprocess import DEVNULL, PIPE, Process
 from contextlib import AsyncExitStack, asynccontextmanager
 from functools import partial
 from pathlib import Path
+from subprocess import DEVNULL, PIPE, Popen
 from sys import executable
 from tempfile import TemporaryFile
-from typing import IO, Final, Never, TypeIs, cast, final, overload, override
+from typing import (
+    IO,
+    Final,
+    Never,
+    TypedDict,
+    TypeIs,
+    Unpack,
+    cast,
+    final,
+    overload,
+    override,
+)
 lazy from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 
-from anyio import EndOfStream, open_process
-lazy import anyio.abc
-
+from std import _child_process
 from std._line_framing import framed
-from std._scope import finalized
+from std._scope import task_group
 from std.capabilities import Provider
 from std.collections import FrozenList, FrozenOrderedDict, OrderedSequence
 from std.effect import (
@@ -48,6 +56,7 @@ class _Invocation:
     argv: FrozenList[str]
     cwd: Path | None
     env: FrozenOrderedDict[str, str]
+    group: bool = False
 
 
 def _strings(values: Sequence[object]) -> TypeIs[Sequence[str]]:
@@ -64,13 +73,21 @@ def _arguments(argv: Sequence[str], /) -> FrozenList[str]:
             raise _ExpectedArgumentsError
 
 
+class _Options(TypedDict, total=False, closed=True):
+    cwd: Path | None
+    env: Mapping[str, str] | None
+    env_add: Mapping[str, str] | None
+    group: bool
+
+
 def _planned(
     argv: Sequence[str],
     /,
     *,
-    cwd: Path | None,
-    env: Mapping[str, str] | None,
-    env_add: Mapping[str, str] | None,
+    cwd: Path | None = None,
+    env: Mapping[str, str] | None = None,
+    env_add: Mapping[str, str] | None = None,
+    group: bool = False,
 ) -> Effect[_Invocation, Never, Environment]:
     arguments = _arguments(argv)
     if env is not None:
@@ -78,7 +95,7 @@ def _planned(
             message = "Supply either env or env_add"
             raise TypeError(message)
         exact = _Invocation(
-            argv=arguments, cwd=cwd, env=FrozenOrderedDict.of(env)
+            argv=arguments, cwd=cwd, group=group, env=FrozenOrderedDict.of(env)
         )
         return settled(Ok(exact))
     additions = (
@@ -89,7 +106,7 @@ def _planned(
 
     def inherited(parent: Mapping[str, str]) -> _Invocation:
         child = FrozenOrderedDict.of({**parent, **additions})
-        return _Invocation(argv=arguments, cwd=cwd, env=child)
+        return _Invocation(argv=arguments, cwd=cwd, group=group, env=child)
 
     return Environment.need() >> inherited
 
@@ -126,48 +143,48 @@ class LineTooLong:
     limit: int
 
 
-async def _chunks(output: anyio.abc.ByteReceiveStream) -> AsyncGenerator[bytes]:
-    while True:
-        try:
-            yield await output.receive(64 * 1024)
-        except EndOfStream:
-            return
-
-
 def _text(output: bytes) -> str:
     return output.decode(errors="replace")
-
-
-async def _ended(process: Process) -> None:
-    if process.returncode is not None:
-        return
-    process.kill()
-    await finalized(process.wait())
 
 
 def _input(stdin: bytes | str | None) -> bytes | None:
     return stdin.encode() if isinstance(stdin, str) else stdin
 
 
+def _started(
+    invocation: _Invocation,
+    *,
+    stdin: bytes | None,
+    stdout: int | IO[bytes] | None,
+    stderr: int | IO[bytes] | None,
+) -> Popen[bytes]:
+    return Popen(
+        invocation.argv,
+        cwd=invocation.cwd,
+        env=invocation.env,
+        stdin=PIPE if stdin is not None else DEVNULL,
+        stdout=stdout,
+        stderr=stderr,
+        bufsize=0,
+        start_new_session=invocation.group,
+    )
+
+
 @asynccontextmanager
 async def _running(
     invocation: _Invocation,
     *,
-    stdin: bytes | None,
-    output: int | IO[bytes] | None,
-) -> AsyncGenerator[Process]:
-    process = await create_subprocess_exec(
-        *invocation.argv,
-        cwd=invocation.cwd,
-        env=invocation.env,
-        stdin=PIPE if stdin is not None else DEVNULL,
-        stdout=output,
-        stderr=output,
-    )
-    try:
-        yield process
-    finally:
-        await _ended(process)
+    stdin: bytes | None = None,
+    stdout: int | IO[bytes] | None = None,
+    stderr: int | IO[bytes] | None = None,
+) -> AsyncGenerator[Popen[bytes]]:
+    with _started(
+        invocation, stdin=stdin, stdout=stdout, stderr=stderr
+    ) as child:
+        try:
+            yield child
+        finally:
+            await _child_process.ended(child, group=invocation.group)
 
 
 @catching(OSError)
@@ -175,11 +192,23 @@ async def _captured(
     invocation: _Invocation, *, stdin: bytes | str | None
 ) -> Exited:
     given = _input(stdin)
-    async with _running(invocation, stdin=given, output=PIPE) as process:
-        stdout, stderr = await process.communicate(given)
-        status = await process.wait()
+    async with _running(
+        invocation, stdin=given, stdout=PIPE, stderr=PIPE
+    ) as child:
+        async with task_group() as tasks:
+            stdout = tasks.start_soon(
+                _child_process.drained, cast("IO[bytes]", child.stdout)
+            )
+            stderr = tasks.start_soon(
+                _child_process.drained, cast("IO[bytes]", child.stderr)
+            )
+            await _child_process.fed(child.stdin, given)
+        status = await _child_process.waited(child)
     return Exited(
-        argv=invocation.argv, status=status, stdout=stdout, stderr=stderr
+        argv=invocation.argv,
+        status=status,
+        stdout=stdout.return_value,
+        stderr=stderr.return_value,
     )
 
 
@@ -189,6 +218,7 @@ def executed[S: str](
     /,
     *,
     cwd: Path | None = None,
+    group: bool = False,
     env: Mapping[str, str],
     env_add: None = None,
     stdin: bytes | str | None = None,
@@ -201,6 +231,7 @@ def executed[S: str](
     /,
     *,
     cwd: Path | None = None,
+    group: bool = False,
     env: None = None,
     env_add: Mapping[str, str] | None = None,
     stdin: bytes | str | None = None,
@@ -211,21 +242,19 @@ def executed[S: str](
     argv: Argv[S],
     /,
     *,
-    cwd: Path | None = None,
-    env: Mapping[str, str] | None = None,
-    env_add: Mapping[str, str] | None = None,
     stdin: bytes | str | None = None,
+    **options: Unpack[_Options],
 ) -> Effect[Exited, OSError, Environment]:
-    planned = _planned(argv, cwd=cwd, env=env, env_add=env_add)
+    planned = _planned(argv, **options)
     return planned >> partial(_captured, stdin=stdin)
 
 
 @catching(OSError)
 async def _status(invocation: _Invocation, *, stdin: bytes | str | None) -> int:
     given = _input(stdin)
-    async with _running(invocation, stdin=given, output=None) as process:
-        _ = await process.communicate(given)
-        return await process.wait()
+    async with _running(invocation, stdin=given) as child:
+        await _child_process.fed(child.stdin, given)
+        return await _child_process.waited(child)
 
 
 @overload
@@ -234,6 +263,7 @@ def command_status[S: str](
     /,
     *,
     cwd: Path | None = None,
+    group: bool = False,
     env: Mapping[str, str],
     env_add: None = None,
     stdin: bytes | str | None = None,
@@ -246,6 +276,7 @@ def command_status[S: str](
     /,
     *,
     cwd: Path | None = None,
+    group: bool = False,
     env: None = None,
     env_add: Mapping[str, str] | None = None,
     stdin: bytes | str | None = None,
@@ -256,12 +287,10 @@ def command_status[S: str](
     argv: Argv[S],
     /,
     *,
-    cwd: Path | None = None,
-    env: Mapping[str, str] | None = None,
-    env_add: Mapping[str, str] | None = None,
     stdin: bytes | str | None = None,
+    **options: Unpack[_Options],
 ) -> Effect[int, OSError, Environment]:
-    planned = _planned(argv, cwd=cwd, env=env, env_add=env_add)
+    planned = _planned(argv, **options)
     return planned >> partial(_status, stdin=stdin)
 
 
@@ -281,6 +310,7 @@ def command[S: str](
     /,
     *,
     cwd: Path | None = None,
+    group: bool = False,
     env: Mapping[str, str],
     env_add: None = None,
     stdin: bytes | str | None = None,
@@ -293,6 +323,7 @@ def command[S: str](
     /,
     *,
     cwd: Path | None = None,
+    group: bool = False,
     env: None = None,
     env_add: Mapping[str, str] | None = None,
     stdin: bytes | str | None = None,
@@ -303,19 +334,11 @@ def command[S: str](
     argv: Argv[S],
     /,
     *,
-    cwd: Path | None = None,
-    env: Mapping[str, str] | None = None,
-    env_add: Mapping[str, str] | None = None,
     stdin: bytes | str | None = None,
+    **options: Unpack[_Options],
 ) -> Effect[Finished, CommandFailed | OSError, Environment]:
-    planned = _planned(argv, cwd=cwd, env=env, env_add=env_add)
+    planned = _planned(argv, **options)
     return planned >> partial(_captured, stdin=stdin) >> _ok_on_zero
-
-
-async def _closed(process: anyio.abc.Process) -> None:
-    if process.returncode is None:
-        process.kill()
-    await finalized(process.aclose())
 
 
 def _failed(
@@ -336,32 +359,26 @@ async def _lines(
     *,
     invocation: _Invocation,
 ) -> AsyncGenerator[Result[str, CommandFailed | LineTooLong | OSError]]:
+    resources = AsyncExitStack()
     try:
-        process = await open_process(
-            invocation.argv,
-            cwd=invocation.cwd,
-            env=invocation.env,
-            stdin=DEVNULL,
-            stdout=PIPE,
-            stderr=errors,
+        child = await resources.enter_async_context(
+            _running(invocation, stdout=PIPE, stderr=errors)
         )
     except OSError as error:
         yield Err(error)
         return
-    resources = AsyncExitStack()
-    _ = resources.push_async_callback(_closed, process)
     try:
-        output = cast("anyio.abc.ByteReceiveStream", process.stdout)
+        output = cast("IO[bytes]", child.stdout)
         overlong = LineTooLong(limit=_line_limit)
         async for line in framed(
-            _chunks(output), _line_limit, overlong=overlong
+            _child_process.chunks(output), _line_limit, overlong=overlong
         ):
             if isinstance(line, Err):
                 await resources.aclose()
                 yield line
                 return
             yield line
-        status = await process.wait()
+        status = await _child_process.waited(child)
     finally:
         await resources.aclose()
     if status != 0:
@@ -378,6 +395,7 @@ def command_lines[S: str](
     /,
     *,
     cwd: Path | None = None,
+    group: bool = False,
     env: Mapping[str, str],
     env_add: None = None,
 ) -> Stream[str, CommandFailed | LineTooLong | OSError]: ...
@@ -389,6 +407,7 @@ def command_lines[S: str](
     /,
     *,
     cwd: Path | None = None,
+    group: bool = False,
     env: None = None,
     env_add: Mapping[str, str] | None = None,
 ) -> Stream[str, CommandFailed | LineTooLong | OSError, Environment]: ...
@@ -397,12 +416,9 @@ def command_lines[S: str](
 def command_lines[S: str](
     argv: Argv[S],
     /,
-    *,
-    cwd: Path | None = None,
-    env: Mapping[str, str] | None = None,
-    env_add: Mapping[str, str] | None = None,
+    **options: Unpack[_Options],
 ) -> Stream[str, CommandFailed | LineTooLong | OSError, Environment]:
-    planned = _planned(argv, cwd=cwd, env=env, env_add=env_add)
+    planned = _planned(argv, **options)
 
     def lines(
         invocation: _Invocation,
@@ -419,16 +435,16 @@ def command_lines[S: str](
 
 @effect(failing=CommandFailed)
 async def _logged_status(
-    process: Process, *, requested: _Invocation
+    child: Popen[bytes], *, requested: _Invocation
 ) -> CommandFailed | None:
-    status = await process.wait()
+    status = await _child_process.waited(child)
     if status != 0:
         return CommandFailed(argv=requested.argv, status=status, stderr="")
     return None
 
 
 @final
-class _LoggedChild(Service[Process]): ...
+class _LoggedChild(Service[Popen[bytes]]): ...
 
 
 @overload
@@ -438,6 +454,7 @@ def command_logged[S: str](
     *,
     log: Path,
     cwd: Path | None = None,
+    group: bool = False,
     env: Mapping[str, str],
     env_add: None = None,
 ) -> Effect[None, CommandFailed | OSError]: ...
@@ -450,6 +467,7 @@ def command_logged[S: str](
     *,
     log: Path,
     cwd: Path | None = None,
+    group: bool = False,
     env: None = None,
     env_add: Mapping[str, str] | None = None,
 ) -> Effect[None, CommandFailed | OSError, Environment]: ...
@@ -460,11 +478,9 @@ def command_logged[S: str](
     /,
     *,
     log: Path,
-    cwd: Path | None = None,
-    env: Mapping[str, str] | None = None,
-    env_add: Mapping[str, str] | None = None,
+    **options: Unpack[_Options],
 ) -> Effect[None, CommandFailed | OSError, Environment]:
-    planned = _planned(argv, cwd=cwd, env=env, env_add=env_add)
+    planned = _planned(argv, **options)
 
     def logged(
         invocation: _Invocation,
@@ -484,9 +500,9 @@ def _logged(
     requested: _Invocation,
     output_file: Callable[[], IO[bytes]],
 ) -> Effect[None, CommandFailed | OSError]:
-    def launch(output: IO[bytes]) -> Effect[Process, OSError, Scope]:
+    def launch(output: IO[bytes]) -> Effect[Popen[bytes], OSError, Scope]:
         return entered(
-            partial(_running, invocation, stdin=None, output=output),
+            partial(_running, invocation, stdout=output, stderr=output),
             catching=OSError,
         )
 
