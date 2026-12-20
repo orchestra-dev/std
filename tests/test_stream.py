@@ -26,7 +26,6 @@ from std.effect import (
     annotated,
     collected,
     do,
-    each,
     effect,
     entered,
     settled,
@@ -34,7 +33,7 @@ from std.effect import (
 from std.record import error, record, stateful
 from std.result import Defect, Err, Ok, Result
 from std.runtime import TestClock, run
-from std.stream import Stream, file_lines, step, stream, streamed
+from std.stream import Stream, each, file_lines, step, stream, streamed
 
 
 def stream_scope[T, E, Rest = Never](

@@ -39,18 +39,21 @@ from std._consume import (
     materialized,
 )
 from std._scope import (
+    StartGate,
     before_deadline,
     memory_channel,
     no_attributes,
+    passed,
     task_group,
 )
-from std._steps import require_body, require_callable
+from std._steps import require_body, require_callable, require_step
 from std.collections import FrozenList, OrderedCollection
 from std.effect import (
     Attribute,
     Effect,
     TimedOut,
     Tracer,
+    collected,
     entered,
     settled,
 )
@@ -669,6 +672,38 @@ class Pipeline[A, B, E = Never, R = Never]:
 
 
 step: Final = Pipeline
+
+
+async def _in_order[T, E](
+    work: Iterable[Effect[T, E, object]], *, spaced: float
+) -> Result[FrozenList[T], E]:
+    gate = StartGate(spaced)
+
+    async def items() -> AsyncGenerator[Result[T, E]]:
+        for item in work:
+            await passed(gate)
+            yield await item
+
+    async with aclosing(items()) as results:
+        return await materialized(results)
+
+
+def each[T, U, F = Never, S = Never](
+    step: Callable[[T], Effect[U, F, S] | Result[U, F] | U]
+    | Pipeline[T, U, F, S],
+    *,
+    at_once: int | None = None,
+    spaced: float = 0,
+) -> Pipeline[Iterable[T], FrozenList[U], F, S]:
+    require_step(step, Pipeline)
+
+    def batch(values: Iterable[T]) -> Effect[FrozenList[U], F, S]:
+        work = (Ok(value) >> step for value in values)
+        if at_once == 1:
+            return Effect(partial(_in_order, work, spaced=spaced))
+        return collected(work, at_once=at_once, spaced=spaced)
+
+    return Pipeline(batch)
 
 
 def _action[V, X, F, S](

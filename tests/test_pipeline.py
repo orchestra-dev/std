@@ -271,7 +271,7 @@ def test_type_checker_rejects_invalid_pipelines(tmp_path: Path) -> None:
     )
     assert isinstance(checked.stdout, str)
     assert checked.stdout.count('cannot be assigned to parameter "argv"') == 5
-    assert checked.stdout.count("is not callable") == 6
+    assert checked.stdout.count("is not callable") == 7
     assert checked.stdout.count('cannot be assigned to parameter "writer"') == 2
     assert checked.stdout.count('No overloads for "__call__"') == 4
     assert checked.stdout.count('No overloads for "__getitem__"') == 6

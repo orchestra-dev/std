@@ -26,8 +26,8 @@ from std.collections import FrozenList
 from std.record import error, record
 
 
-class ReflectedShift[A = Never, B = object](Protocol):
-    def __rrshift__(self, source: A, /) -> B: ...
+class ReflectedShift(Protocol):
+    def __rrshift__(self, source: Never, /) -> object: ...
 
 
 @final
@@ -404,18 +404,6 @@ def collected[T, E](found: Iterable[Result[T, E]]) -> Result[FrozenList[T], E]:
             return Ok(
                 FrozenList(item.value for item in items if isinstance(item, Ok))
             )
-
-
-def _each[T, U, F](
-    values: Iterable[T], *, step: Callable[[T], Result[U, F]]
-) -> Result[FrozenList[U], F]:
-    return collected(map(step, values))
-
-
-def each[T, U, F](
-    step: Callable[[T], Result[U, F]],
-) -> Callable[[Iterable[T]], Result[FrozenList[U], F]]:
-    return partial(_each, step=step)
 
 
 @final

@@ -18,7 +18,6 @@ from std.result import (
     catching,
     collected,
     do,
-    each,
     failing,
     outcome,
     partitioned,
@@ -27,6 +26,7 @@ from std.result import (
     value,
 )
 from std.runtime import run
+from std.stream import each
 
 
 def halved(number: int) -> Result[int, str]:
@@ -67,12 +67,12 @@ def test_collected_of_nothing_is_empty() -> None:
 
 
 def test_each_runs_a_step_on_every_value_in_order() -> None:
-    assert each(halved)((2, 8, 4)) == Ok(FrozenList((1, 4, 2)))
+    assert (Ok((2, 8, 4)) >> each(halved) > run) == Ok(FrozenList((1, 4, 2)))
 
 
 def test_each_stops_at_the_first_failure() -> None:
     numbers = iter((2, 3, 5, 4))
-    assert each(halved)(numbers) == Err("3 is odd")
+    assert (Ok(numbers) >> each(halved, at_once=1) > run) == Err("3 is odd")
     assert FrozenList(numbers) == (5, 4)
 
 

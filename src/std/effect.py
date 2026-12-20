@@ -1111,35 +1111,6 @@ def partitioned[T, E, R = Never](
     )
 
 
-type _EachStep[T, U, F, S] = (
-    Callable[[T], Effect[U, F, S] | Result[U, F]]
-    | ReflectedShift[Effect[T], Effect[U, F, S]]
-)
-
-
-def _each[T, U, F, S](
-    values: Iterable[T],
-    *,
-    step: _EachStep[T, U, F, S],
-    at_once: int | None,
-    spaced: float,
-) -> Effect[FrozenList[U], F, S]:
-    return collected(
-        (settled(Ok(value)) >> step for value in values),
-        at_once=at_once,
-        spaced=spaced,
-    )
-
-
-def each[T, U, F, S = Never](
-    step: _EachStep[T, U, F, S],
-    *,
-    at_once: int | None = None,
-    spaced: float = 0,
-) -> Callable[[Iterable[T]], Effect[FrozenList[U], F, S]]:
-    return partial(_each, step=step, at_once=at_once, spaced=spaced)
-
-
 @final
 @record
 class _Left[T]:

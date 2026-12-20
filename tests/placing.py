@@ -21,14 +21,13 @@ from std.effect import (
     TimedOut,
     collected,
     do,
-    each,
     effect,
     settled,
 )
 from std.result import Err, Ok, Result
 from std.runtime import TestClock, reserved_cores, run
 from std.schedule import Spaced, Times
-from std.stream import streamed
+from std.stream import each, streamed
 from tests.lost_steps import Call, held, journal_entries, killed_until_ended
 from tests.moved_steps import (
     WORK,
@@ -165,7 +164,7 @@ def slots_left_beside_a_pool(*, core_limit: int | None) -> Result[int, Never]:
 
 
 def first_batch(main: int) -> Result[FrozenList[tuple[Place, int]], Never]:
-    return run(settled(Ok((main,) * 4)) >> each(where_and_worked))
+    return run(Ok((main,) * 4) >> each(where_and_worked))
 
 
 def where_busily(main: int) -> Result[Place, Never]:
@@ -174,7 +173,7 @@ def where_busily(main: int) -> Result[Place, Never]:
 
 
 def waited_for_a_busy_worker(main: int) -> Result[FrozenList[Place], Never]:
-    flow = settled(Ok((main,) * QUEUED)) >> each(where_busily)
+    flow = Ok((main,) * QUEUED) >> each(where_busily)
     return run(warmed(flow, main=main), core_limit=2)
 
 
