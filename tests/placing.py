@@ -174,7 +174,7 @@ def slots_left_beside_a_pool(*, core_limit: int | None) -> Result[int, NoMatch]:
 
 
 def first_batch(main: int) -> Result[FrozenList[tuple[Place, int]], Never]:
-    return run(Ok((main,) * 4) >> each(where_and_worked))
+    return run(Ok((main,) * 4) >> each(where_and_worked, at_once=4))
 
 
 def where_busily(main: int) -> Result[Place, Never]:
@@ -185,7 +185,7 @@ def where_busily(main: int) -> Result[Place, Never]:
 def waited_for_a_busy_worker(
     main: int,
 ) -> Result[FrozenList[Place], NoMatch]:
-    flow = Ok((main,) * QUEUED) >> each(where_busily)
+    flow = Ok((main,) * QUEUED) >> each(where_busily, at_once=QUEUED)
     return run(warmed(flow, main=main), core_limit=2)
 
 

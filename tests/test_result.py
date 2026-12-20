@@ -72,7 +72,7 @@ def test_each_runs_a_step_on_every_value_in_order() -> None:
 
 def test_each_stops_at_the_first_failure() -> None:
     numbers = iter((2, 3, 5, 4))
-    assert (Ok(numbers) >> each(halved, at_once=1) > run) == Err("3 is odd")
+    assert (Ok(numbers) >> each(halved) > run) == Err("3 is odd")
     assert FrozenList(numbers) == (5, 4)
 
 

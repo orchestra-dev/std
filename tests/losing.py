@@ -205,7 +205,7 @@ def each_over_three(folder: Path) -> str:
     calls = FrozenList(
         call(number, journal=folder / "each") for number in range(INPUTS)
     )
-    flow = (Ok(calls) >> each(exiting_after)).exited()
+    flow = (Ok(calls) >> each(exiting_after, at_once=INPUTS)).exited()
     found = run(warmed(flow, main=getpid()), core_limit=CORE_LIMIT)
     counted = FrozenList(number for number, _ in journal_entries(first))
     once = all(counted.count(number) <= 1 for number in range(INPUTS))

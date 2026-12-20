@@ -750,7 +750,7 @@ def each[T, U, F = Never, S = Never](
     step: Callable[[T], Effect[U, F, S] | Result[U, F] | U]
     | Pipeline[T, U, F, S],
     *,
-    at_once: int | None = None,
+    at_once: int | None = 1,
     spaced: float = 0,
 ) -> Pipeline[Iterable[T], FrozenList[U], F, S]:
     require_step(step, Pipeline)

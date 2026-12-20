@@ -477,7 +477,7 @@ def test_each_takes_the_values_of_a_step() -> None:
 
 
 def test_each_cancels_the_rest_at_the_first_failure() -> None:
-    assert (Ok((1, 3, 2)) >> each(small) > run) == Err(3)
+    assert (Ok((1, 3, 2)) >> each(small, at_once=3) > run) == Err(3)
 
 
 type Event = tuple[str, int]
@@ -501,11 +501,11 @@ def most_at_once(log: Queue[Event]) -> int:
     )
 
 
-def test_each_at_once_one_runs_its_steps_one_after_another_in_order() -> None:
+def test_each_finishes_one_step_before_starting_the_next_by_default() -> None:
     log = Queue[Event]()
-    assert (
-        Ok((2, 0)) >> each(partial(logged, log=log), at_once=1) > run
-    ) == Ok(FrozenList((2, 0)))
+    assert (Ok((2, 0)) >> each(partial(logged, log=log)) > run) == Ok(
+        FrozenList((2, 0))
+    )
     assert events(log) == (
         ("started", 2),
         ("ended", 2),
@@ -524,9 +524,7 @@ def test_each_runs_no_more_steps_at_once_than_its_bound() -> None:
 
 def test_each_starts_no_step_after_the_first_failure() -> None:
     log = Queue[Event]()
-    assert (
-        Ok((1, 3, 2)) >> each(partial(logged, log=log), at_once=1) > run
-    ) == Err(3)
+    assert (Ok((1, 3, 2)) >> each(partial(logged, log=log)) > run) == Err(3)
     assert tuple(
         number for kind, number in events(log) if kind == "started"
     ) == (1, 3)
@@ -562,7 +560,7 @@ def called_with(number: int, *, calls: Queue[int]) -> Result[int, Never]:
 
 def test_each_runs_a_result_step_only_when_the_effect_runs() -> None:
     calls = Queue[int]()
-    flow = Ok((1, 2, 3)) >> each(partial(called_with, calls=calls), at_once=1)
+    flow = Ok((1, 2, 3)) >> each(partial(called_with, calls=calls))
     assert calls.empty()
     assert (run(flow), run(flow)) == (Ok(FrozenList((1, 2, 3))),) * 2
     assert tuple(calls.get_nowait() for _ in range(calls.qsize())) == (
@@ -577,7 +575,7 @@ def started_now(number: int, *, starts: Queue[float]) -> Result[int, Never]:
 
 def test_each_spaced_starts_its_result_steps_that_far_apart() -> None:
     starts = Queue[float]()
-    spaced = each(partial(started_now, starts=starts), at_once=1, spaced=5)
+    spaced = each(partial(started_now, starts=starts), spaced=5)
     assert run(Ok((1, 2, 3)) >> spaced, clock=TestClock()) == Ok(
         FrozenList((1, 2, 3))
     )
@@ -595,10 +593,10 @@ def test_each_spaced_waits_for_a_slot_when_the_bound_is_slower() -> None:
     assert start_times(starts) == (0, 10, 20)
 
 
-def test_each_unspaced_starts_its_steps_at_once() -> None:
+def test_each_starts_all_steps_together_with_at_once_none() -> None:
     starts = Queue[float]()
-    unspaced = each(partial(started_then_slept, starts=starts), at_once=4)
-    assert run(Ok((1, 1, 1)) >> unspaced, clock=TestClock()) == Ok(
+    unbounded = each(partial(started_then_slept, starts=starts), at_once=None)
+    assert run(Ok((1, 1, 1)) >> unbounded, clock=TestClock()) == Ok(
         FrozenList((1, 1, 1))
     )
     assert start_times(starts) == (0, 0, 0)

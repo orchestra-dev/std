@@ -348,7 +348,7 @@ def test_one_scope_per_append(tmp_path: Path) -> None:
 def test_each_accepts_a_checked_pipeline(tmp_path: Path) -> None:
     target = tmp_path / "merged"
     publish = published[write(bytes, mode="append")](file_size) >> target
-    sized = Ok((b"one", b"two")) >> each(publish, at_once=1)
+    sized = Ok((b"one", b"two")) >> each(publish)
     _ = assert_type(sized, Effect[FrozenList[int], OSError])
     assert not target.exists()
     assert (sized > run) == Ok(FrozenList((3, 6)))
@@ -491,3 +491,27 @@ def test_each_converts_one_batch_before_replacing_a_document(
     assert isinstance(failure.error, Malformed)
     assert (Err("no input") >> publish > run) == Err("no input")
     assert target.read_bytes() == before
+
+
+inventory: Final = (
+    each(read(str), at_once=4)
+    >> sorted
+    >> each(decode(Json))
+    >> write(Json, mode="replace")
+)
+
+
+def test_inventory_sorts_texts_before_decoding_and_publishes_once(
+    tmp_path: Path,
+) -> None:
+    first, second = tmp_path / "a.json", tmp_path / "b.json"
+    target = tmp_path / "inventory.json"
+    publish = Ok((first, second)) >> inventory >> target
+    _ = assert_type(publish, Effect[None, OSError | Malformed])
+    _ = first.write_text('{"id":2}')
+    _ = second.write_text('{"id":10}')
+    assert (publish > run) == Ok(None)
+    assert target.read_text() == '[{"id":10},{"id":2}]'
+    _ = first.write_text("{")
+    assert (publish > run).failing_as(type) == Err(Malformed)
+    assert target.read_text() == '[{"id":10},{"id":2}]'
