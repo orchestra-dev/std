@@ -1,8 +1,10 @@
 # std
 
-std is a Python 3.15+ framework for composing programs with typed failures and lazy effects, inspired by [Effect](https://effect.website). Build a pipeline with `>>`, give it inputs, then run it at the edge of your program. We use [the same principle](PRINCIPLES.md) to build std itself.
+std is a Python 3.15+ framework for composing programs with typed failures and lazy effects, inspired by [Effect](https://effect.website). [Compose](PRINCIPLES.md) steps with `>>` and start the std runtime once at the edge of your program. To use std in your project, replace `<sha>` with a commit and run `uv add "std[shell] @ git+https://github.com/orchestra-dev/std.git@<sha>"`. The shell extra installs the dependencies for the [codecs](tests/test_codec.py). A core that only declares records and builds results and effects can omit it.
 
-Start with [the config export](tests/tool_files.py). In this checkout, create tool.toml with the line `name = "lane"`, then run `uv run python -m tests.tool_files tool.toml tool.json`. The example defines the `Config` record, imports the steps and takes both paths from the command line.
+To adopt the [runtime](tests/test_runtime.py), start at a file read. Return `path >> read(bytes)` from the helper, let callers add steps and move `> run` out to the CLI. For a server, wrap its async entry in an `@effect` and start it with `serve(server) > run`. Handlers can `await work` directly and inherit the runtime services. Bind [capabilities](tests/test_capabilities.py) per request so each request releases its own resources. When an external host already owns the loop, use `await run_async(work)` at its boundary. Only `run` can install a virtual clock.
+
+Start with the [config export](tests/tool_files.py). Create tool.toml with the line `name = "lane"`, then run `uv run python -m tests.tool_files tool.toml tool.json` in this checkout.
 ```python
 schedule = Linear(seconds=0.002) >> take(2)
 export_config = retry(on=(Held, FileNotFoundError))[schedule](
@@ -16,5 +18,3 @@ The export locks tool.lock only while reading the source. A busy lock or missing
 Collect a [stream](tests/test_pipeline.py) with `(first, second) >> checked_export >> target ^ collect() > run`. When a step returns a collection, use [`each`](tests/test_effect.py) from `std.stream`. It processes one item at a time and stops at the first failure. The [inventory](tests/test_file_publication.py) uses `each(read(str), at_once=4) >> sorted >> each(decode(Json))` to read up to four files concurrently, sort the texts and decode them in order. Set `at_once=None` for unbounded concurrency.
 
 For a background job on POSIX, use `detached(argv, log=path) > run` from [std.command](src/std/command.py). The worker starts in its own process group with EOF on stdin and appends both output streams to the log. `Ok(None)` confirms launch. An `OSError` reports trouble opening the log or starting the launcher. A `CommandFailed` names the requested command and gives the launcher's status. The worker can outlive the caller, so the host must reap orphaned children. Cancellation can race with launch. Check the job's state before retrying. Use `command_logged` when you need to wait for completion.
-
-To use std in your project, replace `<sha>` with a commit and run `uv add "std[shell] @ git+https://github.com/orchestra-dev/std.git@<sha>"`. The shell extra installs the dependencies for the [codecs](tests/test_codec.py) used above. A core that only declares records and builds results and effects can omit it.
