@@ -5,7 +5,7 @@ from itertools import accumulate, pairwise
 from os import kill
 from pathlib import Path
 from sys import executable, platform
-from typing import LiteralString, assert_type
+from typing import Final, LiteralString, assert_type
 
 import pytest
 from anyio.lowlevel import checkpoint
@@ -25,9 +25,19 @@ from std.command import (
     executed,
 )
 from std.consumers import collect
-from std.effect import Effect, TimedOut
+from std.effect import Effect, Environment, TimedOut
 from std.result import Err, Ok, Result
 from std.runtime import run
+from std.stream import Stream
+
+PROFILE: Final = (
+    executable,
+    "-c",
+    (
+        "import os; print(os.getenv('PROFILE'), os.getenv('PARENT'), "
+        "'PATH' in os.environ)"
+    ),
+)
 
 
 def test_one_vector_describes_one_lazy_command(tmp_path: Path) -> None:
@@ -47,7 +57,7 @@ def test_one_vector_describes_one_lazy_command(tmp_path: Path) -> None:
         stderr=b"\xff",
     )
     plan = executed(argv)
-    _ = assert_type(plan, Effect[Exited, OSError])
+    _ = assert_type(plan, Effect[Exited, OSError, Environment])
     argv.clear()
     assert not marker.exists()
     assert (plan > run) == Ok(expected)
@@ -61,7 +71,7 @@ def test_a_stream_supplies_one_complete_command_per_item() -> None:
     second = (executable, "-c", "print('second')")
     commands = FrozenList((first, second))
     plan = commands >> executed ^ collect()
-    _ = assert_type(plan, Effect[FrozenList[Exited], OSError])
+    _ = assert_type(plan, Effect[FrozenList[Exited], OSError, Environment])
     assert (plan > run) == Ok(
         FrozenList((
             Exited(
@@ -85,21 +95,79 @@ def test_empty_command_has_no_program(tmp_path: Path) -> None:
 
 
 def test_a_command_uses_its_declared_environment() -> None:
-    script = (
-        "import os; print(os.getenv('PROFILE'), os.getenv('PARENT'), "
-        "'PATH' in os.environ)"
-    )
-    argv = (executable, "-c", script)
     environment = {"PROFILE": "review"}
-    configured = executed(argv, env=environment)
+    configured = executed(PROFILE, env=environment)
+    _ = assert_type(configured, Effect[Exited, OSError])
     environment.clear()
     for plan, expected in (
         (configured, b"review None False\n"),
-        (executed(argv, env={}), b"None None False\n"),
+        (executed(PROFILE, env={}), b"None None False\n"),
     ):
         found = run(plan, environment={"PARENT": "hidden"})
         assert isinstance(found, Ok)
         assert found.value.stdout == expected
+
+
+def test_reusing_a_command_reads_the_environment_of_each_run() -> None:
+    work = executed(PROFILE)
+    for parent in ("one", "two"):
+        result = run(work, environment={"PARENT": parent})
+        assert isinstance(result, Ok)
+        assert result.value.stdout == f"None {parent} False\n".encode()
+    empty = run(work, environment={})
+    assert isinstance(empty, Ok)
+    assert empty.value.stdout == b"None None False\n"
+
+
+def test_overrides_are_frozen_and_applied_to_the_nearest_environment() -> None:
+    changes = {"PROFILE": "ci"}
+    work = command(PROFILE, env_add=changes)
+    _ = assert_type(
+        work, Effect[Finished, OSError | CommandFailed, Environment]
+    )
+    changes.clear()
+    parent = {"PROFILE": "dev", "PARENT": "inner"}
+    local = Environment.provides(parent).provide(work)
+    result = run(local, environment={"PARENT": "outer", "PATH": "/outer"})
+    assert isinstance(result, Ok)
+    assert result.value.stdout == "ci inner False\n"
+    assert parent == {"PROFILE": "dev", "PARENT": "inner"}
+
+
+def test_an_explicit_environment_needs_no_runtime_service() -> None:
+    async def host() -> Result[Exited, OSError]:
+        return await executed(PROFILE, env={})
+
+    result = asyncio.run(host())
+    assert isinstance(result, Ok)
+    assert result.value.stdout == b"None None False\n"
+
+
+def test_streams_and_logs_merge_the_same_overrides(tmp_path: Path) -> None:
+    parent = {"PARENT": "run", "PROFILE": "dev"}
+    changes = {"PROFILE": ""}
+    lines = command_lines(PROFILE, env_add=changes)
+    _ = assert_type(
+        lines, Stream[str, CommandFailed | LineTooLong | OSError, Environment]
+    )
+    log = tmp_path / "out"
+    logged = command_logged(PROFILE, log=log, env_add=changes)
+    _ = assert_type(logged, Effect[None, CommandFailed | OSError, Environment])
+    changes.clear()
+    assert run(lines ^ collect(), environment=parent) == Ok(
+        FrozenList((" run False",))
+    )
+    assert run(logged, environment=parent) == Ok(None)
+    assert log.read_text() == " run False\n"
+
+
+def test_empty_additions_preserve_the_runtime_environment(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    work = command_status(PROFILE, env_add={})
+    _ = assert_type(work, Effect[int, OSError, Environment])
+    assert run(work, environment={"PARENT": "run"}) == Ok(0)
+    assert capfd.readouterr().out == "None run False\n"
 
 
 @pytest.mark.parametrize("status", [0, 3])

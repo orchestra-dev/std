@@ -56,6 +56,14 @@ def test_a_detached_worker_outlives_run_and_appends_both_streams(
 
 
 @pytest.mark.skipif(platform != "linux", reason="adopts the detached child")
+def test_detached_inherits_and_overrides_the_runtime_environment(
+    tmp_path: Path,
+) -> None:
+    assert worker_status(tmp_path, "inherit") == 0
+    assert (tmp_path / "log").read_text() == "run ci False\n"
+
+
+@pytest.mark.skipif(platform != "linux", reason="adopts the detached child")
 def test_an_empty_environment_stays_empty_across_launch(tmp_path: Path) -> None:
     assert worker_status(tmp_path, "empty") == 0
     log = tmp_path / "log"

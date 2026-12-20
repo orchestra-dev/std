@@ -363,6 +363,7 @@ def test_type_checker_rejects_invalid_pipelines(tmp_path: Path) -> None:
     )
     assert isinstance(checked.stdout, str)
     assert checked.stdout.count('cannot be assigned to parameter "argv"') == 5
+    assert 'cannot be assigned to parameter "env_add"' in checked.stdout
     assert checked.stdout.count("is not callable") == 9
     check_invalid_schedules(checked.stdout)
     assert "Expected 0 positional arguments" in checked.stdout

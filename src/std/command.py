@@ -6,7 +6,7 @@ from functools import partial
 from pathlib import Path
 from sys import executable
 from tempfile import TemporaryFile
-from typing import IO, Final, TypeIs, cast, final, override
+from typing import IO, Final, Never, TypeIs, cast, final, overload, override
 lazy from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 
 from anyio import EndOfStream, open_process
@@ -16,9 +16,18 @@ from std._line_framing import framed
 from std._scope import finalized
 from std.capabilities import Provider
 from std.collections import FrozenList, FrozenOrderedDict, OrderedSequence
-from std.effect import Effect, Scope, Service, catching, effect, entered
+from std.effect import (
+    Effect,
+    Environment,
+    Scope,
+    Service,
+    catching,
+    effect,
+    entered,
+    settled,
+)
 from std.record import record
-from std.result import Err, Result, failing
+from std.result import Err, Ok, Result, failing
 from std.stream import Stream, stream, streamed
 
 _line_limit: Final = 1 << 20
@@ -38,27 +47,51 @@ class _ExpectedArgumentsError(TypeError):
 class _Invocation:
     argv: FrozenList[str]
     cwd: Path | None
-    env: FrozenOrderedDict[str, str] | None
+    env: FrozenOrderedDict[str, str]
 
 
 def _strings(values: Sequence[object]) -> TypeIs[Sequence[str]]:
     return all(isinstance(value, str) for value in values)
 
 
-def _invocation(
-    argv: Sequence[str], /, *, cwd: Path | None, env: Mapping[str, str] | None
-) -> _Invocation:
+def _arguments(argv: Sequence[str], /) -> FrozenList[str]:
     match argv:
         case tuple() | list() | OrderedSequence() if (
             arguments := FrozenList(argv)
         ) and _strings(arguments):
-            return _Invocation(
-                argv=arguments,
-                cwd=cwd,
-                env=FrozenOrderedDict.of(env) if env is not None else None,
-            )
+            return arguments
         case _:
             raise _ExpectedArgumentsError
+
+
+def _planned(
+    argv: Sequence[str],
+    /,
+    *,
+    cwd: Path | None,
+    env: Mapping[str, str] | None,
+    env_add: Mapping[str, str] | None,
+) -> Effect[_Invocation, Never, Environment]:
+    arguments = _arguments(argv)
+    if env is not None:
+        if env_add is not None:
+            message = "Supply either env or env_add"
+            raise TypeError(message)
+        exact = _Invocation(
+            argv=arguments, cwd=cwd, env=FrozenOrderedDict.of(env)
+        )
+        return settled(Ok(exact))
+    additions = (
+        FrozenOrderedDict.of(env_add)
+        if env_add is not None
+        else FrozenOrderedDict[str, str]()
+    )
+
+    def inherited(parent: Mapping[str, str]) -> _Invocation:
+        child = FrozenOrderedDict.of({**parent, **additions})
+        return _Invocation(argv=arguments, cwd=cwd, env=child)
+
+    return Environment.need() >> inherited
 
 
 @final
@@ -150,15 +183,41 @@ async def _captured(
     )
 
 
+@overload
+def executed[S: str](
+    argv: Argv[S],
+    /,
+    *,
+    cwd: Path | None = None,
+    env: Mapping[str, str],
+    env_add: None = None,
+    stdin: bytes | str | None = None,
+) -> Effect[Exited, OSError]: ...
+
+
+@overload
+def executed[S: str](
+    argv: Argv[S],
+    /,
+    *,
+    cwd: Path | None = None,
+    env: None = None,
+    env_add: Mapping[str, str] | None = None,
+    stdin: bytes | str | None = None,
+) -> Effect[Exited, OSError, Environment]: ...
+
+
 def executed[S: str](
     argv: Argv[S],
     /,
     *,
     cwd: Path | None = None,
     env: Mapping[str, str] | None = None,
+    env_add: Mapping[str, str] | None = None,
     stdin: bytes | str | None = None,
-) -> Effect[Exited, OSError]:
-    return _captured(_invocation(argv, cwd=cwd, env=env), stdin=stdin)
+) -> Effect[Exited, OSError, Environment]:
+    planned = _planned(argv, cwd=cwd, env=env, env_add=env_add)
+    return planned >> partial(_captured, stdin=stdin)
 
 
 @catching(OSError)
@@ -169,15 +228,41 @@ async def _status(invocation: _Invocation, *, stdin: bytes | str | None) -> int:
         return await process.wait()
 
 
+@overload
+def command_status[S: str](
+    argv: Argv[S],
+    /,
+    *,
+    cwd: Path | None = None,
+    env: Mapping[str, str],
+    env_add: None = None,
+    stdin: bytes | str | None = None,
+) -> Effect[int, OSError]: ...
+
+
+@overload
+def command_status[S: str](
+    argv: Argv[S],
+    /,
+    *,
+    cwd: Path | None = None,
+    env: None = None,
+    env_add: Mapping[str, str] | None = None,
+    stdin: bytes | str | None = None,
+) -> Effect[int, OSError, Environment]: ...
+
+
 def command_status[S: str](
     argv: Argv[S],
     /,
     *,
     cwd: Path | None = None,
     env: Mapping[str, str] | None = None,
+    env_add: Mapping[str, str] | None = None,
     stdin: bytes | str | None = None,
-) -> Effect[int, OSError]:
-    return _status(_invocation(argv, cwd=cwd, env=env), stdin=stdin)
+) -> Effect[int, OSError, Environment]:
+    planned = _planned(argv, cwd=cwd, env=env, env_add=env_add)
+    return planned >> partial(_status, stdin=stdin)
 
 
 @failing(CommandFailed)
@@ -190,15 +275,41 @@ def _ok_on_zero(exited: Exited) -> Finished | CommandFailed:
     return Finished(argv=exited.argv, stdout=stdout, stderr=stderr)
 
 
+@overload
+def command[S: str](
+    argv: Argv[S],
+    /,
+    *,
+    cwd: Path | None = None,
+    env: Mapping[str, str],
+    env_add: None = None,
+    stdin: bytes | str | None = None,
+) -> Effect[Finished, CommandFailed | OSError]: ...
+
+
+@overload
+def command[S: str](
+    argv: Argv[S],
+    /,
+    *,
+    cwd: Path | None = None,
+    env: None = None,
+    env_add: Mapping[str, str] | None = None,
+    stdin: bytes | str | None = None,
+) -> Effect[Finished, CommandFailed | OSError, Environment]: ...
+
+
 def command[S: str](
     argv: Argv[S],
     /,
     *,
     cwd: Path | None = None,
     env: Mapping[str, str] | None = None,
+    env_add: Mapping[str, str] | None = None,
     stdin: bytes | str | None = None,
-) -> Effect[Finished, CommandFailed | OSError]:
-    return executed(argv, cwd=cwd, env=env, stdin=stdin) >> _ok_on_zero
+) -> Effect[Finished, CommandFailed | OSError, Environment]:
+    planned = _planned(argv, cwd=cwd, env=env, env_add=env_add)
+    return planned >> partial(_captured, stdin=stdin) >> _ok_on_zero
 
 
 async def _closed(process: anyio.abc.Process) -> None:
@@ -261,17 +372,49 @@ async def _lines(
 class _ErrorOutput(Service[IO[bytes]]): ...
 
 
+@overload
+def command_lines[S: str](
+    argv: Argv[S],
+    /,
+    *,
+    cwd: Path | None = None,
+    env: Mapping[str, str],
+    env_add: None = None,
+) -> Stream[str, CommandFailed | LineTooLong | OSError]: ...
+
+
+@overload
+def command_lines[S: str](
+    argv: Argv[S],
+    /,
+    *,
+    cwd: Path | None = None,
+    env: None = None,
+    env_add: Mapping[str, str] | None = None,
+) -> Stream[str, CommandFailed | LineTooLong | OSError, Environment]: ...
+
+
 def command_lines[S: str](
     argv: Argv[S],
     /,
     *,
     cwd: Path | None = None,
     env: Mapping[str, str] | None = None,
-) -> Stream[str, CommandFailed | LineTooLong | OSError]:
-    errors = entered(TemporaryFile, catching=OSError)
-    lines = partial(_lines, invocation=_invocation(argv, cwd=cwd, env=env))
-    with_errors = Provider(_ErrorOutput.built_by(errors))
-    return with_errors(streamed(_ErrorOutput.need()) >> lines)
+    env_add: Mapping[str, str] | None = None,
+) -> Stream[str, CommandFailed | LineTooLong | OSError, Environment]:
+    planned = _planned(argv, cwd=cwd, env=env, env_add=env_add)
+
+    def lines(
+        invocation: _Invocation,
+    ) -> Stream[str, CommandFailed | LineTooLong | OSError]:
+        errors = entered(TemporaryFile, catching=OSError)
+        with_errors = Provider(_ErrorOutput.built_by(errors))
+        return with_errors(
+            streamed(_ErrorOutput.need())
+            >> partial(_lines, invocation=invocation)
+        )
+
+    return streamed(planned) >> lines
 
 
 @effect(failing=CommandFailed)
@@ -288,6 +431,30 @@ async def _logged_status(
 class _LoggedChild(Service[Process]): ...
 
 
+@overload
+def command_logged[S: str](
+    argv: Argv[S],
+    /,
+    *,
+    log: Path,
+    cwd: Path | None = None,
+    env: Mapping[str, str],
+    env_add: None = None,
+) -> Effect[None, CommandFailed | OSError]: ...
+
+
+@overload
+def command_logged[S: str](
+    argv: Argv[S],
+    /,
+    *,
+    log: Path,
+    cwd: Path | None = None,
+    env: None = None,
+    env_add: Mapping[str, str] | None = None,
+) -> Effect[None, CommandFailed | OSError, Environment]: ...
+
+
 def command_logged[S: str](
     argv: Argv[S],
     /,
@@ -295,11 +462,20 @@ def command_logged[S: str](
     log: Path,
     cwd: Path | None = None,
     env: Mapping[str, str] | None = None,
-) -> Effect[None, CommandFailed | OSError]:
-    invocation = _invocation(argv, cwd=cwd, env=env)
-    return _logged(
-        invocation, requested=invocation, output_file=partial(log.open, "ab")
-    )
+    env_add: Mapping[str, str] | None = None,
+) -> Effect[None, CommandFailed | OSError, Environment]:
+    planned = _planned(argv, cwd=cwd, env=env, env_add=env_add)
+
+    def logged(
+        invocation: _Invocation,
+    ) -> Effect[None, CommandFailed | OSError]:
+        return _logged(
+            invocation,
+            requested=invocation,
+            output_file=partial(log.open, "ab"),
+        )
+
+    return planned >> logged
 
 
 def _logged(
@@ -332,11 +508,7 @@ def _create_log(path: str, flags: int) -> int:
 async def _spawn(
     worker: _Invocation, *, log: Path
 ) -> Result[None, CommandFailed | OSError]:
-    env = (
-        worker.env
-        if worker.env is not None
-        else FrozenOrderedDict.of(os.environ)
-    )
+    env = worker.env
     match env.get("LC_ALL"):
         case None:
             locale = "absent"
@@ -348,12 +520,38 @@ async def _spawn(
     launch_env = (
         env if locale == "keep" else env | FrozenOrderedDict((("LC_ALL", "C"),))
     )
-    invocation = _invocation(args, cwd=worker.cwd, env=launch_env)
+    invocation = _Invocation(
+        argv=FrozenList(args), cwd=worker.cwd, env=launch_env
+    )
     return await _logged(
         invocation,
         requested=worker,
         output_file=partial(open, log, "ab", opener=_create_log),
     )
+
+
+@overload
+def detached[S: str](
+    argv: Argv[S],
+    /,
+    *,
+    log: Path,
+    cwd: Path | None = None,
+    env: Mapping[str, str],
+    env_add: None = None,
+) -> Effect[None, CommandFailed | OSError]: ...
+
+
+@overload
+def detached[S: str](
+    argv: Argv[S],
+    /,
+    *,
+    log: Path,
+    cwd: Path | None = None,
+    env: None = None,
+    env_add: Mapping[str, str] | None = None,
+) -> Effect[None, CommandFailed | OSError, Environment]: ...
 
 
 def detached[S: str](
@@ -363,5 +561,7 @@ def detached[S: str](
     log: Path,
     cwd: Path | None = None,
     env: Mapping[str, str] | None = None,
-) -> Effect[None, CommandFailed | OSError]:
-    return _spawn(_invocation(argv, cwd=cwd, env=env), log=log)
+    env_add: Mapping[str, str] | None = None,
+) -> Effect[None, CommandFailed | OSError, Environment]:
+    planned = _planned(argv, cwd=cwd, env=env, env_add=env_add)
+    return planned >> partial(_spawn, log=log)

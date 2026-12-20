@@ -6,7 +6,7 @@ from sys import argv, executable
 from typing import Final, assert_type
 
 from std.command import CommandFailed, detached
-from std.effect import Effect
+from std.effect import Effect, Environment
 from std.result import raised
 from std.runtime import run
 
@@ -30,20 +30,36 @@ raise SystemExit(19)
 """
 
 
-def observed(folder: Path, *, mode: str) -> int:
+def launched(folder: Path, *, mode: str) -> None:
     log = folder / "log"
-    if mode == "empty":
-        work = detached(("/usr/bin/env",), log=log, env={})
-    else:
-        environment = {"LC_ALL": mode}
-        arguments = [executable, "-c", WORKER, mode, "two words", "", "*"]
-        work = detached(arguments, log=log, env=environment, cwd=folder)
-        arguments.clear()
-        environment.clear()
+    match mode:
+        case "inherit":
+            script = "import os; print(os.getenv('PARENT'), os.getenv('PROFILE'), 'PATH' in os.environ)"
+            inherited = detached(
+                (executable, "-c", script), log=log, env_add={"PROFILE": "ci"}
+            )
+            _ = assert_type(
+                inherited, Effect[None, OSError | CommandFailed, Environment]
+            )
+            parent = {"PARENT": "run", "PROFILE": "dev"}
+            raised(run(inherited, environment=parent, core_limit=1))
+            return
+        case "empty":
+            work = detached(("/usr/bin/env",), log=log, env={})
+        case _:
+            environment = {"LC_ALL": mode}
+            arguments = [executable, "-c", WORKER, mode, "two words", "", "*"]
+            work = detached(arguments, log=log, env=environment, cwd=folder)
+            arguments.clear()
+            environment.clear()
     _ = assert_type(work, Effect[None, OSError | CommandFailed])
+    raised(run(work, core_limit=1))
+
+
+def observed(folder: Path, *, mode: str) -> int:
     with (folder / "gate").open("w") as gate:
         flock(gate, LOCK_EX)
-        raised(run(work, core_limit=1))
+        launched(folder, mode=mode)
         _ = gate.write("returned")
     _, status = wait()
     return waitstatus_to_exitcode(status)

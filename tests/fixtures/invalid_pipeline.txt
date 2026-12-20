@@ -120,6 +120,8 @@ if __name__ == "__main__":
         _ = executed("git")
     with pytest.raises(TypeError, match="argument vector of strings"):
         _ = command_logged(("git", log), log=log)
+    with pytest.raises(TypeError, match="either env or env_add"):
+        _ = command_logged(argv, log=log, env={}, env_add={})
     assert not log.exists()
     with pytest.raises(TypeError, match="argument vector of strings"):
         _ = command_lines(["git", b"status"])
