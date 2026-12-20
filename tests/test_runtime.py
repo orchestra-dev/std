@@ -250,12 +250,12 @@ def test_an_external_host_keeps_its_loop_and_gets_runtime_services() -> None:
 
     async def request(profile: str) -> None:
         work = (variable("PROFILE") & loop()) & (Random.need() >> drawn)
-        found = await run_async(
-            work,
+        terminal = run_async(
             environment={"PROFILE": profile},
             random=FixedRandom(drawn=0.25),
             core_limit=1,
         )
+        found = await (work > terminal)
         assert found == Ok(((profile, get_running_loop()), 0.25))
 
     async def host() -> None:
@@ -285,7 +285,7 @@ def test_an_external_host_receives_the_result_after_scope_cleanup(
         _ = assert_type(success, Result[Path, OSError])
         assert isinstance(success, Ok)
         assert not success.value.exists()
-        failure = await run_async(directory >> refused)
+        failure = await (directory >> refused > run_async)
         _ = assert_type(failure, Result[int, OSError | str])
         assert failure == Err("refused")
 
@@ -296,15 +296,15 @@ def test_an_external_host_receives_the_result_after_scope_cleanup(
 def test_the_async_entry_rejects_a_nested_runtime_and_invalid_limits() -> None:
     @effect
     async def nested_entry() -> Ok[int]:
-        return await run_async(counted("test"))
+        return await (counted("test") > run_async)
 
     async def host() -> None:
         with pytest.raises(NestedRunError):
-            _ = await run_async(nested_entry())
+            _ = await (nested_entry() > run_async)
         with pytest.raises(NestedRunError):
             _ = run(counted("test"))
         with pytest.raises(ValueError, match=r"^0$"):
-            _ = await run_async(counted("test"), core_limit=0)
+            _ = await (counted("test") > run_async(core_limit=0))
 
     with pytest.raises(NestedRunError):
         _ = nested_entry() > run
@@ -318,7 +318,7 @@ def test_an_external_host_observes_cancellation_from_the_effect() -> None:
         raise CancelledError
 
     with pytest.raises(CancelledError):
-        _ = asyncio.run(run_async(interrupted()))
+        _ = asyncio.run(interrupted() > run_async)
 
 
 def blocked_request(
@@ -361,7 +361,7 @@ async def cancel_request(*, during_acquisition: bool) -> Ending:
     if not during_acquisition:
         proceed.set_result(None)
     async with TaskGroup() as requests:
-        task = requests.create_task(run_async(work))
+        task = requests.create_task(work > run_async)
         _ = await (acquiring if during_acquisition else acquired).wait()
         _ = task.cancel()
         await sleep(0)

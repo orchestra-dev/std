@@ -13,7 +13,7 @@ from std.consumers import collect, drain, find_where
 from std.effect import Effect, Random, variable
 from std.files import exclusive, file_size, locked, published, read, with_suffix, write
 from std.result import Err, Ok, Result
-from std.runtime import run
+from std.runtime import run, run_async
 from std.schedule import Jittered, Linear, Schedule, Times, jitter, take
 from std.stream import each, file_lines, pipe, step, streamed
 
@@ -22,6 +22,11 @@ def parse(row: str) -> int:
 
 parse_step = step(parse)
 
+with pytest.raises(TypeError):
+    _ = run_async("1" >> parse_step)
+with pytest.raises(TypeError):
+    _ = run_async(found="1" >> parse_step)
+
 class Database: ...
 
 def invalid_service(needs_database: Effect[int, ValueError, Database]) -> None:
@@ -29,6 +34,7 @@ def invalid_service(needs_database: Effect[int, ValueError, Database]) -> None:
         return needs_database
 
     _ = needs_database > run
+    _ = needs_database > run_async
     _ = Ok("key") >> (lookup >> step(abs)) > run
 
 

@@ -238,50 +238,57 @@ run: Final = _Run()
 
 @final
 class _RunAsync:
-    @overload
-    async def __call__[T](
+    __slots__: Sequence[str] = ("_core_limit", "_environment", "_random")
+
+    def __init__(
         self,
-        found: Effect[T, Never, _RuntimeServices],
         *,
         random: RandomPort = _system_random,
         environment: Mapping[str, str] = environ,
         core_limit: int | None = None,
+    ) -> None:
+        self._random: Final = random
+        self._environment: Final = environment
+        self._core_limit: Final = core_limit
+
+    def __call__(
+        self,
+        *,
+        random: RandomPort = _system_random,
+        environment: Mapping[str, str] = environ,
+        core_limit: int | None = None,
+    ) -> _RunAsync:
+        return _RunAsync(
+            random=random, environment=environment, core_limit=core_limit
+        )
+
+    @overload
+    async def __lt__[T](
+        self, found: Effect[T, Never, _RuntimeServices], /
     ) -> Ok[T]: ...
 
     @overload
-    async def __call__[T, E](
-        self,
-        found: Effect[T, E, _RuntimeServices],
-        *,
-        random: RandomPort = _system_random,
-        environment: Mapping[str, str] = environ,
-        core_limit: int | None = None,
+    async def __lt__[T, E](
+        self, found: Effect[T, E, _RuntimeServices], /
     ) -> Result[T, E]: ...
 
-    async def __call__[T, E](
-        self,
-        found: Effect[T, E, _RuntimeServices],
-        *,
-        random: RandomPort = _system_random,
-        environment: Mapping[str, str] = environ,
-        core_limit: int | None = None,
+    async def __lt__[T, E](
+        self, found: Effect[T, E, _RuntimeServices], /
     ) -> Result[T, E]:
-        _check_entry(found, core_limit=core_limit)
+        _check_entry(found, core_limit=self._core_limit)
         work = partial(
             _execute,
             found,
             clock=_system_clock,
-            random=random,
-            environment=environment,
-            core_limit=core_limit,
+            random=self._random,
+            environment=self._environment,
+            core_limit=self._core_limit,
         )
         async with task_group() as group:
             pending = group.start_soon(work)
         if pending.status is pending.Status.CANCELLED:
             raise CancelledError
         return pending.return_value
-
-    __lt__ = __call__
 
 
 run_async: Final = _RunAsync()
