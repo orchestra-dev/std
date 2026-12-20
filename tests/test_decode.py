@@ -2,7 +2,16 @@ from asyncio import create_subprocess_exec
 from datetime import UTC, date, datetime
 from math import inf
 from sys import executable
-from typing import Annotated, Final, Literal, Never, TypedDict, TypeForm, final
+from typing import (
+    Annotated,
+    Final,
+    Literal,
+    Never,
+    TypedDict,
+    TypeForm,
+    assert_type,
+    final,
+)
 lazy from collections.abc import Callable, Mapping, Sequence
 
 import pytest
@@ -18,6 +27,7 @@ from std.codec import (
     Utf8,
     decode,
     encode,
+    validated,
 )
 from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import effect
@@ -182,6 +192,44 @@ def value[T](decoded: Result[T, Malformed]) -> T:
     return decoded.value
 
 
+def test_validation_treats_frozen_collections_as_single_values() -> None:
+    rows = FrozenList((FrozenOrderedDict.of({"case": "a"}),))
+    table = FrozenOrderedDict.of({"fault": rows})
+    found = validated(table, Faults)
+    _ = assert_type(found, Result[Faults, Malformed])
+    expected = FrozenList((Fault(case="a"),))
+    assert (
+        found
+        == (Ok(table) >> decode(Faults) > run)
+        == Ok(Faults(fault=expected))
+    )
+    entries = validated(rows, FrozenList[Fault])
+    _ = assert_type(entries, Result[FrozenList[Fault], Malformed])
+    assert (
+        entries == (Ok(rows) >> decode(FrozenList[Fault]) > run) == Ok(expected)
+    )
+
+
+def test_a_synchronous_callback_can_validate_inside_a_running_effect() -> None:
+    def receive(table: object) -> Result[Faults, Malformed]:
+        return validated(table, Faults)
+
+    data = {"fault": [{"case": "a"}]}
+    assert (Ok(data) >> receive > run) == Ok(
+        Faults(fault=FrozenList((Fault(case="a"),)))
+    )
+
+
+def test_validation_preserves_nested_refusals_from_decode() -> None:
+    data = {"fault": [{}, {"case": 3, "extra": 1}]}
+    found = validated(data, Faults)
+    assert found == (Ok(data) >> decode(Faults) > run)
+    assert message(found) == (
+        "Invalid data for Faults: fault[0].case: missing;"
+        " fault[1].case: expected a valid string; fault[1].extra: unknown field"
+    )
+
+
 def test_toml_requires_the_declared_field_type() -> None:
     assert (
         "enabled = true" >> decode(Toml) >> decode(dict[str, bool]) > run
@@ -230,8 +278,7 @@ def test_a_schema_typing_its_added_fields_is_accepted() -> None:
 
 def test_a_schema_that_does_not_compile_is_malformed() -> None:
     assert message(
-        1 >> decode(list[Annotated[Left | Right, Field(discriminator="kind")]])
-        > run
+        validated(1, list[Annotated[Left | Right, Field(discriminator="kind")]])
     ).startswith("The schema for list doesn't compile: ")
 
 
@@ -246,7 +293,7 @@ def test_a_schema_that_does_not_compile_is_malformed() -> None:
 def test_a_schema_that_fails_to_build_is_malformed(
     schema: TypeForm[object],
 ) -> None:
-    assert message("abc" >> decode(schema) > run).startswith("The schema for ")
+    assert message(validated("abc", schema)).startswith("The schema for ")
 
 
 @pytest.mark.parametrize(
@@ -357,7 +404,7 @@ def test_a_refusal_names_each_path_and_kind() -> None:
         "Invalid data for Pair: a: expected a valid integer;"
         " b: expected a valid integer"
     )
-    assert message(1 >> decode(Pair) > run) == (
+    assert message(validated(1, Pair)) == (
         "Invalid data for Pair: expected an object"
     )
 

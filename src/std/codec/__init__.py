@@ -29,13 +29,17 @@ class Codec[Wire, T](Protocol):
     def render(self, value: T, /) -> Result[Wire, Malformed]: ...
 
 
+def validated[T](value: object, schema: TypeForm[T], /) -> Result[T, Malformed]:
+    return typed_value(value, target=schema, origin="data")
+
+
 @final
 @stateful
 class _Validator[T]:
     schema: TypeForm[T]
 
     def __call__(self, value: object, /) -> Result[T, Malformed]:
-        return typed_value(value, target=self.schema, origin="data")
+        return validated(value, self.schema)
 
 
 @final
