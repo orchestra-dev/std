@@ -54,7 +54,7 @@ from std.result import Err, Ok, Result
 from std.runtime import TestClock, run
 from std.schedule import Linear, take
 from std.schema import Malformed
-from std.stream import PipelineStep, PipelineWriter, Stream, pipe, streamed
+from std.stream import Pipeline, PipelineWriter, Stream, pipe, streamed
 from tests.tool_files import Config, export_config
 
 type Ending = Callable[[Path], Effect[object, object]]
@@ -609,9 +609,7 @@ def test_the_export_binds_each_source_and_destination_independently(
     _ = second.write_text('name = "second"')
     assert run(copy_left & copy_right, core_limit=1) == Ok((None, None))
     decoded = read(Json(Config))
-    _ = assert_type(
-        decoded, PipelineStep[Path, Effect[Config, OSError | Malformed]]
-    )
+    _ = assert_type(decoded, Pipeline[Path, Config, OSError | Malformed])
     assert (left >> decoded > run) == Ok(Config(name="first"))
     assert (right >> decoded > run) == Ok(Config(name="second"))
     _ = first.write_text('name = "changed"')

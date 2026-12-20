@@ -318,7 +318,7 @@ def missing_module_report(folder: Path, *, step: Callable[[int], int]) -> str:
 
 
 def encoded[T](found: T, *, schema: TypeForm[T]) -> str:
-    text = encode(Json(schema))(found)
+    text = Ok(found) >> encode(Json(schema)) > run
     assert isinstance(text, Ok)
     return text.value
 
@@ -375,6 +375,6 @@ if __name__ == "__main__":
             report = raising_report(Path(folder))
         case _:
             raise ValueError(group)
-    text = encode(Json)(report)
+    text = Ok(report) >> encode(Json) > run
     assert isinstance(text, Ok)
     _ = stdout.write(text.value)

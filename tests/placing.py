@@ -149,8 +149,10 @@ def after_killing_an_idle_worker(main: int) -> Steps[Replaced, Never, Random]:
 
 
 def replaced_after_killing(main: int) -> str:
-    found = run(after_killing_an_idle_worker(main), core_limit=2)
-    encoded = found >> encode(Json(Replaced))
+    encoded = run(
+        after_killing_an_idle_worker(main) >> encode(Json(Replaced)),
+        core_limit=2,
+    )
     assert isinstance(encoded, Ok)
     return encoded.value
 
@@ -311,7 +313,7 @@ def placement_report() -> str:
             repr(slots_left_beside_a_pool(core_limit=None)),
         ),
     ))
-    encoded = encode(Json)(found)
+    encoded = Ok(found) >> encode(Json) > run
     assert isinstance(encoded, Ok)
     return encoded.value
 

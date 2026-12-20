@@ -317,3 +317,52 @@ def test_plain_service_requirement_stays_visible(tmp_path: Path) -> None:
     work = "sol" >> named >> tmp_path / "OUTPUT"
     _ = assert_type(work, Effect[str, OSError | Malformed | Unset, Environment])
     assert run(work, environment={"OUTPUT": "selected"}) == Ok("selected")
+
+
+def normalized(text: str) -> str:
+    return text.rstrip()
+
+
+as_toml: Final = decode(Json(Config)) >> encode(Toml(Config))
+rendered: Final = as_toml >> normalized
+round_trip: Final = published[export_config](read(str) >> rendered)
+
+
+def test_one_conversion_serves_the_export_and_a_cached_document(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "tool.toml"
+    target = tmp_path / "tool.json"
+    plan = source >> round_trip >> target
+    _ = assert_type(plan, Effect[str, Failure, Random])
+    assert not target.exists()
+    _ = source.write_text('name="måne"')
+    assert (plan > run) == Ok('name = "måne"')
+    cached = target >> read(str) > run
+    inline = (
+        cached >> decode(Json(Config)) >> encode(Toml(Config)) >> normalized
+    )
+    left = cached >> as_toml >> normalized
+    right = cached >> rendered
+    _ = assert_type(inline, Effect[str, Malformed | OSError])
+    _ = assert_type(left, Effect[str, Malformed | OSError])
+    _ = assert_type(right, Effect[str, Malformed | OSError])
+    target.unlink()
+    assert (
+        (inline > run) == (left > run) == (right > run) == Ok('name = "måne"')
+    )
+
+
+def test_grouped_codecs_keep_failures_and_document_boundaries() -> None:
+    invalid = Ok('{"name":42}')
+    failure = invalid >> rendered > run
+    assert isinstance(failure, Err)
+    assert (invalid >> as_toml >> normalized > run) == failure
+    documents = FrozenList(('{"name":"sol"}', '{"name":"måne"}'))
+    batch = documents >> rendered
+    _ = assert_type(batch, Stream[str, Malformed])
+    converted = Ok(documents) >> each(rendered)
+    _ = assert_type(converted, Effect[FrozenList[str], Malformed])
+    expected = Ok(FrozenList(('name = "sol"', 'name = "måne"')))
+    assert (batch ^ collect() > run) == (converted > run) == expected
+    assert (documents >> as_toml >> normalized ^ collect() > run) == expected

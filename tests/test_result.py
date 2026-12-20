@@ -5,6 +5,7 @@ from typing import Final, Never, assert_never, assert_type, final
 import pytest
 
 from std.collections import FrozenList, FrozenOrderedSet
+from std.effect import Effect, settled
 from std.record import record
 from std.result import (
     Err,
@@ -25,6 +26,7 @@ from std.result import (
     refused,
     value,
 )
+from std.runtime import run
 
 
 def halved(number: int) -> Result[int, str]:
@@ -75,18 +77,21 @@ def test_each_stops_at_the_first_failure() -> None:
 
 
 def test_a_step_changes_a_value_and_keeps_a_failure() -> None:
-    assert (halved(8) >> str, halved(3) >> str) == (Ok("4"), Err("3 is odd"))
+    assert (halved(8) >> str > run, halved(3) >> str > run) == (
+        Ok("4"),
+        Err("3 is odd"),
+    )
 
 
 def test_a_step_takes_the_next_result_from_a_value() -> None:
-    assert (halved(8) >> halved, halved(6) >> halved) == (
+    assert (halved(8) >> halved > run, halved(6) >> halved > run) == (
         Ok(2),
         Err("3 is odd"),
     )
 
 
 def test_a_step_keeps_the_first_failure() -> None:
-    assert halved(5) >> halved >> str == Err("5 is odd")
+    assert (halved(5) >> halved >> str > run) == Err("5 is odd")
 
 
 def length(reason: str) -> Result[int, str]:
@@ -108,7 +113,7 @@ def test_a_handler_may_return_a_plain_value() -> None:
 
 
 type Fallback = Result[int, Never]
-type Replaced = Result[str, str]
+type Replaced = Effect[str, str]
 
 
 def test_step_reads_input_and_fallback_handles_failure() -> None:
@@ -118,9 +123,9 @@ def test_step_reads_input_and_fallback_handles_failure() -> None:
     _ = assert_type(replaced, Replaced)
     assert (
         fallback,
-        replaced,
+        replaced > run,
         halved(8) | Ok(0),
-        halved(3) >> str,
+        halved(3) >> str > run,
         halved(3) | Err(1),
     ) == (Ok(0), Ok("4"), Ok(4), Err("3 is odd"), Err(1))
 
@@ -138,8 +143,13 @@ def small(number: int) -> Result[int, int]:
 
 
 def test_a_step_joins_the_failures_of_both_results() -> None:
-    joined: Result[int, str | int] = halved(8) >> small
-    assert (joined, halved(4) >> small, halved(3) >> small) == (
+    joined = halved(8) >> small
+    _ = assert_type(joined, Effect[int, str | int])
+    assert (
+        joined > run,
+        halved(4) >> small > run,
+        halved(3) >> small > run,
+    ) == (
         Err(4),
         Ok(2),
         Err("3 is odd"),
@@ -147,8 +157,9 @@ def test_a_step_joins_the_failures_of_both_results() -> None:
 
 
 def test_a_trailing_handler_recovers_the_whole_chain() -> None:
-    whole: Result[int, Never] = halved(12) >> halved >> halved | len
-    assert whole == Ok(8)
+    whole = halved(12) >> halved >> halved | len
+    _ = assert_type(whole, Effect[int])
+    assert (whole > run) == Ok(8)
 
 
 @final
@@ -156,18 +167,14 @@ class TextLength:
     def __call__(self, text: str) -> int:
         return len(text)
 
-    def __rrshift__(self, _: object) -> TextLength:
-        return self
-
     def __ror__(self, _: object) -> TextLength:
         return self
 
 
 def test_a_step_must_take_the_value_before_it() -> None:
-    fits: Result[int, str] = halved(4) >> str >> TextLength()
-    with pytest.raises(TypeError, match="len"):
-        _ = assert_type(Ok(4) >> TextLength(), TextLength)
-    assert fits == Ok(1)
+    fits: Effect[int, str] = halved(4) >> str >> TextLength()
+    assert (Ok("word") >> TextLength() > run) == Ok(4)
+    assert (fits > run) == Ok(1)
 
 
 def test_a_handler_must_take_the_failure_it_handles() -> None:
@@ -203,8 +210,10 @@ def test_a_result_shows_what_it_holds() -> None:
     assert (repr(Ok("a")), repr(Err(2))) == ("Ok('a')", "Err(2)")
 
 
-def checked(number: int) -> Result[int, str | int]:
-    return halved(number) >> small
+@do
+def checked(number: int) -> Steps[int, str | int]:
+    half = yield from halved(number)
+    return (yield from small(half))
 
 
 type CheckedOrText = Result[int | str, str]
@@ -293,7 +302,10 @@ def doubled(number: int) -> int:
 
 
 def test_a_step_runs_on_the_group_it_is_bracketed_with() -> None:
-    assert ((Ok(1) & Ok(2)) >> total, Ok(1) & (Ok(2) >> doubled)) == (
+    assert (
+        (Ok(1) & Ok(2)) >> total > run,
+        settled(Ok(1)) & (Ok(2) >> doubled) > run,
+    ) == (
         Ok(3),
         Ok((1, 4)),
     )
@@ -384,7 +396,10 @@ def test_outcome_makes_none_the_given_failure_and_anything_else_ok() -> None:
 
 def test_outcome_with_a_failure_steps_after_a_result() -> None:
     located = partial(outcome, otherwise=Unknown(name="pip"))
-    assert (Ok(TOOLS.get("uv")) >> located, Ok(None) >> located) == (
+    assert (
+        Ok(TOOLS.get("uv")) >> located > run,
+        Ok(None) >> located > run,
+    ) == (
         Ok(3),
         Err(Unknown(name="pip")),
     )

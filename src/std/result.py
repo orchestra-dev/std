@@ -1,7 +1,6 @@
 from concurrent.futures import Future
 from functools import partial, wraps
 from itertools import chain
-from types import NotImplementedType
 from typing import (
     Final,
     Never,
@@ -22,7 +21,7 @@ lazy from collections.abc import (
 
 lazy from _typeshed import DataclassInstance
 
-from std._steps import require_body
+from std._pipeline_entry import shift_input
 from std.collections import FrozenList
 from std.record import error, record
 
@@ -63,24 +62,7 @@ class Ok[T, E = Never]:
         yield from ()
         return self
 
-    @overload
-    def __rshift__[U, F = Never](
-        self, step: Callable[[T], Result[U, F]]
-    ) -> Result[U, E | F]: ...
-
-    @overload
-    def __rshift__[U, F = Never](
-        self, step: Callable[[T], Result[U, F] | U]
-    ) -> Result[U, E | F]: ...
-
-    def __rshift__[U, F](
-        self,
-        step: Callable[[T], Result[U, F] | U] | ReflectedShift,
-    ) -> Result[U, E | F] | NotImplementedType:
-        require_body(step)
-        if not callable(step):
-            return NotImplemented
-        return outcome(step(self._value))
+    __rshift__: Final = shift_input
 
     def __or__[U, F = Never](
         self, _: Callable[[E], Result[U, F] | U] | Result[U, F]
@@ -156,24 +138,7 @@ class Err[E, T = Never]:
         yield from ()
         return self
 
-    @overload
-    def __rshift__[U, F = Never](
-        self, step: Callable[[T], Result[U, F]]
-    ) -> Result[U, E | F]: ...
-
-    @overload
-    def __rshift__[U, F = Never](
-        self, step: Callable[[T], Result[U, F] | U]
-    ) -> Result[U, E | F]: ...
-
-    def __rshift__[U, F](
-        self,
-        step: Callable[[T], Result[U, F] | U] | ReflectedShift,
-    ) -> Result[U, E | F] | NotImplementedType:
-        require_body(step)
-        if not callable(step):
-            return NotImplemented
-        return Err(self._error)
+    __rshift__: Final = shift_input
 
     def __or__[U, F = Never](
         self, handle: Callable[[E], Result[U, F] | U] | Result[U, F]

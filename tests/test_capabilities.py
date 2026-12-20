@@ -134,7 +134,7 @@ def test_failed_derivation_skips_body() -> None:
 
     def charge(quantity: int) -> Effect[Price, Never, Discount]:
         seen.put_nowait(quantity)
-        return price_items(quantity)
+        return quantity >> price_items
 
     work = 5 >> discounts[failed_derivation](charge)
     _ = assert_type(work, Effect[Price, str])

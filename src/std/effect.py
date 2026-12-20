@@ -694,7 +694,11 @@ def _effects[**P, T, E](
 async def _caught_by[T, E, X: Exception](
     work: Callable[[], Awaitable[Result[T, E] | T]], *, catching: Catch[X]
 ) -> Result[T, E | X]:
-    return (await _awaited(work, catching=catching)) >> outcome
+    match await _awaited(work, catching=catching):
+        case Ok(found):
+            return outcome(found)
+        case failure:
+            return Err(failure.error)
 
 
 class Catching[X](Protocol):

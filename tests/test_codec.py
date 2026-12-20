@@ -21,8 +21,9 @@ from std.codec import (
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
 from std.result import Err, Ok, Result
+from std.runtime import run
 from std.schema import Length, Malformed
-from std.stream import PipelineStep
+from std.stream import Pipeline
 from tests.codec_records import (
     Created,
     Deleted,
@@ -45,63 +46,61 @@ ENTRY: Final = Entry(edit=Edit(source=REFERENCE))
 def test_format_descriptions_retain_their_parsed_value_types() -> None:
     _ = assert_type(Json(Entry), Document[Entry, JsonValue])
     _ = assert_type(Toml(Entry), Document[Entry, TomlTable])
-    _ = assert_type(
-        decode(Event), PipelineStep[object, Result[Event, Malformed]]
-    )
-    _ = assert_type(decode(Utf8), PipelineStep[bytes, Result[str, Malformed]])
-    _ = assert_type(encode(Utf8), PipelineStep[str, Result[bytes, Malformed]])
+    _ = assert_type(decode(Event), Pipeline[object, Event, Malformed])
+    _ = assert_type(decode(Utf8), Pipeline[bytes, str, Malformed])
+    _ = assert_type(encode(Utf8), Pipeline[str, bytes, Malformed])
 
 
 def test_the_decoder_only_parses_a_string_when_a_format_is_selected() -> None:
     text = Ok('{"id":3}')
-    assert isinstance(text >> decode(Created), Err)
+    assert isinstance((text >> decode(Created) > run), Err)
     assert (
-        (text >> decode(Json) >> decode(Created))
-        == (text >> decode(Json(Created)))
+        (text >> decode(Json) >> decode(Created) > run)
+        == (text >> decode(Json(Created)) > run)
         == Ok(Created(id=3))
     )
 
 
 def test_utf8_refusals_locate_bytes_on_input_and_characters_on_output() -> None:
-    assert decode(Utf8)(b"\xc3\xa5\xff") == Err(
+    assert (b"\xc3\xa5\xff" >> decode(Utf8) > run) == Err(
         Malformed(message="Invalid UTF-8 at byte 2")
     )
-    assert encode(Utf8)("å\ud800") == Err(
+    assert ("å\ud800" >> encode(Utf8) > run) == Err(
         Malformed(message="Invalid UTF-8 at character 1")
     )
 
 
 def test_the_codec_composes_with_byte_and_text_inputs() -> None:
     raw = b'{"edit":"{\\"source\\":\\"billing.py::total\\"}"}'
-    decoded = Ok(raw) >> decode(Utf8) >> decode(Json(Entry))
+    decoded = raw >> decode(Utf8) >> decode(Json(Entry)) > run
     _ = assert_type(decoded, Result[Entry, Malformed])
     _ = assert_type(ENTRY.edit.source, Reference)
     assert decoded == Ok(ENTRY)
 
 
 def test_a_record_with_embedded_text_round_trips() -> None:
-    encoded = encode(Json(Entry, preserve_type=False))(ENTRY)
+    encoded = ENTRY >> encode(Json(Entry, preserve_type=False)) > run
     assert encoded == Ok(
         '{"edit":"{\\"source\\":\\"billing.py::total\\",\\"target\\":null}"}'
     )
-    assert (encoded >> decode(Json(Entry))) == Ok(ENTRY)
+    assert (encoded >> decode(Json(Entry)) > run) == Ok(ENTRY)
 
 
 def test_malformed_embedded_json_has_its_field_path() -> None:
-    failure = decode(Entry)({"edit": "{"})
+    failure = Ok({"edit": "{"}) >> decode(Entry) > run
     assert isinstance(failure, Err)
     assert "edit:" in failure.error.message
 
 
 def test_invalid_text_form_has_its_nested_field_path() -> None:
-    failure = decode(Entry)({"edit": '{"source":"billing.py"}'})
+    failure = Ok({"edit": '{"source":"billing.py"}'}) >> decode(Entry) > run
     assert isinstance(failure, Err)
     assert "edit.source:" in failure.error.message
     assert "::" in failure.error.message
 
 
 def test_text_form_requires_a_string() -> None:
-    failure = decode(Edit)({"source": 12})
+    failure = Ok({"source": 12}) >> decode(Edit) > run
     assert isinstance(failure, Err)
     assert "source:" in failure.error.message
 
@@ -111,17 +110,17 @@ type EmbeddedJson = json.Text[JsonValue]
 
 def test_generic_embedded_json_uses_the_same_parser() -> None:
     raw = '{"data":[1, true, null]}'
-    assert decode(EmbeddedJson)(raw) == decode(Json)(raw)
-    assert decode(Json)('"[1,2]"') == Ok("[1,2]")
+    assert (raw >> decode(EmbeddedJson) > run) == (raw >> decode(Json) > run)
+    assert ('"[1,2]"' >> decode(Json) > run) == Ok("[1,2]")
 
 
 def test_standalone_record_identity_is_resolved_in_the_requested_union() -> (
     None
 ):
     deleted = Deleted(id=1)
-    encoded = encode(Json(Deleted))(deleted)
+    encoded = deleted >> encode(Json(Deleted)) > run
     assert encoded == Ok('{"$type":"Deleted","id":1}')
-    decoded = encoded >> decode(Json(Event))
+    decoded = encoded >> decode(Json(Event)) > run
     _ = assert_type(decoded, Result[Event, Malformed])
     assert isinstance(decoded, Ok)
     assert isinstance(decoded.value, Deleted)
@@ -130,19 +129,21 @@ def test_standalone_record_identity_is_resolved_in_the_requested_union() -> (
 
 def test_nested_record_identity_survives_round_trip() -> None:
     entry = EventEntry(event=Created(id=1))
-    decoded = Ok(entry) >> encode(Json(EventEntry)) >> decode(Json(EventEntry))
+    decoded = (
+        entry >> encode(Json(EventEntry)) >> decode(Json(EventEntry)) > run
+    )
     assert isinstance(decoded, Ok)
     assert isinstance(decoded.value.event, Created)
     assert decoded.value.event.id == 1
 
 
 def test_untagged_ambiguous_record_is_refused_in_either_union_order() -> None:
-    encoded = encode(Json(Deleted, preserve_type=False))(Deleted(id=1))
+    encoded = Deleted(id=1) >> encode(Json(Deleted, preserve_type=False)) > run
     assert encoded == Ok('{"id":1}')
-    value = encoded >> decode(Json)
-    assert (value >> decode(Deleted)) == Ok(Deleted(id=1))
-    first = value >> decode(Event)
-    second = value >> decode(Deleted | Created)
+    value = encoded >> decode(Json) > run
+    assert (value >> decode(Deleted) > run) == Ok(Deleted(id=1))
+    first = value >> decode(Event) > run
+    second = value >> decode(Deleted | Created) > run
     assert isinstance(first, Err)
     assert "ambiguous" in first.error.message
     assert isinstance(second, Err)
@@ -151,24 +152,26 @@ def test_untagged_ambiguous_record_is_refused_in_either_union_order() -> None:
 
 def test_ambiguous_record_is_refused_even_with_scalar_union_members() -> None:
     decoder = decode(Created | Deleted | int | None)
-    found = decoder({"id": 1})
+    found = Ok({"id": 1}) >> decoder > run
     assert isinstance(found, Err)
     assert "ambiguous" in found.error.message
-    assert decoder(1) == Ok(1)
-    assert decoder(None) == Ok(None)
+    assert (1 >> decoder > run) == Ok(1)
+    assert (None >> decoder > run) == Ok(None)
 
 
 def test_a_union_uses_its_existing_literal_discriminator() -> None:
     entry = StatusEntry(status=Waiting(id=1, kind="waiting"))
-    encoded = encode(Json(StatusEntry))(entry)
+    encoded = entry >> encode(Json(StatusEntry)) > run
     assert encoded == Ok(
         '{"$type":"StatusEntry","status":{"id":1,"kind":"waiting"}}'
     )
-    decoded = encoded >> decode(Json(StatusEntry))
+    decoded = encoded >> decode(Json(StatusEntry)) > run
     assert isinstance(decoded, Ok)
     assert isinstance(decoded.value.status, Waiting)
     assert decoded.value.status.id == 1
-    ready = decode(StatusEntry)({"status": {"id": 2, "kind": "ready"}})
+    ready = (
+        Ok({"status": {"id": 2, "kind": "ready"}}) >> decode(StatusEntry) > run
+    )
     assert isinstance(ready, Ok)
     assert isinstance(ready.value.status, Ready)
     assert ready.value.status.id == 2
@@ -176,73 +179,74 @@ def test_a_union_uses_its_existing_literal_discriminator() -> None:
 
 def test_native_timestamp_requires_its_own_type() -> None:
     timestamp = datetime(2026, 1, 1, tzinfo=UTC)
-    assert decode(datetime)(timestamp) == Ok(timestamp)
-    assert isinstance(decode(str)(timestamp), Err)
+    assert (Ok(timestamp) >> decode(datetime) > run) == Ok(timestamp)
+    assert isinstance((Ok(timestamp) >> decode(str) > run), Err)
 
 
 def test_frozen_mapping_obeys_the_json_mapping_contract() -> None:
-    assert decode(Mapping[str, int])(FrozenOrderedDict.of({"count": 1})) == Ok({
-        "count": 1
-    })
+    assert (
+        Ok(FrozenOrderedDict.of({"count": 1})) >> decode(Mapping[str, int])
+        > run
+    ) == Ok({"count": 1})
 
 
 def test_literals_preserve_exact_types() -> None:
     boolean = True
-    assert isinstance(decode(Literal[1])(boolean), Err)
-    assert isinstance(decode(Literal[1])(1.0), Err)
+    assert isinstance((boolean >> decode(Literal[1]) > run), Err)
+    assert isinstance((1.0 >> decode(Literal[1]) > run), Err)
 
 
 def test_toml_reads_and_writes_through_the_codec() -> None:
-    wire = encode(Toml(Created))(Created(id=1))
+    wire = Created(id=1) >> encode(Toml(Created)) > run
     assert wire == Ok("id = 1\n")
-    assert decode(Toml(Created))("id = 1\n") == Ok(Created(id=1))
+    assert ("id = 1\n" >> decode(Toml(Created)) > run) == Ok(Created(id=1))
 
 
 def test_text_form_round_trips_through_toml() -> None:
     sample = 'source = "billing.py::total"\n'
-    assert encode(Toml(Edit))(Edit(source=REFERENCE)) == Ok(sample)
-    assert decode(Toml(Edit))(sample) == Ok(Edit(source=REFERENCE))
+    assert (Edit(source=REFERENCE) >> encode(Toml(Edit)) > run) == Ok(sample)
+    assert (sample >> decode(Toml(Edit)) > run) == Ok(Edit(source=REFERENCE))
 
 
 def test_record_union_round_trips_through_toml() -> None:
     entry = EventEntry(event=Deleted(id=1))
-    encoded = encode(Toml(EventEntry))(entry)
+    encoded = entry >> encode(Toml(EventEntry)) > run
     assert isinstance(encoded, Ok)
-    assert (encoded >> decode(Toml(EventEntry))) == Ok(entry)
+    assert (encoded >> decode(Toml(EventEntry)) > run) == Ok(entry)
 
 
 def test_embedded_record_union_round_trips_through_toml() -> None:
     entry = EmbeddedEvent(event=Deleted(id=1))
-    encoded = encode(Toml(EmbeddedEvent))(entry)
+    encoded = entry >> encode(Toml(EmbeddedEvent)) > run
     assert isinstance(encoded, Ok)
-    decoded = encoded >> decode(Toml(EmbeddedEvent))
+    decoded = encoded >> decode(Toml(EmbeddedEvent)) > run
     assert isinstance(decoded, Ok)
     assert decoded.value.event == Deleted(id=1)
 
 
 def test_toml_text_is_a_typed_field_in_a_json_document() -> None:
     original = TomlEntry(edit=Edit(source=REFERENCE))
-    wire = encode(Json(TomlEntry))(original)
+    wire = Ok(original) >> encode(Json(TomlEntry)) > run
     _ = assert_type(wire, Result[str, Malformed])
-    parsed = wire >> decode(Json)
+    parsed = wire >> decode(Json) > run
     _ = assert_type(parsed, Result[JsonValue, Malformed])
-    decoded = parsed >> decode(TomlEntry)
+    decoded = parsed >> decode(TomlEntry) > run
     assert decoded == Ok(original)
     assert isinstance(decoded, Ok)
     _ = assert_type(decoded.value.edit, Edit)
 
 
 def test_invalid_toml_text_reports_its_field_path() -> None:
-    failure = decode(TomlEntry)({"edit": "source = ["})
+    failure = Ok({"edit": "source = ["}) >> decode(TomlEntry) > run
     assert isinstance(failure, Err)
     assert "edit:" in failure.error.message
 
 
 def test_raw_json_pair_preserves_a_document_value() -> None:
     document = FrozenOrderedDict.of({"ids": FrozenList((1, 2))})
-    wire = encode(Json)(document)
+    wire = Ok(document) >> encode(Json) > run
     _ = assert_type(wire, Result[str, Malformed])
-    decoded = wire >> decode(Json)
+    decoded = wire >> decode(Json) > run
     _ = assert_type(decoded, Result[JsonValue, Malformed])
     assert decoded == Ok({"ids": [1, 2]})
 
@@ -250,9 +254,9 @@ def test_raw_json_pair_preserves_a_document_value() -> None:
 def test_raw_toml_pair_preserves_a_table_with_native_dates() -> None:
     date = datetime(2026, 1, 1, tzinfo=UTC)
     table = FrozenOrderedDict.of({"created": date})
-    wire = encode(Toml)(table)
+    wire = Ok(table) >> encode(Toml) > run
     _ = assert_type(wire, Result[str, Malformed])
-    decoded = wire >> decode(Toml)
+    decoded = wire >> decode(Toml) > run
     _ = assert_type(decoded, Result[TomlTable, Malformed])
     assert decoded == Ok(table)
 
@@ -263,11 +267,13 @@ def test_inline_constraints_apply_after_decoding_embedded_json() -> None:
     class Inline:
         value: json.Text[Annotated[str, Length(least=5)]]
 
-    failure = decode(Inline)({"value": '"ab"'})
+    failure = Ok({"value": '"ab"'}) >> decode(Inline) > run
     assert isinstance(failure, Err)
     assert "value:" in failure.error.message
     assert "at least 5" in failure.error.message
-    assert decode(Inline)({"value": '"abcde"'}) == Ok(Inline(value="abcde"))
+    assert (Ok({"value": '"abcde"'}) >> decode(Inline) > run) == Ok(
+        Inline(value="abcde")
+    )
 
 
 def test_toml_refuses_a_null_field_that_omission_would_change() -> None:
@@ -276,8 +282,10 @@ def test_toml_refuses_a_null_field_that_omission_would_change() -> None:
     class Row:
         name: str | None = "unnamed"
 
-    assert isinstance(encode(Toml(Row))(Row(name=None)), Err)
-    assert encode(Toml(Row))(Row(name="named")) == Ok('name = "named"\n')
+    assert isinstance((Row(name=None) >> encode(Toml(Row)) > run), Err)
+    assert (Row(name="named") >> encode(Toml(Row)) > run) == Ok(
+        'name = "named"\n'
+    )
 
 
 def _json_children(
@@ -330,22 +338,22 @@ TOML_DOCUMENTS: Final = strategies.dictionaries(
 def test_json_pair_round_trips_and_normalizes_spacing(
     original: JsonValue,
 ) -> None:
-    encoded = encode(Json)(original)
+    encoded = Ok(original) >> encode(Json) > run
     assert isinstance(encoded, Ok)
-    decoded = decode(Json)(f"  \n{encoded.value}\t ")
+    decoded = f"  \n{encoded.value}\t " >> decode(Json) > run
     assert decoded == Ok(original)
-    assert decoded >> encode(Json) == encoded
+    assert (decoded >> encode(Json) > run) == encoded
 
 
 @given(TOML_DOCUMENTS)
 def test_toml_pair_round_trips_and_normalizes_comments(
     original: TomlTable,
 ) -> None:
-    encoded = encode(Toml)(original)
+    encoded = Ok(original) >> encode(Toml) > run
     assert isinstance(encoded, Ok)
-    decoded = decode(Toml)(f"# before\n{encoded.value}\n# after\n")
+    decoded = f"# before\n{encoded.value}\n# after\n" >> decode(Toml) > run
     assert decoded == Ok(original)
-    assert decoded >> encode(Toml) == encoded
+    assert (decoded >> encode(Toml) > run) == encoded
 
 
 @final
@@ -361,14 +369,19 @@ def test_generic_embedded_documents_round_trip_through_json(
     json_data: JsonValue, toml_data: TomlTable
 ) -> None:
     original = EmbeddedDocuments(json_data=json_data, toml_data=toml_data)
-    encoded = encode(Json(EmbeddedDocuments))(original)
-    restored = encoded >> decode(Json(EmbeddedDocuments))
+    restored = (
+        original
+        >> encode(Json(EmbeddedDocuments))
+        >> decode(Json(EmbeddedDocuments))
+        > run
+    )
     assert restored == Ok(original)
 
 
 def test_toml_nan_survives_a_round_trip() -> None:
-    encoded = encode(Toml)({"values": [nan]})
-    match restored := encoded >> decode(Toml):
+    match restored := (
+        Ok({"values": [nan]}) >> encode(Toml) >> decode(Toml) > run
+    ):
         case Ok({"values": [float() as number]}):
             assert isnan(number)
         case _:

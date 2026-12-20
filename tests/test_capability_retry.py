@@ -194,14 +194,14 @@ def test_retry_keeps_the_price_and_starts_a_new_budget_for_each_item() -> None:
     @step
     def price(quantity: int) -> Effect[int, ValueError]:
         priced.put_nowait(quantity)
-        return price_items(quantity)
+        return quantity >> price_items
 
     @step
     def discount(cents: int) -> Effect[float, BlockingIOError | OverflowError]:
         attempts.put_nowait(cents)
         if next(busy):
             return settled(Err(BlockingIOError()))
-        return apply_discounts(cents)
+        return cents >> apply_discounts
 
     work = (1, 2) >> price >> retry(on=BlockingIOError)[Times(count=1)](
         discount

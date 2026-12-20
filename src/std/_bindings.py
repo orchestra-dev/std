@@ -1,11 +1,10 @@
 from contextvars import ContextVar
-from functools import partial
 from typing import Final, Never, TypeIs, final
 lazy from collections.abc import Awaitable, Iterator, Sequence
 
 from std._scope import Opened, within
 from std.collections import FrozenOrderedDict
-from std.result import Ok, Result
+from std.result import Err, Ok, Result
 
 
 @final
@@ -54,9 +53,13 @@ class Build[E]:
         yield self._tag
 
     async def services(self, scope: Opened) -> Result[Services, E]:
-        return await within(scope, found=self._build) >> partial(
-            _serving, tag=self._tag, shape=self._shape
-        )
+        match await within(scope, found=self._build):
+            case Ok(implementation):
+                return Ok(
+                    _serving(implementation, tag=self._tag, shape=self._shape)
+                )
+            case failure:
+                return Err(failure.error)
 
 
 empty: Final[Services] = FrozenOrderedDict()

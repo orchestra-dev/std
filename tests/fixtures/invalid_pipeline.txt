@@ -23,7 +23,11 @@ parse_step = step(parse)
 class Database: ...
 
 def invalid_service(needs_database: Effect[int, ValueError, Database]) -> None:
+    def lookup(_: str) -> Effect[int, ValueError, Database]:
+        return needs_database
+
     _ = needs_database > run
+    _ = Ok("key") >> (lookup >> step(abs)) > run
 
 
 class Retail: ...
@@ -118,7 +122,7 @@ if __name__ == "__main__":
     with pytest.raises(TypeError, match="Supply the body"):
         _ = retail[locked[exclusive()]]
     with pytest.raises(TypeError, match="Supply the body"):
-        _ = read(bytes)(log) >> locked[exclusive()]
+        _ = log >> read(bytes) >> locked[exclusive()]
     with pytest.raises(TypeError, match="Expected a step that accepts an input"):
         _ = retry[Times(count=1)](rows >> pipe)
     with pytest.raises(TypeError, match="Expected a step that accepts an input"):
@@ -128,10 +132,21 @@ if __name__ == "__main__":
     with pytest.raises(TypeError, match="locked requires"):
         _ = log >> locked[with_suffix(".lock")](read(bytes)) > run
     with pytest.raises(TypeError, match="locked requires"):
-        _ = locked[read(bytes)(Path(__file__))](read(bytes)(log)) > run
+        _ = locked[Path(__file__) >> read(bytes)](log >> read(bytes)) > run
     copy = read(bytes) >> write(bytes, mode="replace")
     publish = copy >> log
     independent = log >> read(bytes)
+    wrong = Ok(4) >> len
+    with pytest.raises(TypeError, match="len"):
+        _ = wrong > run
+    with pytest.raises(TypeError, match="not callable"):
+        _ = parse_step("7")
+    with pytest.raises(TypeError, match="not callable"):
+        _ = read(bytes)(log)
+    with pytest.raises(TypeError, match="not callable"):
+        _ = decode(Json(int))("1")
+    with pytest.raises(TypeError, match="not callable"):
+        _ = encode(Utf8)("text")
     with pytest.raises(TypeError, match="not callable"):
         _ = publish(log)
     with pytest.raises(TypeError, match="not callable"):

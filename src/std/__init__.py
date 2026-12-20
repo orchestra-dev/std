@@ -1,13 +1,17 @@
 from collections.abc import Callable, Collection
 
-from std._collection_entry import register_collection
+from std._pipeline_entry import register_input
+lazy from std.effect import settled
+lazy from std.result import Result
 lazy from std.stream import streamed
 
 
-@register_collection
-def _shift_items[T, U](
-    items: Collection[T], step: Callable[[T], U] | object, /
+@register_input
+def _shift_items[T, U, E](
+    items: Collection[T] | Result[T, E], step: Callable[[T], U] | object, /
 ) -> object:
     if not callable(step):
         return NotImplemented
-    return streamed(items) >> step
+    if isinstance(items, Collection):
+        return streamed(items) >> step
+    return settled(items) >> step

@@ -142,7 +142,7 @@ class Request(TypedDict, closed=True):
 
 
 def linked(line: str) -> tuple[str, object]:
-    match decode(Json(Request))(line):
+    match line >> decode(Json(Request)) > run:
         case Ok(
             {
                 "resourceSpans": [

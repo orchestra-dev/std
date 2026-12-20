@@ -26,7 +26,7 @@ from typing import (
     override,
 )
 
-from std._collection_entry import shift_collection
+from std._pipeline_entry import shift_input
 
 type CoreSchema = Mapping[str, object]
 
@@ -87,7 +87,7 @@ def _schema(
 class OrderedCollection[T](Reversible[T], Collection[T], metaclass=ABCMeta):
     __slots__: Sequence[str] = ()
 
-    __rshift__: Final = shift_collection
+    __rshift__: Final = shift_input
 
 
 class OrderedSequence[T](Sequence[T], OrderedCollection[T], metaclass=ABCMeta):

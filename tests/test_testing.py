@@ -7,6 +7,7 @@ from std.codec import Json, decode, encode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 from std.result import Err, Ok, Result
+from std.runtime import run
 from std.testing import register_strategies
 
 
@@ -31,9 +32,9 @@ def test_generated_record_round_trips_through_json(
     data: strategies.DataObject,
 ) -> None:
     example = data.draw(example_strategy)
-    encoded = encode(Json(Example))(example)
-    assert isinstance(encoded, Ok)
-    assert (encoded >> decode(Json(Example))) == Ok(example)
+    assert (
+        example >> encode(Json(Example)) >> decode(Json(Example)) > run
+    ) == Ok(example)
     assert isinstance(example.values, FrozenList)
     assert all(isinstance(item, int) for item in example.values)
     assert isinstance(example.labels, FrozenOrderedSet)

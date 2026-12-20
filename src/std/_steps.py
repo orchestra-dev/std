@@ -26,7 +26,12 @@ class _ExpectedStepError(TypeError):
         return "Expected a step that accepts an input."
 
 
-def require_step(body: object, pipeline: type[object], /) -> None:
+def require_callable(body: object, /) -> None:
     require_body(body)
-    if not callable(body) and not isinstance(body, pipeline):
+    if not callable(body):
         raise _ExpectedStepError
+
+
+def require_step(body: object, pipeline: type[object], /) -> None:
+    if not isinstance(body, pipeline):
+        require_callable(body)

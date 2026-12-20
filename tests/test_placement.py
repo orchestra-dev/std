@@ -48,7 +48,7 @@ def worker_report(
         program=("-m", "tests.losing", group, str(temporary)),
         root=temporary,
     )
-    decoded = decode(Json(FrozenOrderedDict[str, str]))(text)
+    decoded = text >> decode(Json(FrozenOrderedDict[str, str])) > run
     assert isinstance(decoded, Ok)
     return decoded.value
 
@@ -71,7 +71,7 @@ def placed(tmp_path_factory: pytest.TempPathFactory) -> Mapping[str, str]:
     text = reported(
         temporary=temporary, cores=4, program=("-m", "tests.placing")
     )
-    decoded = decode(Json(FrozenOrderedDict[str, str]))(text)
+    decoded = text >> decode(Json(FrozenOrderedDict[str, str])) > run
     assert isinstance(decoded, Ok)
     return decoded.value
 
@@ -182,7 +182,9 @@ def test_a_moved_step_counts_as_running_work_under_test_clock(
 def test_a_worker_killed_while_idle_is_replaced_and_later_calls_move(
     placed: Mapping[str, str],
 ) -> None:
-    decoded = decode(Json(Replaced))(placed.get("killed idle worker", ""))
+    decoded = (
+        placed.get("killed idle worker", "") >> decode(Json(Replaced)) > run
+    )
     assert isinstance(decoded, Ok)
     found = decoded.value
     assert found.later is Place.MOVED
@@ -257,7 +259,7 @@ def test_a_dispatched_call_is_never_replayed(
     journal: Sequence[tuple[int, Place]],
     lost: Mapping[str, str],
 ) -> None:
-    decoded = decode(Json(Lost))(lost.get(name, ""))
+    decoded = lost.get(name, "") >> decode(Json(Lost)) > run
     assert isinstance(decoded, Ok)
     found = decoded.value
     assert (found.ended, found.journal, found.later) == (
@@ -290,7 +292,9 @@ def test_a_worker_lost_during_each_never_replays_its_call(
 def test_a_moved_step_ends_in_the_exception_it_raises_as_in_place(
     step: str, raised: str, raised_reports: Mapping[str, str]
 ) -> None:
-    decoded = decode(Json(Raising))(raised_reports.get(f"raising {step}", ""))
+    decoded = (
+        raised_reports.get(f"raising {step}", "") >> decode(Json(Raising)) > run
+    )
     assert isinstance(decoded, Ok)
     found = decoded.value
     assert (
@@ -365,7 +369,9 @@ def test_unsupported_worker_exceptions_keep_diagnostics_and_the_worker(
     cause: str | None,
     raised_reports: Mapping[str, str],
 ) -> None:
-    decoded = decode(Json(Raising))(raised_reports.get(f"raising {step}", ""))
+    decoded = (
+        raised_reports.get(f"raising {step}", "") >> decode(Json(Raising)) > run
+    )
     assert isinstance(decoded, Ok)
     found = decoded.value
     assert qualified_type in found.raised
@@ -383,8 +389,10 @@ def test_unsupported_worker_exceptions_keep_diagnostics_and_the_worker(
 def test_generated_declared_exception_fields_match_local_and_moved_observations(
     raised_reports: Mapping[str, str],
 ) -> None:
-    decoded = decode(Json(GeneratedReport))(
+    decoded = (
         raised_reports.get("generated declared fields", "")
+        >> decode(Json(GeneratedReport))
+        > run
     )
     assert isinstance(decoded, Ok)
     found = decoded.value

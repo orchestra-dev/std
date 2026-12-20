@@ -7,7 +7,8 @@ from typing import assert_type
 import pytest
 
 from std.collections import FrozenList
-from std.effect import Effect, Scope, Steps, collected, do
+from std.consumers import collect
+from std.effect import Effect, Scope, Steps, do
 from std.files import (
     FileKind,
     Held,
@@ -82,12 +83,12 @@ def test_resolution_follows_links_before_parent_and_allows_a_missing_tail(
 def test_resolution_preserves_lookup_failures(tmp_path: Path) -> None:
     loop = tmp_path / "loop"
     loop.symlink_to(loop)
-    failed = resolved_path(loop) > run
+    failed = loop >> resolved_path > run
     assert isinstance(failed, Err)
     assert failed.error.errno == ELOOP
     file = tmp_path / "file"
     file.touch()
-    blocked = resolved_path(file / "missing") > run
+    blocked = file / "missing" >> resolved_path > run
     assert blocked.failing_as(type) == Err(NotADirectoryError)
 
 
@@ -96,7 +97,7 @@ def test_resolving_dependencies_preserves_input_order(tmp_path: Path) -> None:
     alias = tmp_path / "alias"
     alias.symlink_to(file)
     pending = tmp_path / "missing"
-    places = collected(map(resolved_path, (pending, alias)))
+    places = (pending, alias) >> resolved_path ^ collect()
     assert (places > run) == Ok(FrozenList((pending, file)))
     contents = alias >> resolved_path >> read(bytes)
     assert (b"ready" >> write(bytes) >> file > run) == Ok(None)
@@ -122,7 +123,7 @@ def test_unlink_removes_a_live_or_dangling_link_only(tmp_path: Path) -> None:
 
 def test_only_the_caller_can_accept_an_absent_report(tmp_path: Path) -> None:
     report = tmp_path / "report"
-    reset = unlinked(report).on(FileNotFoundError) | Ok(None)
+    reset = (report >> unlinked).on(FileNotFoundError) | Ok(None)
     _ = assert_type(reset, Effect[None, OSError])
     _ = report.write_bytes(b"stale")
     assert (reset > run) == Ok(None)
@@ -141,7 +142,7 @@ def test_unlink_reports_an_inaccessible_parent(tmp_path: Path) -> None:
     report.touch()
     tmp_path.chmod(0o500)
     try:
-        refused = unlinked(report) > run
+        refused = report >> unlinked > run
         assert refused.failing_as(type) == Err(PermissionError)
         assert report.exists()
     finally:
@@ -172,7 +173,7 @@ def test_directory_preparation_is_lazy_and_reusable(tmp_path: Path) -> None:
 
 def test_directory_creators_can_compete_before_locking(tmp_path: Path) -> None:
     folder = tmp_path / "new" / "locks"
-    ensure = ensured_directory(folder)
+    ensure = folder >> ensured_directory
     assert (ensure & ensure > run) == Ok((None, None))
     alias = tmp_path / "alias"
     alias.symlink_to(folder)

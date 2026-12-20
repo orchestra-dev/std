@@ -30,7 +30,7 @@ from std.effect import Effect, Ending, Scope, Steps, do, effect
 from std.record import record, stateful
 from std.result import Err, Ok, Result
 from std.schema import Malformed
-from std.stream import Pipeline, PipelineStep, PipelineWriter, pipe, step
+from std.stream import Pipeline, PipelineWriter, pipe, step
 
 _poll_seconds: Final = 0.05
 
@@ -105,17 +105,17 @@ def _lock(
 
 def exclusive(
     *, wait: bool = True
-) -> PipelineStep[Path, Effect[_Lock, Held | OSError, Scope]]:
+) -> Pipeline[Path, _Lock, Held | OSError, Scope]:
     return step(partial(_lock, shared=False, wait=wait))
 
 
 def shared(
     *, wait: bool = True
-) -> PipelineStep[Path, Effect[_Lock, Held | OSError, Scope]]:
+) -> Pipeline[Path, _Lock, Held | OSError, Scope]:
     return step(partial(_lock, shared=True, wait=wait))
 
 
-def with_suffix(suffix: str, /) -> PipelineStep[Path, Path]:
+def with_suffix(suffix: str, /) -> Pipeline[Path, Path]:
     return step(partial(Path.with_suffix, suffix=suffix))
 
 
@@ -326,10 +326,18 @@ class _DocumentBytes[T]:
     text: Codec[str, T]
 
     def parse(self, data: bytes, /) -> Result[T, Malformed]:
-        return Utf8.parse(data) >> self.text.parse
+        match Utf8.parse(data):
+            case Ok(text):
+                return self.text.parse(text)
+            case failure:
+                return Err(failure.error)
 
     def render(self, value: T, /) -> Result[bytes, Malformed]:
-        return self.text.render(value) >> Utf8.render
+        match self.text.render(value):
+            case Ok(text):
+                return Utf8.render(text)
+            case failure:
+                return Err(failure.error)
 
 
 def _is_text_codec(target: object) -> bool:
@@ -359,7 +367,7 @@ def _converted[A, T](
 
 def _reader[T](
     convert: Callable[[bytes], Result[T, Malformed]],
-) -> PipelineStep[Path, Effect[T, OSError | Malformed]]:
+) -> Pipeline[Path, T, OSError | Malformed]:
     def at(path: Path) -> Effect[T, OSError | Malformed]:
         return _read_bytes(path) >> partial(
             _converted, path=path, convert=convert
@@ -369,26 +377,26 @@ def _reader[T](
 
 
 @overload
-def read(
-    source: type[bytes], /
-) -> PipelineStep[Path, Effect[bytes, OSError]]: ...
+def read(source: type[bytes], /) -> Pipeline[Path, bytes, OSError]: ...
 
 
 @overload
-def read(
-    source: type[str], /
-) -> PipelineStep[Path, Effect[str, OSError | Malformed]]: ...
+def read(source: type[str], /) -> Pipeline[Path, str, OSError | Malformed]: ...
 
 
 @overload
 def read[T](
     source: Codec[str, T], /
-) -> PipelineStep[Path, Effect[T, OSError | Malformed]]: ...
+) -> Pipeline[Path, T, OSError | Malformed]: ...
 
 
 def read[T](
     source: type[bytes | str] | Codec[str, T], /
-) -> PipelineStep[Path, Effect[T | str | bytes, OSError | Malformed]]:
+) -> (
+    Pipeline[Path, bytes, OSError]
+    | Pipeline[Path, str, OSError | Malformed]
+    | Pipeline[Path, T, OSError | Malformed]
+):
     if _bytes(source):
         return step(_read_bytes)
     if _text(source):

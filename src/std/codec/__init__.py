@@ -15,7 +15,7 @@ from std.result import Err, Ok, Result
 from std.schema import Malformed
 lazy from std import _decode
 lazy from std.codec._model import rendered, typed_value
-lazy from std.stream import PipelineStep, step
+lazy from std.stream import Pipeline, step
 
 type Recoverable[T] = _decode.Recoverable[T]
 type JsonValue = _values.JsonValue
@@ -33,10 +33,9 @@ class Codec[Wire, T](Protocol):
 @stateful
 class _Validator[T]:
     schema: TypeForm[T]
-    origin: str = "data"
 
     def __call__(self, value: object, /) -> Result[T, Malformed]:
-        return typed_value(value, target=self.schema, origin=self.origin)
+        return typed_value(value, target=self.schema, origin="data")
 
 
 @final
@@ -47,9 +46,13 @@ class Document[T, V]:
     preserve_type: bool
 
     def parse(self, text: str, /) -> Result[T, Malformed]:
-        return self.syntax.parse(text) >> _Validator(
-            schema=self.schema, origin=self.syntax.name
-        )
+        match self.syntax.parse(text):
+            case Ok(value):
+                return typed_value(
+                    value, target=self.schema, origin=self.syntax.name
+                )
+            case failure:
+                return Err(failure.error)
 
     def render(self, value: T, /) -> Result[str, Malformed]:
         return rendered(
@@ -112,26 +115,22 @@ def _is_codec[Wire, T](
 
 
 @overload
-def decode[T](
-    source: TypeForm[T], /
-) -> PipelineStep[object, Result[T, Malformed]]: ...
+def decode[T](source: TypeForm[T], /) -> Pipeline[object, T, Malformed]: ...
 
 
 @overload
 def decode[Wire, T](
     source: Codec[Wire, T], /
-) -> PipelineStep[Wire, Result[T, Malformed]]: ...
+) -> Pipeline[Wire, T, Malformed]: ...
 
 
 def decode[Wire, T](
     source: TypeForm[T] | Codec[Wire, T], /
-) -> PipelineStep[Wire, Result[T, Malformed]]:
+) -> Pipeline[Wire, T, Malformed]:
     if _is_codec(source):
         return step(source.parse)
     return step(_Validator(schema=source))
 
 
-def encode[Wire, T](
-    target: Codec[Wire, T], /
-) -> PipelineStep[T, Result[Wire, Malformed]]:
+def encode[Wire, T](target: Codec[Wire, T], /) -> Pipeline[T, Wire, Malformed]:
     return step(target.render)

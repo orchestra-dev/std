@@ -32,7 +32,8 @@ parse_step: Final = step(parse)
 
 def test_operator_aware_start() -> None:
     rows = ("4", "7")
-    assert parse_step("7") == Ok(7)
+    assert not callable(parse_step)
+    _ = assert_type(parse_step, Pipeline[str, int, ValueError])
     assert (
         ("17" >> parse_step > run)
         == ("17" >> pipe >> parse_step > run)
@@ -270,12 +271,12 @@ def test_type_checker_rejects_invalid_pipelines(tmp_path: Path) -> None:
     )
     assert isinstance(checked.stdout, str)
     assert checked.stdout.count('cannot be assigned to parameter "argv"') == 5
-    assert checked.stdout.count("is not callable") == 2
+    assert checked.stdout.count("is not callable") == 6
     assert checked.stdout.count('cannot be assigned to parameter "writer"') == 2
     assert checked.stdout.count('No overloads for "__call__"') == 4
     assert checked.stdout.count('No overloads for "__getitem__"') == 6
-    assert checked.stdout.count('Operator ">" not supported') == 9
-    assert checked.stdout.count('Operator ">>" not supported') == 41
+    assert checked.stdout.count('Operator ">" not supported') == 10
+    assert checked.stdout.count('Operator ">>" not supported') == 42
     assert checked.stdout.count('No overloads for "read"') == 2
     assert checked.stdout.count('No overloads for "write"') == 1
     assert 'in function "encode"' in checked.stdout
@@ -325,6 +326,20 @@ def test_collection_step_keeps_required_services() -> None:
     )
 
 
+def test_results_load_the_effect_runtime_on_first_shift() -> None:
+    script = (
+        "import sys\n"
+        "from std.result import Ok\n"
+        "cached = Ok('1')\n"
+        "assert 'std.effect' not in sys.modules\n"
+        "plan = cached >> int\n"
+        "assert 'std.stream' not in sys.modules\n"
+        "from std.effect import Effect\n"
+        "assert isinstance(plan, Effect)\n"
+    )
+    assert (command_status((executable, "-c", script)) > run) == Ok(0)
+
+
 def test_collections_load_the_stream_runtime_on_first_shift() -> None:
     script = (
         "import sys\n"
@@ -337,3 +352,24 @@ def test_collections_load_the_stream_runtime_on_first_shift() -> None:
         "assert isinstance(plan, Stream)\n"
     )
     assert (command_status((executable, "-c", script)) > run) == Ok(0)
+
+
+def test_regrouping_a_writer_keeps_its_input_and_destination(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "digits"
+    save = write(bytes, mode="replace")
+    encoded = encoded_digit >> save
+    _ = assert_type(encoded, PipelineWriter[int, Path, OSError])
+    source = Ok(7)
+    inline = source >> encoded_digit >> save >> target
+    named = source >> encoded >> target
+    bound = source >> (encoded_digit >> (save >> target))
+    _ = assert_type(inline, Effect[None, OSError])
+    _ = assert_type(named, Effect[None, OSError])
+    _ = assert_type(bound, Effect[None, OSError])
+    for work in (inline, named, bound):
+        assert not target.exists()
+        assert (work > run) == Ok(None)
+        assert target.read_bytes() == b"7"
+        target.unlink()

@@ -47,7 +47,7 @@ reason = "shell-effect: this is the implementation of incremental fold. The accu
 path = "src/std/*.py"
 rule = "unused"
 names = ["Reflected.__rxor__", "_shift_items"]
-reason = "interpreter-only: Python dispatches ^ to the consumer's reflected operator. Singledispatch invokes _shift_items for ordered collections."
+reason = "interpreter-only: Python dispatches ^ to the consumer's reflected operator. Singledispatch invokes _shift_items for ordered collections and results."
 
 [[exception]]
 path = "src/std/[_t][se][cs][ot]*.py"
@@ -78,7 +78,7 @@ reason = "shell-effect: the tracer reports exceptions from caller-supplied expor
 [[exception]]
 path = "src/std/**/__init__.py"
 rule = "RUF067"
-reason = "interpreter-only: The codec initializer defines the pipeline steps and loads the record backend lazily so importing either format for its field annotations needs only core std. The std package initializer installs the lazy collection operator before collection classes bind it."
+reason = "interpreter-only: The codec initializer defines the pipeline steps and loads the record backend lazily so importing either format for its field annotations needs only core std. The std package initializer installs the lazy shift operator before collections and results bind it."
 
 [[exception]]
 path = "src/std/effect.py"

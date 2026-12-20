@@ -184,23 +184,25 @@ def value[T](decoded: Result[T, Malformed]) -> T:
 
 def test_toml_requires_the_declared_field_type() -> None:
     assert (
-        Ok("enabled = true") >> decode(Toml) >> decode(dict[str, bool])
+        "enabled = true" >> decode(Toml) >> decode(dict[str, bool]) > run
     ) == Ok(FrozenOrderedDict.of({"enabled": True}))
     assert message(
-        Ok('enabled = "true"') >> decode(Toml) >> decode(dict[str, bool])
+        'enabled = "true"' >> decode(Toml) >> decode(dict[str, bool]) > run
     ) == ("Invalid data for dict: enabled: expected a valid boolean")
 
 
 def test_toml_syntax_error_reports_location_without_content() -> None:
-    found = message(decode(Toml)("private_value = 1\nprivate_value = 2\n"))
+    found = message(
+        "private_value = 1\nprivate_value = 2\n" >> decode(Toml) > run
+    )
     assert found == "Invalid TOML at line 2, column 18"
 
 
 def test_toml_keeps_infinity_and_dates() -> None:
-    assert decode(Toml)("limit = inf") == Ok(
+    assert ("limit = inf" >> decode(Toml) > run) == Ok(
         FrozenOrderedDict.of({"limit": inf})
     )
-    assert decode(Toml)("on = 2026-12-11") == Ok(
+    assert ("on = 2026-12-11" >> decode(Toml) > run) == Ok(
         FrozenOrderedDict.of({"on": date(2026, 12, 11)})
     )
 
@@ -213,19 +215,23 @@ def test_a_schema_that_allows_untyped_values_is_refused(
 ) -> None:
     name = getattr(schema, "__name__", "")
     refusal = f"The schema for {name} allows untyped values"
-    assert message(decode(Json(schema))(TABLE)) == refusal
-    assert message(decode(schema)(FrozenOrderedDict[str, int]())) == refusal
+    assert message(TABLE >> decode(Json(schema)) > run) == refusal
+    assert (
+        message(Ok(FrozenOrderedDict[str, int]()) >> decode(schema) > run)
+        == refusal
+    )
 
 
 def test_a_schema_typing_its_added_fields_is_accepted() -> None:
-    assert decode(Json(Counted))('{"a": 1, "b": 2}') == Ok(
+    assert ('{"a": 1, "b": 2}' >> decode(Json(Counted)) > run) == Ok(
         FrozenOrderedDict.of({"a": 1, "b": 2})
     )
 
 
 def test_a_schema_that_does_not_compile_is_malformed() -> None:
     assert message(
-        decode(list[Annotated[Left | Right, Field(discriminator="kind")]])(1)
+        1 >> decode(list[Annotated[Left | Right, Field(discriminator="kind")]])
+        > run
     ).startswith("The schema for list doesn't compile: ")
 
 
@@ -240,7 +246,7 @@ def test_a_schema_that_does_not_compile_is_malformed() -> None:
 def test_a_schema_that_fails_to_build_is_malformed(
     schema: TypeForm[object],
 ) -> None:
-    assert message(decode(schema)("abc")).startswith("The schema for ")
+    assert message("abc" >> decode(schema) > run).startswith("The schema for ")
 
 
 @pytest.mark.parametrize(
@@ -255,8 +261,8 @@ def test_a_schema_that_fails_to_build_is_malformed(
 def test_a_literal_accepts_its_exact_value(
     text: str, schema: TypeForm[object], expected: object
 ) -> None:
-    assert decode(Json(schema))(text) == Ok(expected)
-    assert decode(schema)(expected) == Ok(expected)
+    assert (text >> decode(Json(schema)) > run) == Ok(expected)
+    assert (Ok(expected) >> decode(schema) > run) == Ok(expected)
 
 
 @pytest.mark.parametrize(
@@ -273,58 +279,63 @@ def test_a_literal_accepts_its_exact_value(
 def test_a_literal_refuses_an_equal_value_of_another_type(
     text: str, data: object, schema: TypeForm[object]
 ) -> None:
-    assert message(Ok(text) >> decode(Json) >> decode(schema)).startswith(
+    assert message(text >> decode(Json) >> decode(schema) > run).startswith(
         "Invalid data for "
     )
-    assert message(decode(schema)(data)).startswith("Invalid data for ")
+    assert message(Ok(data) >> decode(schema) > run).startswith(
+        "Invalid data for "
+    )
 
 
 @pytest.mark.parametrize("schema", FrozenList((Literal[1, 2, "a"],)))
 def test_a_literal_refusal_lists_every_member(schema: TypeForm[object]) -> None:
-    assert message(Ok("2.0") >> decode(Json) >> decode(schema)) == (
+    assert message("2.0" >> decode(Json) >> decode(schema) > run) == (
         "Invalid data for Literal: expected 1, 2 or 'a'"
     )
 
 
 def test_a_literal_alias_used_in_two_fields_decodes() -> None:
-    decoded = decode(Json(Levels))('{"default":"low","overrides":{"k":"high"}}')
+    decoded = (
+        '{"default":"low","overrides":{"k":"high"}}' >> decode(Json(Levels))
+        > run
+    )
     assert decoded == Ok({"default": "low", "overrides": {"k": "high"}})
 
 
 def test_a_frozen_record_of_literal_aliases_round_trips() -> None:
     choices = Choices(levels=FrozenList(("high", "low")))
     restored = value(
-        Ok(choices) >> encode(Json(Choices)) >> decode(Json(Choices))
+        choices >> encode(Json(Choices)) >> decode(Json(Choices)) > run
     )
     assert restored.levels == choices.levels
 
 
 def test_a_literal_field_refuses_a_float_from_toml() -> None:
-    assert message(Ok("two = 2.0") >> decode(Toml) >> decode(Two)) == (
+    assert message("two = 2.0" >> decode(Toml) >> decode(Two) > run) == (
         "Invalid data for Two: two: expected 2"
     )
-    assert value(Ok("two = 2") >> decode(Toml) >> decode(Two)).two == 2
+    assert value("two = 2" >> decode(Toml) >> decode(Two) > run).two == 2
 
 
 def test_a_list_of_literals_refuses_a_float_member() -> None:
-    assert message(Ok('{"twos": [2.0]}') >> decode(Json) >> decode(Twos)) == (
+    assert message('{"twos": [2.0]}' >> decode(Json) >> decode(Twos) > run) == (
         "Invalid data for Twos: twos[0]: expected 2"
     )
-    assert value(Ok('{"twos": [2]}') >> decode(Json) >> decode(Twos)).twos == (
-        FrozenList((2,))
-    )
+    assert value(
+        '{"twos": [2]}' >> decode(Json) >> decode(Twos) > run
+    ).twos == (FrozenList((2,)))
 
 
 @pytest.mark.parametrize("token", FrozenList(("NaN", "Infinity", "-Infinity")))
 def test_json_rejects_non_json_number_literals(token: str) -> None:
-    assert message(decode(Json(list[float]))(f"[{token}]")) == (
+    assert message(f"[{token}]" >> decode(Json(list[float])) > run) == (
         "Invalid JSON number literal"
     )
 
 
 def test_json_keeps_non_json_number_literals_inside_strings() -> None:
     source = r'["NaN \"Infinity\"", "-Infinity"]'
-    assert value(decode(Json(list[str]))(source)) == [
+    assert value(source >> decode(Json(list[str])) > run) == [
         'NaN "Infinity"',
         "-Infinity",
     ]
@@ -332,34 +343,35 @@ def test_json_keeps_non_json_number_literals_inside_strings() -> None:
 
 def test_json_decodes_strictly_into_any_json_value() -> None:
     assert (
-        Ok(TABLE) >> decode(Json) >> decode(dict[str, JsonValue])
+        TABLE >> decode(Json) >> decode(dict[str, JsonValue]) > run
     ) == A_IS_ONE
     assert message(
-        Ok('{"a": "1"}') >> decode(Json) >> decode(dict[str, int])
+        '{"a": "1"}' >> decode(Json) >> decode(dict[str, int]) > run
     ) == ("Invalid data for dict: a: expected a valid integer")
 
 
 def test_a_refusal_names_each_path_and_kind() -> None:
     assert message(
-        Ok('{"a": "1", "b": "2"}') >> decode(Json) >> decode(Pair)
+        '{"a": "1", "b": "2"}' >> decode(Json) >> decode(Pair) > run
     ) == (
         "Invalid data for Pair: a: expected a valid integer;"
         " b: expected a valid integer"
     )
-    assert message(decode(Pair)(1)) == (
+    assert message(1 >> decode(Pair) > run) == (
         "Invalid data for Pair: expected an object"
     )
 
 
 def test_a_refusal_names_a_wrong_type_by_its_full_path() -> None:
     (only,) = value(
-        Ok('[[fault]]\ncase = "a"') >> decode(Toml) >> decode(Faults)
+        '[[fault]]\ncase = "a"' >> decode(Toml) >> decode(Faults) > run
     ).fault
     assert only.case == "a"
     assert message(
-        Ok('[[fault]]\ncase = "a"\n[[fault]]\ncase = 3\nextra = 1')
+        '[[fault]]\ncase = "a"\n[[fault]]\ncase = 3\nextra = 1'
         >> decode(Toml)
         >> decode(Faults)
+        > run
     ) == (
         "Invalid data for Faults: fault[1].case: expected a valid string;"
         " fault[1].extra: unknown field"
@@ -367,18 +379,18 @@ def test_a_refusal_names_a_wrong_type_by_its_full_path() -> None:
 
 
 def test_a_missing_field_reads_missing() -> None:
-    assert message(Ok(TABLE) >> decode(Json) >> decode(Pair)) == (
+    assert message(TABLE >> decode(Json) >> decode(Pair) > run) == (
         "Invalid data for Pair: b: missing"
     )
 
 
 def test_a_renamed_field_is_named_by_its_wire_key() -> None:
     assert (
-        value(Ok('{"wire-key": 1}') >> decode(Json) >> decode(Renamed)).wire
+        value('{"wire-key": 1}' >> decode(Json) >> decode(Renamed) > run).wire
         == 1
     )
     assert message(
-        Ok('{"wire-key": "1"}') >> decode(Json) >> decode(Renamed)
+        '{"wire-key": "1"}' >> decode(Json) >> decode(Renamed) > run
     ) == ("Invalid data for Renamed: wire-key: expected a valid integer")
 
 
@@ -388,14 +400,14 @@ def test_a_renamed_field_is_named_by_its_wire_key() -> None:
 def test_an_annotated_schema_is_named_by_its_underlying_type(
     schema: TypeForm[Pair],
 ) -> None:
-    assert message(Ok(TABLE) >> decode(Json) >> decode(schema)) == (
+    assert message(TABLE >> decode(Json) >> decode(schema) > run) == (
         "Invalid data for Pair: b: missing"
     )
 
 
 def test_a_refusal_lists_ten_errors_and_counts_the_rest() -> None:
     found = message(
-        Ok(f'[{'"a", ' * 11}"a"]') >> decode(Json) >> decode(list[int])
+        f'[{'"a", ' * 11}"a"]' >> decode(Json) >> decode(list[int]) > run
     )
     listed = "; ".join(
         f"[{index}]: expected a valid integer" for index in range(10)
@@ -410,19 +422,21 @@ def surrounded(text: str) -> str:
 @given(strategies.text(alphabet="xyz", min_size=1).map(surrounded))
 def test_a_refusal_quotes_no_value_from_the_input(text: str) -> None:
     refusal = message(
-        decode(Faults)({
+        Ok({
             "fault": [{"case": 1}, {"case": text, text: text}],
             "a": text,
         })
+        >> decode(Faults)
+        > run
     )
     assert text not in refusal.replace(f"fault[1].{text}: unknown field", "")
 
 
 def test_a_recoverable_field_reads_as_none_when_invalid() -> None:
-    assert decode(Toml(Entry))('path = 1\nnames = ["a"]\nother = 2') == Ok(
-        FrozenOrderedDict.of({"path": None, "names": ["a"], "other": 2})
-    )
-    assert decode(Toml(Entry))('path = "a.py"') == Ok(
+    assert (
+        'path = 1\nnames = ["a"]\nother = 2' >> decode(Toml(Entry)) > run
+    ) == Ok(FrozenOrderedDict.of({"path": None, "names": ["a"], "other": 2}))
+    assert ('path = "a.py"' >> decode(Toml(Entry)) > run) == Ok(
         FrozenOrderedDict.of({"path": "a.py"})
     )
 
@@ -435,7 +449,7 @@ def test_a_malformed_value_names_its_origin() -> None:
 
 def test_a_record_rejects_an_undeclared_key() -> None:
     assert message(
-        Ok('{"name": "a", "extra": 1}') >> decode(Json) >> decode(Owner)
+        '{"name": "a", "extra": 1}' >> decode(Json) >> decode(Owner) > run
     ) == ("Invalid data for Owner: extra: unknown field")
 
 
@@ -453,21 +467,21 @@ def test_a_report_reads_only_its_declared_fields() -> None:
         owner: Owner
 
     report = '{"main-finding": {"rule_id": "a", "line": 3}, "owner": {"name": "b"}, "version": 1}'
-    read = raised(Ok(report) >> decode(Json) >> decode(Report))
+    read = raised(Ok(report) >> decode(Json) >> decode(Report) > run)
     assert (read.main_finding.rule_id, read.owner) == ("a", Owner(name="b"))
     assert not hasattr(read, "version")
     assert not hasattr(read.main_finding, "line")
     bad_fields = (
         '{"main-finding": {"rule_id": 3}, "owner": {"name": "b", "typo": 1}}'
     )
-    assert message(Ok(bad_fields) >> decode(Json) >> decode(Report)) == (
+    assert message(bad_fields >> decode(Json) >> decode(Report) > run) == (
         "Invalid data for Report: main-finding.rule_id: expected a valid string"
         "; owner.typo: unknown field"
     )
 
 
 def test_a_record_accepts_its_declared_keys() -> None:
-    assert decode(Json(Owner))('{"name": "a"}') == Ok(Owner(name="a"))
+    assert ('{"name": "a"}' >> decode(Json(Owner)) > run) == Ok(Owner(name="a"))
 
 
 BUILT: Final = datetime(2026, 12, 11, 9, 30, tzinfo=UTC)
@@ -476,17 +490,19 @@ BUILT: Final = datetime(2026, 12, 11, 9, 30, tzinfo=UTC)
 def test_json_toml_and_a_mapping_decode_the_same_record() -> None:
     expected = Ok(Tool(version=1, owner=Owner(name="a"), built=BUILT))
     assert (
-        decode(Json(Tool))(
-            '{"version": 1, "owner": {"name": "a"}, "built": "2026-12-11T09:30Z"}'
-        )
+        '{"version": 1, "owner": {"name": "a"}, "built": "2026-12-11T09:30Z"}'
+        >> decode(Json(Tool))
+        > run
     ) == expected
     assert (
-        decode(Toml(Tool))(
-            'version = 1\nowner = { name = "a" }\nbuilt = 2026-12-11T09:30:00Z'
-        )
+        'version = 1\nowner = { name = "a" }\nbuilt = 2026-12-11T09:30:00Z'
+        >> decode(Toml(Tool))
+        > run
     ) == expected
     tool = value(
-        decode(Tool)({"version": 1, "owner": {"name": "a"}, "built": BUILT})
+        Ok({"version": 1, "owner": {"name": "a"}, "built": BUILT})
+        >> decode(Tool)
+        > run
     )
     assert Ok(tool) == expected
     assert (tool.version, tool.owner.name, tool.built) == (1, "a", BUILT)
@@ -494,24 +510,28 @@ def test_json_toml_and_a_mapping_decode_the_same_record() -> None:
 
 def test_a_mapping_decodes_into_a_record_strictly() -> None:
     assert message(
-        decode(Tool)({"version": "1", "owner": {"name": "a"}, "built": BUILT})
+        Ok({"version": "1", "owner": {"name": "a"}, "built": BUILT})
+        >> decode(Tool)
+        > run
     ) == ("Invalid data for Tool: version: expected a valid integer")
 
 
 def test_data_that_does_not_serialise_is_malformed() -> None:
-    assert message(decode(dict[str, int])({"a": object()})) == (
+    assert message(Ok({"a": object()}) >> decode(dict[str, int]) > run) == (
         "Invalid data for dict: a: expected a valid integer"
     )
 
 
 def test_a_frozen_mapping_validates_as_a_mapping() -> None:
-    assert decode(Mapping[str, int])(FrozenOrderedDict.of({"a": 1})) == A_IS_ONE
+    assert (
+        Ok(FrozenOrderedDict.of({"a": 1})) >> decode(Mapping[str, int]) > run
+    ) == A_IS_ONE
 
 
 def test_a_frozen_list_field_decodes_from_toml_and_json() -> None:
     expected = Ok(Scores(points=FrozenList((1, 2))))
-    from_toml = decode(Toml(Scores))("points = [1, 2]")
-    from_json = decode(Json(Scores))('{"points": [1, 2]}')
+    from_toml = "points = [1, 2]" >> decode(Toml(Scores)) > run
+    from_json = '{"points": [1, 2]}' >> decode(Json(Scores)) > run
     assert (from_toml, from_json) == (expected, expected)
     assert (
         type(value(from_toml).points)
@@ -524,8 +544,8 @@ def test_json_bytes_decode_as_their_text() -> None:
     text = '{"name": "å"}'
     expected = Ok(Owner(name="å"))
     assert (
-        (Ok(text) >> encode(Utf8) >> decode(Utf8) >> decode(Json(Owner)))
-        == decode(Json(Owner))(text)
+        (text >> encode(Utf8) >> decode(Utf8) >> decode(Json(Owner)) > run)
+        == (text >> decode(Json(Owner)) > run)
         == expected
     )
 
@@ -545,15 +565,15 @@ def test_json_bytes_decode_as_their_text() -> None:
 )
 def test_json_bytes_keep_text_diagnostics(text: str, refusal: str) -> None:
     assert (
-        message(Ok(text) >> encode(Utf8) >> decode(Utf8) >> decode(Json(int)))
-        == message(decode(Json(int))(text))
+        message(text >> encode(Utf8) >> decode(Utf8) >> decode(Json(int)) > run)
+        == message(text >> decode(Json(int)) > run)
         == refusal
     )
 
 
 def test_json_bytes_report_invalid_utf8_before_json_or_schema_errors() -> None:
     source = b'[NaN, "\xc3\xa5\xff"]'
-    found = Ok(source) >> decode(Utf8) >> decode(Json(object))
+    found = source >> decode(Utf8) >> decode(Json(object)) > run
     assert isinstance(found, Err)
     assert found.error.at("tool stdout").message == (
         "tool stdout: Invalid UTF-8 at byte 9"
@@ -563,23 +583,26 @@ def test_json_bytes_report_invalid_utf8_before_json_or_schema_errors() -> None:
 def test_toml_bytes_decode_as_their_text() -> None:
     text = '[[fault]]\ncase = "\u00e5"'
     assert (
-        Ok(text) >> encode(Utf8) >> decode(Utf8) >> decode(Toml(Faults))
-    ) == decode(Toml(Faults))(text)
+        text >> encode(Utf8) >> decode(Utf8) >> decode(Toml(Faults)) > run
+    ) == (text >> decode(Toml(Faults)) > run)
 
 
 def test_toml_bytes_that_are_not_utf8_name_the_byte_only() -> None:
     assert message(
-        Ok(b'case = "\xff\xfe"') >> decode(Utf8) >> decode(Toml(Fault))
+        b'case = "\xff\xfe"' >> decode(Utf8) >> decode(Toml(Fault)) > run
     ) == ("Invalid UTF-8 at byte 8")
 
 
 def test_a_constrained_core_record_decodes_by_its_wire_keys() -> None:
-    assert decode(Toml(Case))('kind-name = "ab"') == Ok(Case(kind_name="ab"))
+    assert ('kind-name = "ab"' >> decode(Toml(Case)) > run) == Ok(
+        Case(kind_name="ab")
+    )
 
 
 def test_a_constraint_accepts_the_values_at_its_bounds() -> None:
     decoded = value(
-        decode(Toml(Case))('kind-name = "abc"\nhits = [1, 2]\nlevel = 9')
+        'kind-name = "abc"\nhits = [1, 2]\nlevel = 9' >> decode(Toml(Case))
+        > run
     )
     assert (decoded.kind_name, decoded.hits, decoded.level) == (
         "abc",
@@ -589,9 +612,9 @@ def test_a_constraint_accepts_the_values_at_its_bounds() -> None:
 
 
 def test_a_renamed_record_refuses_its_python_names() -> None:
-    assert message(Ok('kind_name = "ab"') >> decode(Toml) >> decode(Case)) == (
-        "Invalid data for Case: kind-name: missing; kind_name: unknown field"
-    )
+    assert message(
+        'kind_name = "ab"' >> decode(Toml) >> decode(Case) > run
+    ) == ("Invalid data for Case: kind-name: missing; kind_name: unknown field")
 
 
 @pytest.mark.parametrize(
@@ -626,7 +649,7 @@ def test_a_renamed_record_refuses_its_python_names() -> None:
 def test_a_constraint_refuses_a_value_outside_it(
     text: str, refused: str
 ) -> None:
-    assert message(Ok(text) >> decode(Toml) >> decode(Case)) == (
+    assert message(text >> decode(Toml) >> decode(Case) > run) == (
         f"Invalid data for Case: {refused}"
     )
 
@@ -659,12 +682,14 @@ def test_repeated_lengths_keep_both_stricter_bounds(
         text: Annotated[str, first, second]
         items: Annotated[FrozenList[int], first, second]
 
-    assert decode(Json(Bounded))('{"text":"ab","items":[1,2,3]}') == Ok(
-        Bounded(text="ab", items=FrozenList((1, 2, 3)))
-    )
-    assert isinstance(decode(Json(Bounded))('{"text":"a","items":[1,2]}'), Err)
+    assert (
+        '{"text":"ab","items":[1,2,3]}' >> decode(Json(Bounded)) > run
+    ) == Ok(Bounded(text="ab", items=FrozenList((1, 2, 3))))
     assert isinstance(
-        decode(Json(Bounded))('{"text":"ab","items":[1,2,3,4]}'),
+        ('{"text":"a","items":[1,2]}' >> decode(Json(Bounded)) > run), Err
+    )
+    assert isinstance(
+        ('{"text":"ab","items":[1,2,3,4]}' >> decode(Json(Bounded)) > run),
         Err,
     )
 
@@ -675,8 +700,8 @@ def test_contradictory_lengths_admit_no_value() -> None:
     class Bounded:
         text: Annotated[str, Length(least=2), Length(most=1)]
 
-    assert isinstance(decode(Json(Bounded))('{"text":"a"}'), Err)
-    assert isinstance(decode(Json(Bounded))('{"text":"ab"}'), Err)
+    assert isinstance(('{"text":"a"}' >> decode(Json(Bounded)) > run), Err)
+    assert isinstance(('{"text":"ab"}' >> decode(Json(Bounded)) > run), Err)
 
 
 def test_a_range_leaves_out_the_bound_it_does_not_set() -> None:
@@ -717,7 +742,7 @@ def test_a_constraint_on_a_type_it_cannot_bound_is_malformed() -> None:
     class Miscounted:
         count: Annotated[int, Length(most=1)]
 
-    assert message(decode(Json(Miscounted))('{"count": 1}')).startswith(
+    assert message('{"count": 1}' >> decode(Json(Miscounted)) > run).startswith(
         "The schema for Miscounted doesn't compile: "
     )
 
@@ -729,11 +754,11 @@ def test_a_record_refuses_an_undeclared_key_under_its_wire_keys() -> None:
     class Renamed:
         kind_name: str
 
-    assert (Ok('{"kind-name": "a"}') >> decode(Json) >> decode(Renamed)) == Ok(
-        Renamed(kind_name="a")
-    )
+    assert (
+        '{"kind-name": "a"}' >> decode(Json) >> decode(Renamed) > run
+    ) == Ok(Renamed(kind_name="a"))
     extra = '{"kind-name": "a", "extra": 1}'
-    assert message(Ok(extra) >> decode(Json) >> decode(Renamed)) == (
+    assert message(extra >> decode(Json) >> decode(Renamed) > run) == (
         "Invalid data for Renamed: extra: unknown field"
     )
 
@@ -756,7 +781,7 @@ def test_a_renaming_map_renames_only_the_fields_it_lists() -> None:
         kind_name: str
         level: int
 
-    assert decode(Json(Listed))('{"kind": "a", "level": 1}') == Ok(
+    assert ('{"kind": "a", "level": 1}' >> decode(Json(Listed)) > run) == Ok(
         Listed(kind_name="a", level=1)
     )
 
@@ -769,7 +794,8 @@ CORE: Final = (
 DECODING: Final = (
     "try:\n"
     "    from std.codec import decode\n"
-    "    decode(int)(1)\n"
+    "    from std.runtime import run\n"
+    "    1 >> decode(int) > run\n"
     "except ImportError:\n"
     "    sys.exit(0)\n"
     "sys.exit(1)\n"
@@ -798,9 +824,10 @@ FIELD_DECLARATIONS: Final = (
     "document = decode(Json(Entry))\n"
     "pipeline = decode(Json) >> validation >> encode(Toml(Entry))\n"
     "from std.result import Ok\n"
+    "from std.runtime import run\n"
     "data = Ok({'x': 1})\n"
-    "assert data >> encode(Json) >> decode(Json) == data\n"
-    "assert data >> encode(Toml) >> decode(Toml) == data\n"
+    "assert (data >> encode(Json) >> decode(Json) > run) == data\n"
+    "assert (data >> encode(Toml) >> decode(Toml) > run) == data\n"
     "assert get_type_hints(Entry, include_extras=True)['edit'] == json.Text[Edit]\n"
     "assert get_type_hints(TomlEntry, include_extras=True)['edit'] == toml.Text[Edit]\n"
     "assert get_type_hints(Edit, include_extras=True)['source'] == TextForm[Reference]\n"
@@ -814,63 +841,67 @@ def test_codec_field_declarations_work_with_only_core_std() -> None:
 
 @given(TREES)
 def test_a_record_encoded_as_toml_decodes_back_equal(tree: Tree) -> None:
-    text = value(encode(Toml(Tree))(tree))
-    assert decode(Toml(Tree))(text) == Ok(tree)
-    assert encode(Toml(Tree))(tree) == Ok(text)
+    text = value(tree >> encode(Toml(Tree)) > run)
+    assert (text >> decode(Toml(Tree)) > run) == Ok(tree)
+    assert (tree >> encode(Toml(Tree)) > run) == Ok(text)
 
 
 @given(TREES)
 def test_a_record_encoded_as_json_decodes_back_equal(tree: Tree) -> None:
-    text = value(encode(Json(Tree))(tree))
-    assert decode(Json(Tree))(text) == Ok(tree)
-    assert encode(Json(Tree))(tree) == Ok(text)
+    text = value(tree >> encode(Json(Tree)) > run)
+    assert (text >> decode(Json(Tree)) > run) == Ok(tree)
+    assert (tree >> encode(Json(Tree)) > run) == Ok(text)
 
 
 ORDERED: Final = FrozenOrderedDict.of({"b": 1, "a": 2})
 
 
 def test_a_mapping_is_encoded_in_insertion_order() -> None:
-    assert encode(Toml)(ORDERED) == Ok("b = 1\na = 2\n")
-    assert encode(Json)(ORDERED) == Ok('{"b":1,"a":2}')
+    assert (Ok(ORDERED) >> encode(Toml) > run) == Ok("b = 1\na = 2\n")
+    assert (Ok(ORDERED) >> encode(Json) > run) == Ok('{"b":1,"a":2}')
 
 
 def test_a_none_field_is_left_out_of_toml_and_null_in_json() -> None:
     tree = Tree(name="t", level=1.5, leaves=FrozenList(), counts=ORDERED)
-    assert encode(Toml(Tree))(tree) == Ok(
+    assert (tree >> encode(Toml(Tree)) > run) == Ok(
         'name = "t"\nlevel = 1.5\nleaves = []\n\n[counts]\nb = 1\na = 2\n'
     )
-    assert encode(Json(Tree))(tree) == Ok(
+    assert (tree >> encode(Json(Tree)) > run) == Ok(
         '{"$type":"Tree","name":"t","level":1.5,"leaves":[],"counts":{"b":1,"a":2},"owner":null,"child":null}'
     )
 
 
 def test_a_renamed_field_is_encoded_under_its_wire_key() -> None:
-    assert encode(Toml(Wired))(Wired(kind_name="a")) == Ok('kind-name = "a"\n')
-    assert encode(Json(Wired))(Wired(kind_name="a")) == Ok(
+    assert (Wired(kind_name="a") >> encode(Toml(Wired)) > run) == Ok(
+        'kind-name = "a"\n'
+    )
+    assert (Wired(kind_name="a") >> encode(Json(Wired)) > run) == Ok(
         '{"$type":"Wired","kind-name":"a"}'
     )
 
 
 def test_a_bare_collection_is_encoded_by_its_given_schema() -> None:
     leaves = FrozenList((Leaf(name="a", count=1),))
-    assert encode(Json(FrozenList[Leaf]))(leaves) == Ok(
+    assert (Ok(leaves) >> encode(Json(FrozenList[Leaf])) > run) == Ok(
         '[{"$type":"Leaf","name":"a","count":1}]'
     )
 
 
 @pytest.mark.parametrize("number", FrozenList((float("nan"), inf, -inf)))
 def test_json_refuses_to_encode_a_non_json_number(number: float) -> None:
-    assert isinstance(encode(Json)({"level": number}), Err)
+    assert isinstance((Ok({"level": number}) >> encode(Json) > run), Err)
 
 
 def test_toml_encodes_infinity() -> None:
-    assert encode(Toml(Measured))(Measured(level=inf)) == Ok("level = inf\n")
+    assert (Measured(level=inf) >> encode(Toml(Measured)) > run) == Ok(
+        "level = inf\n"
+    )
 
 
 def test_toml_refuses_a_list_at_the_top_level() -> None:
-    assert message(encode(Toml(FrozenList[int]))(FrozenList((1,)))) == (
-        "Invalid TOML value in FrozenList"
-    )
+    assert message(
+        Ok(FrozenList((1,))) >> encode(Toml(FrozenList[int])) > run
+    ) == ("Invalid TOML value in FrozenList")
 
 
 @pytest.mark.parametrize(
@@ -886,7 +917,7 @@ def test_toml_refuses_a_list_at_the_top_level() -> None:
 def test_toml_refuses_what_it_cannot_write(
     contents: object, schema: TypeForm[object]
 ) -> None:
-    assert message(encode(Toml(schema))(contents)) == (
+    assert message(Ok(contents) >> encode(Toml(schema)) > run) == (
         "Invalid TOML value in FrozenOrderedDict"
     )
 
@@ -897,18 +928,19 @@ def test_a_value_unlike_its_schema_is_not_encoded(
 ) -> None:
     wrong = FrozenOrderedDict.of({"a": 1})
     assert (
-        message(encode(Json(schema))(wrong))
+        message(Ok(wrong) >> encode(Json(schema)) > run)
         == "Invalid data for FrozenOrderedDict"
     )
-    assert message(encode(Toml(schema))(wrong)) == (
+    assert message(Ok(wrong) >> encode(Toml(schema)) > run) == (
         "Invalid data for FrozenOrderedDict"
     )
 
 
 def test_a_value_of_an_untyped_schema_is_not_encoded() -> None:
-    assert message(encode(Json(dict[str, object]))({"a": 1})) == (
+    data = Ok[dict[str, object]]({"a": 1})
+    assert message(data >> encode(Json(dict[str, object])) > run) == (
         "The schema for dict allows untyped values"
     )
-    assert message(encode(Toml(dict[str, object]))({"a": 1})) == (
+    assert message(data >> encode(Toml(dict[str, object])) > run) == (
         "The schema for dict allows untyped values"
     )

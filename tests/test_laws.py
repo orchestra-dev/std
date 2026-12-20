@@ -60,7 +60,7 @@ def observed(found: Carried[object, object]) -> Observed:
         case Effect():
             return run(found)
         case Stream():
-            return run(found ^ collect()) >> single
+            return run((found ^ collect()) >> single)
         case _:
             return found
 
