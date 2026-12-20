@@ -519,28 +519,59 @@ def _record_union(
         raise _schema_error(error) from error
 
 
-def _candidate(
-    choice: object, *, definitions: Mapping[str, DataclassSchema]
-) -> DataclassSchema | None:
-    match choice:
-        case (object() as labeled, str()):
-            return _candidate(labeled, definitions=definitions)
+def _choice(
+    item: CoreSchema | tuple[CoreSchema, str],
+    *,
+    definitions: Mapping[str, CoreSchema],
+) -> CoreSchema:
+    match item:
+        case (labeled, _):
+            return _choice(labeled, definitions=definitions)
         case {"type": "definition-ref", "schema_ref": str(ref)}:
-            return definitions.get(ref)
-        case {"type": "dataclass"}:
-            return cast("DataclassSchema", choice)
+            return definitions.get(ref, item)
         case _:
-            return None
+            return item
 
 
-def _records(
-    choices: Sequence[object], *, definitions: Mapping[str, DataclassSchema]
-) -> Sequence[DataclassSchema]:
-    return tuple(
-        record
-        for choice in choices
-        if (record := _candidate(choice, definitions=definitions)) is not None
-    )
+def _prefer_text(
+    value: object,
+    handler: ValidatorFunctionWrapHandler,
+    /,
+    *,
+    text: SchemaValidator,
+) -> object:
+    if isinstance(value, str):
+        try:
+            return cast("object", text.validate_python(value, strict=True))
+        except ValidationError:
+            return cast("object", handler(value))
+    return cast("object", handler(value))
+
+
+def _is_text_choice(choice: CoreSchema, /) -> bool:
+    metadata = choice.get("metadata", {})
+    return choice.get("type") == "str" and "std_representation" not in metadata
+
+
+def _temporal_union(
+    node: CoreSchema, *, choices: Sequence[CoreSchema]
+) -> CoreSchema:
+    if not any(
+        choice.get("type") in {"date", "time", "datetime"} for choice in choices
+    ):
+        return node
+    strings = tuple(choice for choice in choices if _is_text_choice(choice))
+    if not strings:
+        return node
+    try:
+        text = SchemaValidator(core_schema.union_schema([*strings]))
+        return core_schema.no_info_wrap_validator_function(
+            partial(_prefer_text, text=text),
+            _without_ref(node),
+            ref=node.get("ref"),
+        )
+    except SchemaError as error:
+        raise _schema_error(error) from error
 
 
 def _mixed_union(
@@ -648,7 +679,7 @@ def _represented(rebuilt: CoreSchema) -> CoreSchema:
 
 
 def _transform_schema(
-    node: CoreSchema, *, definitions: Mapping[str, DataclassSchema]
+    node: CoreSchema, *, definitions: Mapping[str, CoreSchema]
 ) -> CoreSchema:
     ref = node.get("ref")
     match cast("object", node.get("metadata")):
@@ -659,22 +690,33 @@ def _transform_schema(
 
 
 def _transformed_structure(
-    node: CoreSchema, *, definitions: Mapping[str, DataclassSchema]
+    node: CoreSchema, *, definitions: Mapping[str, CoreSchema]
 ) -> CoreSchema:
-    if node.get("type") == "union":
-        choices = cast("Sequence[object]", node.get("choices"))
-        records = _records(choices, definitions=definitions)
-        if records and len(records) == len(choices):
-            return _record_union(node.get("ref"), records)
-        rebuilt = _rebuilt(node, definitions=definitions)
-        if len(records) > 1:
-            return _mixed_schema(rebuilt, records=records)
-        return rebuilt
-    return _represented(_rebuilt(node, definitions=definitions))
+    match node:
+        case {"type": "union", "choices": items}:
+            choices = tuple(
+                _choice(item, definitions=definitions) for item in items
+            )
+        case _:
+            return _represented(_rebuilt(node, definitions=definitions))
+    records = tuple(
+        cast("DataclassSchema", choice)
+        for choice in choices
+        if choice.get("type") == "dataclass"
+    )
+    if records and len(records) == len(choices):
+        return _record_union(node.get("ref"), records)
+    rebuilt = _rebuilt(node, definitions=definitions)
+    union = (
+        _mixed_schema(rebuilt, records=records) if len(records) > 1 else rebuilt
+    )
+    if node.get("mode") == "left_to_right":
+        return union
+    return _temporal_union(union, choices=choices)
 
 
 def _rebuilt(
-    node: CoreSchema, *, definitions: Mapping[str, DataclassSchema]
+    node: CoreSchema, *, definitions: Mapping[str, CoreSchema]
 ) -> CoreSchema:
     fields = cast("Mapping[str, object]", node)
     transform = partial(_transform, definitions=definitions)
@@ -687,7 +729,7 @@ def _rebuilt(
 
 
 def _transform(
-    node: object, *, definitions: Mapping[str, DataclassSchema]
+    node: object, *, definitions: Mapping[str, CoreSchema]
 ) -> object:
     transform = partial(_transform, definitions=definitions)
     if is_core_schema(node):
@@ -700,14 +742,13 @@ def _transform(
     return node
 
 
-def _definitions(schema: CoreSchema, /) -> Mapping[str, DataclassSchema]:
+def _definitions(schema: CoreSchema, /) -> Mapping[str, CoreSchema]:
     match schema:
         case {"type": "definitions", "definitions": definitions}:
             return {
-                ref: cast("DataclassSchema", item)
+                ref: item
                 for item in definitions
                 if (ref := item.get("ref")) is not None
-                and item.get("type") == "dataclass"
             }
         case _:
             return {}

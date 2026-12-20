@@ -1,5 +1,5 @@
 from asyncio import create_subprocess_exec
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 from math import inf
 from sys import executable
 from typing import (
@@ -23,6 +23,7 @@ from std.codec import (
     JsonValue,
     Recoverable,
     Toml,
+    TomlTable,
     TomlValue,
     Utf8,
     decode,
@@ -58,6 +59,21 @@ class Pair(TypedDict, closed=True):
 class Entry(TypedDict, total=False, extra_items=TomlValue):
     path: Recoverable[str]
     names: Recoverable[Sequence[str]]
+
+
+class Release(TypedDict, extra_items=TomlValue):
+    release: str | date
+
+
+type ReleaseDay = date
+type ReleaseName = Annotated[str, Length(least=4)]
+
+
+@final
+@record
+class Milestones:
+    planned: ReleaseDay | ReleaseName
+    shipped: ReleaseName | ReleaseDay
 
 
 @final
@@ -253,6 +269,79 @@ def test_toml_keeps_infinity_and_dates() -> None:
     assert ("on = 2026-12-11" >> decode(Toml) > run) == Ok(
         FrozenOrderedDict.of({"on": date(2026, 12, 11)})
     )
+
+
+@pytest.mark.parametrize(
+    "schema",
+    FrozenList((TomlTable, FrozenOrderedDict[str, TomlValue], Release)),
+)
+@pytest.mark.parametrize("extra", FrozenList(("", "\nother = 2026-11-30")))
+def test_quoted_toml_values_survive_validation_and_rewriting(
+    schema: TypeForm[object], extra: str
+) -> None:
+    text = (
+        'msrv = "1.90"\nrelease = "2026-11-30"'
+        f"{extra}\n[custom]\n"
+        'time = "12:00:01"\nstamp = "2026-11-30T12:00:01Z"'
+    )
+    expected = Toml.parse(text)
+    codec = Toml(schema)
+    parsed = codec.parse(text)
+    assert parsed == expected
+    assert (text >> decode(Toml) >> decode(schema) > run) == expected
+    assert validated(value(expected), schema) == expected
+    rendered = value(codec.render(value(parsed)))
+    assert codec.parse(rendered) == expected
+
+
+def test_unquoted_toml_dates_and_times_keep_their_native_types() -> None:
+    text = (
+        "release = 2026-11-30\nstart = 12:00:01\nstamp = 2026-11-30T12:00:01Z"
+    )
+    codec = Toml(Release)
+    parsed = codec.parse(text)
+    assert parsed == Ok({
+        "release": date(2026, 11, 30),
+        "start": time(12, 0, 1),
+        "stamp": datetime(2026, 11, 30, 12, 0, 1, tzinfo=UTC),
+    })
+    rendered = value(codec.render(value(parsed)))
+    assert codec.parse(rendered) == parsed
+    assert isinstance(codec.parse("release = 42"), Err)
+
+
+def test_strings_win_in_either_temporal_union_order() -> None:
+    day = "2026-11-30"
+    assert Json(Release).parse('{"release": "2026-11-30"}') == Ok({
+        "release": day
+    })
+    assert validated(day, date | str) == Ok(day)
+    assert Json(date | str).parse('"2026-11-30"') == Ok(day)
+    assert validated("1.90", str | datetime) == Ok("1.90")
+    assert validated("12:00:01", time | str) == Ok("12:00:01")
+
+
+def test_temporal_unions_respect_constraints_and_explicit_order() -> None:
+    day = "2026-11-30"
+    parsed = Ok(date(2026, 11, 30))
+    assert validated(day, date) == parsed
+    assert Json(date).parse('"2026-11-30"') == parsed
+    assert validated(day, date | Annotated[str, Length(least=5)]) == Ok(day)
+    assert validated(day, date | Annotated[str, Length(most=3)]) == parsed
+    assert isinstance(
+        validated("invalid", date | Annotated[str, Length(most=3)]), Err
+    )
+    assert (
+        validated(day, Annotated[date | str, Field(union_mode="left_to_right")])
+        == parsed
+    )
+
+
+def test_reused_type_aliases_keep_dates_and_text_distinct() -> None:
+    dates = value(
+        Toml(Milestones).parse('planned = "2026-11-30"\nshipped = "2026-12-01"')
+    )
+    assert (dates.planned, dates.shipped) == ("2026-11-30", "2026-12-01")
 
 
 @pytest.mark.parametrize(

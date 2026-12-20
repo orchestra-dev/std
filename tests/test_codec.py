@@ -114,6 +114,12 @@ def test_generic_embedded_json_uses_the_same_parser() -> None:
     assert ('"[1,2]"' >> decode(Json) > run) == Ok("[1,2]")
 
 
+def test_embedded_json_still_decodes_in_a_temporal_union() -> None:
+    decoder = decode(json.Text[Created] | datetime)
+    assert (Ok('{"id":3}') >> decoder > run) == Ok(Created(id=3))
+    assert isinstance((Ok("wrong") >> decoder > run), Err)
+
+
 def test_standalone_record_identity_is_resolved_in_the_requested_union() -> (
     None
 ):
