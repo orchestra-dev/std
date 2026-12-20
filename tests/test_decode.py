@@ -633,6 +633,7 @@ def test_configured_records_reject_undeclared_keys_by_default() -> None:
 
 def test_a_report_reads_only_its_declared_fields() -> None:
     @final
+    @keyed(camel)
     @record(unknown="ignore")
     class Finding:
         rule_id: str
@@ -644,16 +645,23 @@ def test_a_report_reads_only_its_declared_fields() -> None:
         main_finding: Finding
         owner: Owner
 
-    report = '{"main-finding": {"rule_id": "a", "line": 3}, "owner": {"name": "b"}, "version": 1}'
+    report = '{"main-finding": {"ruleId": "a", "line": 3}, "owner": {"name": "b"}, "version": 1}'
     read = raised(Ok(report) >> decode(Json) >> decode(Report) > run)
     assert (read.main_finding.rule_id, read.owner) == ("a", Owner(name="b"))
     assert not hasattr(read, "version")
     assert not hasattr(read.main_finding, "line")
+    assert (read >> encode(Json(Report, preserve_type=False)) > run) == Ok(
+        '{"main-finding":{"ruleId":"a"},"owner":{"name":"b"}}'
+    )
+    missing = '{"main-finding": {"line": 3}, "owner": {"name": "b"}}'
+    assert message(missing >> decode(Json(Report)) > run) == (
+        "Invalid JSON for Report: main-finding.ruleId: missing"
+    )
     bad_fields = (
-        '{"main-finding": {"rule_id": 3}, "owner": {"name": "b", "typo": 1}}'
+        '{"main-finding": {"ruleId": 3}, "owner": {"name": "b", "typo": 1}}'
     )
     assert message(bad_fields >> decode(Json) >> decode(Report) > run) == (
-        "Invalid data for Report: main-finding.rule_id: expected a valid string"
+        "Invalid data for Report: main-finding.ruleId: expected a valid string"
         "; owner.typo: unknown field"
     )
 
@@ -1002,17 +1010,20 @@ def test_a_constraint_on_a_type_it_cannot_bound_is_malformed() -> None:
     )
 
 
-def test_a_record_refuses_an_undeclared_key_under_its_wire_keys() -> None:
+def test_keyed_preserves_strict_records_in_either_decorator_order() -> None:
     @final
-    @keyed(kebab)
     @record
+    @keyed(kebab)
     class Renamed:
         kind_name: str
 
-    assert (
-        '{"kind-name": "a"}' >> decode(Json) >> decode(Renamed) > run
-    ) == Ok(Renamed(kind_name="a"))
+    valid = '{"kind-name": "a"}'
+    assert (valid >> decode(Json(Wired)) > run) == Ok(Wired(kind_name="a"))
+    assert (valid >> decode(Json(Renamed)) > run) == Ok(Renamed(kind_name="a"))
     extra = '{"kind-name": "a", "extra": 1}'
+    assert message(extra >> decode(Json) >> decode(Wired) > run) == (
+        "Invalid data for Wired: extra: unknown field"
+    )
     assert message(extra >> decode(Json) >> decode(Renamed) > run) == (
         "Invalid data for Renamed: extra: unknown field"
     )
