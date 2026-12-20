@@ -207,8 +207,11 @@ def where_beside(main: int, *, beside: object) -> Place:
     return where(main)
 
 
-def journaled_by_a_worker(call: Call) -> bool:
-    return (call.number, Place.MOVED) in journal_entries(call)
+@effect
+async def journaled_by_a_worker(call: Call) -> Result[bool, Never]:
+    return await sleep(
+        0, Ok((call.number, Place.MOVED) in journal_entries(call))
+    )
 
 
 @do

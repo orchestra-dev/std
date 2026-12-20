@@ -194,7 +194,7 @@ def command[S: str](
     *,
     cwd: Path | None = None,
     env: Mapping[str, str] | None = None,
-    stdin: str | None = None,
+    stdin: bytes | str | None = None,
 ) -> Effect[Finished, CommandFailed | OSError]:
     return executed(argv, cwd=cwd, env=env, stdin=stdin) >> _ok_on_zero
 

@@ -8,4 +8,6 @@ Use `>>` for data flow. Let callers supply the source and destination. Grouping 
 
 Make a scope visible when it changes which work can run again or how long a resource lives. Parentheses configure the operation, brackets select its policy or resource, and the final call supplies the body. Omit the configuration call when there is nothing to configure.
 
+Replace a superseded API in place. Remove the old spelling and update std’s own callers and examples together. Adopters move to the endorsed API when they upgrade. We maintain no compatibility aliases or backport branches.
+
 When proposing a public operation, show a real caller and try composing the existing API first. State the guarantee std supplies and the choice the caller keeps. If composition falls short, show where it fails and test the smallest change that fixes it.
