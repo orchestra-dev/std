@@ -328,10 +328,8 @@ def test_scope_closes_after_success_and_failure(tmp_path: Path) -> None:
 def check_invalid_schedules(report: str) -> None:
     assert '"Schedule[Random]" is not assignable to "Schedule[Never]"' in report
     assert (
-        report.count(
-            'Type "Effect[int, str, Random]" is not assignable to declared type "Effect[int, str, Never]"'
-        )
-        == 2
+        'Type "Effect[int, str, Random]" is not assignable to declared type "Effect[int, str, Never]"'
+        in report
     )
     assert (
         'Method "steps" overrides class "Schedule" in an incompatible manner'

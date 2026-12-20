@@ -152,10 +152,6 @@ def _singleton[T](value: T) -> FrozenList[T]:
     return FrozenList((value,))
 
 
-class _Delays[S](Protocol):
-    def steps(self) -> Iterator[Ok[float] | Effect[float, Never, S]]: ...
-
-
 @final
 class Effect[T, E = Never, R = Never]:
     __slots__: Sequence[str] = ("_work",)
@@ -260,23 +256,6 @@ class Effect[T, E = Never, R = Never]:
 
     def exited(self) -> Effect[Exit[T, E], Never, R]:
         return Effect(partial(_exited, self))
-
-    def repeated[S = Never](
-        self,
-        schedule: _Delays[S],
-        /,
-        *,
-        until: Callable[[T], bool] | None = None,
-    ) -> Effect[T, E, R | S]:
-        again = partial(_unmet, until=until)
-        return Effect(
-            partial(
-                _scope.rerun,
-                self,
-                delays=schedule.steps,
-                again=again,
-            )
-        )
 
     def limited(self, *, seconds: float) -> Effect[T, E | TimedOut, R]:
         return Effect(partial(_limited, self, seconds=seconds))
@@ -1182,16 +1161,6 @@ def do[**P, T, E, R = Never](
         return Effect(partial(_done, partial(steps, *args, **kwargs)))
 
     return made
-
-
-def _unmet[T](
-    ran: Result[T, object], *, until: Callable[[T], bool] | None
-) -> bool:
-    match ran:
-        case Ok(value):
-            return until is None or not until(value)
-        case _:
-            return False
 
 
 async def _limited[T, E](

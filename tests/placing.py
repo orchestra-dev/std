@@ -1,6 +1,5 @@
 from asyncio import sleep
 from functools import partial
-from operator import ne
 from os import getpid, kill
 from pathlib import Path
 from sys import argv, monitoring, setprofile, settrace, stdout
@@ -8,9 +7,10 @@ from tempfile import TemporaryDirectory
 from typing import Final, Never
 
 from std import _subscription
+from std.capabilities import retry
 from std.codec import Json, encode
 from std.collections import FrozenList, FrozenOrderedDict
-from std.consumers import collect
+from std.consumers import NoMatch, collect, find_where
 from std.effect import (
     Effect,
     Exit,
@@ -25,8 +25,8 @@ from std.effect import (
 )
 from std.result import Err, Ok, Result
 from std.runtime import TestClock, reserved_cores, run
-from std.schedule import Spaced, Times
-from std.stream import each, streamed
+from std.schedule import Spaced, take
+from std.stream import each, pipe, step, streamed
 from tests.lost_steps import Call, held, journal_entries, killed_until_ended
 from tests.moved_steps import (
     WORK,
@@ -43,8 +43,8 @@ from tests.moved_steps import (
     worker_pid,
 )
 
-WARMING: Final = Spaced(seconds=0.01) & Times(count=3000)
-WATCHING: Final = Spaced(seconds=0) & Times(count=100_000)
+wait_for_worker: Final = retry(on=NoMatch)[Spaced(seconds=0.01) >> take(3000)]
+wait_for_lock: Final = retry(on=NoMatch)[Spaced(seconds=0) >> take(100_000)]
 SLOW_WORK: Final = WORK * 9
 BUSY_WORK: Final = WORK * 40
 QUEUED: Final = 5
@@ -60,9 +60,23 @@ def moved(found: Place) -> bool:
     return found is Place.MOVED
 
 
+def in_worker(pid: int) -> bool:
+    return pid != getpid()
+
+
+@step
+def worker_placement(main: int) -> Effect[Place, NoMatch]:
+    return wait_for_worker(main >> pipe >> where ^ find_where(moved))
+
+
+@step
+def worker_process(main: int) -> Effect[int, NoMatch]:
+    return wait_for_worker(main >> pipe >> worker_pid ^ find_where(in_worker))
+
+
 @do
-def warmed[T, E](flow: Effect[T, E], *, main: int) -> Steps[T, E]:
-    _ = yield from (settled(Ok(main)) >> where).repeated(WARMING, until=moved)
+def warmed[T, E](flow: Effect[T, E], *, main: int) -> Steps[T, E | NoMatch]:
+    _ = yield from main >> worker_placement
     return (yield from flow)
 
 
@@ -128,19 +142,18 @@ def worker_gone(main: int) -> bool:
 
 @effect
 async def killed(pid: int) -> Result[int, Never]:
+    assert in_worker(pid)
     killed_until_ended(frozenset((pid,)))
     return await sleep(0, Ok(pid))
 
 
 @do
-def after_killing_an_idle_worker(main: int) -> Steps[Replaced, Never]:
-    start = settled(Ok(main))
-    pid = yield from (start >> worker_pid).repeated(
-        WARMING, until=partial(ne, main)
-    )
-    _ = yield from killed(pid)
-    following = yield from start >> where
-    later = yield from (start >> where).repeated(WARMING, until=moved)
+def after_killing_an_idle_worker(
+    main: int,
+) -> Steps[Replaced, NoMatch]:
+    pid = yield from main >> worker_process >> killed
+    following = yield from Ok(main) >> where
+    later = yield from main >> worker_placement
     return Replaced(following=following, later=later, killed_gone=gone(pid))
 
 
@@ -153,7 +166,7 @@ def replaced_after_killing(main: int) -> str:
     return encoded.value
 
 
-def slots_left_beside_a_pool(*, core_limit: int | None) -> Result[int, Never]:
+def slots_left_beside_a_pool(*, core_limit: int | None) -> Result[int, NoMatch]:
     return run(
         warmed(_subscription.effect_scope(reserved_cores()), main=getpid()),
         core_limit=core_limit,
@@ -169,7 +182,9 @@ def where_busily(main: int) -> Result[Place, Never]:
     return Ok(where_quickly(main))
 
 
-def waited_for_a_busy_worker(main: int) -> Result[FrozenList[Place], Never]:
+def waited_for_a_busy_worker(
+    main: int,
+) -> Result[FrozenList[Place], NoMatch]:
     flow = Ok((main,) * QUEUED) >> each(where_busily)
     return run(warmed(flow, main=main), core_limit=2)
 
@@ -185,19 +200,22 @@ async def lock_checked(main: int) -> Result[bool, Never]:
 
 
 @do
-def failed_once_a_core_is_held(main: int) -> Steps[None, str]:
-    yield from lock_checked(main).repeated(WATCHING, until=bool)
+def failed_once_a_core_is_held(main: int) -> Steps[None, str | NoMatch]:
+    _ = yield from wait_for_lock(lock_checked(main) ^ find_where(bool))
     yield Err("a core is held")
 
 
 @do
 def after_a_cancelled_start(
     main: int,
-) -> Steps[tuple[Place, int], Never]:
+) -> Steps[tuple[Place, int], NoMatch]:
     start = settled(Ok(main))
+    first = yield from start >> where
+    assert first is Place.IN_PLACE
     starting = collected((start >> where, failed_once_a_core_is_held(main)))
-    _ = yield from starting.exited()
-    later = yield from (start >> where).repeated(WARMING, until=moved)
+    ended = yield from starting.exited()
+    assert ended == Err("a core is held"), ended
+    later = yield from main >> worker_placement
     free = yield from _subscription.effect_scope(reserved_cores())
     return later, free
 
@@ -215,19 +233,18 @@ async def journaled_by_a_worker(call: Call) -> Result[bool, Never]:
 
 
 @do
-def held_worker(call: Call) -> Steps[Fork[int, Never], Never, Scope]:
+def held_worker(call: Call) -> Steps[Fork[int, Never], NoMatch, Scope]:
     worker = yield from (settled(Ok(call)) >> held).forked()
-    started = yield from (settled(Ok(call)) >> journaled_by_a_worker).repeated(
-        WARMING, until=bool
+    _ = yield from wait_for_worker(
+        journaled_by_a_worker(call) ^ find_where(bool)
     )
-    assert started
     return worker
 
 
 @do
 def unpicklable_beside_a_busy_worker(
     first: Call, second: Call
-) -> Steps[Place, Never, Scope]:
+) -> Steps[Place, NoMatch, Scope]:
     start = settled(Ok(first.main))
     step = partial(where_beside, beside=(number for number in range(1)))
     _ = yield from settled(Ok(first)) >> held
@@ -237,7 +254,9 @@ def unpicklable_beside_a_busy_worker(
     return (yield from start >> step)
 
 
-def placed_beside_a_busy_worker(main: int) -> Result[Place, Never]:
+def placed_beside_a_busy_worker(
+    main: int,
+) -> Result[Place, NoMatch]:
     with TemporaryDirectory() as folder:
         journal = str(Path(folder) / "held")
         first = Call(number=0, main=main, journal=journal)
@@ -255,7 +274,9 @@ def slow_step_under_test_clock(
     return run(twice(flow), clock=TestClock(), core_limit=core_limit)
 
 
-def limited_under_test_clock(main: int) -> Result[Exit[Place, object], Never]:
+def limited_under_test_clock(
+    main: int,
+) -> Result[Exit[Place, object], NoMatch]:
     flow = (settled(Ok(main)) >> where).limited(seconds=1)
     return run(warmed(twice(flow), main=main), clock=TestClock())
 
@@ -280,6 +301,7 @@ def placement_report() -> str:
         )
     )
     limited = run(twice(settled(Ok(main)) >> where), core_limit=1)
+    assert isinstance(ran, Ok), ran
     found = FrozenOrderedDict(ran.value) | FrozenOrderedDict((
         ("worker gone", repr(worker_gone(main))),
         ("each over slow inputs", repr(batch)),

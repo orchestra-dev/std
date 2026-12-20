@@ -1,14 +1,11 @@
-from asyncio import Queue, sleep
-from datetime import UTC, datetime, timedelta
-from functools import partial
-from typing import Final, Never, assert_type, final
-lazy from collections.abc import Iterator
+from asyncio import Queue
+from typing import Never, assert_type, final
 
 from std.collections import FrozenList
 from std.consumers import Empty, NoMatch, collect, drain, find_where, maximum
-from std.effect import Clock, ClockPort, Effect, Random, effect
+from std.effect import Effect, Random
 from std.record import record, stateful
-from std.result import Err, Ok, Result, value
+from std.result import Err, Ok, value
 from std.runtime import TestClock, run
 from std.schedule import (
     Both,
@@ -26,8 +23,6 @@ from std.schedule import (
     take,
     then,
 )
-
-new_year: Final = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 @final
@@ -224,38 +219,3 @@ def test_operators_build_the_records() -> None:
         Capped(schedule=spaced, seconds=3),
         Jittered(schedule=spaced),
     )
-
-
-def stamped(clock: ClockPort, *, stamps: Queue[datetime]) -> None:
-    return stamps.put_nowait(clock.now())
-
-
-def test_repeated_runs_again_on_its_schedule() -> None:
-    stamps = Queue[datetime]()
-    every_minute = Spaced(seconds=60) >> take(2)
-    found = Clock.need() >> partial(stamped, stamps=stamps)
-    assert run(found.repeated(every_minute), clock=TestClock()) == Ok(None)
-    assert FrozenList(
-        stamps.get_nowait() for _ in range(stamps.qsize())
-    ) == FrozenList(new_year + timedelta(minutes=n) for n in range(3))
-
-
-@effect
-async def replayed(outcomes: Iterator[Result[int, str]]) -> Result[int, str]:
-    return await sleep(0, next(outcomes))
-
-
-def test_repeated_gives_the_last_value_when_its_schedule_runs_out() -> None:
-    outcomes = iter((Ok(1), Ok(2), Ok(3), Ok(4)))
-    assert (
-        run(replayed(outcomes).repeated(Times(count=2))),
-        FrozenList(outcomes),
-    ) == (Ok(3), FrozenList((Ok(4),)))
-
-
-def test_repeated_stops_at_the_first_failure() -> None:
-    outcomes = iter((Ok(1), Err("x"), Ok(3)))
-    assert (
-        run(replayed(outcomes).repeated(Times(count=5))),
-        FrozenList(outcomes),
-    ) == (Err("x"), FrozenList((Ok(3),)))

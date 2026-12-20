@@ -2,7 +2,7 @@ import asyncio
 from asyncio import Queue
 from datetime import timedelta
 from pathlib import Path
-from typing import Final, Never, assert_type
+from typing import Final, Never, assert_type, final
 
 from std.capabilities import retry
 from std.codec import Json, Toml, Utf8, decode, encode
@@ -33,19 +33,75 @@ from std.files import (
     with_suffix,
     write,
 )
-from std.result import Err, Ok, Result
+from std.record import record
+from std.result import Err, Ok, Result, failing
 from std.runtime import TestClock, run
-from std.schedule import Linear, cap, jitter, take
+from std.schedule import Linear, Spaced, cap, jitter, take
 from std.schema import Malformed
 from std.stream import Pipeline, PipelineWriter, Stream, each, step
 from tests.test_effect import ran
-from tests.test_files import probed, slept
+from tests.test_files import delayed, probed, slept, update_counter
 from tests.test_schedule import scripted
 from tests.tool_files import Config, checked_export, export_config
 
 type Failure = Held | OSError | Malformed
 inspect_export: Final = read(bytes) >> decode(Utf8) >> decode(Json(Config))
 inspect_files: Final = published[export_config](inspect_export)
+
+
+@final
+@record
+class BelowTarget:
+    last: int
+
+
+@failing(BelowTarget)
+def at_least_three(total: int) -> int | BelowTarget:
+    return total if total >= 3 else BelowTarget(last=total)
+
+
+ready_total: Final = retry(on=BelowTarget)[Spaced(seconds=1) >> take(2)](
+    locked[shared(wait=False)](read(Json(int))) >> at_least_three
+)
+publish_total: Final = published[
+    ready_total >> write(Json(int), mode="replace")
+](read(Json(int)))
+
+
+def test_polling_releases_the_lock_between_reads(tmp_path: Path) -> None:
+    total, target = tmp_path / "counter", tmp_path / "published.json"
+    _ = total.write_bytes(b"1")
+    clock = TestClock()
+    start = clock.now()
+    export = total >> publish_total >> target
+    update = delayed(1.5, total >> update_counter)
+    assert run(export & update, clock=clock, core_limit=1) == Ok((3, 3))
+    assert clock.now() - start == timedelta(seconds=2)
+    assert target.read_bytes() == b"3"
+
+
+def test_polling_stops_before_publication_on_exhaustion(tmp_path: Path) -> None:
+    total, target = tmp_path / "counter", tmp_path / "published.json"
+    _ = total.write_bytes(b"1")
+    _ = target.write_bytes(b"9")
+    clock = TestClock()
+    start = clock.now()
+    export = total >> publish_total >> target
+    _ = assert_type(export, Effect[int, Failure | BelowTarget])
+    assert run(export, clock=clock) == Err(BelowTarget(last=1))
+    assert clock.now() - start == timedelta(seconds=2)
+    assert target.read_bytes() == b"9"
+
+
+def test_polling_stops_at_a_malformed_read(tmp_path: Path) -> None:
+    total, target = tmp_path / "counter", tmp_path / "published.json"
+    _ = total.write_bytes(b"invalid")
+    clock = TestClock()
+    start = clock.now()
+    export = total >> publish_total >> target
+    assert run(export, clock=clock).failing_as(type) == Err(Malformed)
+    assert clock.now() == start
+    assert not target.exists()
 
 
 def test_readback_uses_the_destination(tmp_path: Path) -> None:

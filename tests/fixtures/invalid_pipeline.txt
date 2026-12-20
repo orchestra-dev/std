@@ -39,9 +39,8 @@ def invalid_schedule(work: Effect[int, str]) -> None:
     varied = Linear(seconds=1) >> (jitter >> take(1))
     requires_fixed(varied)
     fixed: Effect[int, str] = retry[varied](work)
-    repeated: Effect[int, str] = work.repeated(varied)
     inspected: Effect[FrozenList[float]] = varied ^ collect()
-    _ = fixed, repeated, inspected
+    _ = fixed, inspected
     _ = varied ^ find_where(str.isdecimal)
 
 

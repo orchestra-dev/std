@@ -1,5 +1,4 @@
 import os
-from asyncio import sleep
 from enum import Enum, auto
 from errno import EIO
 from functools import partial
@@ -24,21 +23,23 @@ lazy from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, flock
 
 from std import _blocking, _file_publication, _scope, _subscription
 from std._steps import NeedsBody, require_step
-from std.capabilities import Derived, Provider, capability
+from std.capabilities import Derived, Provider, capability, retry
 from std.codec import Codec, Utf8
-from std.effect import Effect, Ending, Scope, Steps, do, effect
+from std.effect import Effect, Ending, Scope, Steps, do
 from std.record import record, stateful
 from std.result import Err, Ok, Result
+from std.schedule import Spaced
 from std.schema import Malformed
 from std.stream import Pipeline, PipelineWriter, pipe, step
-
-_poll_seconds: Final = 0.05
 
 
 @final
 @record
 class Held:
     path: Path
+
+
+_wait_for_lock: Final = retry(on=Held)[Spaced(seconds=0.05)]
 
 
 def _tried(
@@ -64,17 +65,6 @@ def _opened_lock(path: Path, *, shared: bool) -> Result[int, Held | OSError]:
             return Err(failure.error)
 
 
-@effect
-async def _waited(
-    descriptor: int, *, path: Path, shared: bool
-) -> Result[None, Held | OSError]:
-    while True:
-        tried = _tried(descriptor, path=path, shared=shared)
-        if not (isinstance(tried, Err) and isinstance(tried.error, Held)):
-            return tried
-        await sleep(_poll_seconds)
-
-
 def _closed_lock(descriptor: int, _: Ending) -> Effect[None, Never]:
     return _blocking.call(partial(close, descriptor))
 
@@ -94,7 +84,9 @@ def _lock(
             partial(os.open, path, O_RDWR | O_CREAT, 0o644), catching=OSError
         )
         descriptor = yield from opened.released(by=_closed_lock)
-        yield from _waited(descriptor, path=path, shared=shared)
+        yield from _wait_for_lock(
+            Effect(partial(_tried, descriptor, path=path, shared=shared))
+        )
     else:
         tried = _blocking.call(
             partial(_opened_lock, path, shared=shared), catching=OSError

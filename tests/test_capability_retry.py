@@ -10,8 +10,16 @@ from hypothesis import given, strategies
 
 from std.capabilities import retry
 from std.collections import FrozenList
-from std.consumers import collect
-from std.effect import Effect, Failed, Random, Succeeded, effect, settled
+from std.consumers import NoMatch, collect, find_where
+from std.effect import (
+    Effect,
+    Failed,
+    Random,
+    Succeeded,
+    TimedOut,
+    effect,
+    settled,
+)
 from std.record import record, stateful
 from std.result import Err, Ok, Result
 from std.runtime import TestClock, run
@@ -56,6 +64,30 @@ def test_retry_stops_at_the_first_success() -> None:
         run(retry[Times(count=2)](replayed(outcomes))),
         FrozenList(outcomes),
     ) == (Ok(1), FrozenList((Ok(2),)))
+
+
+def test_polling_requires_a_match_before_the_next_step() -> None:
+    outcomes = iter((Ok(0), Ok(0), Ok(1)))
+    ready = replayed(outcomes) ^ find_where(bool)
+    poll = retry(on=NoMatch)[Spaced(seconds=1) >> take(1)](ready)
+    work = poll >> str
+    _ = assert_type(work, Effect[str, str | NoMatch])
+    clock = TestClock()
+    start = clock.now()
+    assert run(work, clock=clock) == Err(NoMatch())
+    assert run(work, clock=clock) == Ok("1")
+    assert clock.now() - start == timedelta(seconds=1)
+
+
+def test_cancelling_the_wait_prevents_the_next_observation() -> None:
+    outcomes = iter((Ok(0), Ok(1)))
+    ready = replayed(outcomes) ^ find_where(bool)
+    poll = retry(on=NoMatch)[Spaced(seconds=10)](ready)
+    clock = TestClock()
+    start = clock.now()
+    assert run(poll.limited(seconds=1), clock=clock) == Err(TimedOut(seconds=1))
+    assert clock.now() - start == timedelta(seconds=1)
+    assert next(outcomes) == Ok(1)
 
 
 @final
@@ -190,7 +222,6 @@ def test_skipped_delays_do_not_even_look_up_random() -> None:
         assert await policy(polled(iter((Ok(1),)))) == Ok(1)
         assert await policy(polled(iter((Err(Broken()),)))) == Err(Broken())
         assert await retry[varied & Times(count=0)](refused()) == Err("refused")
-        assert await refused().repeated(varied) == Err("refused")
 
     asyncio.run(skipped())
 
