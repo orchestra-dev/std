@@ -9,6 +9,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+protobuf = ["protobuf>=6.31.1,<8"]
 shell = ["pydantic>=2.13", "tomli-w>=1.2", "typing-extensions>=4.14.1"]
 testing = ["hypothesis>=6.170.15"]
 
@@ -20,6 +21,7 @@ build-backend = "uv_build"
 dev = [
     "ruff", "basedpyright", "vulture", "import-linter",
     "pytest", "coverage", "hypothesis", "pydantic>=2.13", "tomli-w>=1.2",
+    "protobuf>=6.31.1,<8", "types-protobuf>=7.34",
     "mutmut; sys_platform != 'win32'",
 ]
 
@@ -59,4 +61,4 @@ source = ["src"]
 [tool.standards]
 role = "runtime"
 pure = ["std.record", "std._pydantic", "std._representations"]
-interfaces = ["std.capabilities", "std.testing", "std.consumers", "std.result", "std.record", "std.collections", "std.schema", "std.codec", "std.codec.json", "std.codec.toml", "std.effect", "std.runtime", "std.schedule", "std.telemetry", "std.stream", "std.files", "std.command"]
+interfaces = ["std.capabilities", "std.testing", "std.consumers", "std.result", "std.record", "std.collections", "std.schema", "std.codec", "std.codec.json", "std.codec.protobuf", "std.codec.toml", "std.effect", "std.runtime", "std.schedule", "std.telemetry", "std.stream", "std.files", "std.command"]

@@ -10,6 +10,7 @@ from typing import (
 
 from std._formats import _values
 from std._formats.syntax import JSON, TOML, Syntax
+from std.codec import protobuf
 from std.record import stateful
 from std.result import Err, Ok, Result
 from std.schema import Malformed
@@ -21,6 +22,11 @@ type Recoverable[T] = _decode.Recoverable[T]
 type JsonValue = _values.JsonValue
 type TomlValue = _values.TomlValue
 type TomlTable = _values.TomlTable
+
+
+@runtime_checkable
+class Decoder[Wire, T](Protocol):
+    def parse(self, data: Wire, /) -> Result[T, Malformed]: ...
 
 
 @runtime_checkable
@@ -107,15 +113,16 @@ class _Utf8:
             )
 
 
+Protobuf: Final = protobuf.Protobuf
 Json: Final = _Format[JsonValue](syntax=JSON)
 Toml: Final = _Format[TomlTable](syntax=TOML)
 Utf8: Final[Codec[bytes, str]] = _Utf8()
 
 
-def _is_codec[Wire, T](
-    source: TypeForm[T] | Codec[Wire, T], /
-) -> TypeIs[Codec[Wire, T]]:
-    return not isinstance(source, type) and isinstance(source, Codec)
+def _is_decoder[Wire, T](
+    source: TypeForm[T] | Decoder[Wire, T], /
+) -> TypeIs[Decoder[Wire, T]]:
+    return not isinstance(source, type) and isinstance(source, Decoder)
 
 
 @overload
@@ -124,14 +131,14 @@ def decode[T](source: TypeForm[T], /) -> Pipeline[object, T, Malformed]: ...
 
 @overload
 def decode[Wire, T](
-    source: Codec[Wire, T], /
+    source: Decoder[Wire, T], /
 ) -> Pipeline[Wire, T, Malformed]: ...
 
 
 def decode[Wire, T](
-    source: TypeForm[T] | Codec[Wire, T], /
+    source: TypeForm[T] | Decoder[Wire, T], /
 ) -> Pipeline[Wire, T, Malformed]:
-    if _is_codec(source):
+    if _is_decoder(source):
         return step(source.parse)
     return step(_Validator(schema=source))
 

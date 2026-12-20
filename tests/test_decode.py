@@ -1041,7 +1041,7 @@ def test_a_renaming_map_renames_only_the_fields_it_lists() -> None:
     )
 
 
-BLOCKED: Final = "import sys\nsys.modules['pydantic'] = None\nsys.modules['pydantic_core'] = None\n"
+BLOCKED: Final = "import sys\nsys.modules['google.protobuf'] = None\nsys.modules['pydantic'] = None\nsys.modules['pydantic_core'] = None\n"
 CORE: Final = (
     "collections result record schema schedule effect stream runtime"
     " telemetry files command"
