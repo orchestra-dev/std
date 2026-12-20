@@ -1,0 +1,11 @@
+# Composition in std
+
+Build higher-level operations out of the same lower-level operations that applications use. Start with the smallest step that owns a decision. Give it a name when another pipeline can reuse it.
+
+The [config export](tests/tool_files.py) composes a schedule, a lock, a typed read and a writer. The [lock implementation](src/std/files.py) uses a [capability](src/std/capabilities.py) to hold and release the descriptor. The platform supplies the file operations. An improvement to the capability reaches every lock that uses it.
+
+Use `>>` for data flow. Let callers supply the source and destination. Grouping steps or naming a pipeline must preserve the order of work, its failures, its resource lifetimes and the services it needs. A step and a longer pipeline both take input through `>>`.
+
+Make a scope visible when it changes which work can run again or how long a resource lives. Parentheses configure the operation, brackets select its policy or resource, and the final call supplies the body. Omit the configuration call when there is nothing to configure.
+
+When proposing a public operation, show a real caller and try composing the existing API first. State the guarantee std supplies and the choice the caller keeps. If composition falls short, show where it fails and test the smallest change that fixes it.
