@@ -1,10 +1,22 @@
 from asyncio import Event, sleep
-from sys import argv, stdout
-from typing import Never, final
+from collections.abc import Mapping
+from sys import argv, executable, stdout
+from typing import Final, Never, final
 
 from std import _subscription
+from std.capabilities import capability
 from std.collections import FrozenList
-from std.effect import Effect, Scope, Steps, TimedOut, collected, do, effect
+from std.command import CommandFailed, Finished, command
+from std.effect import (
+    Effect,
+    Environment,
+    Scope,
+    Steps,
+    TimedOut,
+    collected,
+    do,
+    effect,
+)
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import TestClock, reserved_cores, run
@@ -16,6 +28,42 @@ class AllHeld:
     held: int
     left: int
     squares: FrozenList[int]
+
+
+@final
+class Jobs: ...
+
+
+jobs: Final = capability(Jobs, int)
+
+
+def check(count: int) -> Effect[Finished, CommandFailed | OSError, Environment]:
+    script = (
+        "import sys\n"
+        "from std.runtime import reserved_cores, run\n"
+        "print(sys.argv[2], (reserved_cores() > run).value)"
+    )
+    args = (
+        executable,
+        "-X",
+        "cpu_count=16",
+        "-c",
+        script,
+        "--jobs",
+        str(count),
+    )
+    return command(args, group=True)
+
+
+@do
+def successive_checks() -> Steps[
+    tuple[str, str], CommandFailed | OSError, Environment
+]:
+    reserve = jobs.built_by(reserved_cores(at_most=12, wait=True))
+    work = reserve(jobs >> check)
+    first = yield from work
+    second = yield from work
+    return first.stdout, second.stdout
 
 
 @effect
@@ -109,24 +157,21 @@ def after_waiter_cancelled() -> Steps[tuple[TimedOut | int, int], TimedOut]:
     return expired, available
 
 
-def scenario_named(name: str) -> Effect[object, object]:
-    match name:
-        case "any-slot":
-            return _subscription.effect_scope(any_slot())
-        case "cancelled-waiter":
-            return after_waiter_cancelled()
-        case "two-leases":
-            return _subscription.effect_scope(two_leases())
-        case "reservation-defect":
-            return _subscription.effect_scope(
-                reserved_cores(at_most=1)
-            ).exited()
-        case "after-failure-and-cancel":
-            return after_failure_and_cancel()
-        case _:
-            return _subscription.effect_scope(all_held())
+scenarios: Final[Mapping[str, Effect[object, object, Scope | Environment]]] = {
+    "any-slot": any_slot(),
+    "cancelled-waiter": after_waiter_cancelled(),
+    "two-leases": two_leases(),
+    "checks": successive_checks(),
+    "reservation-defect": _subscription.effect_scope(
+        reserved_cores(at_most=1)
+    ).exited(),
+    "after-failure-and-cancel": after_failure_and_cancel(),
+    "all-held": all_held(),
+}
 
 
 if __name__ == "__main__":
     _, scenario = argv
-    _ = stdout.write(repr(run(scenario_named(scenario), clock=TestClock())))
+    selected = scenarios.get(scenario)
+    assert selected is not None
+    _ = stdout.write(repr(run(selected, clock=TestClock())))

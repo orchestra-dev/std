@@ -1,5 +1,6 @@
 from errno import EEXIST, EISDIR
-from os import getuid, strerror
+from fcntl import LOCK_EX, LOCK_NB, flock
+from os import strerror
 from pathlib import Path
 from sys import executable
 from typing import Final
@@ -16,11 +17,14 @@ from tests.reserving import AllHeld
 ROOT: Final = Path(__file__).parent.parent
 
 
-def reported(scenario: str, *, temporary: Path) -> str:
+def reported(scenario: str, *, temporary: Path, cache: str = "") -> str:
     argv = [executable, "-X", "cpu_count=16", "-m", "tests.reserving"]
-    ran = run(
-        command([*argv, scenario], cwd=ROOT, env={"TMPDIR": str(temporary)})
-    )
+    env = {
+        "TMPDIR": str(temporary),
+        "HOME": str(temporary),
+        "XDG_CACHE_HOME": cache,
+    }
+    ran = command([*argv, scenario], cwd=ROOT, env=env) > run
     assert isinstance(ran, Ok)
     return ran.value.stdout
 
@@ -29,6 +33,29 @@ def test_two_leases_of_twelve_on_sixteen_slots_get_twelve_and_four(
     tmp_path: Path,
 ) -> None:
     assert reported("two-leases", temporary=tmp_path) == repr(Ok((12, 4)))
+
+
+@pytest.mark.parametrize("xdg", [True, False])
+def test_a_slot_locked_by_standards_is_unavailable_to_std(
+    tmp_path: Path, *, xdg: bool
+) -> None:
+    cache = tmp_path / ("cache" if xdg else ".cache")
+    slots = cache / "standards" / "slots"
+    slots.mkdir(parents=True)
+    with (slots / "15").open("a+b") as slot:
+        flock(slot, LOCK_EX | LOCK_NB)
+        found = reported(
+            "two-leases", temporary=tmp_path, cache=str(cache) if xdg else ""
+        )
+    assert found == repr(Ok((12, 3)))
+
+
+def test_each_check_holds_its_slots_only_until_the_command_ends(
+    tmp_path: Path,
+) -> None:
+    assert reported("checks", temporary=tmp_path) == repr(
+        Ok(("12 4\n", "12 4\n"))
+    )
 
 
 def test_slots_come_back_after_failure_and_cancellation(tmp_path: Path) -> None:
@@ -66,10 +93,11 @@ def test_reserved_cores_refuses_a_bound_below_one(at_most: int) -> None:
 def test_core_reservations_surface_filesystem_errors(
     tmp_path: Path, number: int
 ) -> None:
-    slots = tmp_path / f"std-cores-{getuid()}"
+    slots = tmp_path / ".cache" / "standards" / "slots"
     if number == EISDIR:
         (slots / "0").mkdir(parents=True)
     else:
+        slots.parent.mkdir(parents=True)
         slots.touch()
 
     expected = Ok(Defect(exception=OSError(number, strerror(number))))
