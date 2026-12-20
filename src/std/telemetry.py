@@ -8,8 +8,7 @@ from typing import Final, Never
 lazy from collections.abc import Mapping, Sequence
 lazy from typing import TextIO
 
-from std import _blocking
-from std.codec import json
+from std.codec import JsonValue
 from std.collections import FrozenList
 from std.effect import (
     Attribute,
@@ -18,11 +17,14 @@ from std.effect import (
     Scope,
     Span,
     SpanEnding,
+    Steps,
     Succeeded,
     TracerPort,
+    do,
     effect,
     entered,
 )
+from std.files import ensured_directory
 from std.result import Ok, Result
 
 TELEMETRY: Final = Path("~", ".local", "share", "telemetry")
@@ -34,7 +36,7 @@ _OK: Final = 1
 _ERROR: Final = 2
 
 
-def _value(value: Attribute) -> json.Value:
+def _value(value: Attribute) -> JsonValue:
     match value:
         case str():
             return {"stringValue": value}
@@ -46,7 +48,7 @@ def _value(value: Attribute) -> json.Value:
             return {"doubleValue": value if isfinite(value) else dumps(value)}
 
 
-def _attributes(attributes: Mapping[str, Attribute]) -> json.Value:
+def _attributes(attributes: Mapping[str, Attribute]) -> JsonValue:
     return FrozenList(
         {"key": key, "value": _value(value)}
         for key, value in attributes.items()
@@ -63,13 +65,13 @@ def _code(ending: SpanEnding) -> int:
             return _ERROR
 
 
-def _parent(span: Span) -> Mapping[str, json.Value]:
+def _parent(span: Span) -> Mapping[str, JsonValue]:
     return (
         {"parentSpanId": span.parent_id} if span.parent_id is not None else {}
     )
 
 
-def _span(span: Span) -> json.Value:
+def _span(span: Span) -> JsonValue:
     return {
         "traceId": span.trace_id,
         "spanId": span.span_id,
@@ -108,18 +110,16 @@ def _exporter(file: TextIO, *, service: str) -> TracerPort:
     return partial(_line_written, file=file, service=service)
 
 
+@do
 def written(
     service: str, /, *, root: Path = TELEMETRY
-) -> Effect[TracerPort, OSError, Scope]:
+) -> Steps[TracerPort, OSError, Scope]:
     path = root.expanduser() / service / f"traces-{getpid()}.jsonl"
-    made = _blocking.call(
-        partial(path.parent.mkdir, parents=True, exist_ok=True),
-        catching=OSError,
-    )
-    opened = entered(
+    yield from (path.parent >> ensured_directory)
+    opened = yield from entered(
         partial(path.open, "a", buffering=1, encoding="utf-8"), catching=OSError
     )
-    return made >> opened >> partial(_exporter, service=service)
+    return _exporter(opened, service=service)
 
 
 def _ended_as(span: Span) -> str:

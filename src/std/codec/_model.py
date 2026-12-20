@@ -37,11 +37,8 @@ from std._decode import (
     schema_name,
     validation_message,
 )
-from std._formats import json, toml
-from std._formats._values import is_json_value, is_toml_table
+from std._formats.syntax import JSON, TOML, Syntax
 from std._representations import Representation
-from std.codec.json import Value
-from std.codec.toml import Table
 from std.record import stateful
 from std.result import Err, Ok, Result
 from std.schema import Malformed, TextRepresentable
@@ -123,15 +120,15 @@ def _is_sequence(value: object) -> TypeIs[Sequence[object]]:
     )
 
 
-def _read_embedded(
+def _read_embedded[V](
     text: str,
     /,
     *,
     target: TypeForm[object],
-    decode: Callable[[str], Result[object, Malformed]],
+    syntax: Syntax[V],
 ) -> object:
-    match found := decode(text):
-        case Ok(value) if decode is toml.decode:
+    match found := syntax.parse(text):
+        case Ok(value) if syntax.name == "TOML":
             return cast(
                 "object", _codec(target).validator.validate_python(value)
             )
@@ -145,28 +142,18 @@ def _read_embedded(
             )
 
 
-def _write_embedded(
+def _write_embedded[V](
     value: object,
     info: SerializationInfo,
     /,
     *,
     target: TypeForm[object],
-    format_type: TypeForm[object],
+    syntax: Syntax[V],
 ) -> str:
     context = cast("_WriteMode", info.context)
-    if cast("object", format_type) is Value:
-        mode = _WriteMode.PLAIN if context.is_plain else _WriteMode.TAGGED
-        found = (
-            _document(value, target=target, mode=mode, fits=is_json_value)
-            >> json.encode
-        )
-    else:
-        mode = _WriteMode.TOML_PLAIN if context.is_plain else _WriteMode.TOML
-        found = (
-            _document(value, target=target, mode=mode, fits=is_toml_table)
-            >> toml.encode
-        )
-    match found:
+    match found := _document(
+        value, target=target, syntax=syntax, preserve_type=not context.is_plain
+    ):
         case Ok(wire):
             return wire
         case _:
@@ -203,28 +190,20 @@ def _write_text(value: object, _info: SerializationInfo, /) -> str:
     return cast("TextRepresentable", value).to_text()
 
 
+def _embedded[V](target: object, *, syntax: Syntax[V]) -> _FieldForm:
+    declared = cast("TypeForm[object]", target)
+    return _FieldForm(
+        read=partial(_read_embedded, target=declared, syntax=syntax),
+        write=partial(_write_embedded, target=declared, syntax=syntax),
+    )
+
+
 def _field_form(kind: object, target: object, /) -> _FieldForm:
     match kind:
         case Representation.JSON_TEXT:
-            declared = cast("TypeForm[object]", target)
-            return _FieldForm(
-                read=partial(
-                    _read_embedded, target=declared, decode=json.decode
-                ),
-                write=partial(
-                    _write_embedded, target=declared, format_type=Value
-                ),
-            )
+            return _embedded(target, syntax=JSON)
         case Representation.TOML_TEXT:
-            declared = cast("TypeForm[object]", target)
-            return _FieldForm(
-                read=partial(
-                    _read_embedded, target=declared, decode=toml.decode
-                ),
-                write=partial(
-                    _write_embedded, target=declared, format_type=Table
-                ),
-            )
+            return _embedded(target, syntax=TOML)
         case Representation.TEXT_FORM:
             textual = cast("type[TextRepresentable]", target)
             return _FieldForm(
@@ -805,7 +784,7 @@ def typed_value[T](
     value: object,
     *,
     target: TypeForm[T],
-    origin: str = "data",
+    origin: str,
 ) -> Result[T, Malformed]:
     try:
         return Ok(cast("T", _validated(value, target)))
@@ -837,45 +816,42 @@ def _serialized(
     )
 
 
-def _document[T](
+def _mode(*, toml: bool, preserve_type: bool) -> _WriteMode:
+    if toml:
+        return _WriteMode.TOML if preserve_type else _WriteMode.TOML_PLAIN
+    return _WriteMode.TAGGED if preserve_type else _WriteMode.PLAIN
+
+
+def _document[V](
     value: object,
     *,
     target: TypeForm[object],
-    mode: _WriteMode,
-    fits: Callable[[object], TypeIs[T]],
-) -> Result[T, Malformed]:
+    syntax: Syntax[V],
+    preserve_type: bool,
+) -> Result[str, Malformed]:
+    mode = _mode(toml=syntax.name == "TOML", preserve_type=preserve_type)
     data = _serialized(value, target=target, mode=mode)
-    if fits(data):
-        return Ok(data)
-    form = "TOML" if mode.is_toml else "JSON"
+    if syntax.accepts(data):
+        return syntax.render(data)
     return Err(
-        Malformed(message=f"Invalid {form} value in {schema_name(target)}")
+        Malformed(
+            message=f"Invalid {syntax.name} value in {schema_name(target)}"
+        )
     )
 
 
-def wire_value[T](
+def rendered[V](
     value: object,
     /,
     *,
-    format_type: TypeForm[T],
-    schema: TypeForm[object] | None = None,
-    preserve_type: bool = True,
-) -> Result[T, Malformed]:
-    target = schema if schema is not None else type(value)
+    target: TypeForm[object],
+    syntax: Syntax[V],
+    preserve_type: bool,
+) -> Result[str, Malformed]:
     try:
-        if cast("object", format_type) is Value:
-            mode = _WriteMode.TAGGED if preserve_type else _WriteMode.PLAIN
-            return cast(
-                "Result[T, Malformed]",
-                _document(value, target=target, mode=mode, fits=is_json_value),
-            )
-        if cast("object", format_type) is Table:
-            mode = _WriteMode.TOML if preserve_type else _WriteMode.TOML_PLAIN
-            return cast(
-                "Result[T, Malformed]",
-                _document(value, target=target, mode=mode, fits=is_toml_table),
-            )
-        return Err(Malformed(message="Select json.Value or toml.Table"))
+        return _document(
+            value, target=target, syntax=syntax, preserve_type=preserve_type
+        )
     except PydanticSerializationError:
         return Err(Malformed(message=f"Invalid data for {schema_name(target)}"))
     except (SchemaError, ValueError, TypeError, RecursionError) as error:

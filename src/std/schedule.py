@@ -1,142 +1,257 @@
-from itertools import accumulate, chain, repeat, zip_longest
+from functools import partial, reduce
+from itertools import accumulate, chain, count, repeat, starmap, zip_longest
 from math import inf
 from operator import mul
-from typing import Final, Protocol, final, override
-lazy from collections.abc import Iterator
+from typing import Final, Never, Protocol, final, overload, override
+lazy from collections.abc import AsyncGenerator, Callable, Iterator
 
-from std.record import record
+from std._consume import Collect, FindWhere, Reflected
+from std.collections import FrozenList
+from std.effect import Effect, Random
+from std.record import record, stateful
+from std.result import Ok, Result, value
+lazy from std.stream import Stream, stream
 
 _least_jitter: Final = 0.8
 _jitter_span: Final = 0.4
 
 
-class RandomPort(Protocol):
-    def random(self) -> float: ...
+type _Delay[R] = Ok[float] | Effect[float, Never, R]
 
 
-class Combinable(Protocol):
-    def delays(self, random: RandomPort, /) -> Iterator[float]: ...
+def _combined[R](
+    left: _Delay[R],
+    right: _Delay[R],
+    *,
+    choose: Callable[[float, float], float],
+) -> _Delay[R]:
+    if isinstance(left, Ok) and isinstance(right, Ok):
+        return Ok(choose(left.value, right.value))
 
-    def __and__(self: Schedule, other: Schedule) -> Both:
-        return Both(left=self, right=other)
+    async def selected() -> Ok[float]:
+        return Ok(choose(value(await left), value(await right)))
 
-    def __or__(self: Schedule, other: Schedule) -> Either:
-        return Either(left=self, right=other)
+    return Effect(selected)
 
-    def __rshift__(self: Schedule, other: Schedule) -> Then:
-        return Then(first=self, then=other)
 
-    def capped(self: Schedule, *, seconds: float) -> Capped:
-        return Capped(schedule=self, seconds=seconds)
+class Schedule[R = Never](Protocol):
+    def steps(self) -> Iterator[_Delay[R]]: ...
 
-    def jittered(self: Schedule) -> Jittered:
-        return Jittered(schedule=self)
+    @overload
+    def __xor__(
+        self, finish: Collect, /
+    ) -> Effect[FrozenList[float], Never, R]: ...
+
+    @overload
+    def __xor__[F](
+        self, finish: FindWhere[float, F], /
+    ) -> Effect[float, F, R]: ...
+
+    @overload
+    def __xor__[T](
+        self, finish: Reflected[Stream[float, Never, R], T], /
+    ) -> T: ...
+
+    def __xor__[F, T](
+        self,
+        finish: Collect
+        | FindWhere[float, F]
+        | Reflected[Stream[float, Never, R], T],
+        /,
+    ) -> Effect[FrozenList[float] | float, F, R] | T:
+        @stream
+        async def sampled() -> AsyncGenerator[Result[float, Never]]:
+            for step in self.steps():
+                yield await step
+
+        delays: Stream[float, Never, R] = sampled()
+        return delays ^ finish
+
+    def __rshift__[S](self, following: _Transform[S], /) -> Schedule[R | S]:
+        _require_transform(following)
+
+        def apply(
+            schedule: Schedule[R | S], step: _Change[S]
+        ) -> Schedule[R | S]:
+            return step(schedule)
+
+        return reduce(apply, following.changes, self)
+
+    def __and__[S](self, other: Schedule[S], /) -> Schedule[R | S]:
+        return Both[R | S](left=self, right=other)
+
+    def __or__[S](self, other: Schedule[S], /) -> Schedule[R | S]:
+        return Either[R | S](left=self, right=other)
 
 
 @final
 @record
-class Spaced(Combinable):
+class Spaced(Schedule[Never]):
     seconds: float
 
     @override
-    def delays(self, random: RandomPort, /) -> Iterator[float]:
-        return repeat(self.seconds)
+    def steps(self) -> Iterator[Ok[float]]:
+        return repeat(Ok(self.seconds))
 
 
 @final
 @record
-class Exponential(Combinable):
+class Linear(Schedule[Never]):
+    seconds: float
+
+    @override
+    def steps(self) -> Iterator[Ok[float]]:
+        return map(Ok, map(partial(mul, self.seconds), count(1)))
+
+
+@final
+@record
+class Exponential(Schedule[Never]):
     seconds: float
     factor: float = 2.0
 
     @override
-    def delays(self, random: RandomPort, /) -> Iterator[float]:
-        return accumulate(repeat(self.factor), mul, initial=self.seconds)
+    def steps(self) -> Iterator[Ok[float]]:
+        return map(
+            Ok, accumulate(repeat(self.factor), mul, initial=self.seconds)
+        )
 
 
 @final
 @record
-class Times(Combinable):
+class Times(Schedule[Never]):
     count: int
 
     @override
-    def delays(self, random: RandomPort, /) -> Iterator[float]:
-        return repeat(0.0, self.count)
+    def steps(self) -> Iterator[Ok[float]]:
+        return repeat(Ok(0.0), self.count)
 
 
 @final
 @record
-class Both(Combinable):
-    left: Schedule
-    right: Schedule
+class Both[R = Never](Schedule[R]):
+    left: Schedule[R]
+    right: Schedule[R]
 
     @override
-    def delays(self, random: RandomPort, /) -> Iterator[float]:
+    def steps(self) -> Iterator[_Delay[R]]:
         return map(
-            max,
-            self.left.delays(random),
-            self.right.delays(random),
+            partial(_combined, choose=max),
+            self.left.steps(),
+            self.right.steps(),
             strict=False,
         )
 
 
 @final
 @record
-class Either(Combinable):
-    left: Schedule
-    right: Schedule
+class Either[R = Never](Schedule[R]):
+    left: Schedule[R]
+    right: Schedule[R]
 
     @override
-    def delays(self, random: RandomPort, /) -> Iterator[float]:
-        return map(
-            min,
-            zip_longest(
-                self.left.delays(random),
-                self.right.delays(random),
-                fillvalue=inf,
-            ),
+    def steps(self) -> Iterator[_Delay[R]]:
+        pairs = zip_longest(
+            self.left.steps(), self.right.steps(), fillvalue=Ok(inf)
         )
+        return starmap(partial(_combined, choose=min), pairs)
 
 
 @final
 @record
-class Then(Combinable):
-    first: Schedule
-    then: Schedule
+class Then[R = Never](Schedule[R]):
+    first: Schedule[R]
+    then: Schedule[R]
 
     @override
-    def delays(self, random: RandomPort, /) -> Iterator[float]:
-        return chain(self.first.delays(random), self.then.delays(random))
+    def steps(self) -> Iterator[_Delay[R]]:
+        return chain(self.first.steps(), self.then.steps())
 
 
 @final
 @record
-class Capped(Combinable):
-    schedule: Schedule
+class Capped[R = Never](Schedule[R]):
+    schedule: Schedule[R]
     seconds: float
 
     @override
-    def delays(self, random: RandomPort, /) -> Iterator[float]:
-        return map(min, self.schedule.delays(random), repeat(self.seconds))
+    def steps(self) -> Iterator[_Delay[R]]:
+        limit = Ok(self.seconds)
+        return (
+            _combined(step, limit, choose=min) for step in self.schedule.steps()
+        )
 
 
-def _jittered(delay: float, *, random: RandomPort) -> float:
-    return delay * (_least_jitter + _jitter_span * random.random())
+def _jittered[R](delay: _Delay[R]) -> Effect[float, Never, R | Random]:
+    async def varied() -> Ok[float]:
+        seconds = value(await delay)
+        random = value(await Random.need())
+        return Ok(seconds * (_least_jitter + _jitter_span * random.random()))
+
+    return Effect(varied)
 
 
 @final
 @record
-class Jittered(Combinable):
-    schedule: Schedule
+class Jittered[R = Never](Schedule[R | Random]):
+    schedule: Schedule[R]
 
     @override
-    def delays(self, random: RandomPort, /) -> Iterator[float]:
-        return (
-            _jittered(delay, random=random)
-            for delay in self.schedule.delays(random)
-        )
+    def steps(self) -> Iterator[Effect[float, Never, R | Random]]:
+        return map(_jittered, self.schedule.steps())
 
 
-type Schedule = (
-    Spaced | Exponential | Times | Both | Either | Then | Capped | Jittered
-)
+@final
+class _ScheduleOperandError(TypeError):
+    @override
+    def __str__(self) -> str:
+        return "Pipe a schedule through a schedule step with >>."
+
+
+def _require_transform(operand: object, /) -> None:
+    if not isinstance(operand, _Transform):
+        raise _ScheduleOperandError
+
+
+class _Change[S](Protocol):
+    def __call__[R = Never](
+        self, schedule: Schedule[R], /
+    ) -> Schedule[R | S]: ...
+
+
+@final
+@stateful
+class _Transform[S]:
+    changes: FrozenList[_Change[S]]
+
+    def __rshift__[R](self, following: _Transform[R], /) -> _Transform[S | R]:
+        _require_transform(following)
+        return _Transform[S | R](changes=self.changes + following.changes)
+
+
+def take(count: int, /) -> _Transform[Never]:
+    def bounded[R = Never](schedule: Schedule[R], /) -> Both[R]:
+        return Both[R](left=Times(count=count), right=schedule)
+
+    return _Transform[Never](changes=FrozenList((bounded,)))
+
+
+def cap(*, seconds: float) -> _Transform[Never]:
+    def capped[R = Never](schedule: Schedule[R], /) -> Capped[R]:
+        return Capped(schedule=schedule, seconds=seconds)
+
+    return _Transform[Never](changes=FrozenList((capped,)))
+
+
+def _varied[R](schedule: Schedule[R], /) -> Jittered[R]:
+    return Jittered(schedule=schedule)
+
+
+jitter: Final = _Transform[Random](changes=FrozenList((_varied,)))
+
+
+def then[R = Never](following: Schedule[R], /) -> _Transform[R]:
+    def combined[S = Never](schedule: Schedule[S], /) -> Then[S | R]:
+        return Then[S | R](first=schedule, then=following)
+
+    return _Transform[R](changes=FrozenList((combined,)))

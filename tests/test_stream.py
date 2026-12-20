@@ -19,12 +19,13 @@ from std.effect import (
     Fork,
     Scope,
     Span,
+    Steps,
     Succeeded,
     TimedOut,
     Tracer,
     annotated,
     collected,
-    each,
+    do,
     effect,
     entered,
     settled,
@@ -32,7 +33,7 @@ from std.effect import (
 from std.record import error, record, stateful
 from std.result import Defect, Err, Ok, Result
 from std.runtime import TestClock, run
-from std.stream import Stream, file_lines, stream, streamed
+from std.stream import Stream, each, file_lines, step, stream, streamed
 
 
 def stream_scope[T, E, Rest = Never](
@@ -138,8 +139,10 @@ def zero(_: str) -> int:
     return 0
 
 
-def clocked(number: int) -> Effect[int, Never, Clock]:
-    return Clock.need() >> Ok(number)
+@do
+def clocked(number: int) -> Steps[int, Never, Clock]:
+    yield from Clock.need()
+    return number
 
 
 type Numbers = Stream[int, Unreadable | str]
@@ -168,7 +171,7 @@ def test_steps_join_the_failures_and_services_of_each_part() -> None:
     _ = assert_type(flow >> clocked, Clocked)
     _ = assert_type(flow >> twice, Numbers)
     _ = assert_type(flow >> halved, Numbers)
-    _ = assert_type(flow >> settled(Ok(1)), Numbers)
+    _ = assert_type(flow >> abs, Numbers)
     _ = assert_type(flow | none_left, Recovered)
     _ = assert_type(flow.on(str) | zero, UnreadableOnly)
     _ = assert_type(flow.on(Unreadable) | none_left, TextFailing)
@@ -305,13 +308,25 @@ def test_a_step_may_return_a_value_a_result_an_effect_or_a_stream() -> None:
         run((flow >> str) ^ collect()),
         run((flow >> halved) ^ collect()),
         run((flow >> twice) ^ collect()),
-        run((flow >> Ok(9)) ^ collect()),
+        run((flow >> doubled) ^ collect()),
     ) == (
         Ok(FrozenList(("0", "1", "2"))),
         Err("1 is odd"),
         Ok(FrozenList((0, 0, 1, 1, 2, 2))),
-        Ok(FrozenList((9, 9, 9))),
+        Ok(FrozenList((0, 2, 4))),
     )
+
+
+def test_grouping_steps_preserves_the_rows_of_an_inner_stream() -> None:
+    rows = FrozenList((1, 2))
+    expand = step(twice)
+    _ = assert_type(rows >> expand, Stream[int])
+    _ = assert_type(range(2) >> expand, Stream[int])
+    inline = rows >> twice >> str
+    named = rows >> (expand >> str)
+    _ = assert_type(named, Stream[str])
+    expected = Ok(FrozenList(("1", "1", "2", "2")))
+    assert (inline ^ collect() > run) == (named ^ collect() > run) == expected
 
 
 def odd_dropped(number: int) -> Stream[int]:

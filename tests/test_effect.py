@@ -51,7 +51,6 @@ from std.effect import (
     catching,
     collected,
     do,
-    each,
     effect,
     entered,
     partitioned,
@@ -61,7 +60,8 @@ from std.effect import (
 from std.record import error, record
 from std.result import Defect, Err, Ok, Partition, Result, outcome
 from std.runtime import TestClock, run
-from std.schedule import Spaced, Times
+from std.schedule import Spaced, Times, jitter
+from std.stream import each
 
 
 @final
@@ -399,9 +399,9 @@ type PairedWithResult = Effect[tuple[int, str], str]
 type CaughtWithResult = Effect[int, int]
 
 
-def test_a_result_is_a_step_or_a_handler() -> None:
+def test_step_reads_input_and_fallback_handles_failure() -> None:
     fallback = halved(3) | Ok(0)
-    replaced = halved(8) >> Ok("done")
+    replaced = halved(8) >> str
     caught = (halved(3) >> small).on(str) | Ok(0)
     _ = assert_type(fallback, Fallback)
     _ = assert_type(replaced, Replaced)
@@ -410,9 +410,9 @@ def test_a_result_is_a_step_or_a_handler() -> None:
         run(fallback),
         run(replaced),
         run(halved(8) | Ok(0)),
-        run(halved(3) >> Ok("done")),
+        run(halved(3) >> str),
         run(caught),
-    ) == (Ok(0), Ok("done"), Ok(4), Err("3 is odd"), Ok(0))
+    ) == (Ok(0), Ok("4"), Ok(4), Err("3 is odd"), Ok(0))
 
 
 def test_both_takes_a_result() -> None:
@@ -461,7 +461,17 @@ def test_both_run_their_effects_together() -> None:
 
 
 def test_each_runs_a_step_on_every_value_in_order() -> None:
-    assert run(each(halved)((2, 8, 4))) == Ok(FrozenList((1, 4, 2)))
+    assert (Ok((2, 8, 4)) >> each(halved) > run) == Ok(FrozenList((1, 4, 2)))
+
+
+def test_each_is_a_pipeline_before_it_receives_input() -> None:
+    lengths = each(len)
+    assert not callable(lengths)
+    total = lengths >> sum
+    inputs = Ok(("ruff", "uv"))
+    plan = inputs >> total
+    _ = assert_type(plan, Effect[int])
+    assert (plan > run) == (inputs >> lengths >> sum > run) == Ok(6)
 
 
 def test_each_takes_the_values_of_a_step() -> None:
@@ -470,7 +480,7 @@ def test_each_takes_the_values_of_a_step() -> None:
 
 
 def test_each_cancels_the_rest_at_the_first_failure() -> None:
-    assert run(each(small)((1, 3, 2))) == Err(3)
+    assert (Ok((1, 3, 2)) >> each(small) > run) == Err(3)
 
 
 type Event = tuple[str, int]
@@ -496,9 +506,9 @@ def most_at_once(log: Queue[Event]) -> int:
 
 def test_each_at_once_one_runs_its_steps_one_after_another_in_order() -> None:
     log = Queue[Event]()
-    assert run(each(partial(logged, log=log), at_once=1)((2, 0))) == Ok(
-        FrozenList((2, 0))
-    )
+    assert (
+        Ok((2, 0)) >> each(partial(logged, log=log), at_once=1) > run
+    ) == Ok(FrozenList((2, 0)))
     assert events(log) == (
         ("started", 2),
         ("ended", 2),
@@ -509,15 +519,17 @@ def test_each_at_once_one_runs_its_steps_one_after_another_in_order() -> None:
 
 def test_each_runs_no_more_steps_at_once_than_its_bound() -> None:
     log = Queue[Event]()
-    assert run(
-        each(partial(logged, log=log), at_once=2)((1, 2, 0, 1, 2))
+    assert (
+        Ok((1, 2, 0, 1, 2)) >> each(partial(logged, log=log), at_once=2) > run
     ) == Ok(FrozenList((1, 2, 0, 1, 2)))
     assert most_at_once(log) == 2
 
 
 def test_each_starts_no_step_after_the_first_failure() -> None:
     log = Queue[Event]()
-    assert run(each(partial(logged, log=log), at_once=1)((1, 3, 2))) == Err(3)
+    assert (
+        Ok((1, 3, 2)) >> each(partial(logged, log=log), at_once=1) > run
+    ) == Err(3)
     assert tuple(
         number for kind, number in events(log) if kind == "started"
     ) == (1, 3)
@@ -540,7 +552,7 @@ def test_each_spaced_starts_its_steps_that_far_apart() -> None:
     spaced = each(
         partial(started_then_slept, starts=starts), at_once=4, spaced=5
     )
-    assert run(spaced((1, 1, 1, 1)), clock=TestClock()) == Ok(
+    assert run(Ok((1, 1, 1, 1)) >> spaced, clock=TestClock()) == Ok(
         FrozenList((1, 1, 1, 1))
     )
     assert start_times(starts) == (0, 5, 10, 15)
@@ -553,7 +565,7 @@ def called_with(number: int, *, calls: Queue[int]) -> Result[int, Never]:
 
 def test_each_runs_a_result_step_only_when_the_effect_runs() -> None:
     calls = Queue[int]()
-    flow = each(partial(called_with, calls=calls), at_once=1)((1, 2, 3))
+    flow = Ok((1, 2, 3)) >> each(partial(called_with, calls=calls), at_once=1)
     assert calls.empty()
     assert (run(flow), run(flow)) == (Ok(FrozenList((1, 2, 3))),) * 2
     assert tuple(calls.get_nowait() for _ in range(calls.qsize())) == (
@@ -569,7 +581,7 @@ def started_now(number: int, *, starts: Queue[float]) -> Result[int, Never]:
 def test_each_spaced_starts_its_result_steps_that_far_apart() -> None:
     starts = Queue[float]()
     spaced = each(partial(started_now, starts=starts), at_once=1, spaced=5)
-    assert run(spaced((1, 2, 3)), clock=TestClock()) == Ok(
+    assert run(Ok((1, 2, 3)) >> spaced, clock=TestClock()) == Ok(
         FrozenList((1, 2, 3))
     )
     assert start_times(starts) == (0, 5, 10)
@@ -580,7 +592,7 @@ def test_each_spaced_waits_for_a_slot_when_the_bound_is_slower() -> None:
     spaced = each(
         partial(started_then_slept, starts=starts), at_once=1, spaced=5
     )
-    assert run(spaced((10, 10, 10)), clock=TestClock()) == Ok(
+    assert run(Ok((10, 10, 10)) >> spaced, clock=TestClock()) == Ok(
         FrozenList((10, 10, 10))
     )
     assert start_times(starts) == (0, 10, 20)
@@ -589,7 +601,7 @@ def test_each_spaced_waits_for_a_slot_when_the_bound_is_slower() -> None:
 def test_each_unspaced_starts_its_steps_at_once() -> None:
     starts = Queue[float]()
     unspaced = each(partial(started_then_slept, starts=starts), at_once=4)
-    assert run(unspaced((1, 1, 1)), clock=TestClock()) == Ok(
+    assert run(Ok((1, 1, 1)) >> unspaced, clock=TestClock()) == Ok(
         FrozenList((1, 1, 1))
     )
     assert start_times(starts) == (0, 0, 0)
@@ -684,7 +696,7 @@ def test_collected_of_results_is_an_effect() -> None:
 
 
 def test_each_takes_a_step_that_returns_results() -> None:
-    assert run(each(halved_now)((2, 8))) == Ok(FrozenList((1, 4)))
+    assert (Ok((2, 8)) >> each(halved_now) > run) == Ok(FrozenList((1, 4)))
 
 
 type Split = Effect[Partition[int, str | int], Never]
@@ -740,7 +752,7 @@ def test_both_raise_an_undeclared_exception_as_itself() -> None:
 
 def test_each_raises_an_undeclared_exception_as_itself() -> None:
     with pytest.raises(RefusedError) as raised:
-        _ = run(each(crashed)(("closed",)))
+        _ = Ok(("closed",)) >> each(crashed) > run
     assert raised.value == RefusedError(reason="closed")
 
 
@@ -775,53 +787,6 @@ def test_a_limited_collection_cancels_both_children() -> None:
     )
 
 
-def test_retried_runs_again_until_it_succeeds() -> None:
-    outcomes = iter((Err("first"), Err("second"), Ok(3)))
-    assert run(replayed(outcomes).retried(Times(count=2))) == Ok(3)
-
-
-def test_retried_gives_the_last_failure_when_its_schedule_runs_out() -> None:
-    outcomes = iter((Err("first"), Err("second"), Ok(3)))
-    assert (
-        run(replayed(outcomes).retried(Times(count=1))),
-        FrozenList(outcomes),
-    ) == (Err("second"), FrozenList((Ok(3),)))
-
-
-def test_retried_on_an_empty_schedule_runs_once() -> None:
-    outcomes = iter((Err("first"), Ok(2)))
-    assert (
-        run(replayed(outcomes).retried(Times(count=0))),
-        FrozenList(outcomes),
-    ) == (Err("first"), FrozenList((Ok(2),)))
-
-
-def test_retried_stops_at_the_first_success() -> None:
-    outcomes = iter((Ok(1), Ok(2)))
-    assert (
-        run(replayed(outcomes).retried(Times(count=2))),
-        FrozenList(outcomes),
-    ) == (Ok(1), FrozenList((Ok(2),)))
-
-
-@final
-@record
-class NotReady: ...
-
-
-@final
-@record
-class Broken: ...
-
-
-type Polled = Result[int, NotReady | Broken]
-
-
-@effect
-async def polled(outcomes: Iterator[Polled]) -> Polled:
-    return await sleep(0, next(outcomes))
-
-
 @effect
 async def counted(numbers: Iterator[int]) -> Result[int, str]:
     return await sleep(0, Ok(next(numbers)))
@@ -832,27 +797,6 @@ def at_least_three(number: int) -> bool:
 
 
 start: Final = datetime(2026, 1, 1, tzinfo=UTC)
-
-
-def test_retried_on_a_kind_retries_that_failure() -> None:
-    clock = TestClock(start=start)
-    outcomes = iter((Err(NotReady()), Err(NotReady()), Ok(3)))
-    retried = polled(outcomes).retried(Spaced(seconds=1), on=NotReady)
-    assert (run(retried, clock=clock), clock.now() - start) == (
-        Ok(3),
-        timedelta(seconds=2),
-    )
-
-
-def test_retried_on_a_kind_ends_at_another_failure() -> None:
-    clock = TestClock(start=start)
-    outcomes = iter((Err(Broken()), Ok(2)))
-    retried = polled(outcomes).retried(Spaced(seconds=1), on=NotReady)
-    assert (
-        run(retried, clock=clock),
-        clock.now() - start,
-        FrozenList(outcomes),
-    ) == (Err(Broken()), timedelta(0), FrozenList((Ok(2),)))
 
 
 def test_repeated_until_ends_at_the_first_value_that_meets_it() -> None:
@@ -896,12 +840,14 @@ def test_repeated_runs_again_while_it_succeeds() -> None:
     ) == (Ok(3), 4)
 
 
-type Retried = Effect[int, str, Random]
-
-
-def test_retried_and_repeated_need_random() -> None:
-    _ = assert_type(replayed(iter(())).retried(Times(count=0)), Retried)
-    _ = assert_type(replayed(iter(())).repeated(Times(count=0)), Retried)
+def test_repeated_inherits_the_schedule_services() -> None:
+    outcomes = iter((Ok(1), Ok(2)))
+    fixed = replayed(outcomes).repeated(Times(count=1))
+    _ = assert_type(fixed, Effect[int, str])
+    assert asyncio.run(ran(fixed)) == Ok(2)
+    varied = sized("uv").repeated(Spaced(seconds=1) >> jitter, until=bool)
+    _ = assert_type(varied, Effect[int, str, Registry | Random])
+    assert run(tools.provide(varied)) == Ok(7)
 
 
 def test_limited_fails_an_effect_that_outlasts_its_seconds() -> None:
@@ -1044,13 +990,13 @@ class TextLength:
         return self
 
 
-def test_a_step_may_be_an_effect_that_runs_next() -> None:
-    joined: Effect[int, str | int] = halved(4) >> small(1)
+def test_an_effect_step_reads_the_preceding_value() -> None:
+    joined: Effect[int, str | int] = halved(4) >> small
     assert (
         run(joined),
-        run(halved(3) >> small(1)),
-        run(halved(4) >> small(3)),
-    ) == (Ok(1), Err("3 is odd"), Err(3))
+        run(halved(3) >> small),
+        run(halved(6) >> small),
+    ) == (Ok(2), Err("3 is odd"), Err(3))
 
 
 type HalvedTwice = Result[int, str]
@@ -1071,10 +1017,13 @@ def test_run_joins_a_handler_that_returns_an_effect() -> None:
 
 
 def test_an_effect_step_joins_its_requirements() -> None:
-    joined: Effect[float, str, Registry | Clock] = sized("uv") >> (
-        Clock.need() >> now
-    )
-    assert run(both_services.provide(joined)) == Ok(1.5)
+    @do
+    def timed(size: int) -> Steps[tuple[int, float], Never, Clock]:
+        return size, (yield from (Clock.need() >> now))
+
+    joined = sized("uv") >> timed
+    _ = assert_type(joined, Effect[tuple[int, float], str, Registry | Clock])
+    assert run(both_services.provide(joined)) == Ok((7, 1.5))
 
 
 def test_a_step_must_take_the_value_before_it() -> None:
@@ -1314,10 +1263,10 @@ def test_both_join_their_requirements_and_see_the_services() -> None:
 
 
 def test_each_and_gathered_see_the_services_in_their_tasks() -> None:
-    each_sized: Effect[FrozenList[int], str, Registry] = each(sized)((
+    each_sized: Effect[FrozenList[int], str, Registry] = Ok((
         "ruff",
         "uv",
-    ))
+    )) >> each(sized)
     collected_times: Effect[FrozenList[float], Never, Clock] = collected((
         Clock.need() >> now,
         Clock.need() >> now,
@@ -1328,17 +1277,11 @@ def test_each_and_gathered_see_the_services_in_their_tasks() -> None:
     ) == (Ok(FrozenList((41, 7))), Ok(FrozenList((3, 3))))
 
 
-def test_retried_and_limited_keep_the_requirements() -> None:
-    retried: Effect[int, str, Registry | Random] = sized("uv").retried(
-        Times(count=1)
-    )
+def test_limited_keeps_the_requirements() -> None:
     limited: Effect[int, str | TimedOut, Registry] = sized("uv").limited(
         seconds=60
     )
-    assert (run(tools.provide(retried)), run(tools.provide(limited))) == (
-        Ok(7),
-        Ok(7),
-    )
+    assert run(tools.provide(limited)) == Ok(7)
 
 
 @do
@@ -1772,7 +1715,13 @@ def test_limited_still_times_out_over_exited() -> None:
 
 def test_a_failing_sibling_still_cancels_an_exited_side() -> None:
     journal: Journal = Queue()
-    watched_side = stalled().exited() >> noted(journal, "continued")
+
+    @do
+    def continued() -> Steps[None, Never]:
+        yield from stalled().exited()
+        yield from noted(journal, "continued")
+
+    watched_side = continued()
     assert (run(watched_side & small(3)), read(journal)) == (
         Err(3),
         FrozenList(()),
@@ -1864,7 +1813,7 @@ def both_built(journal: Journal) -> Provides[Registry | Label, str]:
 
 def test_a_built_service_is_built_once_however_often_it_is_needed() -> None:
     journal: Journal = Queue()
-    needing = each(sized)(("ruff", "uv", "ruff")) & sized("uv")
+    needing = (Ok(("ruff", "uv", "ruff")) >> each(sized)) & sized("uv")
     built = Registry.built_by(opened_registry(journal))
     assert (run(built.provide(needing)), read(journal)) == (
         Ok((FrozenList((41, 7, 41)), 7)),
@@ -2106,8 +2055,14 @@ def test_collection_propagates_cancellation_during_a_child_call() -> None:
 
 def test_child_cancellation_ends_its_scope_with_cancellation() -> None:
     interrupted = catching(OSError)(cancelled_elsewhere)().forked()
+
+    @do
+    def wait_for_child() -> Steps[int, str, Scope]:
+        yield from interrupted
+        return (yield from stalled())
+
     with pytest.raises(CancelledError):
-        _ = run(interrupted >> stalled())
+        _ = run(wait_for_child())
 
 
 def exploding(ready: Ready, _: int) -> Effect[int, Never]:
@@ -2230,10 +2185,10 @@ def noted_now(journal: Journal, entry: str) -> Result[str, Never]:
     return Ok(entry)
 
 
-def noted_twice(journal: Journal, name: str) -> Effect[str]:
-    return noted_now(journal, f"{name} once") >> noted_now(
-        journal, f"{name} twice"
-    )
+@do
+def noted_twice(journal: Journal, name: str) -> Steps[str, Never]:
+    yield from noted_now(journal, f"{name} once")
+    return (yield from noted_now(journal, f"{name} twice"))
 
 
 def test_an_effect_that_never_waits_still_yields_to_the_event_loop() -> None:

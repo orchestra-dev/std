@@ -1,7 +1,6 @@
 from concurrent.futures import Future
 from functools import partial, wraps
 from itertools import chain
-from types import NotImplementedType
 from typing import (
     Final,
     Never,
@@ -22,6 +21,7 @@ lazy from collections.abc import (
 
 lazy from _typeshed import DataclassInstance
 
+from std._pipeline_entry import shift_input
 from std.collections import FrozenList
 from std.record import error, record
 
@@ -62,23 +62,7 @@ class Ok[T, E = Never]:
         yield from ()
         return self
 
-    @overload
-    def __rshift__[U, F = Never](
-        self, step: Callable[[T], Result[U, F]]
-    ) -> Result[U, E | F]: ...
-
-    @overload
-    def __rshift__[U, F = Never](
-        self, step: Callable[[T], Result[U, F] | U] | Result[U, F]
-    ) -> Result[U, E | F]: ...
-
-    def __rshift__[U, F](
-        self,
-        step: Callable[[T], Result[U, F] | U] | Result[U, F] | ReflectedShift,
-    ) -> Result[U, E | F] | NotImplementedType:
-        if not callable(step) and not isinstance(step, (Ok, Err)):
-            return NotImplemented
-        return _continued(self._value, step=step)
+    __rshift__: Final = shift_input
 
     def __or__[U, F = Never](
         self, _: Callable[[E], Result[U, F] | U] | Result[U, F]
@@ -154,28 +138,12 @@ class Err[E, T = Never]:
         yield from ()
         return self
 
-    @overload
-    def __rshift__[U, F = Never](
-        self, step: Callable[[T], Result[U, F]]
-    ) -> Result[U, E | F]: ...
-
-    @overload
-    def __rshift__[U, F = Never](
-        self, step: Callable[[T], Result[U, F] | U] | Result[U, F]
-    ) -> Result[U, E | F]: ...
-
-    def __rshift__[U, F](
-        self,
-        step: Callable[[T], Result[U, F] | U] | Result[U, F] | ReflectedShift,
-    ) -> Result[U, E | F] | NotImplementedType:
-        if not callable(step) and not isinstance(step, (Ok, Err)):
-            return NotImplemented
-        return Err(self._error)
+    __rshift__: Final = shift_input
 
     def __or__[U, F = Never](
         self, handle: Callable[[E], Result[U, F] | U] | Result[U, F]
     ) -> Result[T | U, F]:
-        return _continued(self._error, step=handle)
+        return _recovered(self._error, handle=handle)
 
     def __and__[U, F](self, _: Result[U, F]) -> Result[tuple[T, U], E | F]:
         return Err(self._error)
@@ -200,14 +168,14 @@ class Err[E, T = Never]:
         return _unless_failed(step(self._error), kept=self)
 
 
-def _continued[A, U, F](
-    given: A, *, step: Callable[[A], Result[U, F] | U] | Result[U, F]
+def _recovered[A, U, F](
+    failure: A, *, handle: Callable[[A], Result[U, F] | U] | Result[U, F]
 ) -> Result[U, F]:
-    match step:
+    match handle:
         case Ok() | Err():
-            return step
+            return handle
         case _:
-            return outcome(step(given))
+            return outcome(handle(failure))
 
 
 def _caught[X, Rest](
@@ -246,7 +214,7 @@ def _handled[U, X, F, Rest](
 ) -> Result[U, F | Rest]:
     match _split(Err(error), kind=kind):
         case Ok(caught):
-            return _continued(caught, step=handle)
+            return _recovered(caught, handle=handle)
         case uncaught:
             return Err(uncaught.error)
 
@@ -436,18 +404,6 @@ def collected[T, E](found: Iterable[Result[T, E]]) -> Result[FrozenList[T], E]:
             return Ok(
                 FrozenList(item.value for item in items if isinstance(item, Ok))
             )
-
-
-def _each[T, U, F](
-    values: Iterable[T], *, step: Callable[[T], Result[U, F]]
-) -> Result[FrozenList[U], F]:
-    return collected(map(step, values))
-
-
-def each[T, U, F](
-    step: Callable[[T], Result[U, F]],
-) -> Callable[[Iterable[T]], Result[FrozenList[U], F]]:
-    return partial(_each, step=step)
 
 
 @final

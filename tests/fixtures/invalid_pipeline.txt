@@ -1,11 +1,21 @@
+from collections import deque
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Never, override
+
 import pytest
 
-from std.capabilities import capability
+from std.capabilities import capability, retry
+from std.codec import Json, Toml, Utf8, decode, encode
 from std.collections import FrozenList
-from std.effect import Effect
-from std.result import Ok
+from std.command import command, command_lines, command_logged, command_status, executed
+from std.consumers import collect, drain, find_where
+from std.effect import Effect, Random, variable
+from std.files import exclusive, file_size, locked, published, read, with_suffix, write
+from std.result import Err, Ok, Result
 from std.runtime import run
-from std.stream import pipe, step
+from std.schedule import Jittered, Linear, Schedule, Times, jitter, take
+from std.stream import each, file_lines, pipe, step, streamed
 
 def parse(row: str) -> int:
     return int(row)
@@ -15,7 +25,30 @@ parse_step = step(parse)
 class Database: ...
 
 def invalid_service(needs_database: Effect[int, ValueError, Database]) -> None:
+    def lookup(_: str) -> Effect[int, ValueError, Database]:
+        return needs_database
+
     _ = needs_database > run
+    _ = Ok("key") >> (lookup >> step(abs)) > run
+
+
+def requires_fixed(schedule: Schedule[Never]) -> None: ...
+
+
+def invalid_schedule(work: Effect[int, str]) -> None:
+    varied = Linear(seconds=1) >> (jitter >> take(1))
+    requires_fixed(varied)
+    fixed: Effect[int, str] = retry[varied](work)
+    repeated: Effect[int, str] = work.repeated(varied)
+    inspected: Effect[FrozenList[float]] = varied ^ collect()
+    _ = fixed, repeated, inspected
+    _ = varied ^ find_where(str.isdecimal)
+
+
+class HiddenJitter(Schedule[Never]):
+    @override
+    def steps(self) -> Iterator[Effect[float, Never, Random]]:
+        return Jittered(schedule=Linear(seconds=1)).steps()
 
 
 class Retail: ...
@@ -25,16 +58,181 @@ class Wholesale: ...
 retail = capability(Retail, str)
 
 def invalid_capability(needs_wholesale: Effect[int, ValueError, Wholesale]) -> None:
-    _ = retail("retail")[needs_wholesale] > run
+    _ = retail["retail"](needs_wholesale) > run
 
 
 def invalid_step() -> None:
     _ = (1, 2) >> pipe >> parse
     _ = FrozenList((1, 2)) >> parse
+    copy = read(bytes) >> write(bytes, mode="replace")
+    _ = "source" >> copy >> Path("target")
+
+
+def invalid_stream_input(source: Path) -> None:
+    numbers = file_lines >> parse_step
+    _ = source >> numbers
+    _ = Ok(source) >> numbers
+    _ = source >> pipe >> numbers
+    _ = source >> (step(file_lines) >> write(str)) >> Path("target")
+
+
+def invalid_conversions() -> None:
+    _ = read(bytes) >> decode(Json(int))
+    _ = read(str) >> decode(Utf8)
+    _ = read(Toml(int)) >> write(Json(str))
+    _ = read(Json(int)) >> write(bytes)
+    _ = Ok(3) >> encode(Json(str))
+    _ = read(Json(str)) >> write(str) >> "target"
+    _ = encode(int)
+
+
+def invalid_publication(choice: Result[Path, str], target: Path) -> None:
+    copy = read(bytes) >> write(bytes)
+    save = copy >> target
+    checked = published[copy](file_size)
+    _ = save >> file_size
+    _ = choice >> save >> read(bytes)
+    _ = choice >> checked >> target >> read(bytes)
+    _ = published[copy](decode(Utf8))
+    _ = published[checked](read(bytes))
+    _ = Ok("source") >> save
+    _ = Ok((1, 2)) >> each(checked >> target)
+    _ = Ok((target,)) >> each(target >> read(bytes))
 
 
 if __name__ == "__main__":
+    with pytest.raises(TypeError, match="Select bytes, str or a text codec"):
+        _ = read(int)
+    with pytest.raises(TypeError, match="Select bytes, str or a text codec"):
+        _ = read("JSON")
+    with pytest.raises(TypeError, match="Select bytes, str or a text codec"):
+        _ = write(Utf8)
+    with pytest.raises(TypeError, match="write requires a Path"):
+        _ = write(str) >> "output"
+    argv = ("git", "rev-parse", "HEAD")
+    log = Path(__file__).with_suffix(".log")
+    with pytest.raises(TypeError, match="argument vector of strings"):
+        _ = executed("git")
+    with pytest.raises(TypeError, match="argument vector of strings"):
+        _ = command_logged(("git", log), log=log)
+    assert not log.exists()
+    with pytest.raises(TypeError, match="argument vector of strings"):
+        _ = command_lines(["git", b"status"])
+    with pytest.raises(TypeError, match="argument vector of strings"):
+        _ = command_status(FrozenList(("git", 1)))
+    with pytest.raises(TypeError, match="argument vector of strings"):
+        _ = command(deque(argv))
+    with pytest.raises(TypeError, match="unsupported operand"):
+        _ = argv >> executed
+    with pytest.raises(TypeError, match="nonempty argument vector"):
+        _ = FrozenList(argv) >> executed ^ drain() > run
+    with pytest.raises(TypeError, match="nonempty argument vector"):
+        _ = argv >> pipe >> executed ^ drain() > run
     rows = ("4", "7")
+    empty = streamed((log,)).taken(0)
+    with pytest.raises(TypeError, match="Supply the body"):
+        _ = empty >> retry
+    with pytest.raises(TypeError, match="Supply the body"):
+        _ = empty >> retry(on=OSError)
+    with pytest.raises(TypeError, match="Supply the body"):
+        _ = rows >> pipe >> retry[Times(count=1)]
+    with pytest.raises(TypeError, match="Supply the body"):
+        _ = Err[str, Path]("earlier") >> locked[exclusive()]
+    with pytest.raises(TypeError, match="Supply the body"):
+        _ = Ok(1) >> retry[Times(count=1)]
+    with pytest.raises(TypeError, match="Supply the body"):
+        _ = empty >> locked[exclusive()]
+    with pytest.raises(TypeError, match="Supply the body"):
+        _ = read(bytes) >> retry[Times(count=1)]
+    with pytest.raises(TypeError, match="Supply the body"):
+        _ = step(variable) >> retry[Times(count=1)]
+    with pytest.raises(TypeError, match="Supply the body"):
+        _ = step(retry[Times(count=1)])
+    with pytest.raises(TypeError, match="Supply the body"):
+        _ = retry[Times(count=1)] >> parse_step
+    with pytest.raises(TypeError, match="Supply the body"):
+        _ = retry[Times(count=1)] >> write(str)
+    with pytest.raises(TypeError, match="Supply the body"):
+        _ = retail[locked[exclusive()]]
+    with pytest.raises(TypeError, match="Supply the body"):
+        _ = log >> read(bytes) >> locked[exclusive()]
+    with pytest.raises(TypeError, match="Expected a step that accepts an input"):
+        _ = retry[Times(count=1)](rows >> pipe)
+    with pytest.raises(TypeError, match="Expected a step that accepts an input"):
+        _ = retry[Times(count=1)](Ok(1))
+    with pytest.raises(TypeError, match="Expected a step that accepts an input"):
+        _ = locked[log]
+    with pytest.raises(TypeError, match="locked requires"):
+        _ = log >> locked[with_suffix(".lock")](read(bytes)) > run
+    with pytest.raises(TypeError, match="locked requires"):
+        _ = locked[Path(__file__) >> read(bytes)](log >> read(bytes)) > run
+    copy = read(bytes) >> write(bytes, mode="replace")
+    publish = copy >> log
+    independent = log >> read(bytes)
+    wrong = Ok(4) >> len
+    with pytest.raises(TypeError, match="len"):
+        _ = wrong > run
+    with pytest.raises(TypeError, match="not callable"):
+        _ = parse_step("7")
+    with pytest.raises(TypeError, match="not callable"):
+        _ = each(parse_step)(rows)
+    with pytest.raises(TypeError, match="not callable"):
+        _ = read(bytes)(log)
+    with pytest.raises(TypeError, match="not callable"):
+        _ = decode(Json(int))("1")
+    with pytest.raises(TypeError, match="not callable"):
+        _ = encode(Utf8)("text")
+    with pytest.raises(TypeError, match="not callable"):
+        _ = publish(log)
+    with pytest.raises(TypeError, match="not callable"):
+        _ = (read(bytes) >> len)(log)
+    with pytest.raises(TypeError, match="not callable"):
+        _ = take(1)(Linear(seconds=1))
+    with pytest.raises(TypeError, match="not callable"):
+        _ = (jitter >> take(1))(Linear(seconds=1))
+    with pytest.raises(TypeError, match="unsupported operand"):
+        _ = 1 >> jitter
+    with pytest.raises(TypeError, match="Pipe a schedule"):
+        _ = take(1) >> Linear(seconds=1)
+    with pytest.raises(TypeError, match="unsupported operand"):
+        _ = publish >> independent
+    with pytest.raises(TypeError, match="unsupported operand"):
+        _ = log >> copy >> log >> independent
+    with pytest.raises(TypeError, match="unsupported operand"):
+        _ = independent >> Ok(log)
+    with pytest.raises(TypeError, match="unsupported operand"):
+        _ = Ok(log) >> Ok(log)
+    with pytest.raises(TypeError, match="unsupported operand"):
+        _ = Err("earlier") >> Err("later")
+    with pytest.raises(TypeError, match="unsupported operand"):
+        _ = empty >> independent
+    with pytest.raises(TypeError, match="unsupported operand"):
+        _ = empty >> empty
+    with pytest.raises(TypeError, match="unsupported operand"):
+        _ = empty >> Err("unused")
+    with pytest.raises(TypeError, match="Supply the body"):
+        _ = empty >> published[copy]
+    with pytest.raises(TypeError, match="Expected a step that accepts an input"):
+        _ = published[copy](independent)
+    with pytest.raises(TypeError, match="Expected a step that accepts an input"):
+        _ = each(independent)
+    with pytest.raises(TypeError, match="open destination"):
+        _ = published[publish](read(bytes))
+    with pytest.raises(TypeError, match="requires an Effect"):
+        _ = log >> published[copy](file_size) > run
+    assert not log.exists()
+    with pytest.raises(TypeError, match="write requires a Path"):
+        _ = log >> copy >> "target"
+    with pytest.raises(TypeError, match="write requires a Path"):
+        _ = b"data" >> write(bytes) >> "target"
+    with pytest.raises(TypeError, match="write requires a Path"):
+        _ = write(bytes, mode="replace") >> str.encode
+    with pytest.raises(TypeError, match="requires an Effect"):
+        _ = b"data" >> write(bytes) > run
+    with pytest.raises(TypeError, match="unsupported operand"):
+        _ = log >> pipe >> log
+    with pytest.raises(TypeError):
+        _ = Linear(seconds=1) >> Times(count=1)
     with pytest.raises(TypeError, match="requires an Effect"):
         _ = rows > run
     with pytest.raises(TypeError, match="Consume a Stream"):

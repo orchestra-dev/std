@@ -1,65 +1,136 @@
-from functools import partial
-from typing import TypedDict, TypeForm, Unpack, final
-lazy from collections.abc import Callable
+from typing import (
+    Final,
+    Protocol,
+    TypeForm,
+    TypeIs,
+    final,
+    overload,
+    runtime_checkable,
+)
 
+from std._formats import _values
+from std._formats.syntax import JSON, TOML, Syntax
+from std.record import stateful
 from std.result import Err, Ok, Result
 from std.schema import Malformed
 lazy from std import _decode
-lazy from std.codec._model import typed_value, wire_value
+lazy from std.codec._model import rendered, typed_value
+lazy from std.stream import Pipeline, step
 
 type Recoverable[T] = _decode.Recoverable[T]
+type JsonValue = _values.JsonValue
+type TomlValue = _values.TomlValue
+type TomlTable = _values.TomlTable
 
 
-def decode_text(
-    raw: bytes, /, *, encoding: str = "utf-8"
-) -> Result[str, Malformed]:
-    try:
-        return Ok(raw.decode(encoding))
-    except UnicodeDecodeError as error:
-        return Err(
-            Malformed(
-                message=f"Invalid {encoding.upper()} at byte {error.start}"
-            )
-        )
-    except (LookupError, ValueError) as error:
-        return Err(Malformed(message=str(error)))
-
-
-def _decoder[T](
-    target: TypeForm[T], /
-) -> Callable[[object], Result[T, Malformed]]:
-    return partial(typed_value, target=target)
+@runtime_checkable
+class Codec[Wire, T](Protocol):
+    def parse(self, data: Wire, /) -> Result[T, Malformed]: ...
+    def render(self, value: T, /) -> Result[Wire, Malformed]: ...
 
 
 @final
-class as_type[T]:
-    __class_getitem__ = staticmethod(_decoder)
+@stateful
+class _Validator[T]:
+    schema: TypeForm[T]
 
-    def __new__(cls, _value: object, /) -> Result[T, Malformed]:
-        message = "select a target with as_type[T]"
-        raise TypeError(message)
+    def __call__(self, value: object, /) -> Result[T, Malformed]:
+        return typed_value(value, target=self.schema, origin="data")
 
 
-class _WriteOptions(TypedDict, total=False, closed=True):
-    schema: TypeForm[object] | None
+@final
+@stateful
+class Document[T, V]:
+    syntax: Syntax[V]
+    schema: TypeForm[T]
     preserve_type: bool
 
+    def parse(self, text: str, /) -> Result[T, Malformed]:
+        match self.syntax.parse(text):
+            case Ok(value):
+                return typed_value(
+                    value, target=self.schema, origin=self.syntax.name
+                )
+            case failure:
+                return Err(failure.error)
 
-def _conversion[T](
-    format_type: TypeForm[T], /
-) -> Callable[[object], Result[T, Malformed]]:
-    return partial(wire_value, format_type=format_type)
+    def render(self, value: T, /) -> Result[str, Malformed]:
+        return rendered(
+            value,
+            target=self.schema,
+            syntax=self.syntax,
+            preserve_type=self.preserve_type,
+        )
 
 
 @final
-class as_value[T]:
-    __class_getitem__ = staticmethod(_conversion)
+@stateful
+class _Format[V]:
+    syntax: Syntax[V]
 
-    def __new__(
-        cls,
-        _value: object,
-        /,
-        **_options: Unpack[_WriteOptions],
-    ) -> Result[T, Malformed]:
-        message = "select a target with as_value[T]"
-        raise TypeError(message)
+    def parse(self, text: str, /) -> Result[V, Malformed]:
+        return self.syntax.parse(text)
+
+    def render(self, value: V, /) -> Result[str, Malformed]:
+        return self.syntax.render(value)
+
+    def __call__[T](
+        self, schema: TypeForm[T], /, *, preserve_type: bool = True
+    ) -> Document[T, V]:
+        return Document(
+            syntax=self.syntax, schema=schema, preserve_type=preserve_type
+        )
+
+
+@final
+class _Utf8:
+    @staticmethod
+    def parse(data: bytes, /) -> Result[str, Malformed]:
+        try:
+            return Ok(data.decode("utf-8"))
+        except UnicodeDecodeError as error:
+            return Err(
+                Malformed(message=f"Invalid UTF-8 at byte {error.start}")
+            )
+
+    @staticmethod
+    def render(text: str, /) -> Result[bytes, Malformed]:
+        try:
+            return Ok(text.encode("utf-8"))
+        except UnicodeEncodeError as error:
+            return Err(
+                Malformed(message=f"Invalid UTF-8 at character {error.start}")
+            )
+
+
+Json: Final = _Format[JsonValue](syntax=JSON)
+Toml: Final = _Format[TomlTable](syntax=TOML)
+Utf8: Final[Codec[bytes, str]] = _Utf8()
+
+
+def _is_codec[Wire, T](
+    source: TypeForm[T] | Codec[Wire, T], /
+) -> TypeIs[Codec[Wire, T]]:
+    return not isinstance(source, type) and isinstance(source, Codec)
+
+
+@overload
+def decode[T](source: TypeForm[T], /) -> Pipeline[object, T, Malformed]: ...
+
+
+@overload
+def decode[Wire, T](
+    source: Codec[Wire, T], /
+) -> Pipeline[Wire, T, Malformed]: ...
+
+
+def decode[Wire, T](
+    source: TypeForm[T] | Codec[Wire, T], /
+) -> Pipeline[Wire, T, Malformed]:
+    if _is_codec(source):
+        return step(source.parse)
+    return step(_Validator(schema=source))
+
+
+def encode[Wire, T](target: Codec[Wire, T], /) -> Pipeline[T, Wire, Malformed]:
+    return step(target.render)

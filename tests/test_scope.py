@@ -15,8 +15,10 @@ from std.effect import (
     Ending,
     Exit,
     Scope,
+    Steps,
     TimedOut,
     collected,
+    do,
     effect,
     entered,
 )
@@ -149,9 +151,15 @@ def histories(
 ) -> Effect[Closed, Never]:
     waiters = (answered(history, slot) for slot in slots)
     opening = opened_in(order).forked()
-    return _subscription.effect_scope(
-        opening >> _subscription.effect_scope(collected(waiters)).exited()
-    )
+
+    @do
+    def collect_after_start() -> Steps[Closed, Never, Scope]:
+        yield from opening
+        return (
+            yield from _subscription.effect_scope(collected(waiters)).exited()
+        )
+
+    return _subscription.effect_scope(collect_after_start())
 
 
 def received(slot: Slot) -> Exit[int, int | TimedOut]:
@@ -256,7 +264,13 @@ def test_a_scope_keeps_a_failed_result_alongside_a_release_failure() -> None:
     slot = Slot(index=0, case=case, opened=Event())
     slot.opened.set()
     history = History(owned=Queue(), released=Queue())
-    found = held(history, slot) >> Err("body")
+
+    @do
+    def fail() -> Steps[None, int | str, Scope]:
+        yield from held(history, slot)
+        yield Err("body")
+
+    found = fail()
     match run(_subscription.effect_scope(found).exited()).value:
         case Defect(exception=ExceptionGroup() as failure):
             assert failure.exceptions == (
@@ -306,11 +320,14 @@ def test_a_scope_keeps_release_failures_across_entered_managers() -> None:
     second = entered(
         partial(suppress_release_failure, seen), catching=OSError
     ).released(by=propagate_release_failure)
-    match run(
-        _subscription.effect_scope(
-            first >> second >> held(history, slot)
-        ).exited()
-    ).value:
+
+    @do
+    def nested() -> Steps[int, OSError | int, Scope]:
+        yield from first
+        yield from second
+        return (yield from held(history, slot))
+
+    match run(_subscription.effect_scope(nested()).exited()).value:
         case Defect(exception=ExceptionGroup() as failure):
             assert failure.exceptions == (
                 ReleaseFailedError(index=1),
@@ -342,7 +359,14 @@ def test_a_scope_reports_a_suppressed_release_failure(
     history = History(owned=Queue(), released=Queue())
     seen = Queue[ReleaseFailedError]()
     outside = entered(partial(suppress_release_failure, seen), catching=OSError)
-    found = _subscription.effect_scope(outside >> held(history, slot) >> body)
+
+    @do
+    def nested() -> Steps[None, OSError | int | str, Scope]:
+        yield from outside
+        yield from held(history, slot)
+        yield from body
+
+    found = _subscription.effect_scope(nested())
     match run(found.exited()).value:
         case Defect(exception=ExceptionGroup() as failure):
             assert failure.exceptions == failures
@@ -362,14 +386,26 @@ def test_a_scope_keeps_a_body_exception_when_its_release_suppresses_it() -> (
     slot = Slot(index=0, case=case, opened=Event())
     slot.opened.set()
     outside = entered(partial(suppress, AcquireCrashedError), catching=OSError)
-    assert run(
-        _subscription.effect_scope(outside >> crashing(slot)).exited()
-    ) == Ok(Defect(exception=AcquireCrashedError(index=0)))
+
+    @do
+    def crash() -> Steps[int, OSError, Scope]:
+        yield from outside
+        return (yield from crashing(slot))
+
+    assert run(_subscription.effect_scope(crash()).exited()) == Ok(
+        Defect(exception=AcquireCrashedError(index=0))
+    )
 
 
 def test_a_scope_keeps_a_body_failure_when_its_release_suppresses_it() -> None:
     outside = entered(partial(suppress, Exception), catching=OSError)
-    assert run(outside >> Err("body")) == Err("body")
+
+    @do
+    def fail() -> Steps[None, OSError | str, Scope]:
+        yield from outside
+        yield Err("body")
+
+    assert run(fail()) == Err("body")
 
 
 @final
@@ -400,7 +436,13 @@ def test_a_scope_passes_the_original_release_exception_to_outer_managers() -> (
     seen = Queue[object]()
     outside = entered(partial(suppress_stop, seen), catching=OSError)
     inside = entered(StopOnRelease, catching=OSError)
-    match run(_subscription.effect_scope(outside >> inside).exited()).value:
+
+    @do
+    def opened() -> Steps[None, OSError, Scope]:
+        yield from outside
+        yield from inside
+
+    match run(_subscription.effect_scope(opened()).exited()).value:
         case Defect(exception=ExceptionGroup() as failure):
             assert failure.exceptions == (seen.get_nowait(),)
         case other:

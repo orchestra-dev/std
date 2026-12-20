@@ -2,25 +2,24 @@ from collections.abc import Callable, Sequence
 from os import getpid
 from pathlib import Path
 from sys import argv, stdout
-from typing import Final, Never, final
+from typing import Final, Never, TypeForm, final
 
 from std import _subscription
-from std.codec import as_value, json
+from std.codec import Json, encode
 from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import (
     Effect,
     Exit,
-    Random,
     Scope,
     Steps,
     collected,
     do,
-    each,
     settled,
 )
 from std.record import record
 from std.result import Defect, Ok
 from std.runtime import RemoteStepError, run
+from std.stream import each
 from tests import lost_steps
 from tests.lost_steps import (
     Call,
@@ -155,7 +154,7 @@ def call(number: int, *, journal: Path) -> Call:
 
 
 @do
-def cancelled_after_start(call: Call) -> Steps[int, Never, Random | Scope]:
+def cancelled_after_start(call: Call) -> Steps[int, Never, Scope]:
     worker = yield from held_worker(call)
     yield from worker.interrupted()
     return -1
@@ -163,11 +162,11 @@ def cancelled_after_start(call: Call) -> Steps[int, Never, Random | Scope]:
 
 @do
 def lost[T](
-    lost_call: Effect[T, Never, Random],
+    lost_call: Effect[T, Never],
     *,
     first: Effect[object, Never],
     given: Call,
-) -> Steps[Lost, Never, Random]:
+) -> Steps[Lost, Never]:
     _ = yield from first
     ended: Exit[T, Never] = yield from lost_call.exited()
     later = yield from (settled(Ok(given.main)) >> where).repeated(
@@ -207,7 +206,7 @@ def each_over_three(folder: Path) -> str:
     calls = FrozenList(
         call(number, journal=folder / "each") for number in range(INPUTS)
     )
-    flow = (settled(Ok(calls)) >> each(exiting_after)).exited()
+    flow = (Ok(calls) >> each(exiting_after)).exited()
     found = run(warmed(flow, main=getpid()), core_limit=CORE_LIMIT)
     counted = FrozenList(number for number, _ in journal_entries(first))
     once = all(counted.count(number) <= 1 for number in range(INPUTS))
@@ -245,7 +244,7 @@ def described(ended: Exit[int, Never]) -> str:
 @do
 def raised_after(
     step: Callable[[Call], int], *, first: Call, second: Call
-) -> Steps[Raising, Never, Random]:
+) -> Steps[Raising, Never]:
     _ = yield from settled(Ok(first)) >> step
     before = children(first.main)
     ended = yield from (settled(Ok(second)) >> step).exited()
@@ -294,7 +293,7 @@ class MissingModuleRecovery:
 @do
 def after_missing_module(
     step: Callable[[int], int], *, main: int
-) -> Steps[MissingModuleRecovery, Never, Random]:
+) -> Steps[MissingModuleRecovery, Never]:
     unavailable = settled(Ok(main)) >> step
     _ = yield from unavailable
     match (yield from unavailable.exited()):
@@ -317,8 +316,8 @@ def missing_module_report(folder: Path, *, step: Callable[[int], int]) -> str:
     return repr(run(flow.exited(), core_limit=CORE_LIMIT).value)
 
 
-def encoded[T](found: T, *, schema: type[T]) -> str:
-    text = as_value[json.Value](found, schema=schema) >> json.encode
+def encoded[T](found: T, *, schema: TypeForm[T]) -> str:
+    text = Ok(found) >> encode(Json(schema)) > run
     assert isinstance(text, Ok)
     return text.value
 
@@ -375,6 +374,6 @@ if __name__ == "__main__":
             report = raising_report(Path(folder))
         case _:
             raise ValueError(group)
-    text = json.encode(report)
+    text = Ok(report) >> encode(Json) > run
     assert isinstance(text, Ok)
     _ = stdout.write(text.value)

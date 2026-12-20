@@ -8,27 +8,25 @@ from tempfile import TemporaryDirectory
 from typing import Final, Never
 
 from std import _subscription
-from std.codec import as_value, json
+from std.codec import Json, encode
 from std.collections import FrozenList, FrozenOrderedDict
 from std.consumers import collect
 from std.effect import (
     Effect,
     Exit,
     Fork,
-    Random,
     Scope,
     Steps,
     TimedOut,
     collected,
     do,
-    each,
     effect,
     settled,
 )
 from std.result import Err, Ok, Result
 from std.runtime import TestClock, reserved_cores, run
 from std.schedule import Spaced, Times
-from std.stream import streamed
+from std.stream import each, streamed
 from tests.lost_steps import Call, held, journal_entries, killed_until_ended
 from tests.moved_steps import (
     WORK,
@@ -63,9 +61,7 @@ def moved(found: Place) -> bool:
 
 
 @do
-def warmed[T, E](
-    flow: Effect[T, E, Random], *, main: int
-) -> Steps[T, E, Random]:
+def warmed[T, E](flow: Effect[T, E], *, main: int) -> Steps[T, E]:
     _ = yield from (settled(Ok(main)) >> where).repeated(WARMING, until=moved)
     return (yield from flow)
 
@@ -137,7 +133,7 @@ async def killed(pid: int) -> Result[int, Never]:
 
 
 @do
-def after_killing_an_idle_worker(main: int) -> Steps[Replaced, Never, Random]:
+def after_killing_an_idle_worker(main: int) -> Steps[Replaced, Never]:
     start = settled(Ok(main))
     pid = yield from (start >> worker_pid).repeated(
         WARMING, until=partial(ne, main)
@@ -149,8 +145,10 @@ def after_killing_an_idle_worker(main: int) -> Steps[Replaced, Never, Random]:
 
 
 def replaced_after_killing(main: int) -> str:
-    found = run(after_killing_an_idle_worker(main), core_limit=2)
-    encoded = as_value[json.Value](found.value) >> json.encode
+    encoded = run(
+        after_killing_an_idle_worker(main) >> encode(Json(Replaced)),
+        core_limit=2,
+    )
     assert isinstance(encoded, Ok)
     return encoded.value
 
@@ -163,7 +161,7 @@ def slots_left_beside_a_pool(*, core_limit: int | None) -> Result[int, Never]:
 
 
 def first_batch(main: int) -> Result[FrozenList[tuple[Place, int]], Never]:
-    return run(settled(Ok((main,) * 4)) >> each(where_and_worked))
+    return run(Ok((main,) * 4) >> each(where_and_worked))
 
 
 def where_busily(main: int) -> Result[Place, Never]:
@@ -172,7 +170,7 @@ def where_busily(main: int) -> Result[Place, Never]:
 
 
 def waited_for_a_busy_worker(main: int) -> Result[FrozenList[Place], Never]:
-    flow = settled(Ok((main,) * QUEUED)) >> each(where_busily)
+    flow = Ok((main,) * QUEUED) >> each(where_busily)
     return run(warmed(flow, main=main), core_limit=2)
 
 
@@ -186,15 +184,16 @@ async def lock_checked(main: int) -> Result[bool, Never]:
     return await sleep(0, Ok(holds_a_lock(main)))
 
 
-def failed_once_a_core_is_held(main: int) -> Effect[Never, str, Random]:
-    held = lock_checked(main).repeated(WATCHING, until=bool)
-    return held >> Err("a core is held")
+@do
+def failed_once_a_core_is_held(main: int) -> Steps[None, str]:
+    yield from lock_checked(main).repeated(WATCHING, until=bool)
+    yield Err("a core is held")
 
 
 @do
 def after_a_cancelled_start(
     main: int,
-) -> Steps[tuple[Place, int], Never, Random]:
+) -> Steps[tuple[Place, int], Never]:
     start = settled(Ok(main))
     starting = collected((start >> where, failed_once_a_core_is_held(main)))
     _ = yield from starting.exited()
@@ -208,12 +207,15 @@ def where_beside(main: int, *, beside: object) -> Place:
     return where(main)
 
 
-def journaled_by_a_worker(call: Call) -> bool:
-    return (call.number, Place.MOVED) in journal_entries(call)
+@effect
+async def journaled_by_a_worker(call: Call) -> Result[bool, Never]:
+    return await sleep(
+        0, Ok((call.number, Place.MOVED) in journal_entries(call))
+    )
 
 
 @do
-def held_worker(call: Call) -> Steps[Fork[int, Never], Never, Random | Scope]:
+def held_worker(call: Call) -> Steps[Fork[int, Never], Never, Scope]:
     worker = yield from (settled(Ok(call)) >> held).forked()
     started = yield from (settled(Ok(call)) >> journaled_by_a_worker).repeated(
         WARMING, until=bool
@@ -225,7 +227,7 @@ def held_worker(call: Call) -> Steps[Fork[int, Never], Never, Random | Scope]:
 @do
 def unpicklable_beside_a_busy_worker(
     first: Call, second: Call
-) -> Steps[Place, Never, Random | Scope]:
+) -> Steps[Place, Never, Scope]:
     start = settled(Ok(first.main))
     step = partial(where_beside, beside=(number for number in range(1)))
     _ = yield from settled(Ok(first)) >> held
@@ -310,7 +312,7 @@ def placement_report() -> str:
             repr(slots_left_beside_a_pool(core_limit=None)),
         ),
     ))
-    encoded = json.encode(found)
+    encoded = Ok(found) >> encode(Json) > run
     assert isinstance(encoded, Ok)
     return encoded.value
 

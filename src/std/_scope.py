@@ -9,7 +9,13 @@ from contextvars import ContextVar
 from functools import partial
 from typing import Final, Never, final
 lazy from asyncio import AbstractEventLoop
-lazy from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+lazy from collections.abc import (
+    AsyncGenerator,
+    Awaitable,
+    Callable,
+    Iterator,
+    Sequence,
+)
 lazy from contextlib import AbstractAsyncContextManager, AbstractContextManager
 lazy from types import TracebackType
 
@@ -135,6 +141,7 @@ def _release_failure(
 @final
 @stateful
 class Opened:
+    identity: object
     releases: Releases
     forks: anyio.abc.TaskGroup
 
@@ -179,6 +186,28 @@ def memory_channel[T]() -> tuple[
     MemoryObjectSendStream[T], MemoryObjectReceiveStream[T]
 ]:
     return anyio.create_memory_object_stream()
+
+
+async def rerun[T, E](
+    work: Awaitable[Result[T, E]],
+    /,
+    *,
+    delays: Callable[[], Iterator[Awaitable[Result[float, Never]]]],
+    again: Callable[[Result[T, E]], bool],
+) -> Result[T, E]:
+    def pauses() -> Iterator[Awaitable[Result[float, Never]]]:
+        yield from delays()
+
+    budget = pauses()
+    while True:
+        found = await work
+        if not again(found):
+            return found
+        match next(budget, None):
+            case None:
+                return found
+            case delay:
+                await sleep(value(await delay))
 
 
 async def before_deadline[T, F](
@@ -236,7 +265,9 @@ async def _running[T, E](
     work: Callable[[Opened], Awaitable[Result[T, E]]], *, releases: Releases
 ) -> Result[T, E]:
     async with task_group() as forks:
-        result = await work(Opened(releases=releases, forks=forks))
+        result = await work(
+            Opened(identity=object(), releases=releases, forks=forks)
+        )
         forks.cancel()
         return result
 

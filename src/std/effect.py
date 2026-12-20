@@ -47,6 +47,7 @@ from std._scope import (
     released_after,
     task_group,
 )
+from std._steps import require_body
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 from std.record import record, stateful
 from std.result import (
@@ -59,7 +60,6 @@ from std.result import (
     failing,
     outcome,
 )
-from std.schedule import RandomPort, Schedule
 
 
 @final
@@ -152,6 +152,10 @@ def _singleton[T](value: T) -> FrozenList[T]:
     return FrozenList((value,))
 
 
+class _Delays[S](Protocol):
+    def steps(self) -> Iterator[Ok[float] | Effect[float, Never, S]]: ...
+
+
 @final
 class Effect[T, E = Never, R = Never]:
     __slots__: Sequence[str] = ("_work",)
@@ -196,21 +200,18 @@ class Effect[T, E = Never, R = Never]:
     @overload
     def __rshift__[U, F = Never, S = Never](
         self,
-        step: Callable[[T], Effect[U, F, S] | Result[U, F] | U]
-        | Effect[U, F, S]
-        | Result[U, F],
+        step: Callable[[T], Effect[U, F, S] | Result[U, F] | U],
     ) -> Effect[U, E | F, R | S]: ...
 
     def __rshift__[U, F, S](
         self,
         step: Callable[[T], Effect[U, F, S] | Result[U, F] | U]
-        | Effect[U, F, S]
-        | Result[U, F]
         | ReflectedShift,
     ) -> NotImplementedType | Effect[U, E | F, R | S]:
-        if not callable(step) and not isinstance(step, (Effect, Ok, Err)):
+        require_body(step)
+        if not callable(step):
             return NotImplemented
-        return Effect(_Chain(self._work, partial(_next, _as_step(step))))
+        return Effect(_Chain(self._work, partial(_next, step)))
 
     @overload
     def __or__[U, F = Never, S = Never](
@@ -260,17 +261,22 @@ class Effect[T, E = Never, R = Never]:
     def exited(self) -> Effect[Exit[T, E], Never, R]:
         return Effect(partial(_exited, self))
 
-    def retried(
-        self, schedule: Schedule, /, *, on: type[object] = object
-    ) -> Effect[T, E, R | Random]:
-        again = partial(_failed_with, kind=on)
-        return Effect(partial(_rerun, self, schedule=schedule, again=again))
-
-    def repeated(
-        self, schedule: Schedule, /, *, until: Callable[[T], bool] | None = None
-    ) -> Effect[T, E, R | Random]:
+    def repeated[S = Never](
+        self,
+        schedule: _Delays[S],
+        /,
+        *,
+        until: Callable[[T], bool] | None = None,
+    ) -> Effect[T, E, R | S]:
         again = partial(_unmet, until=until)
-        return Effect(partial(_rerun, self, schedule=schedule, again=again))
+        return Effect(
+            partial(
+                _scope.rerun,
+                self,
+                delays=schedule.steps,
+                again=again,
+            )
+        )
 
     def limited(self, *, seconds: float) -> Effect[T, E | TimedOut, R]:
         return Effect(partial(_limited, self, seconds=seconds))
@@ -396,6 +402,10 @@ class ClockPort(Protocol):
 
 @final
 class Clock(Service[ClockPort]): ...
+
+
+class RandomPort(Protocol):
+    def random(self) -> float: ...
 
 
 @final
@@ -694,7 +704,11 @@ def _effects[**P, T, E](
 async def _caught_by[T, E, X: Exception](
     work: Callable[[], Awaitable[Result[T, E] | T]], *, catching: Catch[X]
 ) -> Result[T, E | X]:
-    return (await _awaited(work, catching=catching)) >> outcome
+    match await _awaited(work, catching=catching):
+        case Ok(found):
+            return outcome(found)
+        case failure:
+            return Err(failure.error)
 
 
 class Catching[X](Protocol):
@@ -1107,29 +1121,6 @@ def partitioned[T, E, R = Never](
     )
 
 
-def _each[T, U, F, S](
-    values: Iterable[T],
-    *,
-    step: Callable[[T], Effect[U, F, S] | Result[U, F]],
-    at_once: int | None,
-    spaced: float,
-) -> Effect[FrozenList[U], F, S]:
-    return collected(
-        (_applying(value, step=step) for value in values),
-        at_once=at_once,
-        spaced=spaced,
-    )
-
-
-def each[T, U, F, S = Never](
-    step: Callable[[T], Effect[U, F, S] | Result[U, F]],
-    *,
-    at_once: int | None = None,
-    spaced: float = 0,
-) -> Callable[[Iterable[T]], Effect[FrozenList[U], F, S]]:
-    return partial(_each, step=step, at_once=at_once, spaced=spaced)
-
-
 @final
 @record
 class _Left[T]:
@@ -1191,25 +1182,6 @@ def do[**P, T, E, R = Never](
         return Effect(partial(_done, partial(steps, *args, **kwargs)))
 
     return made
-
-
-async def _rerun[T, E](
-    found: Effect[T, E, object],
-    *,
-    schedule: Schedule,
-    again: Callable[[Result[T, E]], bool],
-) -> Result[T, E]:
-    for delay in schedule.delays(_found(Random)):
-        match await found:
-            case ran if again(ran):
-                await sleep(delay)
-            case ended:
-                return ended
-    return await found
-
-
-def _failed_with(ran: Result[object, object], *, kind: type[object]) -> bool:
-    return isinstance(ran, Err) and isinstance(ran.error, kind)
 
 
 def _unmet[T](

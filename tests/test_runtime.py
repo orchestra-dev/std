@@ -17,9 +17,9 @@ from std.effect import (
     ClockPort,
     Environment,
     Random,
+    RandomPort,
     TimedOut,
     Unset,
-    each,
     effect,
     settled,
     variable,
@@ -27,7 +27,7 @@ from std.effect import (
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import NestedRunError, SystemClock, TestClock, exit_status, run
-from std.schedule import RandomPort
+from std.stream import each
 
 type Counted = Ok[int]
 type Parsed = Result[int, str]
@@ -172,7 +172,7 @@ def squared(number: int) -> Ok[int]:
 def test_run_with_a_core_limit_of_one_gives_the_default_results(
     clock: SystemClock | TestClock,
 ) -> None:
-    flow = settled(Ok(range(8))) >> each(squared, at_once=8)
+    flow = Ok(range(8)) >> each(squared, at_once=8)
     squares = Ok((0, 1, 4, 9, 16, 25, 36, 49))
     assert (run(flow, clock=clock, core_limit=1), run(flow, clock=clock)) == (
         squares,

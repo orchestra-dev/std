@@ -18,10 +18,9 @@ from std._cores import held_slots
 from std._placement import in_worker
 from std._scope import clock_work, ran, run_with_clock
 from std.collections import FrozenOrderedDict
-from std.effect import Clock, Effect, Environment, Random, Scope
+from std.effect import Clock, Effect, Environment, Random, RandomPort, Scope
 from std.record import error
 from std.result import Ok, Result
-from std.schedule import RandomPort
 
 RemoteStepError: Final = _workers.RemoteStepError
 
