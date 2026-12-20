@@ -15,6 +15,7 @@ from std.record import stateful
 from std.result import Err, Ok, Result
 from std.schema import Malformed
 lazy from std import _decode
+lazy from std._formats import yaml
 lazy from std.codec._model import rendered, typed_value
 lazy from std.stream import Pipeline, step
 
@@ -48,6 +49,31 @@ class _Validator[T]:
         return validated(value, self.schema)
 
 
+def _decoded[T](
+    parsed: Result[object, Malformed], schema: TypeForm[T], /, *, origin: str
+) -> Result[T, Malformed]:
+    match parsed:
+        case Ok(value):
+            return typed_value(value, target=schema, origin=origin)
+        case failure:
+            return Err(failure.error)
+
+
+@final
+@stateful
+class _YamlDocument[T]:
+    schema: TypeForm[T]
+
+    def parse(self, text: str, /) -> Result[T, Malformed]:
+        return _decoded(yaml.decode(text), self.schema, origin="YAML")
+
+
+@final
+class _Yaml:
+    def __call__[T](self, schema: TypeForm[T], /) -> Decoder[str, T]:
+        return _YamlDocument(schema=schema)
+
+
 @final
 @stateful
 class Document[T, V]:
@@ -56,13 +82,9 @@ class Document[T, V]:
     preserve_type: bool
 
     def parse(self, text: str, /) -> Result[T, Malformed]:
-        match self.syntax.parse(text):
-            case Ok(value):
-                return typed_value(
-                    value, target=self.schema, origin=self.syntax.name
-                )
-            case failure:
-                return Err(failure.error)
+        return _decoded(
+            self.syntax.parse(text), self.schema, origin=self.syntax.name
+        )
 
     def render(self, value: T, /) -> Result[str, Malformed]:
         return rendered(
@@ -116,6 +138,7 @@ class _Utf8:
 Protobuf: Final = protobuf.Protobuf
 Json: Final = _Format[JsonValue](syntax=JSON)
 Toml: Final = _Format[TomlTable](syntax=TOML)
+Yaml: Final = _Yaml()
 Utf8: Final[Codec[bytes, str]] = _Utf8()
 
 

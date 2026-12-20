@@ -1041,7 +1041,7 @@ def test_a_renaming_map_renames_only_the_fields_it_lists() -> None:
     )
 
 
-BLOCKED: Final = "import sys\nsys.modules['google.protobuf'] = None\nsys.modules['pydantic'] = None\nsys.modules['pydantic_core'] = None\n"
+BLOCKED: Final = "import sys\nsys.modules['yaml'] = None\nsys.modules['google.protobuf'] = None\nsys.modules['pydantic'] = None\nsys.modules['pydantic_core'] = None\n"
 CORE: Final = (
     "collections result record schema schedule effect stream runtime"
     " telemetry files command"
@@ -1073,9 +1073,10 @@ FIELD_DECLARATIONS: Final = (
     "from typing import get_type_hints\n"
     "from tests.codec_records import Edit, Entry, Reference, TomlEntry\n"
     "from std.schema import TextForm\n"
-    "from std.codec import Json, Toml, decode, encode, json, toml\n"
+    "from std.codec import Json, Toml, Yaml, decode, encode, json, toml\n"
     "assert 'std.stream' not in sys.modules\n"
     "validation = decode(Entry)\n"
+    "yaml_step = decode(Yaml(Entry))\n"
     "document = decode(Json(Entry))\n"
     "pipeline = decode(Json) >> validation >> encode(Toml(Entry))\n"
     "from std.result import Ok\n"

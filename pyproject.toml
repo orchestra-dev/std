@@ -12,6 +12,7 @@ dependencies = [
 protobuf = ["protobuf>=6.31.1,<8"]
 shell = ["pydantic>=2.13", "tomli-w>=1.2", "typing-extensions>=4.14.1"]
 testing = ["hypothesis>=6.170.15"]
+yaml = ["pydantic>=2.13", "pyyaml>=6.0.3,<7", "typing-extensions>=4.14.1"]
 
 [build-system]
 requires = ["uv_build>=0.13,<0.14"]
@@ -22,6 +23,7 @@ dev = [
     "ruff", "basedpyright", "vulture", "import-linter",
     "pytest", "coverage", "hypothesis", "pydantic>=2.13", "tomli-w>=1.2",
     "protobuf>=6.31.1,<8", "types-protobuf>=7.34",
+    "pyyaml>=6.0.3,<7", "types-pyyaml>=6.0.12",
     "mutmut; sys_platform != 'win32'",
 ]
 
