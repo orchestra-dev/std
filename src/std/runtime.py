@@ -263,16 +263,16 @@ class _RunAsync:
         )
 
     @overload
-    async def __lt__[T](
+    async def _run[T](
         self, found: Effect[T, Never, _RuntimeServices], /
     ) -> Ok[T]: ...
 
     @overload
-    async def __lt__[T, E](
+    async def _run[T, E](
         self, found: Effect[T, E, _RuntimeServices], /
     ) -> Result[T, E]: ...
 
-    async def __lt__[T, E](
+    async def _run[T, E](
         self, found: Effect[T, E, _RuntimeServices], /
     ) -> Result[T, E]:
         _check_entry(found, core_limit=self._core_limit)
@@ -289,6 +289,8 @@ class _RunAsync:
         if pending.status is pending.Status.CANCELLED:
             raise CancelledError
         return pending.return_value
+
+    __lt__ = _run
 
 
 run_async: Final = _RunAsync()
