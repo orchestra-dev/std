@@ -328,10 +328,6 @@ def _create_log(path: str, flags: int) -> int:
     return os.open(path, flags, 0o644)
 
 
-def _output_file(path: Path) -> IO[bytes]:
-    return open(path, "ab", opener=_create_log)
-
-
 @effect
 async def _spawn(
     worker: _Invocation, *, log: Path
@@ -354,7 +350,9 @@ async def _spawn(
     )
     invocation = _invocation(args, cwd=worker.cwd, env=launch_env)
     return await _logged(
-        invocation, requested=worker, output_file=partial(_output_file, log)
+        invocation,
+        requested=worker,
+        output_file=partial(open, log, "ab", opener=_create_log),
     )
 
 
