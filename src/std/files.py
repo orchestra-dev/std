@@ -18,14 +18,14 @@ from typing import (
     overload,
     override,
 )
-lazy from collections.abc import Callable
+lazy from collections.abc import Callable, Mapping
 lazy from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, flock
 
 from std import _blocking, _file_publication, _scope, _subscription
 from std._steps import NeedsBody, require_step
 from std.capabilities import Derived, Provider, capability, retry
 from std.codec import Codec, Utf8
-from std.effect import Effect, Ending, Scope, Steps, do
+from std.effect import Effect, Ending, Environment, Scope, Steps, do
 from std.record import record, stateful
 from std.result import Err, Ok, Result
 from std.schedule import Spaced
@@ -166,9 +166,7 @@ class _Locking:
 locked: Final = _Locking()
 
 
-def allocate_directory(
-    *, prefix: str = "std-", inside: Path | None = None
-) -> Effect[Path, OSError]:
+def _allocated(inside: Path | None, /, *, prefix: str) -> Effect[Path, OSError]:
     return (
         _blocking.call(
             partial(mkdtemp, prefix=prefix, dir=inside), catching=OSError
@@ -177,13 +175,54 @@ def allocate_directory(
     )
 
 
+def _temporary_root(environment: Mapping[str, str]) -> Path | None:
+    parent = environment.get("TMPDIR")
+    return Path(parent) if parent else None
+
+
+@overload
+def allocate_directory(
+    *, prefix: str = "std-", inside: Path
+) -> Effect[Path, OSError]: ...
+
+
+@overload
+def allocate_directory(
+    *, prefix: str = "std-", inside: Path | None = None
+) -> Effect[Path, OSError, Environment]: ...
+
+
+def allocate_directory(
+    *, prefix: str = "std-", inside: Path | None = None
+) -> Effect[Path, OSError, Environment]:
+    if inside is not None:
+        return _allocated(inside, prefix=prefix)
+    return (
+        Environment.need()
+        >> _temporary_root
+        >> partial(_allocated, prefix=prefix)
+    )
+
+
 def _removed_directory(path: Path, _: Ending) -> Effect[None]:
     return _blocking.call(partial(rmtree, path, ignore_errors=True))
 
 
+@overload
+def temp_directory(
+    *, prefix: str = "std-", inside: Path
+) -> Effect[Path, OSError, Scope]: ...
+
+
+@overload
 def temp_directory(
     *, prefix: str = "std-", inside: Path | None = None
-) -> Effect[Path, OSError, Scope]:
+) -> Effect[Path, OSError, Scope | Environment]: ...
+
+
+def temp_directory(
+    *, prefix: str = "std-", inside: Path | None = None
+) -> Effect[Path, OSError, Scope | Environment]:
     return allocate_directory(prefix=prefix, inside=inside).released(
         by=_removed_directory
     )

@@ -86,6 +86,6 @@ rule = "the-handler-concludes"
 reason = "shell-effect: exited reports a cancellation that started inside the work as a Cancelled value and re-raises one that targets the running task, so its CancelledError handler branches on which it caught."
 
 [[exception]]
-path = "**/[_fpt]*[_aci][bcfghlo][eir][elnos]*.py"
+path = "**/[_fpt]*[_abci][bcfghlo][eir][elnos]*.py"
 rule = "IMM007"
-reason = "interpreter-only: key[acquire], locked[acquire], published[writer] and retry[schedule] select the resource or policy for a body. The checker treats these scopes in files.py, _cores.py, _child_process.py and the tests and examples as collection indexing."
+reason = "interpreter-only: key[acquire], stage[beside], locked[acquire], published[writer] and retry[schedule] select the resource or policy for a body. The pinned checker treats these scopes in files.py, _cores.py, _child_process.py and the tests and examples as collection indexing."

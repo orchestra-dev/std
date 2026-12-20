@@ -1,6 +1,6 @@
 from errno import ELOOP
 from pathlib import Path
-from typing import Never
+from typing import Never, assert_type
 
 from std.effect import Effect, settled
 from std.files import file_kind
@@ -43,8 +43,14 @@ def test_a_failed_install_cleans_the_stage_without_publishing(
 ) -> None:
     target = tmp_path / "tool"
     target.mkdir()
-    assert (staged_install(target, refused) > run) == Err("install failed")
-    assert list(tmp_path.iterdir()) == [target]
+
+    def after(error: str | OSError) -> Err[str | OSError]:
+        assert list(tmp_path.iterdir()) == [target]
+        return Err(error)
+
+    work = staged_install(target, refused)
+    _ = assert_type(work, Effect[None, str | OSError])
+    assert ((work | after) > run) == Err("install failed")
 
 
 def test_a_directory_lookup_reports_a_symlink_loop(tmp_path: Path) -> None:
