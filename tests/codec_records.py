@@ -1,8 +1,9 @@
 from typing import Literal, Self, final
 
+from std.codec import json, toml
 from std.record import record
 from std.result import Err, Ok, Result
-from std.schema import JsonText, TextForm
+from std.schema import TextForm
 
 
 @final
@@ -32,7 +33,7 @@ class Edit:
 @final
 @record
 class Entry:
-    edit: JsonText[Edit]
+    edit: json.Text[Edit]
 
 
 @final
@@ -82,4 +83,10 @@ class StatusEntry:
 @final
 @record
 class EmbeddedEvent:
-    event: JsonText[Event]
+    event: json.Text[Event]
+
+
+@final
+@record
+class TomlEntry:
+    edit: toml.Text[Edit]

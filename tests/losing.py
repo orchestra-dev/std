@@ -4,8 +4,9 @@ from pathlib import Path
 from sys import argv, stdout
 from typing import Final, Never, final
 
+from std import _subscription
+from std.codec import as_value, json
 from std.collections import FrozenList, FrozenOrderedDict
-from std.decode import encoded_json
 from std.effect import (
     Effect,
     Exit,
@@ -15,7 +16,6 @@ from std.effect import (
     collected,
     do,
     each,
-    scoped,
     settled,
 )
 from std.record import record
@@ -191,7 +191,7 @@ def cancelled(folder: Path) -> tuple[Lost, bool]:
     first = call(0, journal=folder / "held")
     second = call(1, journal=folder / "held")
     flow = lost(
-        scoped(cancelled_after_start(second)),
+        _subscription.effect_scope(cancelled_after_start(second)),
         first=settled(Ok(first)) >> held,
         given=first,
     )
@@ -251,9 +251,11 @@ def raised_after(
     ended = yield from (settled(Ok(second)) >> step).exited()
     after = children(first.main)
     healthy = settled(Ok(first.main)) >> worker_pid
-    pid = yield from healthy.repeated(
-        WARMING, until=lambda pid: pid != first.main
-    )
+
+    def in_worker(pid: int) -> bool:
+        return pid != first.main
+
+    pid = yield from healthy.repeated(WARMING, until=in_worker)
     (raised_in,) = (
         process for number, process in calls(first) if number == second.number
     )
@@ -316,20 +318,30 @@ def missing_module_report(folder: Path, *, step: Callable[[int], int]) -> str:
 
 
 def encoded[T](found: T, *, schema: type[T]) -> str:
-    text = encoded_json(found, schema=schema)
+    text = as_value[json.Value](found, schema=schema) >> json.encode
     assert isinstance(text, Ok)
     return text.value
 
 
-def losing_report(folder: Path, *, parent_only: Callable[[int], int]) -> str:
+def losing_report(
+    folder: Path, *, parent_only: Callable[[int], int]
+) -> FrozenOrderedDict[str, str]:
     cancelled_call, reaped = cancelled(folder)
-    found = FrozenOrderedDict((
+    return FrozenOrderedDict((
         *(
             (step.__name__, encoded(stepped(step, folder=folder), schema=Lost))
             for step in (exiting_before, exiting_after, unencodable, malformed)
         ),
         ("cancelled", encoded(cancelled_call, schema=Lost)),
         ("cancelled worker reaped", repr(reaped)),
+        ("missing module", missing_module_report(folder, step=parent_only)),
+        ("each", each_over_three(folder)),
+    ))
+
+
+def raising_report(folder: Path) -> FrozenOrderedDict[str, str]:
+    return FrozenOrderedDict((
+        ("generated declared fields", generated_report(folder)),
         *(
             entry
             for step in (
@@ -351,15 +363,18 @@ def losing_report(folder: Path, *, parent_only: Callable[[int], int]) -> str:
                 ),
             )
         ),
-        ("missing module", missing_module_report(folder, step=parent_only)),
-        ("generated declared fields", generated_report(folder)),
-        ("each", each_over_three(folder)),
     ))
-    text = encoded_json(found, schema=FrozenOrderedDict[str, str])
-    assert isinstance(text, Ok)
-    return text.value
 
 
 if __name__ == "__main__":
-    _, folder = argv
-    _ = stdout.write(losing_report(Path(folder), parent_only=work))
+    _, group, folder = argv
+    match group:
+        case "losing":
+            report = losing_report(Path(folder), parent_only=work)
+        case "raising":
+            report = raising_report(Path(folder))
+        case _:
+            raise ValueError(group)
+    text = json.encode(report)
+    assert isinstance(text, Ok)
+    _ = stdout.write(text.value)

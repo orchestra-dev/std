@@ -78,7 +78,7 @@ Passes:
 
 ```python
 def f(key, flag):
-    return FrozenOrderedDict({key: 1 if flag else 2})
+    return FrozenOrderedDict.of({key: 1 if flag else 2})
 ```
 
 ## `declarations-are-final`
@@ -152,10 +152,10 @@ Passes:
 ```python
 def counted(rows: Sequence[int]) -> None:
     listed = (1, 2)
-    mapped = FrozenOrderedDict({"one": 1})
+    mapped = FrozenOrderedDict.of({"one": 1})
     setted = FrozenOrderedSet((1, 2))
     doubled = FrozenList(row * 2 for row in rows)
-    keyed = FrozenOrderedDict({row: row for row in rows})
+    keyed = FrozenOrderedDict.of({row: row for row in rows})
     unique = FrozenOrderedSet(row for row in rows)
     print(listed, mapped, setted, doubled, keyed, unique)
 ```
@@ -1111,6 +1111,24 @@ def f(args):
     if not args:
         raise ValueError
     return args
+```
+
+## `named-functions`
+
+Fails:
+
+```python
+row_name = lambda row: row.name
+```
+
+Passes:
+
+```python
+def row_name(row):
+    return row.name
+
+
+rows.sort(key=row_name)
 ```
 
 ## `optional-param-self-getter-fallback`
@@ -2756,7 +2774,7 @@ Passes:
 
 ```python
 def f(words):
-    return FrozenOrderedDict(Counter(words))
+    return FrozenOrderedDict.of(Counter(words))
 ```
 
 ## `manual-find-return-none`
@@ -2877,7 +2895,7 @@ def f(codes):
 Passes:
 
 ```python
-LABELS = FrozenOrderedDict({1: "one", 2: "two", 3: "three"})
+LABELS = FrozenOrderedDict.of({1: "one", 2: "two", 3: "three"})
 
 
 def f(codes):

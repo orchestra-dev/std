@@ -93,15 +93,18 @@ def test_a_command_that_exits_zero_gives_its_output() -> None:
 
 
 @pytest.mark.parametrize(
-    "stdin", ["quiet\n", b"quiet\n"], ids=["text", "bytes"]
+    ("stdin", "expected"), [("é", "c3a9\n"), (b"\x00\xff", "00ff\n")]
 )
-def test_a_command_reads_the_given_stdin(stdin: bytes | str) -> None:
-    argv = [executable, "-c", "print(input().upper())"]
-    match run(command(argv, stdin=stdin)):
-        case Ok(Finished(stdout=stdout)):
-            assert stdout == "QUIET\n"
-        case other:
-            pytest.fail(f"expected the output, got {other!r}")
+def test_a_command_reads_the_given_stdin(
+    stdin: bytes | str, expected: str
+) -> None:
+    argv = [
+        executable,
+        "-c",
+        "import sys\nprint(sys.stdin.buffer.read().hex())",
+    ]
+    finished = Finished(argv=FrozenList(argv), stdout=expected, stderr="")
+    assert (command(argv, stdin=stdin) > run) == Ok(finished)
 
 
 def test_a_command_that_exits_non_zero_fails_with_its_status() -> None:
@@ -120,15 +123,21 @@ def test_a_missing_program_is_not_found() -> None:
             pytest.fail(f"expected FileNotFoundError, got {other!r}")
 
 
-def test_a_limited_command_ends_its_child(tmp_path: Path) -> None:
+@pytest.mark.parametrize("logged", [False, True])
+def test_a_limited_command_ends_its_child(
+    tmp_path: Path, *, logged: bool
+) -> None:
     pid_file = tmp_path / "pid"
     script = (
         "import os, pathlib, time; "
         f"pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid())); "
         "time.sleep(60)"
     )
-    limited = command([executable, "-c", script]).limited(seconds=1)
-    assert run(limited) == Err(TimedOut(seconds=1))
+    argv = [executable, "-c", script]
+    work = (
+        command_logged(argv, log=tmp_path / "log") if logged else command(argv)
+    )
+    assert run(work.limited(seconds=1)) == Err(TimedOut(seconds=1))
     pid = int(pid_file.read_text())
     with pytest.raises(ProcessLookupError):
         kill(pid, 0)

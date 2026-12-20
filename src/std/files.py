@@ -1,20 +1,24 @@
 import os
 from asyncio import sleep
 from enum import Enum, auto
+from errno import EIO
 from functools import partial
 from os import O_CREAT, O_RDWR, close, rename, stat_result
 from pathlib import Path
 from shutil import rmtree
 from stat import S_ISDIR, S_ISREG
 from tempfile import mkdtemp
-from typing import Final, Never, final
+from typing import Final, Literal, Never, assert_never, final, overload
 lazy from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, flock
 
-from std.effect import Effect, Ending, IndependentRead, Scope, effect, threaded
+from std import _blocking, _file_publication
+from std.effect import Effect, Ending, Scope, effect
 from std.record import record
 from std.result import Err, Ok, Result
 from std.schema import Malformed
-lazy from std.codec import decoded_toml
+from std.stream import PipelineStep, step
+lazy from std.codec import decode_text, toml
+lazy from std.codec._model import typed_value
 
 _poll_seconds: Final = 0.05
 
@@ -60,18 +64,18 @@ async def _waited(
 
 
 def _closed_lock(descriptor: int, _: Ending) -> Effect[None, Never]:
-    return threaded(partial(close, descriptor))
+    return _blocking.call(partial(close, descriptor))
 
 
 def locked(
     path: Path, /, *, shared: bool = False, wait: bool = True
 ) -> Effect[None, Held | OSError, Scope]:
     if not wait:
-        tried = threaded(
+        tried = _blocking.call(
             partial(_opened_lock, path, shared=shared), catching=OSError
         )
         return tried.released(by=_closed_lock) >> Ok(None)
-    opened = threaded(
+    opened = _blocking.call(
         partial(os.open, path, O_RDWR | O_CREAT, 0o644), catching=OSError
     )
     return opened.released(by=_closed_lock) >> partial(
@@ -83,21 +87,27 @@ def allocate_directory(
     *, prefix: str = "std-", inside: Path | None = None
 ) -> Effect[Path, OSError]:
     return (
-        threaded(partial(mkdtemp, prefix=prefix, dir=inside), catching=OSError)
+        _blocking.call(
+            partial(mkdtemp, prefix=prefix, dir=inside), catching=OSError
+        )
         >> Path
     )
+
+
+def _removed_directory(path: Path, _: Ending) -> Effect[None]:
+    return _blocking.call(partial(rmtree, path, ignore_errors=True))
 
 
 def temp_directory(
     *, prefix: str = "std-", inside: Path | None = None
 ) -> Effect[Path, OSError, Scope]:
     return allocate_directory(prefix=prefix, inside=inside).released(
-        by=lambda path, _: threaded(partial(rmtree, path, ignore_errors=True))
+        by=_removed_directory
     )
 
 
 def renamed(path: Path, /, *, to: Path) -> Effect[None, OSError]:
-    return threaded(partial(rename, path, to), catching=OSError)
+    return _blocking.call(partial(rename, path, to), catching=OSError)
 
 
 class FileKind(Enum):
@@ -107,7 +117,7 @@ class FileKind(Enum):
 
 
 def _stat(path: Path) -> Effect[stat_result, OSError]:
-    return threaded(path.stat, catching=OSError)
+    return _blocking.call(path.stat, catching=OSError)
 
 
 def _kind(info: stat_result) -> FileKind:
@@ -122,21 +132,84 @@ def file_kind(path: Path, /) -> Effect[FileKind, OSError]:
     return _stat(path) >> _kind
 
 
-def read_bytes(path: Path, /) -> Effect[bytes, OSError]:
-    return threaded(path.read_bytes, catching=OSError)
+def _read_bytes(path: Path, /) -> Effect[bytes, OSError]:
+    return _blocking.call(path.read_bytes, catching=OSError)
 
 
-def write_bytes(path: Path, data: bytes, /) -> Effect[None, OSError]:
-    write = partial(path.write_bytes, data)
-    return threaded(write, catching=OSError) >> Ok(None)
+read_bytes: Final = step(_read_bytes)
+
+
+def _append(path: Path, data: bytes) -> None:
+    with path.open("ab", buffering=0) as handle:
+        if handle.write(data) != len(data):
+            raise OSError(EIO, "short append", path)
+
+
+type WriteMode = Literal["truncate", "append", "exclusive", "replace"]
+
+
+def _write_bytes(
+    target: Path, data: bytes, /, *, mode: WriteMode
+) -> Effect[None, OSError]:
+    match mode:
+        case "truncate":
+            return _blocking.call(
+                partial(target.write_bytes, data), catching=OSError
+            ) >> Ok(None)
+        case "append":
+            return _blocking.call(
+                partial(_append, target, data), catching=OSError
+            )
+        case "exclusive" | "replace":
+            return _blocking.call(
+                partial(
+                    _file_publication.publish_bytes,
+                    target,
+                    data,
+                    exclusive=mode == "exclusive",
+                ),
+                catching=OSError,
+            )
+        case _:
+            assert_never(mode)
+
+
+_NO_DATA: Final = sentinel("_NO_DATA")
+
+
+@overload
+def write_bytes(
+    path: Path, /, *, mode: WriteMode = "truncate"
+) -> PipelineStep[bytes, Effect[None, OSError]]: ...
+
+
+@overload
+def write_bytes(
+    path: Path, data: bytes, /, *, mode: WriteMode = "truncate"
+) -> Effect[None, OSError]: ...
+
+
+def write_bytes(
+    path: Path,
+    data: bytes | _NO_DATA = _NO_DATA,
+    /,
+    *,
+    mode: WriteMode = "truncate",
+) -> PipelineStep[bytes, Effect[None, OSError]] | Effect[None, OSError]:
+    if data is _NO_DATA:
+        return step(partial(_write_bytes, path, mode=mode))
+    return _write_bytes(path, data, mode=mode)
 
 
 def _decoded_at[T](
     contents: bytes, *, path: Path, schema: type[T]
 ) -> Result[T, Malformed]:
-    return decoded_toml(contents, schema).failing_as(
-        partial(Malformed.at, origin=str(path))
+    decoded = (
+        decode_text(contents)
+        >> toml.decode
+        >> partial(typed_value, target=schema, origin="TOML")
     )
+    return decoded.failing_as(partial(Malformed.at, origin=str(path)))
 
 
 def read_toml[T](
@@ -145,12 +218,9 @@ def read_toml[T](
     return read_bytes(path) >> partial(_decoded_at, path=path, schema=schema)
 
 
-def _file_size(path: Path, /) -> Effect[int, OSError]:
-    return _stat(path) >> _size
-
-
 def _size(info: stat_result) -> int:
     return info.st_size
 
 
-file_size: Final = IndependentRead(build=_file_size)
+def file_size(path: Path, /) -> Effect[int, OSError]:
+    return _stat(path) >> _size

@@ -238,12 +238,16 @@ def test_grouped_keeps_first_seen_keys_and_input_order(
     )
 
 
+def scale_key(item: int) -> int:
+    return item % SCALE_DISTINCT
+
+
 def test_tally_and_grouped_scale_to_a_million_items() -> None:
     items = range(SCALE_ITEMS)
     keys = range(SCALE_DISTINCT)
     repeats = SCALE_ITEMS // SCALE_DISTINCT
     counts = tally(item % SCALE_DISTINCT for item in items)
-    groups = grouped(items, by=lambda item: item % SCALE_DISTINCT)
+    groups = grouped(items, by=scale_key)
     assert FrozenList(counts.items()) == FrozenList(
         (key, repeats) for key in keys
     )
@@ -274,16 +278,24 @@ def test_totals_sums_each_key_in_first_seen_order() -> None:
     assert FrozenList(sums.items()) == FrozenList((("a", 4), ("b", 2)))
 
 
+def one(_: str) -> int:
+    return 1
+
+
+def half(_: str) -> float:
+    return 0.5
+
+
 @given(words)
 def test_totals_of_ones_is_tally(values: Sequence[str]) -> None:
-    sums = totals(iter(values), by=str, of=lambda _: 1)
+    sums = totals(iter(values), by=str, of=one)
     assert FrozenList(sums.items()) == FrozenList(tally(values).items())
 
 
 @given(words)
 def test_totals_infers_int_or_float_totals(values: Sequence[str]) -> None:
     _ = assert_type(totals(values, by=str, of=len), Summed)
-    _ = assert_type(totals(values, by=str, of=lambda _: 0.5), Measured)
+    _ = assert_type(totals(values, by=str, of=half), Measured)
 
 
 @pytest.mark.parametrize(

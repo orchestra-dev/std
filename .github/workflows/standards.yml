@@ -14,37 +14,41 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+      pull-requests: read
     env:
       GIT_TERMINAL_PROMPT: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 2
+          fetch-depth: ${{ vars.LIBRARIAN_OUTCOME_RETENTION == 'enabled' && '6' || '2' }}
           persist-credentials: false
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: orchestra-dev/standards
-          ref: bd3b3b5777718fc098bd90f5675b46478979a4f9
+          ref: 00887f16658bcd494c22bc512d45a58eec71a1b2
           path: .standards
           persist-credentials: false
 
-      - run: cp -a .standards "$RUNNER_TEMP/standards"
-
-      - id: pins
-        run: grep -E '^[A-Z_]+=' "$RUNNER_TEMP/standards/tools.env" >> "$GITHUB_OUTPUT"
-
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
-          version: ${{ steps.pins.outputs.UV }}
-          python-version: ${{ steps.pins.outputs.PYTHON }}
+          version-file: .standards/pyproject.toml
 
-      - env:
-          PYTHON: ${{ steps.pins.outputs.PYTHON }}
-        run: |
-          uv python install "$PYTHON"
-          uv sync --frozen --python "$PYTHON"
+      - working-directory: .standards
+        run: uv python install
+
+      - run: uv sync --frozen
+
+      - id: outcomes
+        name: Resolve pull requests whose outcomes apply
+        if: vars.LIBRARIAN_OUTCOME_RETENTION == 'enabled'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          uv run --frozen -q --all-packages --project .standards/checks python -I
+          -m checks.runtime.merge_group_outcomes
 
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: uv run --frozen -q --all-packages --project "$RUNNER_TEMP/standards/checks" python -I -m checks verify
+          LIBRARIAN_OUTCOME_SCOPE: ${{ steps.outcomes.outputs.scope || (vars.LIBRARIAN_OUTCOME_RETENTION == 'enabled' && 'main') || '' }}
+        run: uv run --frozen -q --all-packages --project .standards/checks python -I -m checks verify

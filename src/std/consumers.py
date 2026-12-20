@@ -1,9 +1,10 @@
 from collections.abc import AsyncIterator, Callable
-from functools import partial
+from types import NoneType
 from typing import Protocol, Self, final, overload
 
+from std import _subscription
 from std._consume import Collect, FindWhere
-from std.effect import Effect, scoped
+from std.effect import Effect
 from std.record import record, stateful
 from std.result import Err, Ok, Result, outcome
 from std.stream import Stream, streamed
@@ -73,13 +74,19 @@ class Fold[A, T]:
     def __rxor__[E, R](
         self, source: Stream[T, E, R] | Effect[T, E, R], /
     ) -> Effect[A, E, R]:
-        async def reduced() -> Result[A, E]:
-            async with streamed(source).subscribed() as items:
-                return await _folded(
-                    items, start=self.initial(), step=self.step
-                )
+        return _subscription.consumed(
+            streamed(source).subscribed, by=self._reduce
+        )
 
-        return scoped(Effect(reduced))
+    async def _reduce[E](
+        self, items: AsyncIterator[Result[T, E]], /
+    ) -> Result[A, E]:
+        held = self.initial()
+        async for item in items:
+            if isinstance(item, Err):
+                return Err(item.error)
+            held = self.step(held, item.value)
+        return Ok(held)
 
 
 def fold[A, T](
@@ -88,31 +95,15 @@ def fold[A, T](
     return Fold(initial=initial, step=step)
 
 
-async def _folded[A, T, E](
-    items: AsyncIterator[Result[T, E]], *, start: A, step: Callable[[A, T], A]
-) -> Result[A, E]:
-    held = start
-    async for item in items:
-        if isinstance(item, Err):
-            return Err(item.error)
-        held = step(held, item.value)
-    return Ok(held)
-
-
 @final
 class Drain:
     def __rxor__[T, E, R](
         self, source: Stream[T, E, R] | Effect[T, E, R], /
     ) -> Effect[None, E, R]:
-        return scoped(Effect(partial(_drained, streamed(source))))
+        def discarded(_held: None, _item: T) -> None:
+            return None
 
-
-async def _drained[T, E](source: Stream[T, E, object]) -> Result[None, E]:
-    async with source.subscribed() as items:
-        async for item in items:
-            if isinstance(item, Err):
-                return Err(item.error)
-    return Ok(None)
+        return source ^ fold(NoneType, step=discarded)
 
 
 def drain() -> Drain:

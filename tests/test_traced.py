@@ -7,6 +7,7 @@ from typing import Never, assert_type, final
 
 import pytest
 
+from std import _subscription
 from std.collections import FrozenList, FrozenOrderedDict
 from std.consumers import collect
 from std.effect import (
@@ -29,7 +30,7 @@ from std.record import error
 from std.result import Defect, Err, Ok, Result
 from std.runtime import TestClock, run
 from std.schedule import Times
-from std.stream import scoped, streamed
+from std.stream import streamed
 
 type Spans = Queue[Span]
 
@@ -307,7 +308,9 @@ def forked_halving(number: int) -> Steps[int, str | Cancelled, Tracer | Scope]:
 
 
 def test_a_forked_span_nests_under_the_span_that_forked_it() -> None:
-    result, spans = recorded(scoped(forked_halving(4).traced("forking")))
+    result, spans = recorded(
+        _subscription.effect_scope(forked_halving(4).traced("forking"))
+    )
     forked, forking = read(spans)
     assert (result, forked.name, forking.name) == (Ok(2), "forked", "forking")
     assert (forked.parent_id, forked.trace_id) == (

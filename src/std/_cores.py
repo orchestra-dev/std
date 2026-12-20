@@ -6,9 +6,10 @@ from pathlib import Path
 from tempfile import gettempdir
 from typing import Final, Never
 
-from std.effect import Effect, Scope, settled, threaded
+from std import _blocking
+from std.effect import Effect, Scope, settled
 from std.files import Held, locked
-from std.result import Err, Ok, Result, raised, value
+from std.result import Ok, Result, value
 
 _poll_seconds: Final = 0.05
 
@@ -23,13 +24,13 @@ def _machine_cores() -> int:
 
 def _created_folder(folder: Path) -> Effect[int, Never]:
     made = partial(folder.mkdir, mode=0o700, parents=True, exist_ok=True)
-    return threaded(made) >> Ok(0)
+    return _blocking.call(made) >> Ok(0)
 
 
 def _available_count(error: Held | OSError) -> int:
     if isinstance(error, Held):
         return 0
-    return raised(Err(error))
+    raise error
 
 
 def _taken(slot: Path) -> Effect[int, Never, Scope]:

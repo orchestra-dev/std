@@ -73,14 +73,6 @@ def placed_call[A, T](
     )
 
 
-@final
-class _Recent:
-    __slots__: Sequence[str] = ("seconds",)
-
-    def __init__(self) -> None:
-        self.seconds: FrozenList[float] = FrozenList()
-
-
 def unwrap_partial(step: object) -> object:
     return unwrap_partial(step.func) if isinstance(step, partial) else step
 
@@ -109,7 +101,7 @@ class Placement:
     def __init__(self, *, known: KnownSteps) -> None:
         self._known: Final = known
         self._staying: frozenset[object] = known.staying
-        self.samples: frozendict[object, _Recent] = frozendict()
+        self.samples: frozendict[object, FrozenList[float]] = frozendict()
 
     def decided(self, step: object, *, key: object) -> Decision:
         if key in self._staying or not self._eligible(step, key=key):
@@ -134,25 +126,11 @@ class Placement:
         return movable
 
     def recent(self, key: object) -> FrozenList[float]:
-        match self.samples.get(key):
-            case _Recent(seconds=seconds):
-                return seconds
-            case _:
-                return FrozenList()
+        return self.samples.get(key, FrozenList())
 
     def sampled(self, key: object, seconds: float) -> None:
-        held = self._held(key)
-        recent = (*held.seconds, seconds)
-        held.seconds = FrozenList(recent[-RECENT_SAMPLES:])
-
-    def _held(self, key: object) -> _Recent:
-        match self.samples.get(key):
-            case _Recent() as found:
-                return found
-            case _:
-                made = _Recent()
-                self.samples |= {key: made}
-                return made
+        recent = (*self.recent(key), seconds)
+        self.samples |= {key: FrozenList(recent[-RECENT_SAMPLES:])}
 
     def measured[A, T](
         self, given: A, /, *, step: Callable[[A], T], key: object

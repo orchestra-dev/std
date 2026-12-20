@@ -7,9 +7,10 @@ from sys import argv, monitoring, setprofile, settrace, stdout
 from tempfile import TemporaryDirectory
 from typing import Final, Never
 
+from std import _subscription
+from std.codec import as_value, json
 from std.collections import FrozenList, FrozenOrderedDict
 from std.consumers import collect
-from std.decode import encoded_json
 from std.effect import (
     Effect,
     Exit,
@@ -27,7 +28,7 @@ from std.effect import (
 from std.result import Err, Ok, Result
 from std.runtime import TestClock, reserved_cores, run
 from std.schedule import Spaced, Times
-from std.stream import scoped, streamed
+from std.stream import streamed
 from tests.lost_steps import Call, held, journal_entries, killed_until_ended
 from tests.moved_steps import (
     WORK,
@@ -149,14 +150,15 @@ def after_killing_an_idle_worker(main: int) -> Steps[Replaced, Never, Random]:
 
 def replaced_after_killing(main: int) -> str:
     found = run(after_killing_an_idle_worker(main), core_limit=2)
-    encoded = encoded_json(found.value, schema=Replaced)
+    encoded = as_value[json.Value](found.value) >> json.encode
     assert isinstance(encoded, Ok)
     return encoded.value
 
 
 def slots_left_beside_a_pool(*, core_limit: int | None) -> Result[int, Never]:
     return run(
-        warmed(scoped(reserved_cores()), main=getpid()), core_limit=core_limit
+        warmed(_subscription.effect_scope(reserved_cores()), main=getpid()),
+        core_limit=core_limit,
     )
 
 
@@ -197,7 +199,7 @@ def after_a_cancelled_start(
     starting = collected((start >> where, failed_once_a_core_is_held(main)))
     _ = yield from starting.exited()
     later = yield from (start >> where).repeated(WARMING, until=moved)
-    free = yield from scoped(reserved_cores())
+    free = yield from _subscription.effect_scope(reserved_cores())
     return later, free
 
 
@@ -238,7 +240,9 @@ def placed_beside_a_busy_worker(main: int) -> Result[Place, Never]:
         journal = str(Path(folder) / "held")
         first = Call(number=0, main=main, journal=journal)
         second = Call(number=1, main=main, journal=journal)
-        flow = scoped(unpicklable_beside_a_busy_worker(first, second))
+        flow = _subscription.effect_scope(
+            unpicklable_beside_a_busy_worker(first, second)
+        )
         return run(warmed(flow, main=main), core_limit=2)
 
 
@@ -306,7 +310,7 @@ def placement_report() -> str:
             repr(slots_left_beside_a_pool(core_limit=None)),
         ),
     ))
-    encoded = encoded_json(found, schema=FrozenOrderedDict[str, str])
+    encoded = json.encode(found)
     assert isinstance(encoded, Ok)
     return encoded.value
 

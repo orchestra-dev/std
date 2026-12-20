@@ -8,8 +8,8 @@ from typing import Final, Never, NotRequired, TypedDict, final
 
 import pytest
 
+from std.codec import as_type, json
 from std.collections import FrozenList, FrozenOrderedDict
-from std.decode import decoded_json
 from std.effect import (
     Attribute,
     Cancelled,
@@ -25,8 +25,6 @@ from std.effect import (
 from std.record import record
 from std.result import Defect, Err, Ok, Result
 from std.runtime import run
-from std.schema import JsonValue
-from std.stream import scoped
 from std.telemetry import exported_to, printed, written
 
 FIXTURE: Final = Path(__file__).parent / "fixtures" / "traces.jsonl"
@@ -115,27 +113,27 @@ def traces(root: Path) -> Path:
 
 
 def test_written_appends_one_otlp_line_per_span(tmp_path: Path) -> None:
-    result = run(scoped(written("librarian", root=tmp_path) >> exported))
+    result = run(written("librarian", root=tmp_path) >> exported)
     assert result == Ok(None)
     assert traces(tmp_path).read_text() == FIXTURE.read_text()
 
 
 def test_written_appends_to_the_lines_already_written(tmp_path: Path) -> None:
     for _ in range(2):
-        _ = run(scoped(written("librarian", root=tmp_path) >> exported))
+        _ = run(written("librarian", root=tmp_path) >> exported)
     assert traces(tmp_path).read_text() == FIXTURE.read_text() * 2
 
 
-class Written(TypedDict, extra_items=JsonValue):
+class Written(TypedDict, extra_items=json.Value):
     spanId: str
     parentSpanId: NotRequired[str]
 
 
-class Scope(TypedDict, extra_items=JsonValue):
+class Scope(TypedDict, extra_items=json.Value):
     spans: Sequence[Written]
 
 
-class Resource(TypedDict, extra_items=JsonValue):
+class Resource(TypedDict, extra_items=json.Value):
     scopeSpans: Sequence[Scope]
 
 
@@ -144,7 +142,7 @@ class Request(TypedDict, closed=True):
 
 
 def linked(line: str) -> tuple[str, object]:
-    match decoded_json(line, Request):
+    match json.decode(line) >> as_type[Request]:
         case Ok(
             {
                 "resourceSpans": [
@@ -171,7 +169,7 @@ def test_written_fails_when_its_directory_cannot_be_made(
 ) -> None:
     root = tmp_path / "file"
     _ = root.write_text("")
-    result = run(scoped(written("librarian", root=root) >> exported))
+    result = run(written("librarian", root=root) >> exported)
     assert isinstance(result, Err)
     assert isinstance(result.error, OSError)
 

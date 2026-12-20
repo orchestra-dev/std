@@ -15,14 +15,14 @@ description: The standards' rules for Python code. Use whenever you write or edi
 
 ## Immutability
 
-- build the mapping in one expression with the choice in the value: `FrozenOrderedDict({key: 1 if flag else 2})` (`conditional-same-target-subscript-assign`)
+- build the mapping in one expression with the choice in the value: `FrozenOrderedDict.of({key: 1 if flag else 2})` (`conditional-same-target-subscript-assign`)
 - annotate the module-level name `Final` and decorate the class `@final` (`declarations-are-final`)
 - name the read-only type it is read through: `Sequence`, `Mapping`, or `OrderedSet` from std.collections; or a frozen one: `FrozenList`, `FrozenOrderedDict` or `FrozenOrderedSet` (`immutable-annotations`)
 - build a `FrozenList`, `FrozenOrderedDict` or `FrozenOrderedSet` from std.collections (`immutable-constructors`)
 - build a `FrozenList`, `FrozenOrderedDict` or `FrozenOrderedSet` from std.collections; a membership test searches a set display; a module that imports pygit2 may pass a list display straight to a call, since its API demands a list (`immutable-literals`)
 - build the mapping in one expression and iterate that: `totals = FrozenOrderedDict((row.key, row.value) for row in rows)` (`init-populate-iterate-dict`)
 - build the set in one expression: `FrozenOrderedSet(tag for row in rows for tag in row.tags())` (`manual-set-union-loop`)
-- construct the merge once and freeze it: `FrozenOrderedDict({key: value for patch in patches for key, value in patch.items()})` (`mapping-merge`)
+- construct the merge once and freeze it: `FrozenOrderedDict.of({key: value for patch in patches for key, value in patch.items()})` (`mapping-merge`)
 - drop duplicates in order with `FrozenOrderedSet(items)`, or map each key to a value with `FrozenOrderedDict((key, value) for key in keys)`, both from std.collections (`no-fromkeys`)
 - build a new container and return it, and leave the parameter as it came (`parameters-are-not-mutated`)
 - build the mapping in one expression: `FrozenOrderedDict((name, g(value)) for name, value in fields.items())` (`repeated-dict-key-assignment`)
@@ -41,7 +41,7 @@ description: The standards' rules for Python code. Use whenever you write or edi
 - run a side effect in a `for` loop, `for x in xs: print(x)`, and keep comprehensions for the values they build (`comprehension-used-but-ignored-result`)
 - `match` on the variable, `match x: case 1: ... case 2: ...`, or chain the tests with `elif` (`consecutive-if-same-variable`)
 - return the value in one expression: `return x or None`, or `return x` when the falsy value may pass through (`defensive-if-return-same`)
-- declare the commands as a `StrEnum` and `match` on the member: `match op: case Op.ADD: ...` (`dispatch-by-string-equality`)
+- use a `{name: handler}` table for string keys. Keep the original matching path for possible non-string inputs. Preserve the fallback or fall-through for unknown keys. Call the handler outside any lookup error handler (`dispatch-by-string-equality`)
 - give each branch a condition of its own, and keep one branch per condition (`duplicated-if-condition`)
 - invert the test into a guard that leaves first, `if not ok: raise`, and write the work after it one indent shallower (`else-is-a-guard`)
 - release the resource in a context manager, `with`, or a `try`/`finally` that owns it (`explicit-lifetime`)
@@ -50,6 +50,7 @@ description: The standards' rules for Python code. Use whenever you write or edi
 - invert the test into a guard that leaves with `return` or `continue`, and write the work after it at the body's indent (`happy-path-is-flat`)
 - invert the test and write the branch that acts: `if not ready: start()` (`if-pass-else-action`)
 - end the `match` with `case _:`, and write `assert_never(subject)` there when the arms are meant to be exhaustive (`match-ends-in-a-catchall`)
+- use a `{name: handler}` table for string keys. Keep the original matching path for possible non-string inputs. Preserve the fallback or fall-through for unknown keys. Call the handler outside any lookup error handler (`match-string-dispatch`)
 - test the value itself: `if x:` (`pointless-bool-cast`)
 - test the values themselves: `if a and b:` (`redundant-bool-in-condition`)
 - end the loop body with its last statement; the loop moves on to the next item by itself (`redundant-continue`)
@@ -76,6 +77,7 @@ description: The standards' rules for Python code. Use whenever you write or edi
 - write the keywords out after a `*`, annotate the bag `**options: Unpack[Options]` with a `TypedDict`, or forward a `ParamSpec` as `**kwargs: P.kwargs` (`keywords-are-declared`)
 - write a `def` that raises: `def fail() -> Never: raise ValueError` (`lambda-generator-throw`)
 - declare one parameter per value, or unpack the sequence with a pattern: `match args: case [first, second]: ...` (`len-arity-raise`)
+- pass an existing named callable or define a function with `def` (`named-functions`)
 - read the value from `self` in the method, or make the parameter required (`optional-param-self-getter-fallback`)
 - loop over a constant sequence of validators: `for validate in VALIDATORS: validate(x)` (`repeated-validation-calls`)
 - write a function that takes the constructor's arguments with the method's (`too-few-public-methods`)
@@ -113,6 +115,7 @@ description: The standards' rules for Python code. Use whenever you write or edi
 - dispatch with class patterns: `match x: case int(): return "int" case str(): return "str"` (`isinstance-return-ladder`)
 - give the bounded value a domain type that checks the bound where it is built, and take that type as the parameter (`isinstance-then-bound-check`)
 - name the fields in a `@record` or a `NamedTuple`, and read them by name: `row.width` (`long-tuple-unpacking`)
+- define `MISSING: Final = sentinel("MISSING")` at module level and compare with `is` (`module-object-sentinel`)
 - take parameters that are never `None`, and resolve missing values once where the input enters (`multi-none-or-chain`)
 - match the pair once: `match (left, right): case (int(), int()): return left == right` (`mutual-isinstance-or-and`)
 - name the fields in a `@record` or a `NamedTuple`, and return that; a tuple whose every element is a type parameter of the enclosing function or class may stay (`name-the-fields`)
@@ -179,7 +182,7 @@ description: The standards' rules for Python code. Use whenever you write or edi
 - test the container itself: `if xs:` (`len-comparison`)
 - build from the mapping itself, which iterates its keys: `FrozenList(d)` (`list-dict-keys`)
 - write a generator in the constructor: `FrozenList(str(x) for x in xs)`, with `if` for a filter (`list-map-filter`)
-- count in one expression: `FrozenOrderedDict(Counter(words))` (`manual-dict-counter-if-else`)
+- count in one expression: `FrozenOrderedDict.of(Counter(words))` (`manual-dict-counter-if-else`)
 - take the first match with `next`: `next((item for item in items if item.ok), None)` (`manual-find-return-none`)
 - sort a generator in the return: `return sorted(item.name for item in items)` (`materialize-then-sort-return`)
 - iterate a source that holds no `None`, filtered where it is built, and annotate its element type without `None` (`none-continue-in-loop`)
@@ -202,7 +205,7 @@ description: The standards' rules for Python code. Use whenever you write or edi
 - parse with the one conversion the format calls for: `int(text)` for an integer, or `float(text)` and keep the float (`double-conversion-int-float`)
 - join the patterns into one alternation, `re.search("a|b", text)`, and return the value once (`duplicate-regex-return`)
 - pass a generator expression: `"".join(str(x) for x in xs)` (`join-list-comprehension`)
-- look the text up in a constant mapping: `FLAGS.get(text)` with `FLAGS = FrozenOrderedDict({"true": True, "false": False})` (`manual-bool-str-parse`)
+- look the text up in a constant mapping: `FLAGS.get(text)` with `FLAGS = FrozenOrderedDict.of({"true": True, "false": False})` (`manual-bool-str-parse`)
 - convert with `float(text)`, which reads `1` and `1.5` alike, and handle `ValueError` for text that isn't a number (`manual-float-dot-check`)
 - join the parts in one call: `" ".join(parts)` (`manual-line-continuation-join`)
 - strip the quotes in one call: `text.strip('"')` (`manual-quote-strip`)
@@ -231,7 +234,7 @@ description: The standards' rules for Python code. Use whenever you write or edi
 
 These rules apply only to core modules. A core module imports only core modules, the pure standard library modules and what its part's `[tool.standards] pure` lists. The project's settings say which modules are core:
 
-- In `.`, the layer contracts in `pyproject.toml` make `std.collections` and `std.schema` core, and `[tool.standards] pure` lists `std.record` and `std._pydantic`.
+- In `.`, the layer contracts in `pyproject.toml` make `std.collections`, `std._collection_entry` and `std.schema` core, and `[tool.standards] pure` lists `std.record`, `std._pydantic` and `std._representations`.
 
 ### Functions
 

@@ -1,5 +1,4 @@
 import sys
-from asyncio import sleep
 from functools import partial
 from json import dumps
 from math import isfinite
@@ -9,6 +8,8 @@ from typing import Final, Never
 lazy from collections.abc import Mapping, Sequence
 lazy from typing import TextIO
 
+from std import _blocking
+from std.codec import json
 from std.collections import FrozenList
 from std.effect import (
     Attribute,
@@ -21,10 +22,8 @@ from std.effect import (
     TracerPort,
     effect,
     entered,
-    threaded,
 )
 from std.result import Ok, Result
-from std.schema import JsonValue
 
 TELEMETRY: Final = Path("~", ".local", "share", "telemetry")
 
@@ -35,7 +34,7 @@ _OK: Final = 1
 _ERROR: Final = 2
 
 
-def _value(value: Attribute) -> JsonValue:
+def _value(value: Attribute) -> json.Value:
     match value:
         case str():
             return {"stringValue": value}
@@ -47,7 +46,7 @@ def _value(value: Attribute) -> JsonValue:
             return {"doubleValue": value if isfinite(value) else dumps(value)}
 
 
-def _attributes(attributes: Mapping[str, Attribute]) -> JsonValue:
+def _attributes(attributes: Mapping[str, Attribute]) -> json.Value:
     return FrozenList(
         {"key": key, "value": _value(value)}
         for key, value in attributes.items()
@@ -64,13 +63,13 @@ def _code(ending: SpanEnding) -> int:
             return _ERROR
 
 
-def _parent(span: Span) -> Mapping[str, JsonValue]:
+def _parent(span: Span) -> Mapping[str, json.Value]:
     return (
         {"parentSpanId": span.parent_id} if span.parent_id is not None else {}
     )
 
 
-def _span(span: Span) -> JsonValue:
+def _span(span: Span) -> json.Value:
     return {
         "traceId": span.trace_id,
         "spanId": span.span_id,
@@ -94,9 +93,9 @@ def _line(span: Span, *, service: str) -> str:
 
 
 @effect
-async def _wrote(text: str, *, file: TextIO | None) -> Result[None, Never]:
+def _wrote(text: str, *, file: TextIO | None) -> Result[None, Never]:
     _ = (file if file is not None else sys.stderr).write(text)
-    return await sleep(0, Ok(None))
+    return Ok(None)
 
 
 def _line_written(
@@ -113,7 +112,7 @@ def written(
     service: str, /, *, root: Path = TELEMETRY
 ) -> Effect[TracerPort, OSError, Scope]:
     path = root.expanduser() / service / f"traces-{getpid()}.jsonl"
-    made = threaded(
+    made = _blocking.call(
         partial(path.parent.mkdir, parents=True, exist_ok=True),
         catching=OSError,
     )
