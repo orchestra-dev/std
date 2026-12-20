@@ -431,6 +431,26 @@ def test_a_record_rejects_an_undeclared_key() -> None:
     ) == ("Invalid data for Owner: extra: unknown field")
 
 
+def test_configured_records_reject_undeclared_keys_by_default() -> None:
+    @final
+    @record()
+    class Defaults:
+        name: str
+
+    @final
+    @record(unknown="forbid")
+    class Explicit:
+        name: str
+
+    data = json.decode('{"name": "a", "extra": 1}')
+    assert message(data >> as_type[Defaults]) == (
+        "Invalid data for Defaults: extra: unknown field"
+    )
+    assert message(data >> as_type[Explicit]) == (
+        "Invalid data for Explicit: extra: unknown field"
+    )
+
+
 def test_a_report_reads_only_its_declared_fields() -> None:
     @final
     @record(unknown="ignore")

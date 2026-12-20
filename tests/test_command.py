@@ -92,13 +92,19 @@ def test_a_command_that_exits_zero_gives_its_output() -> None:
     assert run(command(argv)) == Ok(finished)
 
 
-def test_a_command_reads_the_given_stdin() -> None:
-    argv = [executable, "-c", "print(input().upper())"]
-    match run(command(argv, stdin="quiet\n")):
-        case Ok(Finished(stdout=stdout)):
-            assert stdout == "QUIET\n"
-        case other:
-            pytest.fail(f"expected the output, got {other!r}")
+@pytest.mark.parametrize(
+    ("stdin", "expected"), [("é", "c3a9\n"), (b"\x00\xff", "00ff\n")]
+)
+def test_a_command_reads_the_given_stdin(
+    stdin: bytes | str, expected: str
+) -> None:
+    argv = [
+        executable,
+        "-c",
+        "import sys\nprint(sys.stdin.buffer.read().hex())",
+    ]
+    finished = Finished(argv=FrozenList(argv), stdout=expected, stderr="")
+    assert (command(argv, stdin=stdin) > run) == Ok(finished)
 
 
 def test_a_command_that_exits_non_zero_fails_with_its_status() -> None:

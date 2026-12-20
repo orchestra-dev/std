@@ -21,7 +21,7 @@ def record[T](cls: type[T]) -> type[T]: ...
 
 @overload
 def record[T](
-    *, unknown: Literal["ignore"]
+    *, unknown: Literal["forbid", "ignore"] = "forbid"
 ) -> Callable[[type[T]], type[T]]: ...
 
 
