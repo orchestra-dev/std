@@ -1,16 +1,35 @@
-from errno import ELOOP
+from asyncio import Barrier, BrokenBarrierError
+from errno import EEXIST, ELOOP, ENOTEMPTY
+from functools import partial
 from pathlib import Path
-from typing import Never, assert_type
+from typing import assert_type
 
-from std.effect import Effect, settled
-from std.files import file_kind
+from std.effect import Effect, Steps, catching, do, settled
+from std.files import file_kind, write
 from std.result import Err, Ok
 from std.runtime import run
 from tests.publishing import publish, staged_install
 
 
-def test_a_failed_rename_accepts_an_existing_directory(tmp_path: Path) -> None:
-    assert (publish(tmp_path / "missing", tmp_path) > run) == Ok(None)
+def test_competing_installs_keep_one_complete_tool(tmp_path: Path) -> None:
+    target = tmp_path / "tool"
+    ready = catching(BrokenBarrierError)(Barrier(2).wait)()
+
+    @do
+    def install(
+        folder: Path, *, version: bytes
+    ) -> Steps[None, OSError | BrokenBarrierError]:
+        yield from version >> write(bytes) >> folder / "indexer"
+        yield from version >> write(bytes) >> folder / "manifest"
+        _ = yield from ready
+
+    first = staged_install(target, partial(install, version=b"first"))
+    second = staged_install(target, partial(install, version=b"second"))
+    assert ((first & second).limited(seconds=5) > run) == Ok((None, None))
+    winner = (target / "indexer").read_bytes()
+    assert winner in {b"first", b"second"}
+    assert (target / "manifest").read_bytes() == winner
+    assert list(tmp_path.iterdir()) == [target]
 
 
 def test_a_failed_rename_keeps_its_paths(tmp_path: Path) -> None:
@@ -23,8 +42,8 @@ def test_a_failed_rename_keeps_its_paths(tmp_path: Path) -> None:
     assert str(target) in str(result.error)
 
 
-def installed(_: Path) -> Effect[None, Never]:
-    return settled(Ok(None))
+def installed(folder: Path) -> Effect[None, OSError]:
+    return b"tool" >> write(bytes) >> folder / "indexer"
 
 
 def refused(_: Path) -> Effect[None, str]:
@@ -34,7 +53,21 @@ def refused(_: Path) -> Effect[None, str]:
 def test_the_staged_directory_becomes_the_target(tmp_path: Path) -> None:
     target = tmp_path / "tool"
     assert (staged_install(target, installed) > run) == Ok(None)
-    assert target.is_dir()
+    assert (target / "indexer").read_bytes() == b"tool"
+    assert list(tmp_path.iterdir()) == [target]
+
+
+def test_a_competing_directory_without_the_tool_keeps_the_rename_error(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "tool"
+    target.mkdir()
+    (target / "manifest").touch()
+    result = staged_install(target, installed) > run
+    assert isinstance(result, Err)
+    assert result.error.errno in {EEXIST, ENOTEMPTY}
+    assert str(target) in str(result.error)
+    assert list(target.iterdir()) == [target / "manifest"]
     assert list(tmp_path.iterdir()) == [target]
 
 
