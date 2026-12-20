@@ -1,11 +1,13 @@
+import os
 from asyncio import create_subprocess_exec
 from asyncio.subprocess import DEVNULL, PIPE, Process
 from contextlib import AsyncExitStack, asynccontextmanager
 from functools import partial
+from pathlib import Path
+from sys import executable
 from tempfile import TemporaryFile
 from typing import IO, Final, TypeIs, cast, final, override
-lazy from collections.abc import AsyncGenerator, Mapping, Sequence
-lazy from pathlib import Path
+lazy from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 
 from anyio import EndOfStream, open_process
 lazy import anyio.abc
@@ -274,11 +276,11 @@ def command_lines[S: str](
 
 @effect(failing=CommandFailed)
 async def _logged_status(
-    process: Process, *, invocation: _Invocation
+    process: Process, *, requested: _Invocation
 ) -> CommandFailed | None:
     status = await process.wait()
     if status != 0:
-        return CommandFailed(argv=invocation.argv, status=status, stderr="")
+        return CommandFailed(argv=requested.argv, status=status, stderr="")
     return None
 
 
@@ -295,15 +297,73 @@ def command_logged[S: str](
     env: Mapping[str, str] | None = None,
 ) -> Effect[None, CommandFailed | OSError]:
     invocation = _invocation(argv, cwd=cwd, env=env)
+    return _logged(
+        invocation, requested=invocation, output_file=partial(log.open, "ab")
+    )
 
+
+def _logged(
+    invocation: _Invocation,
+    *,
+    requested: _Invocation,
+    output_file: Callable[[], IO[bytes]],
+) -> Effect[None, CommandFailed | OSError]:
     def launch(output: IO[bytes]) -> Effect[Process, OSError, Scope]:
         return entered(
             partial(_running, invocation, stdin=None, output=output),
             catching=OSError,
         )
 
-    opened = entered(partial(log.open, "ab"), catching=OSError)
+    opened = entered(output_file, catching=OSError)
     with_child = Provider(_LoggedChild.built_by(opened >> launch))
     return with_child(
-        _LoggedChild.need() >> partial(_logged_status, invocation=invocation)
+        _LoggedChild.need() >> partial(_logged_status, requested=requested)
     )
+
+
+_launcher: Final = Path(__file__).with_name("_launch.py")
+
+
+def _create_log(path: str, flags: int) -> int:
+    return os.open(path, flags, 0o644)
+
+
+def _output_file(path: Path) -> IO[bytes]:
+    return open(path, "ab", opener=_create_log)
+
+
+@effect
+async def _spawn(
+    worker: _Invocation, *, log: Path
+) -> Result[None, CommandFailed | OSError]:
+    env = (
+        worker.env
+        if worker.env is not None
+        else FrozenOrderedDict.of(os.environ)
+    )
+    match env.get("LC_ALL"):
+        case None:
+            locale = "absent"
+        case "":
+            locale = "empty"
+        case _:
+            locale = "keep"
+    args = (executable, "-I", "-S", str(_launcher), locale, *worker.argv)
+    launch_env = (
+        env if locale == "keep" else env | FrozenOrderedDict((("LC_ALL", "C"),))
+    )
+    invocation = _invocation(args, cwd=worker.cwd, env=launch_env)
+    return await _logged(
+        invocation, requested=worker, output_file=partial(_output_file, log)
+    )
+
+
+def detached[S: str](
+    argv: Argv[S],
+    /,
+    *,
+    log: Path,
+    cwd: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> Effect[None, CommandFailed | OSError]:
+    return _spawn(_invocation(argv, cwd=cwd, env=env), log=log)
