@@ -234,6 +234,78 @@ def test_existing_stream(tmp_path: Path) -> None:
     assert result == Ok(7)
 
 
+def test_named_file_pipeline_parses_each_line_and_retains_both_errors(
+    tmp_path: Path,
+) -> None:
+    first, second = tmp_path / "a", tmp_path / "b"
+    paths = FrozenList((first, second))
+    numbers = file_lines >> parse_step
+    inline = paths >> file_lines >> parse
+    grouped = paths >> numbers
+    wrapped = paths >> (step(file_lines) >> parse)
+    _ = assert_type(inline, Stream[int, OSError | ValueError])
+    _ = assert_type(grouped, Stream[int, OSError | ValueError])
+    _ = assert_type(wrapped, Stream[int, OSError | ValueError])
+    _ = first.write_text("4\n7\n")
+    _ = second.write_text("2\n")
+    for work in (inline, grouped, wrapped):
+        assert (work ^ collect() > run) == Ok(FrozenList((4, 7, 2)))
+    _ = second.write_text("bad\n")
+    invalid = grouped ^ collect() > run
+    assert isinstance(invalid, Err)
+    assert isinstance(invalid.error, ValueError)
+    second.unlink()
+    missing = grouped ^ collect() > run
+    assert isinstance(missing, Err)
+    assert isinstance(missing.error, FileNotFoundError)
+
+
+def test_grouped_file_writer_binds_each_line_in_either_order(
+    tmp_path: Path,
+) -> None:
+    keys = tmp_path / "keys"
+    output = tmp_path / "log"
+    _ = keys.write_text("FIRST\nSECOND\n")
+    paths = (keys,)
+    append = write(str, mode="append")
+    save = step(file_lines) >> variable >> append
+    inline = paths >> step(file_lines) >> variable >> append >> output
+    named = paths >> save >> output
+    bound = paths >> (save >> output)
+    _ = assert_type(
+        named, Stream[None, OSError | Unset | Malformed, Environment]
+    )
+    _ = assert_type(
+        bound, Stream[None, OSError | Unset | Malformed, Environment]
+    )
+    for work in (inline, named, bound):
+        assert not output.exists()
+        assert run(
+            work ^ collect(), environment={"FIRST": "a", "SECOND": "b"}
+        ) == Ok(FrozenList((None, None)))
+        assert output.read_text() == "ab"
+        output.unlink()
+
+
+def test_streaming_lines_directly_to_a_writer_keeps_io_failures(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source"
+    output = tmp_path / "output"
+    append = write(str, mode="append")
+    joined = step(file_lines) >> append
+    work = (source,) >> joined >> output
+    _ = assert_type(work, Stream[None, OSError | Malformed])
+    _ = assert_type(
+        (source,) >> (file_lines >> append) >> output,
+        Stream[None, OSError | Malformed],
+    )
+    failure = work ^ collect() > run
+    assert isinstance(failure, Err)
+    assert isinstance(failure.error, FileNotFoundError)
+    assert not output.exists()
+
+
 def build(directory: Path) -> Result[str, str]:
     return Ok("built") if directory.is_dir() else Err("stage missing")
 
@@ -276,7 +348,7 @@ def test_type_checker_rejects_invalid_pipelines(tmp_path: Path) -> None:
     assert checked.stdout.count('No overloads for "__call__"') == 4
     assert checked.stdout.count('No overloads for "__getitem__"') == 6
     assert checked.stdout.count('Operator ">" not supported') == 10
-    assert checked.stdout.count('Operator ">>" not supported') == 42
+    assert checked.stdout.count('Operator ">>" not supported') == 48
     assert checked.stdout.count('No overloads for "read"') == 2
     assert checked.stdout.count('No overloads for "write"') == 1
     assert 'in function "encode"' in checked.stdout

@@ -13,7 +13,7 @@ from std.files import exclusive, file_size, locked, published, read, with_suffix
 from std.result import Err, Ok, Result
 from std.runtime import run
 from std.schedule import Linear, Times
-from std.stream import each, pipe, step, streamed
+from std.stream import each, file_lines, pipe, step, streamed
 
 def parse(row: str) -> int:
     return int(row)
@@ -45,6 +45,14 @@ def invalid_step() -> None:
     _ = FrozenList((1, 2)) >> parse
     copy = read(bytes) >> write(bytes, mode="replace")
     _ = "source" >> copy >> Path("target")
+
+
+def invalid_stream_input(source: Path) -> None:
+    numbers = file_lines >> parse_step
+    _ = source >> numbers
+    _ = Ok(source) >> numbers
+    _ = source >> pipe >> numbers
+    _ = source >> (step(file_lines) >> write(str)) >> Path("target")
 
 
 def invalid_conversions() -> None:
@@ -119,6 +127,10 @@ if __name__ == "__main__":
         _ = step(variable) >> retry[Times(count=1)]
     with pytest.raises(TypeError, match="Supply the body"):
         _ = step(retry[Times(count=1)])
+    with pytest.raises(TypeError, match="Supply the body"):
+        _ = retry[Times(count=1)] >> parse_step
+    with pytest.raises(TypeError, match="Supply the body"):
+        _ = retry[Times(count=1)] >> write(str)
     with pytest.raises(TypeError, match="Supply the body"):
         _ = retail[locked[exclusive()]]
     with pytest.raises(TypeError, match="Supply the body"):

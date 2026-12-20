@@ -306,6 +306,23 @@ def test_managed_provider_wraps_a_stream_subscription() -> None:
     assert released.empty()
 
 
+def test_grouped_steps_leave_a_nested_stream_binding_in_its_body() -> None:
+    def quoted(quantity: int) -> Stream[Price]:
+        return discounts[Discount(cents=5)](
+            streamed((quantity, quantity + 1)) >> price_items
+        )
+
+    quantities = FrozenList((1, 2))
+    inline = quantities >> quoted >> apply_discounts
+    grouped = quantities >> (quoted >> apply_discounts)
+    _ = assert_type(inline, Stream[int, Never, Discount])
+    _ = assert_type(grouped, Stream[int, Never, Discount])
+    outer = discounts[Discount(cents=20)]
+    expected = Ok(FrozenList((75, 175, 175, 275)))
+    for prices in (inline, grouped):
+        assert (outer(prices) ^ collect() > run) == expected
+
+
 def test_scope_and_provider_internals_are_absent_from_public_modules() -> None:
     for module in (
         std.effect,
