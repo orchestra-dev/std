@@ -30,7 +30,7 @@ from std.codec import (
     encode,
     validated,
 )
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.effect import effect
 from std.record import record
 from std.result import Err, Ok, Result, raised
@@ -94,6 +94,28 @@ class Tool:
 @record
 class Scores:
     points: FrozenList[int]
+
+
+@final
+@record
+class Impact:
+    command: Literal["impact"]
+    tags: FrozenList[str] = FrozenList()
+    symbols: FrozenList[str] = FrozenList(("B", "A"))
+    counts: FrozenOrderedDict[str, int] = FrozenOrderedDict()
+    scores: FrozenOrderedDict[str, int] = FrozenOrderedDict.of({"B": 2, "A": 1})
+    seen: FrozenOrderedSet[str] = FrozenOrderedSet(("B", "A", "B"))
+    depth: Literal[1, 2] = 1
+
+
+@final
+@record
+class Show:
+    command: Literal["show"]
+    default: Literal[1] = 1
+
+
+type Commands = Impact | Show
 
 
 class Counted(TypedDict, extra_items=int):
@@ -694,6 +716,83 @@ def test_a_frozen_list_field_decodes_from_toml_and_json() -> None:
         is type(value(from_json).points)
         is FrozenList
     )
+
+
+@pytest.mark.parametrize("schema", FrozenList((Impact, Commands)))
+def test_omitted_and_supplied_fields_keep_the_same_frozen_types(
+    schema: TypeForm[Commands],
+) -> None:
+    direct = Impact(command="impact")
+    omitted = {"command": "impact"}
+    supplied = {
+        "command": "impact",
+        "tags": [],
+        "symbols": ["B", "A"],
+        "counts": {},
+        "scores": {"B": 2, "A": 1},
+        "seen": ["B", "A", "B"],
+        "depth": 1,
+    }
+    for result in (
+        validated(omitted, schema),
+        validated(supplied, schema),
+        Ok(omitted) >> decode(schema) > run,
+        Json(schema).parse('{"command":"impact"}'),
+        Toml(schema).parse('command = "impact"'),
+    ):
+        found = value(result)
+        assert isinstance(found, Impact)
+        assert found == direct
+        assert type(found.tags) is type(found.symbols) is FrozenList
+        assert type(found.counts) is type(found.scores) is FrozenOrderedDict
+        assert type(found.seen) is FrozenOrderedSet
+        assert tuple(found.scores) == tuple(found.seen) == ("B", "A")
+        assert hash(found) == hash(direct)
+
+
+@pytest.mark.parametrize("schema", FrozenList((Impact, Commands)))
+def test_supplied_fields_still_obey_their_declared_schema(
+    schema: TypeForm[Commands],
+) -> None:
+    command = {"command": "impact"}
+    for invalid in (
+        {"tags": [3]},
+        {"counts": {"A": "1"}},
+        {"depth": 3},
+        {"depth": True},
+    ):
+        assert isinstance(validated(command | invalid, schema), Err)
+    changed = value(validated(command | {"tags": ["hot"], "depth": 2}, schema))
+    assert isinstance(changed, Impact)
+    assert changed.tags == FrozenList(("hot",))
+    assert (changed.command, changed.depth) == ("impact", 2)
+
+
+def test_a_field_named_default_still_checks_exact_literals() -> None:
+    shown = value(validated({"command": "show"}, Commands))
+    assert isinstance(shown, Show)
+    assert (shown.command, shown.default) == ("show", 1)
+    assert isinstance(
+        validated({"command": "show", "default": True}, Commands), Err
+    )
+
+
+def test_default_mappings_that_resemble_schemas_remain_data() -> None:
+    @final
+    @record
+    class Settings:
+        default: FrozenOrderedDict[str, str] = FrozenOrderedDict.of({
+            "type": "any"
+        })
+        labels: FrozenOrderedDict[str, str] = FrozenOrderedDict.of({
+            "type": "date"
+        })
+
+    settings = value(validated({}, Settings))
+    assert settings == Settings()
+    assert settings.default.get("type") == "any"
+    assert settings.labels.get("type") == "date"
+    assert isinstance(validated({"default": {"type": 3}}, Settings), Err)
 
 
 def test_json_bytes_decode_as_their_text() -> None:

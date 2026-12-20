@@ -34,6 +34,7 @@ from std._decode import (
     exact_literals,
     is_core_schema,
     is_mapping,
+    schema_items,
     schema_name,
     validation_message,
 )
@@ -718,14 +719,10 @@ def _transformed_structure(
 def _rebuilt(
     node: CoreSchema, *, definitions: Mapping[str, CoreSchema]
 ) -> CoreSchema:
-    fields = cast("Mapping[str, object]", node)
+    fields = cast("Mapping[object, object]", node)
     transform = partial(_transform, definitions=definitions)
-    return cast(
-        "CoreSchema",
-        cast(
-            "object", {key: transform(value) for key, value in fields.items()}
-        ),
-    )
+    rebuilt = dict(schema_items(fields, transform))
+    return cast("CoreSchema", cast("object", rebuilt))
 
 
 def _transform(
