@@ -60,7 +60,7 @@ from std.effect import (
 from std.record import error, record
 from std.result import Defect, Err, Ok, Partition, Result, outcome
 from std.runtime import TestClock, run
-from std.schedule import Spaced, Times
+from std.schedule import Spaced, Times, jitter
 from std.stream import each
 
 
@@ -840,10 +840,14 @@ def test_repeated_runs_again_while_it_succeeds() -> None:
     ) == (Ok(3), 4)
 
 
-def test_repeated_needs_random() -> None:
-    _ = assert_type(
-        replayed(iter(())).repeated(Times(count=0)), Effect[int, str, Random]
-    )
+def test_repeated_inherits_the_schedule_services() -> None:
+    outcomes = iter((Ok(1), Ok(2)))
+    fixed = replayed(outcomes).repeated(Times(count=1))
+    _ = assert_type(fixed, Effect[int, str])
+    assert asyncio.run(ran(fixed)) == Ok(2)
+    varied = sized("uv").repeated(Spaced(seconds=1) >> jitter, until=bool)
+    _ = assert_type(varied, Effect[int, str, Registry | Random])
+    assert run(tools.provide(varied)) == Ok(7)
 
 
 def test_limited_fails_an_effect_that_outlasts_its_seconds() -> None:

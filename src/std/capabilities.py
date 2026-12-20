@@ -10,7 +10,6 @@ from std.effect import (
     Catch,
     Effect,
     Provides,
-    Random,
     Scope,
     entered,
     settled,
@@ -252,22 +251,19 @@ def capability[T, I](
 @NeedsBody.register
 @final
 @record
-class _Retry:
-    schedule: Schedule
+class _Retry[S]:
+    schedule: Schedule[S]
     kinds: Catch[object]
 
     def _matches(self, result: Result[object, object]) -> bool:
         return isinstance(result, Err) and isinstance(result.error, self.kinds)
 
-    def _applied[T, E, R](
-        self, work: Effect[T, E, R]
-    ) -> Effect[T, E, R | Random]:
+    def _applied[T, E, R](self, work: Effect[T, E, R]) -> Effect[T, E, R | S]:
         return Effect(
             partial(
                 _scope.rerun,
                 work,
-                schedule=self.schedule,
-                random=Random.need(),
+                delays=self.schedule.steps,
                 again=self._matches,
             )
         )
@@ -275,7 +271,7 @@ class _Retry:
     @overload
     def __call__[T, E, R](
         self, body: Effect[T, E, R], /
-    ) -> Effect[T, E, R | Random]: ...
+    ) -> Effect[T, E, R | S]: ...
 
     @overload
     def __call__[A, T, E, R = Never](
@@ -283,7 +279,7 @@ class _Retry:
         body: Callable[[A], Effect[T, E, R] | Result[T, E]]
         | Pipeline[A, T, E, R],
         /,
-    ) -> Pipeline[A, T, E, R | Random]: ...
+    ) -> Pipeline[A, T, E, R | S]: ...
 
     def __call__[A, T, E, R = Never](
         self,
@@ -291,13 +287,13 @@ class _Retry:
         | Callable[[A], Effect[T, E, R] | Result[T, E]]
         | Pipeline[A, T, E, R],
         /,
-    ) -> Effect[T, E, R | Random] | Pipeline[A, T, E, R | Random]:
+    ) -> Effect[T, E, R | S] | Pipeline[A, T, E, R | S]:
         if isinstance(body, Effect):
             return self._applied(body)
 
         require_step(body, Pipeline)
 
-        def bound(value: A) -> Effect[T, E, R | Random]:
+        def bound(value: A) -> Effect[T, E, R | S]:
             work: Effect[T, E, R] = _plan(value, body)
             return self._applied(work)
 
@@ -313,7 +309,7 @@ class _Retrying:
     def __call__(self, *, on: Catch[object]) -> _Retrying:
         return replace(self, kinds=on)
 
-    def __getitem__(self, schedule: Schedule, /) -> _Retry:
+    def __getitem__[S](self, schedule: Schedule[S], /) -> _Retry[S]:
         return _Retry(schedule=schedule, kinds=self.kinds)
 
 

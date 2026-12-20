@@ -1,8 +1,10 @@
+import asyncio
 from asyncio import Queue
 from datetime import timedelta
 from pathlib import Path
 from typing import Final, Never, assert_type
 
+from std.capabilities import retry
 from std.codec import Json, Toml, Utf8, decode, encode
 from std.collections import FrozenList
 from std.consumers import collect
@@ -28,13 +30,17 @@ from std.files import (
     published,
     read,
     shared,
+    with_suffix,
     write,
 )
 from std.result import Err, Ok, Result
 from std.runtime import TestClock, run
+from std.schedule import Linear, cap, jitter, take
 from std.schema import Malformed
 from std.stream import Pipeline, PipelineWriter, Stream, each, step
+from tests.test_effect import ran
 from tests.test_files import probed, slept
+from tests.test_schedule import scripted
 from tests.tool_files import Config, checked_export, export_config
 
 type Failure = Held | OSError | Malformed
@@ -46,14 +52,14 @@ def test_readback_uses_the_destination(tmp_path: Path) -> None:
     source = tmp_path / "project.toml"
     target = tmp_path / "project.json"
     _ = assert_type(
-        checked_export, PipelineWriter[Path, Path, Failure, Random, Config]
+        checked_export, PipelineWriter[Path, Path, Failure, Never, Config]
     )
     plan = source >> checked_export >> target
-    _ = assert_type(plan, Effect[Config, Failure, Random])
+    _ = assert_type(plan, Effect[Config, Failure])
     assert not tuple(tmp_path.iterdir())
     _ = source.write_text('name="luna"')
     _ = target.write_text('{"name":"old"}')
-    assert (plan > run) == Ok(Config(name="luna"))
+    assert asyncio.run(ran(plan)) == Ok(Config(name="luna"))
     assert (source >> inspect_files >> target > run) == Ok(Config(name="luna"))
     _ = source.write_text('name="sol"')
     assert (plan > run) == Ok(Config(name="sol"))
@@ -66,11 +72,11 @@ def both_orders(
     choice: Result[Path, str], target: Path, *, expected: Result[Config, str]
 ) -> None:
     publish = checked_export >> target
-    _ = assert_type(publish, Pipeline[Path, Config, Failure, Random])
+    _ = assert_type(publish, Pipeline[Path, Config, Failure])
     direct = choice >> checked_export >> target
     bound = choice >> publish
-    _ = assert_type(direct, Effect[Config, str | Failure, Random])
-    _ = assert_type(bound, Effect[Config, str | Failure, Random])
+    _ = assert_type(direct, Effect[Config, str | Failure])
+    _ = assert_type(bound, Effect[Config, str | Failure])
     assert (direct > run) == (bound > run) == expected
 
 
@@ -94,7 +100,7 @@ def test_a_stream_returns_each_published_config_in_order(
     _ = first.write_text('name = "one"')
     _ = second.write_text('name = "two"')
     batch = (first, second) >> checked_export >> target
-    _ = assert_type(batch, Stream[Config, Failure, Random])
+    _ = assert_type(batch, Stream[Config, Failure])
     assert (batch ^ collect() > run) == Ok(
         FrozenList((Config(name="one"), Config(name="two")))
     )
@@ -181,7 +187,7 @@ def test_check_failure_does_not_retry_or_undo_write(tmp_path: Path) -> None:
         return Err(FileNotFoundError(path))
 
     observed = source >> published[export_config](refused) >> target
-    _ = assert_type(observed, Effect[str, Failure | FileNotFoundError, Random])
+    _ = assert_type(observed, Effect[str, Failure | FileNotFoundError])
     assert run(observed, clock=clock, core_limit=1).failing_as(type) == Err(
         FileNotFoundError
     )
@@ -206,6 +212,43 @@ def test_contention_never_checks_stale_data(tmp_path: Path) -> None:
     assert clock.now() - start == timedelta(milliseconds=6)
     assert (target >> read(Json(Config)) > run) == Ok(Config(name="old"))
     assert (plan > run) == Ok(Config(name="new"))
+
+
+read_backoff: Final = (
+    Linear(seconds=0.002) >> jitter >> cap(seconds=0.004) >> take(2)
+)
+export_with_jitter: Final = retry(on=(Held, FileNotFoundError))[read_backoff](
+    locked[with_suffix(".lock") >> exclusive(wait=False)](read(Toml(Config)))
+) >> write(Json(Config), mode="replace")
+publish_config: Final = published[export_with_jitter](read(Json(Config)))
+
+
+def test_varied_export_draws_only_for_retries_before_publication(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "config.toml"
+    target = tmp_path / "config.json"
+    lock = source.with_suffix(".lock")
+    _ = source.write_text('name = "new"')
+    plan = source >> publish_config >> target
+    _ = assert_type(plan, Effect[Config, Failure, Random])
+    clock = TestClock()
+    start = clock.now()
+    sample = read_backoff ^ collect()
+    _ = assert_type(sample, Effect[FrozenList[float], Never, Random])
+    assert run(sample, clock=clock, random=scripted(0.0, 1.0)) == Ok(
+        FrozenList((0.0016, 0.004))
+    )
+    assert clock.now() == start
+    draws = scripted(0.0, 1.0)
+    assert run(
+        locked[lock >> exclusive()](plan), clock=clock, random=draws
+    ) == Err(Held(path=lock))
+    assert draws.samples.empty()
+    assert clock.now() - start == timedelta(microseconds=5600)
+    assert not target.exists()
+    assert run(plan, clock=clock, random=draws) == Ok(Config(name="new"))
+    assert (target >> read(Json(Config)) > run) == Ok(Config(name="new"))
 
 
 def test_body_resource_released_before_next_step(tmp_path: Path) -> None:
@@ -294,7 +337,7 @@ def test_service_requirements_cross_the_scope(tmp_path: Path) -> None:
         return f"{prefix}/{config.name}"
 
     work = source >> published[export_config](report) >> target
-    _ = assert_type(work, Effect[str, Failure | Unset, Random | Environment])
+    _ = assert_type(work, Effect[str, Failure | Unset, Environment])
     assert run(work, environment={}) == Err(Unset(name="PREFIX"))
     assert run(work, environment={"PREFIX": "out"}) == Ok("out/project")
 
@@ -304,7 +347,7 @@ def test_check_finishes_before_its_value_is_piped_on(tmp_path: Path) -> None:
     target = tmp_path / "config.json"
     _ = source.write_text('name="sol"')
     normalized = source >> checked_export >> target >> encode(Toml(Config))
-    _ = assert_type(normalized, Effect[str, Failure, Random])
+    _ = assert_type(normalized, Effect[str, Failure])
     assert (normalized > run) == Ok('name = "sol"\n')
 
 
@@ -333,7 +376,7 @@ def test_one_conversion_serves_the_export_and_a_cached_document(
     source = tmp_path / "tool.toml"
     target = tmp_path / "tool.json"
     plan = source >> round_trip >> target
-    _ = assert_type(plan, Effect[str, Failure, Random])
+    _ = assert_type(plan, Effect[str, Failure])
     assert not target.exists()
     _ = source.write_text('name="måne"')
     assert (plan > run) == Ok('name = "måne"')

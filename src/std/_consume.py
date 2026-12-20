@@ -10,8 +10,8 @@ type Subscription[T, E] = Callable[
 ]
 
 
-class Reflected(Protocol):
-    def __rxor__(self, source: Never, /) -> object: ...
+class Reflected[Source = Never, Output = object](Protocol):
+    def __rxor__(self, source: Source, /) -> Output: ...
 
 
 @final

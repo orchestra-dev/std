@@ -17,6 +17,7 @@ from std.effect import (
     ClockPort,
     Environment,
     Random,
+    RandomPort,
     TimedOut,
     Unset,
     effect,
@@ -26,7 +27,6 @@ from std.effect import (
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import NestedRunError, SystemClock, TestClock, exit_status, run
-from std.schedule import RandomPort
 from std.stream import each
 
 type Counted = Ok[int]

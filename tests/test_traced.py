@@ -14,7 +14,6 @@ from std.effect import (
     Cancelled,
     Effect,
     Failed,
-    Random,
     Scope,
     Span,
     Steps,
@@ -51,7 +50,7 @@ def read(spans: Spans) -> FrozenList[Span]:
 
 
 def recorded[T, E](
-    found: Effect[T, E, Tracer | Random],
+    found: Effect[T, E, Tracer],
 ) -> tuple[Result[T, E], Spans]:
     spans: Spans = Queue()
     return run(

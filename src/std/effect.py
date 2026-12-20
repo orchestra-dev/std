@@ -60,7 +60,6 @@ from std.result import (
     failing,
     outcome,
 )
-from std.schedule import RandomPort, Schedule
 
 
 @final
@@ -151,6 +150,10 @@ class Provides[R, E = Never, S = Never]:
 
 def _singleton[T](value: T) -> FrozenList[T]:
     return FrozenList((value,))
+
+
+class _Delays[S](Protocol):
+    def steps(self) -> Iterator[Ok[float] | Effect[float, Never, S]]: ...
 
 
 @final
@@ -258,16 +261,19 @@ class Effect[T, E = Never, R = Never]:
     def exited(self) -> Effect[Exit[T, E], Never, R]:
         return Effect(partial(_exited, self))
 
-    def repeated(
-        self, schedule: Schedule, /, *, until: Callable[[T], bool] | None = None
-    ) -> Effect[T, E, R | Random]:
+    def repeated[S = Never](
+        self,
+        schedule: _Delays[S],
+        /,
+        *,
+        until: Callable[[T], bool] | None = None,
+    ) -> Effect[T, E, R | S]:
         again = partial(_unmet, until=until)
         return Effect(
             partial(
                 _scope.rerun,
                 self,
-                schedule=schedule,
-                random=Random.need(),
+                delays=schedule.steps,
                 again=again,
             )
         )
@@ -396,6 +402,10 @@ class ClockPort(Protocol):
 
 @final
 class Clock(Service[ClockPort]): ...
+
+
+class RandomPort(Protocol):
+    def random(self) -> float: ...
 
 
 @final

@@ -1,3 +1,4 @@
+import asyncio
 import random
 from asyncio import Queue, sleep
 from copy import copy
@@ -17,8 +18,15 @@ from std.runtime import TestClock, run
 from std.schedule import Exponential, Linear, Spaced, Times, jitter, take
 from std.stream import step
 from tests.test_composed_steps import apply_discounts, price_items
-from tests.test_effect import Registry, replayed, sized, tools
+from tests.test_effect import Registry, ran, replayed, sized, tools
 from tests.test_traced import read, recorded
+
+
+def test_a_fixed_retry_can_run_without_a_random_provider() -> None:
+    outcomes = iter((Err("busy"), Ok(7)))
+    work = retry[Spaced(seconds=0)](replayed(outcomes))
+    _ = assert_type(work, Effect[int, str])
+    assert asyncio.run(ran(work)) == Ok(7)
 
 
 def test_retry_runs_again_until_it_succeeds() -> None:
@@ -141,7 +149,8 @@ def test_jitter_is_reproducible_with_a_seeded_random(
     clock = TestClock()
     start = clock.now()
     jittered = Spaced(seconds=10) >> jitter >> take(3)
-    waited = sum(jittered.delays(copy(seeded)))
+    control = copy(seeded)
+    waited = sum(10 * (0.8 + 0.4 * control.random()) for _ in range(3))
     assert run(retry[jittered](refused()), clock=clock, random=seeded) == Err(
         "refused"
     )
@@ -172,6 +181,36 @@ def test_jitter_only_draws_for_a_delay_that_will_be_used() -> None:
     assert draws.seen.empty()
     assert run(policy(polled(busy)), clock=clock, random=draws) == Ok(2)
     assert draws.seen.qsize() == 1
+
+
+def test_skipped_delays_do_not_even_look_up_random() -> None:
+    async def skipped() -> None:
+        varied = Spaced(seconds=1) >> jitter
+        policy = retry(on=NotReady)[varied]
+        assert await policy(polled(iter((Ok(1),)))) == Ok(1)
+        assert await policy(polled(iter((Err(Broken()),)))) == Err(Broken())
+        assert await retry[varied & Times(count=0)](refused()) == Err("refused")
+        assert await refused().repeated(varied) == Err("refused")
+
+    asyncio.run(skipped())
+
+
+def test_intersection_draws_once_per_shared_delay_in_either_order() -> None:
+    varied = Linear(seconds=1) >> jitter
+    for budget, seconds in ((0, 0), (2, 3)):
+        bound = Times(count=budget)
+        for schedule in (varied & bound, bound & varied):
+            work = retry[schedule](refused())
+            _ = assert_type(work, Effect[int, str, Random])
+            draws = Draws(seen=Queue())
+            clock = TestClock()
+            start = clock.now()
+            for execution in (1, 2):
+                assert run(work, clock=clock, random=draws) == Err("refused")
+                assert draws.seen.qsize() == execution * budget
+                assert clock.now() - start == timedelta(
+                    seconds=execution * seconds
+                )
 
 
 def test_retry_exports_one_span_per_attempt() -> None:
@@ -211,7 +250,6 @@ def test_retry_keeps_the_price_and_starts_a_new_budget_for_each_item() -> None:
         Effect[
             FrozenList[float],
             ValueError | BlockingIOError | OverflowError,
-            Random,
         ],
     )
     assert priced.empty()
@@ -226,10 +264,13 @@ def test_retry_keeps_the_price_and_starts_a_new_budget_for_each_item() -> None:
     )
 
 
-def test_retry_keeps_the_body_requirements_and_adds_random() -> None:
+def test_retry_inherits_the_body_and_schedule_requirements() -> None:
     work = retry[Times(count=1)](sized("uv"))
-    _ = assert_type(work, Effect[int, str, Registry | Random])
-    assert run(tools.provide(work)) == Ok(7)
+    _ = assert_type(work, Effect[int, str, Registry])
+    varied = retry[Linear(seconds=1) >> jitter >> take(2)](sized("uv"))
+    _ = assert_type(varied, Effect[int, str, Registry | Random])
+    assert asyncio.run(ran(tools.provide(work))) == Ok(7)
+    assert run(tools.provide(varied)) == Ok(7)
 
 
 def test_retry_calls_a_result_step_again_for_the_same_input() -> None:
@@ -239,5 +280,5 @@ def test_retry_calls_a_result_step_again_for_the_same_input() -> None:
         return Err(BlockingIOError()) if next(busy) else Ok(quantity)
 
     work = 3 >> retry(on=BlockingIOError)[Times(count=1)](checked)
-    _ = assert_type(work, Effect[int, BlockingIOError, Random])
+    _ = assert_type(work, Effect[int, BlockingIOError])
     assert run(work, core_limit=1) == Ok(3)

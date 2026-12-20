@@ -26,7 +26,6 @@ from std.effect import (
     ClockPort,
     Effect,
     Fork,
-    Random,
     Scope,
     Steps,
     do,
@@ -130,7 +129,7 @@ def test_retrying_the_second_lock_keeps_the_first_increment_once(
     start = clock.now()
     owner = holding(second, seconds=0.008)
     updates = delayed(0.001, (first, second) >> update_counter ^ collect())
-    _ = assert_type(updates, Effect[FrozenList[int], Held | OSError, Random])
+    _ = assert_type(updates, Effect[FrozenList[int], Held | OSError])
     assert run(owner & updates, clock=clock, core_limit=1) == Ok((
         None,
         FrozenList((2, 2)),
@@ -599,11 +598,11 @@ def test_the_export_binds_each_source_and_destination_independently(
     right = tmp_path / "right.json"
     _ = assert_type(
         export_config,
-        PipelineWriter[Path, Path, Held | OSError | Malformed, Random],
+        PipelineWriter[Path, Path, Held | OSError | Malformed],
     )
     copy_left = first >> export_config >> left
     copy_right = second >> export_config >> right
-    _ = assert_type(copy_left, Effect[None, Held | OSError | Malformed, Random])
+    _ = assert_type(copy_left, Effect[None, Held | OSError | Malformed])
     assert not tuple(tmp_path.iterdir())
     _ = first.write_text('name = "first"')
     _ = second.write_text('name = "second"')

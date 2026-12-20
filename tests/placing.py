@@ -15,7 +15,6 @@ from std.effect import (
     Effect,
     Exit,
     Fork,
-    Random,
     Scope,
     Steps,
     TimedOut,
@@ -62,9 +61,7 @@ def moved(found: Place) -> bool:
 
 
 @do
-def warmed[T, E](
-    flow: Effect[T, E, Random], *, main: int
-) -> Steps[T, E, Random]:
+def warmed[T, E](flow: Effect[T, E], *, main: int) -> Steps[T, E]:
     _ = yield from (settled(Ok(main)) >> where).repeated(WARMING, until=moved)
     return (yield from flow)
 
@@ -136,7 +133,7 @@ async def killed(pid: int) -> Result[int, Never]:
 
 
 @do
-def after_killing_an_idle_worker(main: int) -> Steps[Replaced, Never, Random]:
+def after_killing_an_idle_worker(main: int) -> Steps[Replaced, Never]:
     start = settled(Ok(main))
     pid = yield from (start >> worker_pid).repeated(
         WARMING, until=partial(ne, main)
@@ -188,7 +185,7 @@ async def lock_checked(main: int) -> Result[bool, Never]:
 
 
 @do
-def failed_once_a_core_is_held(main: int) -> Steps[None, str, Random]:
+def failed_once_a_core_is_held(main: int) -> Steps[None, str]:
     yield from lock_checked(main).repeated(WATCHING, until=bool)
     yield Err("a core is held")
 
@@ -196,7 +193,7 @@ def failed_once_a_core_is_held(main: int) -> Steps[None, str, Random]:
 @do
 def after_a_cancelled_start(
     main: int,
-) -> Steps[tuple[Place, int], Never, Random]:
+) -> Steps[tuple[Place, int], Never]:
     start = settled(Ok(main))
     starting = collected((start >> where, failed_once_a_core_is_held(main)))
     _ = yield from starting.exited()
@@ -215,7 +212,7 @@ def journaled_by_a_worker(call: Call) -> bool:
 
 
 @do
-def held_worker(call: Call) -> Steps[Fork[int, Never], Never, Random | Scope]:
+def held_worker(call: Call) -> Steps[Fork[int, Never], Never, Scope]:
     worker = yield from (settled(Ok(call)) >> held).forked()
     started = yield from (settled(Ok(call)) >> journaled_by_a_worker).repeated(
         WARMING, until=bool
@@ -227,7 +224,7 @@ def held_worker(call: Call) -> Steps[Fork[int, Never], Never, Random | Scope]:
 @do
 def unpicklable_beside_a_busy_worker(
     first: Call, second: Call
-) -> Steps[Place, Never, Random | Scope]:
+) -> Steps[Place, Never, Scope]:
     start = settled(Ok(first.main))
     step = partial(where_beside, beside=(number for number in range(1)))
     _ = yield from settled(Ok(first)) >> held

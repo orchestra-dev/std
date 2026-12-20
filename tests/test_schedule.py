@@ -1,14 +1,14 @@
 from asyncio import Queue, sleep
 from datetime import UTC, datetime, timedelta
 from functools import partial
-from itertools import islice
-from typing import Final, final
+from typing import Final, Never, assert_type, final
 lazy from collections.abc import Iterator
 
 from std.collections import FrozenList
-from std.effect import Clock, ClockPort, effect
-from std.record import record
-from std.result import Err, Ok, Result
+from std.consumers import Empty, NoMatch, collect, drain, find_where, maximum
+from std.effect import Clock, ClockPort, Effect, Random, effect
+from std.record import record, stateful
+from std.result import Err, Ok, Result, value
 from std.runtime import TestClock, run
 from std.schedule import (
     Both,
@@ -40,8 +40,7 @@ class FixedRandom:
 
 
 def first(schedule: Schedule, count: int) -> FrozenList[float]:
-    delays = schedule.delays(FixedRandom(drawn=0.5))
-    return FrozenList(islice(delays, count))
+    return value(schedule >> take(count) ^ collect() > run)
 
 
 def test_spaced_waits_the_same_seconds_every_time() -> None:
@@ -102,11 +101,111 @@ def test_capped_waits_no_longer_than_its_seconds() -> None:
 def test_jittered_scales_each_delay_by_eighty_to_a_hundred_twenty_percent() -> (
     None
 ):
-    jittered = Spaced(seconds=10) >> jitter
-    assert FrozenList(
-        round(next(jittered.delays(FixedRandom(drawn=drawn))), 9)
-        for drawn in (0, 0.5, 1)
-    ) == FrozenList((8, 10, 12))
+    jittered = Spaced(seconds=10) >> jitter >> take(1)
+    sample = jittered ^ collect()
+    _ = assert_type(sample, Effect[FrozenList[float], Never, Random])
+    for drawn, expected in ((0, 8), (0.5, 10), (1, 12)):
+        (delay,) = value(run(sample, random=FixedRandom(drawn=drawn)))
+        assert round(delay, 9) == expected
+
+
+def test_grouping_schedule_steps_keeps_the_delays_and_services() -> None:
+    base = Linear(seconds=1)
+    bounds = cap(seconds=1.5) >> take(3)
+    limited = base >> bounds
+    varied = jitter >> bounds
+    _ = assert_type(limited, Schedule[Never])
+    assert first(limited, 4) == FrozenList((1, 1.5, 1.5))
+    assert not callable(jitter)
+    assert not callable(bounds)
+    assert not callable(varied)
+    inline = base >> jitter >> cap(seconds=1.5) >> take(3)
+    left = base >> (jitter >> cap(seconds=1.5)) >> take(3)
+    right = base >> varied
+    _ = assert_type(inline, Schedule[Random])
+    _ = assert_type(left, Schedule[Random])
+    _ = assert_type(right, Schedule[Random])
+    assert inline == left == right
+    assert run(right ^ collect(), random=FixedRandom(drawn=0)) == Ok(
+        FrozenList((0.8, 1.5, 1.5))
+    )
+
+
+@final
+@stateful
+class Scripted:
+    samples: Queue[float]
+
+    def random(self) -> float:
+        return self.samples.get_nowait()
+
+
+def scripted(*draws: float) -> Scripted:
+    samples = Queue[float]()
+    for draw in draws:
+        samples.put_nowait(draw)
+    return Scripted(samples=samples)
+
+
+def test_nested_jitter_draws_in_operand_order_before_outer_steps() -> None:
+    left = Spaced(seconds=10) >> jitter
+    right = Spaced(seconds=20) >> jitter
+    bounded = (left & right) >> cap(seconds=21) >> jitter >> take(1)
+    sample = bounded ^ collect()
+    draws = scripted(0.0, 1.0, 0.5)
+    assert run(sample, random=draws) == Ok(FrozenList((21.0,)))
+    assert draws.samples.empty()
+
+
+def test_only_the_delays_requested_by_the_consumer_draw() -> None:
+    varied = Linear(seconds=1) >> jitter
+    sample = varied ^ find_where(exceeds_one)
+    _ = assert_type(sample, Effect[float, NoMatch, Random])
+    draws = scripted(0.5, 0.5, 0.5)
+    clock = TestClock()
+    start = clock.now()
+    assert run(sample, clock=clock, random=draws) == Ok(2.0)
+    assert run(varied >> take(1) ^ collect(), clock=clock, random=draws) == Ok(
+        FrozenList((1.0,))
+    )
+    assert draws.samples.empty()
+    assert clock.now() == start
+
+
+def exceeds_one(seconds: float) -> bool:
+    return seconds > 1
+
+
+def test_stream_consumers_inspect_one_fresh_schedule_each() -> None:
+    schedule = Linear(seconds=1) >> jitter >> take(3)
+    longest = schedule ^ maximum()
+    discarded = schedule ^ drain()
+    _ = assert_type(longest, Effect[float, Empty, Random])
+    _ = assert_type(discarded, Effect[None, Never, Random])
+    draws = scripted(0.5, 0.5, 0.5, 0.5, 0.5, 0.5)
+    assert run(longest, random=draws) == Ok(3.0)
+    assert run(discarded, random=draws) == Ok(None)
+    assert draws.samples.empty()
+    assert (schedule >> take(0) ^ maximum() > run) == Err(Empty())
+
+
+def test_the_jitter_requirement_survives_either_operand_order() -> None:
+    varied = Spaced(seconds=10) >> jitter >> take(1)
+    fixed = Spaced(seconds=12) >> take(1)
+    first_pause = fixed >> then(varied)
+    last_pause = varied >> then(fixed)
+    either = first_pause | Times(count=1)
+    both = (fixed & varied) >> cap(seconds=9)
+    _ = assert_type(first_pause, Schedule[Random])
+    _ = assert_type(last_pause, Schedule[Random])
+    _ = assert_type(either, Schedule[Random])
+    _ = assert_type(both, Schedule[Random])
+    joined = either >> then(both) >> then(last_pause)
+    samples = joined ^ collect()
+    _ = assert_type(samples, Effect[FrozenList[float], Never, Random])
+    assert run(samples, random=FixedRandom(drawn=0.5)) == Ok(
+        FrozenList((0.0, 10.0, 9.0, 10.0, 12.0))
+    )
 
 
 def test_operators_build_the_records() -> None:

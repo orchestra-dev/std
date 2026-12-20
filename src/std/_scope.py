@@ -9,7 +9,13 @@ from contextvars import ContextVar
 from functools import partial
 from typing import Final, Never, final
 lazy from asyncio import AbstractEventLoop
-lazy from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+lazy from collections.abc import (
+    AsyncGenerator,
+    Awaitable,
+    Callable,
+    Iterator,
+    Sequence,
+)
 lazy from contextlib import AbstractAsyncContextManager, AbstractContextManager
 lazy from types import TracebackType
 
@@ -23,7 +29,6 @@ lazy from anyio.streams.memory import (
 from std.collections import FrozenOrderedDict
 from std.record import error, stateful
 from std.result import Err, FailureError, Result, value
-lazy from std.schedule import RandomPort, Schedule
 
 
 @final
@@ -187,20 +192,22 @@ async def rerun[T, E](
     work: Awaitable[Result[T, E]],
     /,
     *,
-    schedule: Schedule,
-    random: Awaitable[Result[RandomPort, Never]],
+    delays: Callable[[], Iterator[Awaitable[Result[float, Never]]]],
     again: Callable[[Result[T, E]], bool],
 ) -> Result[T, E]:
-    delays = schedule.delays(value(await random))
+    def pauses() -> Iterator[Awaitable[Result[float, Never]]]:
+        yield from delays()
+
+    budget = pauses()
     while True:
         found = await work
         if not again(found):
             return found
-        match next(delays, None):
+        match next(budget, None):
             case None:
                 return found
             case delay:
-                await sleep(delay)
+                await sleep(value(await delay))
 
 
 async def before_deadline[T, F](
