@@ -36,10 +36,18 @@ def two_leases() -> Steps[tuple[int, int], Never, Scope]:
 
 @do
 def after_failure_and_cancel() -> Steps[int, Never]:
-    _ = yield from _subscription.effect_scope(
-        reserved_cores() >> Err("broken")
-    ) | Ok(None)
-    cancelled = _subscription.effect_scope(reserved_cores() >> waited_forever())
+    @do
+    def failed() -> Steps[None, str, Scope]:
+        yield from reserved_cores()
+        yield Err("broken")
+
+    @do
+    def waiting() -> Steps[None, Never, Scope]:
+        yield from reserved_cores()
+        yield from waited_forever()
+
+    _ = yield from _subscription.effect_scope(failed()) | Ok(None)
+    cancelled = _subscription.effect_scope(waiting())
     _ = yield from cancelled.limited(seconds=0.1) | Ok(None)
     return (yield from _subscription.effect_scope(reserved_cores()))
 
@@ -68,12 +76,19 @@ async def after_acquisition(ready: Event) -> Result[None, Never]:
 def any_slot() -> Steps[tuple[None, int], TimedOut, Scope]:
     _ = yield from reserved_cores(at_most=15)
     ready = Event()
-    holding = _subscription.effect_scope(
-        reserved_cores(at_most=1) >> holding_last_slot(ready)
-    )
-    waiting = _subscription.effect_scope(
-        after_acquisition(ready) >> reserved_cores(at_most=4, wait=True)
-    )
+
+    @do
+    def hold() -> Steps[None, Never, Scope]:
+        yield from reserved_cores(at_most=1)
+        yield from holding_last_slot(ready)
+
+    @do
+    def wait() -> Steps[int, Never, Scope]:
+        yield from after_acquisition(ready)
+        return (yield from reserved_cores(at_most=4, wait=True))
+
+    holding = _subscription.effect_scope(hold())
+    waiting = _subscription.effect_scope(wait())
     return (yield from (holding & waiting).limited(seconds=1))
 
 

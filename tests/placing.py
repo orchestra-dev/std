@@ -186,9 +186,10 @@ async def lock_checked(main: int) -> Result[bool, Never]:
     return await sleep(0, Ok(holds_a_lock(main)))
 
 
-def failed_once_a_core_is_held(main: int) -> Effect[Never, str, Random]:
-    held = lock_checked(main).repeated(WATCHING, until=bool)
-    return held >> Err("a core is held")
+@do
+def failed_once_a_core_is_held(main: int) -> Steps[None, str, Random]:
+    yield from lock_checked(main).repeated(WATCHING, until=bool)
+    yield Err("a core is held")
 
 
 @do

@@ -17,8 +17,10 @@ from std.effect import (
     Scope,
     Span,
     SpanEnding,
+    Steps,
     Succeeded,
     TracerPort,
+    do,
     effect,
     entered,
 )
@@ -108,18 +110,16 @@ def _exporter(file: TextIO, *, service: str) -> TracerPort:
     return partial(_line_written, file=file, service=service)
 
 
+@do
 def written(
     service: str, /, *, root: Path = TELEMETRY
-) -> Effect[TracerPort, OSError, Scope]:
+) -> Steps[TracerPort, OSError, Scope]:
     path = root.expanduser() / service / f"traces-{getpid()}.jsonl"
-    opened = entered(
+    yield from (path.parent >> ensured_directory)
+    opened = yield from entered(
         partial(path.open, "a", buffering=1, encoding="utf-8"), catching=OSError
     )
-    return (
-        ensured_directory(path.parent)
-        >> opened
-        >> partial(_exporter, service=service)
-    )
+    return _exporter(opened, service=service)
 
 
 def _ended_as(span: Span) -> str:

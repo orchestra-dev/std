@@ -276,9 +276,12 @@ def test_annotated_adds_to_the_enclosing_span() -> None:
 
 
 def test_spans_on_both_sides_of_and_nest_under_the_enclosing_span() -> None:
-    both = halved(4).traced("left") & (
-        annotated({"side": "right"}) >> halved(6).traced("right")
-    )
+    @do
+    def right() -> Steps[int, str, Tracer]:
+        yield from annotated({"side": "right"})
+        return (yield from halved(6).traced("right"))
+
+    both = halved(4).traced("left") & right()
     result, spans = recorded(both.traced("both"))
     *children, outer = read(spans)
     assert (result, outer.attributes) == (
@@ -324,7 +327,10 @@ def test_annotated_outside_a_span_exports_nothing() -> None:
 
 
 def test_a_later_span_beside_an_ended_one_is_not_its_child() -> None:
-    _, spans = recorded(halved(4).traced("first") >> halved(2).traced("second"))
+    def second_half(number: int) -> Effect[int, str, Tracer]:
+        return halved(number).traced("second")
+
+    _, spans = recorded(halved(4).traced("first") >> second_half)
     first, second = read(spans)
     assert (first.parent_id, second.parent_id) == (None, None)
     assert first.trace_id != second.trace_id

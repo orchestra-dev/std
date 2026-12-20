@@ -16,7 +16,7 @@ from std.result import Err, Ok, Result
 from std.runtime import run
 from std.schema import Malformed
 from std.stream import (
-    PipelineStep,
+    Pipeline,
     PipelineWriter,
     Stream,
     file_lines,
@@ -99,7 +99,7 @@ def test_binary_write_accepts_raw_and_upstream_bytes(tmp_path: Path) -> None:
     source = tmp_path / "source"
     snapshot = tmp_path / "snapshot"
     publish = write(bytes, mode="replace") >> snapshot
-    _ = assert_type(publish, PipelineStep[bytes, Effect[None, OSError]])
+    _ = assert_type(publish, Pipeline[bytes, None, OSError])
     copy = source >> read(bytes) >> write(bytes, mode="replace") >> snapshot
     _ = assert_type(copy, Effect[None, OSError])
     assert isinstance(copy > run, Err)
@@ -117,7 +117,7 @@ def test_binary_write_accepts_raw_and_upstream_bytes(tmp_path: Path) -> None:
 def test_binary_write_composes_with_a_reusable_step(tmp_path: Path) -> None:
     target = tmp_path / "snapshot"
     copy = read(bytes) >> write(bytes, mode="replace") >> target
-    _ = assert_type(copy, PipelineStep[Path, Effect[None, OSError]])
+    _ = assert_type(copy, Pipeline[Path, None, OSError])
     first, second = tmp_path / "first", tmp_path / "second"
     _ = first.write_bytes(b"one")
     _ = second.write_bytes(b"two")
@@ -198,7 +198,7 @@ def test_a_failed_source_skips_publication(tmp_path: Path) -> None:
 def test_a_composed_write_accepts_encoded_values(tmp_path: Path) -> None:
     target = tmp_path / "record"
     save = encode(Utf8) >> write(bytes) >> target
-    _ = assert_type(save, PipelineStep[str, Effect[None, OSError | Malformed]])
+    _ = assert_type(save, Pipeline[str, None, OSError | Malformed])
     assert ("record" >> save > run) == Ok(None)
     assert target.read_bytes() == b"record"
 
@@ -270,10 +270,12 @@ def test_type_checker_rejects_invalid_pipelines(tmp_path: Path) -> None:
     )
     assert isinstance(checked.stdout, str)
     assert checked.stdout.count('cannot be assigned to parameter "argv"') == 5
-    assert checked.stdout.count('No overloads for "__call__"') == 2
-    assert checked.stdout.count('No overloads for "__getitem__"') == 4
-    assert checked.stdout.count('Operator ">" not supported') == 8
-    assert checked.stdout.count('Operator ">>" not supported') == 27
+    assert checked.stdout.count("is not callable") == 2
+    assert checked.stdout.count('cannot be assigned to parameter "writer"') == 2
+    assert checked.stdout.count('No overloads for "__call__"') == 4
+    assert checked.stdout.count('No overloads for "__getitem__"') == 6
+    assert checked.stdout.count('Operator ">" not supported') == 9
+    assert checked.stdout.count('Operator ">>" not supported') == 41
     assert checked.stdout.count('No overloads for "read"') == 2
     assert checked.stdout.count('No overloads for "write"') == 1
     assert 'in function "encode"' in checked.stdout

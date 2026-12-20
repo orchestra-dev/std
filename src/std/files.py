@@ -22,15 +22,15 @@ from typing import (
 lazy from collections.abc import Callable
 lazy from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, flock
 
-from std import _blocking, _file_publication, _scope
-from std._steps import require_step
+from std import _blocking, _file_publication, _scope, _subscription
+from std._steps import NeedsBody, require_step
 from std.capabilities import Derived, Provider, capability
 from std.codec import Codec, Utf8
-from std.effect import Effect, Ending, Scope, effect
+from std.effect import Effect, Ending, Scope, Steps, do, effect
 from std.record import record, stateful
 from std.result import Err, Ok, Result
 from std.schema import Malformed
-from std.stream import PipelineStep, PipelineWriter, step
+from std.stream import Pipeline, PipelineStep, PipelineWriter, pipe, step
 
 _poll_seconds: Final = 0.05
 
@@ -85,26 +85,22 @@ class _Lock:
     owner: object
 
 
-def _owned_lock() -> Ok[_Lock]:
-    return Ok(_Lock(owner=_scope.current_scope.get().identity))
-
-
+@do
 def _lock(
     path: Path, /, *, shared: bool, wait: bool
-) -> Effect[_Lock, Held | OSError, Scope]:
-    if not wait:
+) -> Steps[_Lock, Held | OSError, Scope]:
+    if wait:
+        opened = _blocking.call(
+            partial(os.open, path, O_RDWR | O_CREAT, 0o644), catching=OSError
+        )
+        descriptor = yield from opened.released(by=_closed_lock)
+        yield from _waited(descriptor, path=path, shared=shared)
+    else:
         tried = _blocking.call(
             partial(_opened_lock, path, shared=shared), catching=OSError
         )
-        return tried.released(by=_closed_lock) >> Effect(_owned_lock)
-    opened = _blocking.call(
-        partial(os.open, path, O_RDWR | O_CREAT, 0o644), catching=OSError
-    )
-    return (
-        opened.released(by=_closed_lock)
-        >> partial(_waited, path=path, shared=shared)
-        >> Effect(_owned_lock)
-    )
+        yield from tried.released(by=_closed_lock)
+    return _Lock(owner=_scope.current_scope.get().identity)
 
 
 def exclusive(
@@ -154,18 +150,25 @@ class _Locking:
 
     @overload
     def __getitem__[A, E, R = Never](
-        self, acquire: Callable[[A], Effect[_Lock, E, Scope | R]]
+        self,
+        acquire: Callable[[A], Effect[_Lock, E, Scope | R]]
+        | Pipeline[A, _Lock, E, Scope | R],
     ) -> Derived[A, _Lock, E, R]: ...
 
     def __getitem__[A, E, R = Never](
         self,
         acquire: Effect[_Lock, E, Scope | R]
-        | Callable[[A], Effect[_Lock, E, Scope | R]],
+        | Callable[[A], Effect[_Lock, E, Scope | R]]
+        | Pipeline[A, _Lock, E, Scope | R],
     ) -> Provider[_Lock, E, R] | Derived[A, _Lock, E, R]:
-        if isinstance(acquire, Effect):
-            return self._locks.built_by(acquire >> _current_lock)
-        require_step(acquire)
-        return self._locks[step(acquire) >> _current_lock]
+        match acquire:
+            case Effect():
+                return self._locks.built_by(acquire >> _current_lock)
+            case Pipeline():
+                return self._locks[acquire >> _current_lock]
+            case _:
+                require_step(acquire, Pipeline)
+                return self._locks[step(acquire) >> _current_lock]
 
 
 locked: Final = _Locking()
@@ -250,6 +253,10 @@ def _read_bytes(path: Path, /) -> Effect[bytes, OSError]:
     return _blocking.call(path.read_bytes, catching=OSError)
 
 
+def _truncate(path: Path, data: bytes) -> None:
+    _ = path.write_bytes(data)
+
+
 def _append(path: Path, data: bytes) -> None:
     with path.open("ab", buffering=0) as handle:
         if handle.write(data) != len(data):
@@ -265,8 +272,8 @@ def _write_bytes(
     match mode:
         case "truncate":
             return _blocking.call(
-                partial(target.write_bytes, data), catching=OSError
-            ) >> Ok(None)
+                partial(_truncate, target, data), catching=OSError
+            )
         case "append":
             return _blocking.call(
                 partial(_append, target, data), catching=OSError
@@ -299,8 +306,8 @@ def _destination(path: object) -> Path:
 
 
 def _binary_writer(*, mode: WriteMode) -> PipelineWriter[bytes, Path, OSError]:
-    def bind(target: Path) -> PipelineStep[bytes, Effect[None, OSError]]:
-        return step(partial(_write_bytes, _destination(target), mode=mode))
+    def bind(target: Path) -> Pipeline[bytes, None, OSError]:
+        return Pipeline(partial(_write_bytes, _destination(target), mode=mode))
 
     return PipelineWriter(bind)
 
@@ -392,7 +399,7 @@ def read[T](
 def _writer[T](
     convert: Callable[[T], Result[bytes, Malformed]], *, mode: WriteMode
 ) -> PipelineWriter[T, Path, OSError | Malformed]:
-    def bind(path: Path) -> PipelineStep[T, Effect[None, OSError | Malformed]]:
+    def bind(path: Path) -> Pipeline[T, None, OSError | Malformed]:
         target = _destination(path)
         return step(
             partial(_converted, path=target, convert=convert)
@@ -442,3 +449,89 @@ def _size(info: stat_result) -> int:
 
 def file_size(path: Path, /) -> Effect[int, OSError]:
     return file_stat(path, follow_symlinks=True) >> _size
+
+
+@NeedsBody.register
+@final
+@stateful
+class _Publication[A, E, R]:
+    writer: PipelineWriter[A, Path, E, Scope | R]
+
+    @overload
+    def __call__[B, F = Never](
+        self,
+        body: Callable[[Path], Effect[B, F, Scope]]
+        | Pipeline[Path, B, F, Scope],
+        /,
+    ) -> PipelineWriter[A, Path, E | F, R, B]: ...
+
+    @overload
+    def __call__[B, F = Never, S = Never](
+        self,
+        body: Callable[[Path], Effect[B, F, Scope | S]]
+        | Pipeline[Path, B, F, Scope | S],
+        /,
+    ) -> PipelineWriter[A, Path, E | F, R | S, B]: ...
+
+    @overload
+    def __call__[B, F = Never](
+        self, body: Callable[[Path], Result[B, F] | B], /
+    ) -> PipelineWriter[A, Path, E | F, R, B]: ...
+
+    def __call__[B, F = Never, S = Never](
+        self,
+        body: Callable[[Path], Effect[B, F, Scope | S] | Result[B, F] | B]
+        | Pipeline[Path, B, F, Scope | S],
+        /,
+    ) -> PipelineWriter[A, Path, E | F, R | S, B]:
+        require_step(body, Pipeline)
+
+        def bind(target: Path) -> Pipeline[A, B, E | F, R | S]:
+            publish = self.writer >> target
+            check = target >> pipe >> body
+
+            @do
+            def checked(source: A) -> Steps[B, E | F, Scope | R | S]:
+                yield from (Ok(source) >> publish)
+                return (yield from check)
+
+            def within(source: A) -> Effect[B, E | F, R | S]:
+                return _subscription.effect_scope(checked(source))
+
+            return Pipeline(within)
+
+        return PipelineWriter(bind)
+
+
+@final
+class _ExpectedWriterError(TypeError):
+    @override
+    def __str__(self) -> str:
+        return "Supply a writer with an open destination."
+
+
+def _require_writer(writer: object) -> None:
+    if not isinstance(writer, PipelineWriter):
+        raise _ExpectedWriterError
+
+
+@final
+class _Published:
+    @overload
+    def __getitem__[A, E](
+        self, writer: PipelineWriter[A, Path, E, Scope], /
+    ) -> _Publication[A, E, Never]: ...
+
+    @overload
+    def __getitem__[A, E, R](
+        self, writer: PipelineWriter[A, Path, E, Scope | R], /
+    ) -> _Publication[A, E, R]: ...
+
+    def __getitem__[A, E, R](
+        self, writer: PipelineWriter[A, Path, E, Scope | R], /
+    ) -> _Publication[A, E, R]:
+        _require_writer(writer)
+        return _Publication(writer=writer)
+
+
+published: Final = _Published()

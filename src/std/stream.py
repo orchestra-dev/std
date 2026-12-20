@@ -10,7 +10,7 @@ from itertools import repeat
 from operator import not_
 from pathlib import Path
 from types import NotImplementedType
-from typing import Final, Never, TypeGuard, TypeIs, final, overload
+from typing import Final, Never, Protocol, TypeGuard, TypeIs, final, overload
 lazy from collections.abc import (
     AsyncGenerator,
     AsyncIterator,
@@ -59,7 +59,7 @@ from std.result import Err, Ok, ReflectedShift, Result
 
 type _Operand[T, E, R] = Stream[T, E, R] | Effect[T, E, R] | Result[T, E]
 type _Input[A, E, R] = A | Collection[A] | _Operand[A, E, R]
-type _Step[A, T, E, R] = (
+type _Handler[A, T, E, R] = (
     Callable[[A], _Operand[T, E, R] | T] | _Operand[T, E, R]
 )
 type _Each[A, X, U, F] = Callable[
@@ -109,33 +109,28 @@ class Stream[T, E = Never, R = Never]:
 
     @overload
     def __rshift__[U, F = Never, S = Never](
-        self, step: Callable[[T], Stream[U, F, S]] | Stream[U, F, S]
+        self, step: Callable[[T], Stream[U, F, S]]
     ) -> Stream[U, E | F, R | S]: ...
 
     @overload
     def __rshift__[U, F = Never, S = Never](
-        self, step: Callable[[T], _Operand[U, F, S] | U] | _Operand[U, F, S]
+        self, step: Callable[[T], _Operand[U, F, S] | U]
     ) -> Stream[U, E | F, R | S]: ...
 
     def __rshift__[U, F, S](
         self,
-        step: Callable[[T], _Operand[U, F, S] | U]
-        | _Operand[U, F, S]
-        | ReflectedShift,
+        step: Callable[[T], _Operand[U, F, S] | U] | ReflectedShift,
     ) -> NotImplementedType | Stream[U, E | F, R | S]:
         require_body(step)
-        if not callable(step) and not isinstance(
-            step, (Stream, Effect, Ok, Err)
-        ):
+        if not callable(step):
             return NotImplemented
         if _wrapped_step(step):
             return self >> step.call
-        following = _constant(step)
 
         def followed(
             item: Effect[T, E],
         ) -> Effect[_Joining[U, F] | U, E | F, S]:
-            return item >> following >> _joining
+            return item >> step >> _joining
 
         return Stream(_each(self._subscription, followed))
 
@@ -326,13 +321,13 @@ def _reading[T, E](reads: _Reads[T, E, object]) -> Subscription[T, E]:
 
 
 def _constant[A, U, F, S](
-    step: _Step[A, U, F, S],
+    handle: _Handler[A, U, F, S],
 ) -> Callable[[A], _Operand[U, F, S] | U]:
-    if callable(step):
-        return step
+    if callable(handle):
+        return handle
 
     def constant(_: A) -> _Operand[U, F, S]:
-        return step
+        return handle
 
     return constant
 
@@ -342,7 +337,7 @@ def _joining[U, F](found: Stream[U, F, object] | U) -> _Joining[U, F] | U:
 
 
 def _handling[X, U, F, S](
-    handle: _Step[X, U, F, S],
+    handle: _Handler[X, U, F, S],
 ) -> Callable[[X], Effect[_Joining[U, F] | U, F, S]]:
     handling = _constant(handle)
 
@@ -484,58 +479,59 @@ class _PipelineStep[A, B]:
         self: _PipelineStep[V, Effect[T, E, R]],
         following: Callable[[T], Effect[U, F, S]],
         /,
-    ) -> _PipelineStep[V, Effect[U, E | F, R | S]]: ...
+    ) -> Pipeline[V, U, E | F, R | S]: ...
 
     @overload
     def __rshift__[V, T, U, E, R, F = Never](
         self: _PipelineStep[V, Effect[T, E, R]],
         following: Callable[[T], Result[U, F] | U],
         /,
-    ) -> _PipelineStep[V, Effect[U, E | F, R]]: ...
+    ) -> Pipeline[V, U, E | F, R]: ...
 
     @overload
     def __rshift__[V, T, U, F, S, E = Never](
         self: _PipelineStep[V, Effect[T, E, S] | Result[T, E] | T],
         following: Callable[[T], Effect[U, F, S]],
         /,
-    ) -> _PipelineStep[V, Effect[U, E | F, S]]: ...
+    ) -> Pipeline[V, U, E | F, S]: ...
 
     @overload
     def __rshift__[V, T, U, E, F = Never](
         self: _PipelineStep[V, Result[T, E]],
         following: Callable[[T], Result[U, F] | U],
         /,
-    ) -> _PipelineStep[V, Effect[U, E | F]]: ...
+    ) -> Pipeline[V, U, E | F]: ...
 
     @overload
     def __rshift__[V, T, U, F, E = Never, R = Never](
         self: _PipelineStep[V, Effect[T, E, R] | Result[T, E] | T],
         following: Callable[[T], Result[U, F]],
         /,
-    ) -> _PipelineStep[V, Effect[U, E | F, R]]: ...
+    ) -> Pipeline[V, U, E | F, R]: ...
 
     @overload
     def __rshift__[V, T, U, E = Never, R = Never](
         self: _PipelineStep[V, Effect[T, E, R] | Result[T, E] | T],
         following: Callable[[T], U],
         /,
-    ) -> _PipelineStep[V, Effect[U, E, R]]: ...
+    ) -> Pipeline[V, U, E, R]: ...
 
     def __rshift__[V, T, U, E, R, F, S](
         self: _PipelineStep[V, Effect[T, E, R] | Result[T, E] | T],
         following: Callable[[T], Effect[U, F, S] | Result[U, F] | U]
         | ReflectedShift,
         /,
-    ) -> _PipelineStep[V, Effect[U, E | F, R | S]] | NotImplementedType:
+    ) -> Pipeline[V, U, E | F, R | S] | NotImplementedType:
         require_body(following)
         if not callable(following):
             return NotImplemented
         next_step = following.call if _wrapped_step(following) else following
 
-        def composed(value: V, /) -> Effect[U, E | F, R | S]:
-            return settled(Ok(value)) >> self.call >> next_step
-
-        return _PipelineStep(composed)
+        return Pipeline(
+            _Composed[V, T, U, E | F, R | S](
+                previous=self.call, following=next_step
+            )
+        )
 
     @overload
     def __rrshift__[V, T, E = Never, R = Never](
@@ -561,7 +557,7 @@ class _PipelineStep[A, B]:
 
 
 def _wrapped_step[A, T, E, R](
-    step: _Step[A, T, E, R],
+    step: _Handler[A, T, E, R],
 ) -> TypeIs[_PipelineStep[A, _Operand[T, E, R] | T]]:
     return isinstance(step, _PipelineStep)
 
@@ -572,8 +568,146 @@ type PipelineStep[A, B] = _PipelineStep[A, B]
 step: Final = _PipelineStep
 
 
+type _Action[A, B, E, R] = Callable[[A], Effect[B, E, R] | Result[B, E] | B]
+type _Following[A, B, E, R] = _Action[A, B, E, R] | Pipeline[A, B, E, R]
+
+
+class _Continuation[B, E, R](Protocol):
+    def advance(self) -> Effect[B, E, R] | _Continuation[B, E, R]: ...
+
+
+@final
+@stateful
+class _Composed[A, T, B, E, R]:
+    previous: _Action[A, T, E, R]
+    following: _Action[T, B, E, R]
+
+    def __call__(self, value: A, /) -> Effect[B, E, R]:
+        pending: _Continuation[B, E, R] | Effect[B, E, R] = _Building[
+            A, T, B, E, R
+        ](
+            work=settled(Ok(value)),
+            previous=self.previous,
+            following=self.following,
+        )
+        while not isinstance(pending := pending.advance(), Effect):
+            ...
+        return pending
+
+
+def _composed[A, B, E, R](
+    step: _Action[A, B, E, R],
+) -> TypeIs[_Composed[A, object, B, E, R]]:
+    return isinstance(step, _Composed)
+
+
+@final
+@stateful
+class _Building[A, T, B, E, R]:
+    work: Effect[A, E, R]
+    previous: _Action[A, T, E, R]
+    following: _Action[T, B, E, R]
+
+    def advance(self) -> Effect[B, E, R] | _Continuation[B, E, R]:
+        if _composed(self.previous):
+            rest = _Composed[object, T, B, E, R](
+                previous=self.previous.following, following=self.following
+            )
+            return _Building[A, object, B, E, R](
+                work=self.work, previous=self.previous.previous, following=rest
+            )
+        progressed = self.work >> self.previous
+        if _composed(self.following):
+            return _Building[T, object, B, E, R](
+                work=progressed,
+                previous=self.following.previous,
+                following=self.following.following,
+            )
+        return progressed >> self.following
+
+
+def _can_follow[A, U, F, S](
+    following: _Following[A, U, F, S] | ReflectedShift, /
+) -> TypeIs[_Following[A, U, F, S]]:
+    return callable(following) or isinstance(following, Pipeline)
+
+
+@final
+class Pipeline[A, B, E = Never, R = Never]:
+    __slots__: Sequence[str] = ("_apply",)
+
+    def __init__(self, apply: Callable[[A], Effect[B, E, R]], /) -> None:
+        require_body(apply)
+        self._apply: Final = apply
+
+    @overload
+    def __rshift__[U, F = Never, S = Never](
+        self, following: Callable[[B], Effect[U, F, S] | Result[U, F]], /
+    ) -> Pipeline[A, U, E | F, R | S]: ...
+
+    @overload
+    def __rshift__[U, F = Never, S = Never](
+        self,
+        following: _Following[B, U, F, S],
+        /,
+    ) -> Pipeline[A, U, E | F, R | S]: ...
+
+    def __rshift__[U, F, S](
+        self,
+        following: _Following[B, U, F, S] | ReflectedShift,
+        /,
+    ) -> Pipeline[A, U, E | F, R | S] | NotImplementedType:
+        require_body(following)
+        if not _can_follow(following):
+            return NotImplemented
+
+        action = (
+            following._apply if isinstance(following, Pipeline) else following
+        )
+        return Pipeline(
+            _Composed[A, B, U, E | F, R | S](
+                previous=self._apply, following=action
+            )
+        )
+
+    @overload
+    def __rrshift__[X, F = Never, S = Never](
+        self: Pipeline[X, B, E, R], source: Result[X, F] | Effect[X, F, S], /
+    ) -> Effect[B, E | F, R | S]: ...
+
+    @overload
+    def __rrshift__(
+        self: Pipeline[int, B, E, R], source: range, /
+    ) -> Stream[B, E, R]: ...
+
+    @overload
+    def __rrshift__[X, F = Never, S = Never](
+        self: Pipeline[X, B, E, R], source: _Items[X] | Stream[X, F, S], /
+    ) -> Stream[B, E | F, R | S]: ...
+
+    @overload
+    def __rrshift__[X: _Scalar](
+        self: Pipeline[X, B, E, R], source: X, /
+    ) -> Effect[B, E, R]: ...
+
+    @overload
+    def __rrshift__[X, V, F = Never, S = Never](
+        self: Pipeline[X, B, E, R], source: _ProducerStep[V, X, F, S], /
+    ) -> Pipeline[V, B, E | F, R | S]: ...
+
+    def __rrshift__[X, V, F, S](
+        self: Pipeline[X, B, E, R],
+        source: _Input[X, F, S] | _ProducerStep[V, X, F, S],
+        /,
+    ) -> object:
+        if _is_producer_step(source):
+            return source >> self._apply
+        return _started(source) >> self._apply
+
+
 type _ProducerStep[V, A, F, S] = (
-    PipelineStep[V, A]
+    Pipeline[V, A, F, S]
+    | PipelineStep[V, A]
     | PipelineStep[V, Result[A, F]]
     | PipelineStep[V, Effect[A, F, S]]
 )
@@ -582,7 +716,7 @@ type _ProducerStep[V, A, F, S] = (
 def _is_producer_step[V, X, F, S](
     source: _Input[X, F, S] | _ProducerStep[V, X, F, S], /
 ) -> TypeIs[_ProducerStep[V, X, F, S]]:
-    return isinstance(source, _PipelineStep)
+    return isinstance(source, (Pipeline, _PipelineStep))
 
 
 @final
@@ -595,46 +729,48 @@ class _Destination[D, T]:
 
 
 @final
-class PipelineWriter[A, D, E = Never, R = Never]:
+class PipelineWriter[A, D, E = Never, R = Never, B = None]:
     __slots__: Sequence[str] = ("_bind",)
 
-    def __init__(
-        self, bind: Callable[[D], PipelineStep[A, Effect[None, E, R]]]
-    ) -> None:
+    def __init__(self, bind: Callable[[D], Pipeline[A, B, E, R]]) -> None:
         self._bind: Final = bind
 
-    def __rshift__(self, target: D, /) -> PipelineStep[A, Effect[None, E, R]]:
+    def __rshift__(self, target: D, /) -> Pipeline[A, B, E, R]:
         return self._bind(target)
 
     @overload
-    def __rrshift__(
-        self: PipelineWriter[int, D, E, R], source: range, /
-    ) -> _Destination[D, Stream[None, E, R]]: ...
+    def __rrshift__[Services](
+        self: PipelineWriter[int, D, E, Services, B], source: range, /
+    ) -> _Destination[D, Stream[B, E, Services]]: ...
 
     @overload
-    def __rrshift__[X, F = Never, S = Never](
-        self: PipelineWriter[X, D, E, R], source: _Items[X] | Stream[X, F, S], /
-    ) -> _Destination[D, Stream[None, E | F, R | S]]: ...
+    def __rrshift__[X, Services, F = Never, S = Never](
+        self: PipelineWriter[X, D, E, Services, B],
+        source: _Items[X] | Stream[X, F, S],
+        /,
+    ) -> _Destination[D, Stream[B, E | F, Services | S]]: ...
 
     @overload
-    def __rrshift__[X: _Scalar](
-        self: PipelineWriter[X, D, E, R], source: X, /
-    ) -> _Destination[D, Effect[None, E, R]]: ...
+    def __rrshift__[X: _Scalar, Services](
+        self: PipelineWriter[X, D, E, Services, B], source: X, /
+    ) -> _Destination[D, Effect[B, E, Services]]: ...
 
     @overload
-    def __rrshift__[X, F = Never, S = Never](
-        self: PipelineWriter[X, D, E, R],
+    def __rrshift__[X, Services, F = Never, S = Never](
+        self: PipelineWriter[X, D, E, Services, B],
         source: Result[X, F] | Effect[X, F, S],
         /,
-    ) -> _Destination[D, Effect[None, E | F, R | S]]: ...
+    ) -> _Destination[D, Effect[B, E | F, Services | S]]: ...
 
     @overload
     def __rrshift__[X, V, F = Never, S = Never](
-        self: PipelineWriter[X, D, E, R], source: _ProducerStep[V, X, F, S], /
-    ) -> PipelineWriter[V, D, E | F, R | S]: ...
+        self: PipelineWriter[X, D, E, R, B],
+        source: _ProducerStep[V, X, F, S],
+        /,
+    ) -> PipelineWriter[V, D, E | F, R | S, B]: ...
 
     def __rrshift__[X, V, F, S](
-        self: PipelineWriter[X, D, E, R],
+        self: PipelineWriter[X, D, E, R, B],
         source: _Input[X, F, S] | _ProducerStep[V, X, F, S],
         /,
     ) -> object:
@@ -642,14 +778,14 @@ class PipelineWriter[A, D, E = Never, R = Never]:
 
             def bind(
                 target: D,
-            ) -> PipelineStep[V, Effect[None, E | F, R | S]]:
+            ) -> Pipeline[V, B, E | F, R | S]:
                 return source >> (self >> target)
 
             return PipelineWriter(bind)
 
         def finish(
             target: D,
-        ) -> Effect[None, E | F, R | S] | Stream[None, E | F, R | S]:
+        ) -> Effect[B, E | F, R | S] | Stream[B, E | F, R | S]:
             return _started(source) >> (self >> target)
 
         return _Destination(finish=finish)

@@ -197,22 +197,18 @@ class Effect[T, E = Never, R = Never]:
     @overload
     def __rshift__[U, F = Never, S = Never](
         self,
-        step: Callable[[T], Effect[U, F, S] | Result[U, F] | U]
-        | Effect[U, F, S]
-        | Result[U, F],
+        step: Callable[[T], Effect[U, F, S] | Result[U, F] | U],
     ) -> Effect[U, E | F, R | S]: ...
 
     def __rshift__[U, F, S](
         self,
         step: Callable[[T], Effect[U, F, S] | Result[U, F] | U]
-        | Effect[U, F, S]
-        | Result[U, F]
         | ReflectedShift,
     ) -> NotImplementedType | Effect[U, E | F, R | S]:
         require_body(step)
-        if not callable(step) and not isinstance(step, (Effect, Ok, Err)):
+        if not callable(step):
             return NotImplemented
-        return Effect(_Chain(self._work, partial(_next, _as_step(step))))
+        return Effect(_Chain(self._work, partial(_next, step)))
 
     @overload
     def __or__[U, F = Never, S = Never](
@@ -1111,22 +1107,28 @@ def partitioned[T, E, R = Never](
     )
 
 
+type _EachStep[T, U, F, S] = (
+    Callable[[T], Effect[U, F, S] | Result[U, F]]
+    | ReflectedShift[Effect[T], Effect[U, F, S]]
+)
+
+
 def _each[T, U, F, S](
     values: Iterable[T],
     *,
-    step: Callable[[T], Effect[U, F, S] | Result[U, F]],
+    step: _EachStep[T, U, F, S],
     at_once: int | None,
     spaced: float,
 ) -> Effect[FrozenList[U], F, S]:
     return collected(
-        (_applying(value, step=step) for value in values),
+        (settled(Ok(value)) >> step for value in values),
         at_once=at_once,
         spaced=spaced,
     )
 
 
 def each[T, U, F, S = Never](
-    step: Callable[[T], Effect[U, F, S] | Result[U, F]],
+    step: _EachStep[T, U, F, S],
     *,
     at_once: int | None = None,
     spaced: float = 0,

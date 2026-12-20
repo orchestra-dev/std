@@ -27,8 +27,8 @@ from std.collections import FrozenList
 from std.record import error, record
 
 
-class ReflectedShift(Protocol):
-    def __rrshift__(self, source: Never, /) -> object: ...
+class ReflectedShift[A = Never, B = object](Protocol):
+    def __rrshift__(self, source: A, /) -> B: ...
 
 
 @final
@@ -70,17 +70,17 @@ class Ok[T, E = Never]:
 
     @overload
     def __rshift__[U, F = Never](
-        self, step: Callable[[T], Result[U, F] | U] | Result[U, F]
+        self, step: Callable[[T], Result[U, F] | U]
     ) -> Result[U, E | F]: ...
 
     def __rshift__[U, F](
         self,
-        step: Callable[[T], Result[U, F] | U] | Result[U, F] | ReflectedShift,
+        step: Callable[[T], Result[U, F] | U] | ReflectedShift,
     ) -> Result[U, E | F] | NotImplementedType:
         require_body(step)
-        if not callable(step) and not isinstance(step, (Ok, Err)):
+        if not callable(step):
             return NotImplemented
-        return _continued(self._value, step=step)
+        return outcome(step(self._value))
 
     def __or__[U, F = Never](
         self, _: Callable[[E], Result[U, F] | U] | Result[U, F]
@@ -163,22 +163,22 @@ class Err[E, T = Never]:
 
     @overload
     def __rshift__[U, F = Never](
-        self, step: Callable[[T], Result[U, F] | U] | Result[U, F]
+        self, step: Callable[[T], Result[U, F] | U]
     ) -> Result[U, E | F]: ...
 
     def __rshift__[U, F](
         self,
-        step: Callable[[T], Result[U, F] | U] | Result[U, F] | ReflectedShift,
+        step: Callable[[T], Result[U, F] | U] | ReflectedShift,
     ) -> Result[U, E | F] | NotImplementedType:
         require_body(step)
-        if not callable(step) and not isinstance(step, (Ok, Err)):
+        if not callable(step):
             return NotImplemented
         return Err(self._error)
 
     def __or__[U, F = Never](
         self, handle: Callable[[E], Result[U, F] | U] | Result[U, F]
     ) -> Result[T | U, F]:
-        return _continued(self._error, step=handle)
+        return _recovered(self._error, handle=handle)
 
     def __and__[U, F](self, _: Result[U, F]) -> Result[tuple[T, U], E | F]:
         return Err(self._error)
@@ -203,14 +203,14 @@ class Err[E, T = Never]:
         return _unless_failed(step(self._error), kept=self)
 
 
-def _continued[A, U, F](
-    given: A, *, step: Callable[[A], Result[U, F] | U] | Result[U, F]
+def _recovered[A, U, F](
+    failure: A, *, handle: Callable[[A], Result[U, F] | U] | Result[U, F]
 ) -> Result[U, F]:
-    match step:
+    match handle:
         case Ok() | Err():
-            return step
+            return handle
         case _:
-            return outcome(step(given))
+            return outcome(handle(failure))
 
 
 def _caught[X, Rest](
@@ -249,7 +249,7 @@ def _handled[U, X, F, Rest](
 ) -> Result[U, F | Rest]:
     match _split(Err(error), kind=kind):
         case Ok(caught):
-            return _continued(caught, step=handle)
+            return _recovered(caught, handle=handle)
         case uncaught:
             return Err(uncaught.error)
 

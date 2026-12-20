@@ -7,9 +7,10 @@ from typing import assert_type
 import pytest
 
 from std.collections import FrozenList
-from std.effect import Effect, collected
+from std.effect import Effect, Scope, Steps, collected, do
 from std.files import (
     FileKind,
+    Held,
     ensured_directory,
     exclusive,
     file_kind,
@@ -97,9 +98,8 @@ def test_resolving_dependencies_preserves_input_order(tmp_path: Path) -> None:
     pending = tmp_path / "missing"
     places = collected(map(resolved_path, (pending, alias)))
     assert (places > run) == Ok(FrozenList((pending, file)))
-    contents = (
-        b"ready" >> write(bytes) >> file >> resolved_path(alias) >> read(bytes)
-    )
+    contents = alias >> resolved_path >> read(bytes)
+    assert (b"ready" >> write(bytes) >> file > run) == Ok(None)
     assert (contents > run) == Ok(b"ready")
 
 
@@ -148,12 +148,20 @@ def test_unlink_reports_an_inaccessible_parent(tmp_path: Path) -> None:
         tmp_path.chmod(0o700)
 
 
+@do
+def saved_after(
+    prepare: Effect[None, OSError], *, data: bytes, target: Path
+) -> Steps[None, OSError]:
+    yield from prepare
+    yield from (data >> write(bytes, mode="replace") >> target)
+
+
 def test_directory_preparation_is_lazy_and_reusable(tmp_path: Path) -> None:
     folder = tmp_path / "cache" / "reports"
     prepare = folder >> ensured_directory
     _ = assert_type(prepare, Effect[None, OSError])
     report = folder / "timing"
-    save = prepare >> (b"data" >> write(bytes, mode="replace") >> report)
+    save = saved_after(prepare, data=b"data", target=report)
     assert not folder.parent.exists()
     assert (save > run) == Ok(None)
     before = folder.stat().st_ino
@@ -168,10 +176,13 @@ def test_directory_creators_can_compete_before_locking(tmp_path: Path) -> None:
     assert (ensure & ensure > run) == Ok((None, None))
     alias = tmp_path / "alias"
     alias.symlink_to(folder)
-    acquire = ensured_directory(alias) >> (
-        alias / "lock" >> exclusive(wait=False)
-    )
-    assert isinstance(acquire > run, Ok)
+
+    @do
+    def acquire() -> Steps[None, OSError | Held, Scope]:
+        yield from (alias >> ensured_directory)
+        yield from (alias / "lock" >> exclusive(wait=False))
+
+    assert isinstance(acquire() > run, Ok)
     assert alias.is_symlink()
     assert isinstance(folder / "lock" >> exclusive(wait=False) > run, Ok)
 
@@ -179,9 +190,10 @@ def test_directory_creators_can_compete_before_locking(tmp_path: Path) -> None:
 def test_failed_preparation_skips_the_next_write(tmp_path: Path) -> None:
     file = tmp_path / "file"
     _ = file.write_bytes(b"kept")
-    save = b"lost" >> write(bytes, mode="replace") >> file
-    occupied = ensured_directory(file) >> save
+    occupied = saved_after(file >> ensured_directory, data=b"lost", target=file)
     assert (occupied > run).failing_as(type) == Err(FileExistsError)
-    blocked = ensured_directory(file / "child") >> save
+    blocked = saved_after(
+        file / "child" >> ensured_directory, data=b"lost", target=file
+    )
     assert (blocked > run).failing_as(type) == Err(NotADirectoryError)
     assert file.read_bytes() == b"kept"

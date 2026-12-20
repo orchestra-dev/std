@@ -8,9 +8,9 @@ from std.codec import Json, Toml, Utf8, decode, encode
 from std.collections import FrozenList
 from std.command import command, command_lines, command_logged, command_status, executed
 from std.consumers import drain
-from std.effect import Effect, variable
-from std.files import exclusive, locked, read, with_suffix, write
-from std.result import Err, Ok
+from std.effect import Effect, each, settled, variable
+from std.files import exclusive, file_size, locked, published, read, with_suffix, write
+from std.result import Err, Ok, Result
 from std.runtime import run
 from std.schedule import Linear, Times
 from std.stream import pipe, step, streamed
@@ -51,6 +51,20 @@ def invalid_conversions() -> None:
     _ = Ok(3) >> encode(Json(str))
     _ = read(Json(str)) >> write(str) >> "target"
     _ = encode(int)
+
+
+def invalid_publication(choice: Result[Path, str], target: Path) -> None:
+    copy = read(bytes) >> write(bytes)
+    save = copy >> target
+    checked = published[copy](file_size)
+    _ = save >> file_size
+    _ = choice >> save >> read(bytes)
+    _ = choice >> checked >> target >> read(bytes)
+    _ = published[copy](decode(Utf8))
+    _ = published[checked](read(bytes))
+    _ = Ok("source") >> save
+    _ = settled(Ok((1, 2))) >> each(checked >> target)
+    _ = settled(Ok((target,))) >> each(target >> read(bytes))
 
 
 if __name__ == "__main__":
@@ -105,17 +119,48 @@ if __name__ == "__main__":
         _ = retail[locked[exclusive()]]
     with pytest.raises(TypeError, match="Supply the body"):
         _ = read(bytes)(log) >> locked[exclusive()]
-    with pytest.raises(TypeError, match="Expected an Effect or a step"):
+    with pytest.raises(TypeError, match="Expected a step that accepts an input"):
         _ = retry[Times(count=1)](rows >> pipe)
-    with pytest.raises(TypeError, match="Expected an Effect or a step"):
+    with pytest.raises(TypeError, match="Expected a step that accepts an input"):
         _ = retry[Times(count=1)](Ok(1))
-    with pytest.raises(TypeError, match="Expected an Effect or a step"):
+    with pytest.raises(TypeError, match="Expected a step that accepts an input"):
         _ = locked[log]
     with pytest.raises(TypeError, match="locked requires"):
         _ = log >> locked[with_suffix(".lock")](read(bytes)) > run
     with pytest.raises(TypeError, match="locked requires"):
         _ = locked[read(bytes)(Path(__file__))](read(bytes)(log)) > run
     copy = read(bytes) >> write(bytes, mode="replace")
+    publish = copy >> log
+    independent = log >> read(bytes)
+    with pytest.raises(TypeError, match="not callable"):
+        _ = publish(log)
+    with pytest.raises(TypeError, match="not callable"):
+        _ = (read(bytes) >> len)(log)
+    with pytest.raises(TypeError, match="unsupported operand"):
+        _ = publish >> independent
+    with pytest.raises(TypeError, match="unsupported operand"):
+        _ = log >> copy >> log >> independent
+    with pytest.raises(TypeError, match="unsupported operand"):
+        _ = independent >> Ok(log)
+    with pytest.raises(TypeError, match="unsupported operand"):
+        _ = Ok(log) >> Ok(log)
+    with pytest.raises(TypeError, match="unsupported operand"):
+        _ = Err("earlier") >> Err("later")
+    with pytest.raises(TypeError, match="unsupported operand"):
+        _ = empty >> independent
+    with pytest.raises(TypeError, match="unsupported operand"):
+        _ = empty >> empty
+    with pytest.raises(TypeError, match="unsupported operand"):
+        _ = empty >> Err("unused")
+    with pytest.raises(TypeError, match="Supply the body"):
+        _ = empty >> published[copy]
+    with pytest.raises(TypeError, match="Expected a step that accepts an input"):
+        _ = published[copy](independent)
+    with pytest.raises(TypeError, match="open destination"):
+        _ = published[publish](read(bytes))
+    with pytest.raises(TypeError, match="requires an Effect"):
+        _ = log >> published[copy](file_size) > run
+    assert not log.exists()
     with pytest.raises(TypeError, match="write requires a Path"):
         _ = log >> copy >> "target"
     with pytest.raises(TypeError, match="write requires a Path"):

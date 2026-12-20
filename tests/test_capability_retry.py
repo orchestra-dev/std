@@ -100,9 +100,9 @@ def test_one_schedule_can_serve_different_failure_selections() -> None:
     pending = Err(NotReady())
     outcomes = (pending, pending, Ok(3))
 
-    assert run(once(iter(outcomes)), clock=clock) == pending
+    assert run(Ok(iter(outcomes)) >> once, clock=clock) == pending
     assert clock.now() == start
-    assert run(polling(iter(outcomes)), clock=clock) == Ok(3)
+    assert run(Ok(iter(outcomes)) >> polling, clock=clock) == Ok(3)
     assert clock.now() - start == timedelta(seconds=3)
 
 
@@ -115,9 +115,9 @@ def test_one_failure_selection_can_use_different_schedules() -> None:
     quick = polling[Times(count=1)](polled)
     patient = polling[Linear(seconds=1) >> take(2)](polled)
 
-    assert run(quick(iter(outcomes)), clock=clock) == pending
+    assert run(Ok(iter(outcomes)) >> quick, clock=clock) == pending
     assert clock.now() == start
-    assert run(patient(iter(outcomes)), clock=clock) == Ok(3)
+    assert run(Ok(iter(outcomes)) >> patient, clock=clock) == Ok(3)
     assert clock.now() - start == timedelta(seconds=3)
 
 

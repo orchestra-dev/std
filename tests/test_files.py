@@ -114,6 +114,12 @@ update_counter: Final = retry(on=Held)[Linear(seconds=0.002) >> take(3)](
 )
 
 
+@do
+def delayed[T, E, R](seconds: float, work: Effect[T, E, R]) -> Steps[T, E, R]:
+    yield from slept(seconds)
+    return (yield from work)
+
+
 def test_retrying_the_second_lock_keeps_the_first_increment_once(
     tmp_path: Path,
 ) -> None:
@@ -123,7 +129,7 @@ def test_retrying_the_second_lock_keeps_the_first_increment_once(
     clock = TestClock()
     start = clock.now()
     owner = holding(second, seconds=0.008)
-    updates = slept(0.001) >> ((first, second) >> update_counter ^ collect())
+    updates = delayed(0.001, (first, second) >> update_counter ^ collect())
     _ = assert_type(updates, Effect[FrozenList[int], Held | OSError, Random])
     assert run(owner & updates, clock=clock, core_limit=1) == Ok((
         None,
@@ -233,8 +239,10 @@ def holding(path: Path, *, seconds: float) -> Effect[None, Held | OSError]:
     return locked[path >> exclusive()](slept(seconds))
 
 
-def waiting(path: Path) -> Effect[datetime, Held | OSError, Clock]:
-    return slept(0.5) >> succeeded(path) >> Clock.need() >> now
+@do
+def waiting(path: Path) -> Steps[datetime, Held | OSError, Clock]:
+    yield from delayed(0.5, succeeded(path))
+    return (yield from Clock.need() >> now)
 
 
 def lock_file(directory: Path) -> Path:
@@ -243,7 +251,9 @@ def lock_file(directory: Path) -> Path:
 
 def test_a_held_lock_is_not_taken_without_waiting(tmp_path: Path) -> None:
     path = lock_file(tmp_path)
-    assert run(path >> exclusive() >> probed(path)) == Err(Held(path=path))
+    assert run(locked[path >> exclusive()](probed(path))) == Err(
+        Held(path=path)
+    )
 
 
 def test_a_completed_acquisition_cannot_guard_another_scope(
@@ -261,7 +271,7 @@ def test_a_completed_acquisition_cannot_guard_another_scope(
 
 def test_two_shared_locks_hold_at_once(tmp_path: Path) -> None:
     path = lock_file(tmp_path)
-    shared_twice = path >> shared() >> (path >> shared(wait=False))
+    shared_twice = locked[path >> shared()](path >> shared(wait=False))
     assert isinstance(run(shared_twice), Ok)
 
 
@@ -269,8 +279,10 @@ def both_shared(path: Path) -> Effect[None, Held | OSError]:
     return locked[path >> shared()](probed(path))
 
 
-def outer_shared(path: Path) -> Effect[None, Held | OSError]:
-    return locked[path >> shared()](settled(Ok(None))) >> probed(path)
+@do
+def outer_shared(path: Path) -> Steps[None, Held | OSError]:
+    yield from locked[path >> shared()](settled(Ok(None)))
+    yield from probed(path)
 
 
 @pytest.mark.parametrize("inner", [both_shared, outer_shared])
@@ -286,8 +298,13 @@ def test_a_lock_is_free_once_its_scope_ends(
     tmp_path: Path, ended: Ending
 ) -> None:
     path = lock_file(tmp_path)
-    flow = ended(path).exited() >> probed(path)
-    assert run(flow, clock=TestClock()) == Ok(None)
+
+    @do
+    def probe_after_release() -> Steps[None, Held | OSError]:
+        yield from ended(path).exited()
+        yield from probed(path)
+
+    assert run(probe_after_release(), clock=TestClock()) == Ok(None)
 
 
 def test_a_waiting_lock_is_taken_once_the_holder_ends(tmp_path: Path) -> None:
@@ -320,14 +337,21 @@ def made_then_succeeded(seen: Seen) -> Effect[None, OSError]:
 
 
 def made_then_failed(seen: Seen) -> Effect[None, OSError | str]:
-    return _subscription.effect_scope(
-        temp_directory() >> seen.put_nowait >> Err("broken")
-    )
+    @do
+    def fail() -> Steps[None, OSError | str, Scope]:
+        yield from (temp_directory() >> seen.put_nowait)
+        yield Err("broken")
+
+    return _subscription.effect_scope(fail())
 
 
 def made_then_interrupted(seen: Seen) -> Effect[None, object]:
-    made = temp_directory() >> seen.put_nowait >> slept(3600)
-    return _subscription.effect_scope(made).limited(seconds=1)
+    @do
+    def waiting_in_directory() -> Steps[None, OSError, Scope]:
+        yield from (temp_directory() >> seen.put_nowait)
+        yield from slept(3600)
+
+    return _subscription.effect_scope(waiting_in_directory()).limited(seconds=1)
 
 
 @pytest.mark.parametrize(
@@ -617,11 +641,14 @@ def test_the_reader_retries_a_busy_lock_then_a_missing_config(
     path = tmp_path / "tool.toml"
     gate = path.with_suffix(".lock")
     owner = holding(gate, seconds=0.002)
-    writer = slept(0.005) >> locked[gate >> exclusive(wait=False)](
-        'name = "lane"' >> write(str, mode="replace") >> path
+    writer = delayed(
+        0.005,
+        locked[gate >> exclusive(wait=False)](
+            'name = "lane"' >> write(str, mode="replace") >> path
+        ),
     )
     target = tmp_path / "tool.json"
-    reader = slept(0.001) >> (path >> export_config >> target)
+    reader = delayed(0.001, path >> export_config >> target)
     clock = TestClock()
     start = clock.now()
     found = run((owner & writer) & reader, clock=clock, core_limit=1)
@@ -674,7 +701,7 @@ def test_the_last_error_survives_a_change_in_failure_kind(
 ) -> None:
     path = tmp_path / "tool.toml"
     owner = holding(path.with_suffix(".lock"), seconds=0.002)
-    reader = slept(0.001) >> (path >> export_config >> tmp_path / "tool.json")
+    reader = delayed(0.001, path >> export_config >> tmp_path / "tool.json")
     clock = TestClock()
     start = clock.now()
     found = run(owner & reader, clock=clock, core_limit=1)
@@ -833,7 +860,12 @@ async def interrupted_once(
 def cancelled_at_the_gate(
     acquired: Effect[object, object, Scope], *, done: Callable[[], bool]
 ) -> Effect[None, Never]:
-    waiting = _subscription.effect_scope(acquired >> slept(3600)).forked()
+    @do
+    def stay() -> Steps[None, object, Scope]:
+        yield from acquired
+        yield from slept(3600)
+
+    waiting = _subscription.effect_scope(stay()).forked()
     return _subscription.effect_scope(
         waiting >> partial(interrupted_once, done)
     )
@@ -843,8 +875,13 @@ def test_a_failed_probe_closes_its_descriptor_before_its_scope_closes(
     tmp_path: Path,
 ) -> None:
     path = lock_file(tmp_path).resolve()
-    attempt = path >> exclusive(wait=False) >> Ok(None) | Ok(None)
-    flow = path >> exclusive() >> attempt >> partial(count_opened_at, path)
+
+    @do
+    def count_while_locked() -> Steps[int, Never, Scope]:
+        _ = yield from (path >> exclusive(wait=False) | Ok(None))
+        return count_opened_at(path)
+
+    flow = locked[path >> exclusive()](count_while_locked())
     assert run(flow) == Ok(1)
 
 

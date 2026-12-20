@@ -111,18 +111,18 @@ type Fallback = Result[int, Never]
 type Replaced = Result[str, str]
 
 
-def test_a_result_is_a_step_or_a_handler() -> None:
+def test_step_reads_input_and_fallback_handles_failure() -> None:
     fallback = halved(3) | Ok(0)
-    replaced = halved(8) >> Ok("done")
+    replaced = halved(8) >> str
     _ = assert_type(fallback, Fallback)
     _ = assert_type(replaced, Replaced)
     assert (
         fallback,
         replaced,
         halved(8) | Ok(0),
-        halved(3) >> Ok("done"),
+        halved(3) >> str,
         halved(3) | Err(1),
-    ) == (Ok(0), Ok("done"), Ok(4), Err("3 is odd"), Err(1))
+    ) == (Ok(0), Ok("4"), Ok(4), Err("3 is odd"), Err(1))
 
 
 def test_partitioned_splits_values_from_errors_in_order() -> None:

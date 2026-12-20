@@ -19,11 +19,13 @@ from std.effect import (
     Fork,
     Scope,
     Span,
+    Steps,
     Succeeded,
     TimedOut,
     Tracer,
     annotated,
     collected,
+    do,
     each,
     effect,
     entered,
@@ -138,8 +140,10 @@ def zero(_: str) -> int:
     return 0
 
 
-def clocked(number: int) -> Effect[int, Never, Clock]:
-    return Clock.need() >> Ok(number)
+@do
+def clocked(number: int) -> Steps[int, Never, Clock]:
+    yield from Clock.need()
+    return number
 
 
 type Numbers = Stream[int, Unreadable | str]
@@ -168,7 +172,7 @@ def test_steps_join_the_failures_and_services_of_each_part() -> None:
     _ = assert_type(flow >> clocked, Clocked)
     _ = assert_type(flow >> twice, Numbers)
     _ = assert_type(flow >> halved, Numbers)
-    _ = assert_type(flow >> settled(Ok(1)), Numbers)
+    _ = assert_type(flow >> abs, Numbers)
     _ = assert_type(flow | none_left, Recovered)
     _ = assert_type(flow.on(str) | zero, UnreadableOnly)
     _ = assert_type(flow.on(Unreadable) | none_left, TextFailing)
@@ -305,12 +309,12 @@ def test_a_step_may_return_a_value_a_result_an_effect_or_a_stream() -> None:
         run((flow >> str) ^ collect()),
         run((flow >> halved) ^ collect()),
         run((flow >> twice) ^ collect()),
-        run((flow >> Ok(9)) ^ collect()),
+        run((flow >> doubled) ^ collect()),
     ) == (
         Ok(FrozenList(("0", "1", "2"))),
         Err("1 is odd"),
         Ok(FrozenList((0, 0, 1, 1, 2, 2))),
-        Ok(FrozenList((9, 9, 9))),
+        Ok(FrozenList((0, 2, 4))),
     )
 
 

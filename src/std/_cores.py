@@ -7,7 +7,7 @@ from tempfile import gettempdir
 from typing import Final, Never
 
 from std import _blocking
-from std.effect import Effect, Scope, settled
+from std.effect import Effect, Scope, Steps, do, settled
 from std.files import Held, exclusive
 from std.result import Ok, Result, value
 
@@ -22,19 +22,20 @@ def _machine_cores() -> int:
     return process_cpu_count() or 1
 
 
-def _created_folder(folder: Path) -> Effect[int, Never]:
-    made = partial(folder.mkdir, mode=0o700, parents=True, exist_ok=True)
-    return _blocking.call(made) >> Ok(0)
-
-
 def _available_count(error: Held | OSError) -> int:
     if isinstance(error, Held):
         return 0
     raise error
 
 
+@do
+def _reserved(slot: Path) -> Steps[int, Held | OSError, Scope]:
+    yield from (slot >> exclusive(wait=False))
+    return 1
+
+
 def _taken(slot: Path) -> Effect[int, Never, Scope]:
-    return slot >> exclusive(wait=False) >> Ok(1) | _available_count
+    return _reserved(slot) | _available_count
 
 
 def _one_more(
@@ -66,14 +67,17 @@ async def _waited(scan: Effect[int, Never, Scope]) -> Result[int, Never]:
         await sleep(_poll_seconds)
 
 
+@do
 def held_slots(
     *, at_most: int | None, wait: bool = False
-) -> Effect[int, Never, Scope]:
+) -> Steps[int, Never, Scope]:
     folder = _slot_folder()
+    made = partial(folder.mkdir, mode=0o700, parents=True, exist_ok=True)
+    yield from _blocking.call(made)
     size = _machine_cores()
     scan = _scanned(
         folder, size=size, wanted=at_most if at_most is not None else size
     )
-    return _created_folder(folder) >> (
-        Effect(partial(_waited, scan)) if wait else scan
-    )
+    if wait:
+        return (yield from Effect[int, Never, Scope](partial(_waited, scan)))
+    return (yield from scan)

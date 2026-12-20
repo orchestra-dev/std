@@ -18,14 +18,13 @@ from std.effect import (
 from std.record import record, stateful
 from std.result import Err, Ok, Result
 from std.schedule import Schedule
-from std.stream import PipelineStep, Stream, step
+from std.stream import Pipeline, Stream
 
 type _Work[T, E, R] = Effect[T, E, R] | Result[T, E] | T
+type _Body[A, B, E, R] = Callable[[A], _Work[B, E, R]] | Pipeline[A, B, E, R]
 
 
-def _plan[A, B, E, R](
-    source: A, body: Callable[[A], _Work[B, E, R]]
-) -> Effect[B, E, R]:
+def _plan[A, B, E, R](source: A, body: _Body[A, B, E, R]) -> Effect[B, E, R]:
     return settled(Ok(source)) >> body
 
 
@@ -55,24 +54,24 @@ class Provider[I, E = Never, R = Never]:
 
     @overload
     def __call__[A, B, F = Never](
-        self, body: Callable[[A], _Work[B, F, Never]], /
-    ) -> PipelineStep[A, Effect[B, E | F, R]]: ...
+        self, body: _Body[A, B, F, Never], /
+    ) -> Pipeline[A, B, E | F, R]: ...
 
     @overload
     def __call__[A, B, F = Never, Rest = Never](
-        self, body: Callable[[A], _Work[B, F, I | Rest]], /
-    ) -> PipelineStep[A, Effect[B, E | F, R | Rest]]: ...
+        self, body: _Body[A, B, F, I | Rest], /
+    ) -> Pipeline[A, B, E | F, R | Rest]: ...
 
     def __call__[A, B, F, Rest](
         self,
         body: Effect[B, F, I | Rest]
         | Stream[B, F, I | Rest]
-        | Callable[[A], _Work[B, F, I | Rest]],
+        | _Body[A, B, F, I | Rest],
         /,
     ) -> (
         Effect[B, E | F, R | Rest]
         | Stream[B, E | F, R | Rest]
-        | PipelineStep[A, Effect[B, E | F, R | Rest]]
+        | Pipeline[A, B, E | F, R | Rest]
     ):
         match body:
             case Effect():
@@ -86,25 +85,25 @@ class Provider[I, E = Never, R = Never]:
                     )
                 )
             case _:
-                require_step(body)
+                require_step(body, Pipeline)
 
                 def bound(value: A) -> Effect[B, E | F, R | Rest]:
                     plan: Effect[B, F, I | Rest] = _plan(value, body)
                     return self._services.provide(plan)
 
-                return step(bound)
+                return Pipeline(bound)
 
 
 def _segment[A, B, I, E, R, F, Rest](
     bind: Callable[[A], Provides[I, E, R]],
-    body: Callable[[A], _Work[B, F, I | Rest]],
+    body: _Body[A, B, F, I | Rest],
     /,
-) -> PipelineStep[A, Effect[B, E | F, R | Rest]]:
+) -> Pipeline[A, B, E | F, R | Rest]:
     def bound(value: A) -> Effect[B, E | F, R | Rest]:
         plan: Effect[B, F, I | Rest] = _plan(value, body)
         return bind(value).provide(plan)
 
-    return step(bound)
+    return Pipeline(bound)
 
 
 @NeedsBody.register
@@ -115,18 +114,18 @@ class Derived[A, I, E, R]:
 
     @overload
     def __call__[B, F = Never](
-        self, body: Callable[[A], Effect[B, F]], /
-    ) -> PipelineStep[A, Effect[B, E | F, R]]: ...
+        self, body: Callable[[A], Effect[B, F]] | Pipeline[A, B, F], /
+    ) -> Pipeline[A, B, E | F, R]: ...
 
     @overload
     def __call__[B, F = Never, Rest = Never](
-        self, body: Callable[[A], _Work[B, F, I | Rest]], /
-    ) -> PipelineStep[A, Effect[B, E | F, R | Rest]]: ...
+        self, body: _Body[A, B, F, I | Rest], /
+    ) -> Pipeline[A, B, E | F, R | Rest]: ...
 
     def __call__[B, F = Never, Rest = Never](
-        self, body: Callable[[A], _Work[B, F, I | Rest]], /
-    ) -> PipelineStep[A, Effect[B, E | F, R | Rest]]:
-        require_step(body)
+        self, body: _Body[A, B, F, I | Rest], /
+    ) -> Pipeline[A, B, E | F, R | Rest]:
+        require_step(body, Pipeline)
         return _segment(self.bind, body)
 
 
@@ -156,7 +155,7 @@ class Capability[T, I]:
         return iter(self._effect)
 
     def __rshift__[B, E = Never, R = Never](
-        self, following: Callable[[T], _Work[B, E, R]], /
+        self, following: _Body[T, B, E, R], /
     ) -> Effect[B, E, I | R]:
         return self._effect >> following
 
@@ -189,33 +188,43 @@ class Capability[T, I]:
 
         return configure
 
+    @overload
+    def __call__[B, F](
+        self, body: Pipeline[T, B, F], /
+    ) -> Pipeline[T, B, F]: ...
+
+    @overload
     def __call__[B, F = Never, Rest = Never](
-        self, body: Callable[[T], _Work[B, F, I | Rest]], /
-    ) -> PipelineStep[T, Effect[B, F, Rest]]:
-        require_step(body)
+        self, body: _Body[T, B, F, I | Rest], /
+    ) -> Pipeline[T, B, F, Rest]: ...
+
+    def __call__[B, F = Never, Rest = Never](
+        self, body: _Body[T, B, F, I | Rest], /
+    ) -> Pipeline[T, B, F, Rest]:
+        require_step(body, Pipeline)
         return _segment(self._fixed, body)
 
     @overload
     def __getitem__[A, E = Never](
-        self, derive: Callable[[A], _Work[T, E, Scope]], /
+        self, derive: _Body[A, T, E, Scope], /
     ) -> Derived[A, I, E, Never]: ...
 
     @overload
     def __getitem__[A, E = Never, R = Never](
-        self, derive: Callable[[A], _Work[T, E, Scope | R]], /
+        self, derive: _Body[A, T, E, Scope | R], /
     ) -> Derived[A, I, E, R]: ...
 
     @overload
     def __getitem__(self, value: T, /) -> Provider[I]: ...
 
     def __getitem__[A, E, R](
-        self, value: Callable[[A], _Work[T, E, Scope | R]] | T, /
+        self, value: _Body[A, T, E, Scope | R] | T, /
     ) -> Derived[A, I, E, R] | Provider[I]:
-        if not callable(value):
+        if not isinstance(value, Pipeline) and not callable(value):
             return self.provides(value)
 
-        require_body(value)
-        derive = cast("Callable[[A], _Work[T, E, Scope | R]]", value)
+        derive = cast("_Body[A, T, E, Scope | R]", value)
+        require_body(derive)
 
         def bind(source: A) -> Provides[I, E, R]:
             build: Effect[T, E, Scope | R] = _plan(source, derive)
@@ -270,24 +279,29 @@ class _Retry:
 
     @overload
     def __call__[A, T, E, R = Never](
-        self, body: Callable[[A], Effect[T, E, R] | Result[T, E]], /
-    ) -> PipelineStep[A, Effect[T, E, R | Random]]: ...
+        self,
+        body: Callable[[A], Effect[T, E, R] | Result[T, E]]
+        | Pipeline[A, T, E, R],
+        /,
+    ) -> Pipeline[A, T, E, R | Random]: ...
 
     def __call__[A, T, E, R = Never](
         self,
-        body: Effect[T, E, R] | Callable[[A], Effect[T, E, R] | Result[T, E]],
+        body: Effect[T, E, R]
+        | Callable[[A], Effect[T, E, R] | Result[T, E]]
+        | Pipeline[A, T, E, R],
         /,
-    ) -> Effect[T, E, R | Random] | PipelineStep[A, Effect[T, E, R | Random]]:
+    ) -> Effect[T, E, R | Random] | Pipeline[A, T, E, R | Random]:
         if isinstance(body, Effect):
             return self._applied(body)
 
-        require_step(body)
+        require_step(body, Pipeline)
 
         def bound(value: A) -> Effect[T, E, R | Random]:
             work: Effect[T, E, R] = _plan(value, body)
             return self._applied(work)
 
-        return step(bound)
+        return Pipeline(bound)
 
 
 @NeedsBody.register

@@ -20,13 +20,13 @@ def require_body(candidate: object) -> None:
 
 
 @final
-class _ExpectedWorkError(TypeError):
+class _ExpectedStepError(TypeError):
     @override
     def __str__(self) -> str:
-        return "Expected an Effect or a step."
+        return "Expected a step that accepts an input."
 
 
-def require_step(body: object) -> None:
+def require_step(body: object, pipeline: type[object], /) -> None:
     require_body(body)
-    if not callable(body):
-        raise _ExpectedWorkError
+    if not callable(body) and not isinstance(body, pipeline):
+        raise _ExpectedStepError

@@ -1,4 +1,5 @@
 from asyncio import Queue
+from functools import reduce
 from typing import assert_type, final
 
 from std.collections import FrozenList
@@ -7,7 +8,7 @@ from std.effect import Effect, Environment, Steps, Unset, do, variable
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import run
-from std.stream import PipelineStep, Stream, step
+from std.stream import Pipeline, Stream, step
 
 
 @step
@@ -28,9 +29,8 @@ def apply_discounts(price: int) -> Steps[float, OverflowError]:
 
 def test_effect_steps_compose_and_remain_reusable() -> None:
     price = price_items >> apply_discounts
-    _ = assert_type(
-        price, PipelineStep[int, Effect[float, ValueError | OverflowError]]
-    )
+    assert not callable(price)
+    _ = assert_type(price, Pipeline[int, float, ValueError | OverflowError])
     work = 4 >> price
     _ = assert_type(work, Effect[float, ValueError | OverflowError])
     assert (work > run) == Ok(36.0)
@@ -58,7 +58,7 @@ def test_composed_steps_are_lazy_and_extendable() -> None:
         return str(value)
 
     initial = first >> text
-    _ = assert_type(initial, PipelineStep[int, Effect[str]])
+    _ = assert_type(initial, Pipeline[int, str])
     combined = initial >> len
     work = 10 >> combined
     _ = assert_type(work, Effect[int])
@@ -66,6 +66,21 @@ def test_composed_steps_are_lazy_and_extendable() -> None:
     assert (work > run) == Ok(2)
     assert seen.get_nowait() == 10
     assert seen.empty()
+
+
+@step
+def increment(number: int) -> int:
+    return number + 1
+
+
+def surround(work: Pipeline[int, int], _: int) -> Pipeline[int, int]:
+    return increment >> work >> increment
+
+
+def test_twenty_thousand_composed_steps_keep_their_order() -> None:
+    initial = increment >> abs
+    plan = reduce(surround, range(10_000), initial)
+    assert run(-20_000 >> plan, core_limit=1) == Ok(19_999)
 
 
 @final

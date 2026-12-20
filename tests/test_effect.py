@@ -399,9 +399,9 @@ type PairedWithResult = Effect[tuple[int, str], str]
 type CaughtWithResult = Effect[int, int]
 
 
-def test_a_result_is_a_step_or_a_handler() -> None:
+def test_step_reads_input_and_fallback_handles_failure() -> None:
     fallback = halved(3) | Ok(0)
-    replaced = halved(8) >> Ok("done")
+    replaced = halved(8) >> str
     caught = (halved(3) >> small).on(str) | Ok(0)
     _ = assert_type(fallback, Fallback)
     _ = assert_type(replaced, Replaced)
@@ -410,9 +410,9 @@ def test_a_result_is_a_step_or_a_handler() -> None:
         run(fallback),
         run(replaced),
         run(halved(8) | Ok(0)),
-        run(halved(3) >> Ok("done")),
+        run(halved(3) >> str),
         run(caught),
-    ) == (Ok(0), Ok("done"), Ok(4), Err("3 is odd"), Ok(0))
+    ) == (Ok(0), Ok("4"), Ok(4), Err("3 is odd"), Ok(0))
 
 
 def test_both_takes_a_result() -> None:
@@ -974,13 +974,13 @@ class TextLength:
         return self
 
 
-def test_a_step_may_be_an_effect_that_runs_next() -> None:
-    joined: Effect[int, str | int] = halved(4) >> small(1)
+def test_an_effect_step_reads_the_preceding_value() -> None:
+    joined: Effect[int, str | int] = halved(4) >> small
     assert (
         run(joined),
-        run(halved(3) >> small(1)),
-        run(halved(4) >> small(3)),
-    ) == (Ok(1), Err("3 is odd"), Err(3))
+        run(halved(3) >> small),
+        run(halved(6) >> small),
+    ) == (Ok(2), Err("3 is odd"), Err(3))
 
 
 type HalvedTwice = Result[int, str]
@@ -1001,10 +1001,13 @@ def test_run_joins_a_handler_that_returns_an_effect() -> None:
 
 
 def test_an_effect_step_joins_its_requirements() -> None:
-    joined: Effect[float, str, Registry | Clock] = sized("uv") >> (
-        Clock.need() >> now
-    )
-    assert run(both_services.provide(joined)) == Ok(1.5)
+    @do
+    def timed(size: int) -> Steps[tuple[int, float], Never, Clock]:
+        return size, (yield from (Clock.need() >> now))
+
+    joined = sized("uv") >> timed
+    _ = assert_type(joined, Effect[tuple[int, float], str, Registry | Clock])
+    assert run(both_services.provide(joined)) == Ok((7, 1.5))
 
 
 def test_a_step_must_take_the_value_before_it() -> None:
@@ -1696,7 +1699,13 @@ def test_limited_still_times_out_over_exited() -> None:
 
 def test_a_failing_sibling_still_cancels_an_exited_side() -> None:
     journal: Journal = Queue()
-    watched_side = stalled().exited() >> noted(journal, "continued")
+
+    @do
+    def continued() -> Steps[None, Never]:
+        yield from stalled().exited()
+        yield from noted(journal, "continued")
+
+    watched_side = continued()
     assert (run(watched_side & small(3)), read(journal)) == (
         Err(3),
         FrozenList(()),
@@ -2030,8 +2039,14 @@ def test_collection_propagates_cancellation_during_a_child_call() -> None:
 
 def test_child_cancellation_ends_its_scope_with_cancellation() -> None:
     interrupted = catching(OSError)(cancelled_elsewhere)().forked()
+
+    @do
+    def wait_for_child() -> Steps[int, str, Scope]:
+        yield from interrupted
+        return (yield from stalled())
+
     with pytest.raises(CancelledError):
-        _ = run(interrupted >> stalled())
+        _ = run(wait_for_child())
 
 
 def exploding(ready: Ready, _: int) -> Effect[int, Never]:
@@ -2154,10 +2169,10 @@ def noted_now(journal: Journal, entry: str) -> Result[str, Never]:
     return Ok(entry)
 
 
-def noted_twice(journal: Journal, name: str) -> Effect[str]:
-    return noted_now(journal, f"{name} once") >> noted_now(
-        journal, f"{name} twice"
-    )
+@do
+def noted_twice(journal: Journal, name: str) -> Steps[str, Never]:
+    yield from noted_now(journal, f"{name} once")
+    return (yield from noted_now(journal, f"{name} twice"))
 
 
 def test_an_effect_that_never_waits_still_yields_to_the_event_loop() -> None:
