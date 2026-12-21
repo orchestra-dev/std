@@ -1,5 +1,6 @@
 from enum import Enum, auto
 from functools import cache, partial
+from types import UnionType
 from typing import (
     Final,
     LiteralString,
@@ -7,8 +8,15 @@ from typing import (
     TypeIs,
     cast,
     final,
+    get_args,
 )
-lazy from collections.abc import Callable, Collection, Mapping, Sequence
+lazy from collections.abc import (
+    Callable,
+    Collection,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 
 import typing_extensions
 from pydantic import ValidationError
@@ -419,16 +427,18 @@ def _discriminated(
     )
 
 
-def _matched(value: object, candidates: Sequence[type], /) -> object:
-    match _matches(value, candidates):
-        case (only,):
-            return only
-        case ():
-            message = "no matching record"
-            raise _invalid(message, kind="record_variant")
-        case _:
-            message = "ambiguous record"
-            raise _invalid(message, kind="record_variant")
+def _matched(
+    value: Mapping[object, object], candidates: Sequence[type], /
+) -> object:
+    matches = _matches(value, candidates)
+    first = next(matches, None)
+    if first is None:
+        message = "no matching record"
+        raise _invalid(message, kind="record_variant")
+    if _TAG in value and next(matches, None) is not None:
+        message = "ambiguous record"
+        raise _invalid(message, kind="record_variant")
+    return first
 
 
 def _matched_record(value: object, candidate: type, /) -> Result[object, None]:
@@ -438,8 +448,8 @@ def _matched_record(value: object, candidate: type, /) -> Result[object, None]:
         return Err(None)
 
 
-def _matches(value: object, candidates: Sequence[type], /) -> Sequence[object]:
-    return tuple(
+def _matches(value: object, candidates: Sequence[type], /) -> Iterator[object]:
+    return (
         found.value
         for candidate in candidates
         if isinstance(found := _matched_record(value, candidate), Ok)
@@ -590,14 +600,9 @@ def _mixed_union(
                 if len(candidates) != 1
                 else _validated(value, next(iter(candidates)))
             )
-        match _matches(value, candidates):
-            case (only,):
-                return only
-            case (_, _, *_):
-                message = "ambiguous record"
-                raise _invalid(message, kind="record_variant")
-            case _:
-                pass
+        first = next(_matches(value, candidates), None)
+        if first is not None:
+            return first
     return cast("object", handler(value))
 
 
@@ -778,8 +783,24 @@ def _schema(target: TypeForm[object], /) -> CoreSchema:
     return found.value.core_schema
 
 
-@cache
+def _union_orders(target: object, /) -> Iterator[Sequence[object]]:
+    arguments: tuple[object, ...] = get_args(target)
+    if isinstance(target, UnionType):
+        yield arguments
+    for argument in arguments:
+        yield from _union_orders(argument)
+
+
 def _codec(target: TypeForm[object], /) -> _Codec:
+    if isinstance(target, type):
+        return _compiled(target)
+    return _compiled(target, *_union_orders(target))
+
+
+@cache
+def _compiled(
+    target: TypeForm[object], /, *_orders: Sequence[object]
+) -> _Codec:
     source = _schema(target)
     transformed = _transform_schema(source, definitions=_definitions(source))
     exact = exact_literals(transformed)

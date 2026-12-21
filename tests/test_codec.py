@@ -17,12 +17,13 @@ from std.codec import (
     encode,
     json,
     toml,
+    validated,
 )
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import run
-from std.schema import Length, Malformed
+from std.schema import Length, Malformed, Range, keyed
 from std.stream import Pipeline
 from tests.codec_records import (
     Created,
@@ -143,26 +144,95 @@ def test_nested_record_identity_survives_round_trip() -> None:
     assert decoded.value.event.id == 1
 
 
-def test_untagged_ambiguous_record_is_refused_in_either_union_order() -> None:
+def test_untagged_records_follow_the_declared_union_order() -> None:
     encoded = Deleted(id=1) >> encode(Json(Deleted, preserve_type=False)) > run
     assert encoded == Ok('{"id":1}')
     value = encoded >> decode(Json) > run
     assert (value >> decode(Deleted) > run) == Ok(Deleted(id=1))
-    first = value >> decode(Event) > run
-    second = value >> decode(Deleted | Created) > run
-    assert isinstance(first, Err)
-    assert "ambiguous" in first.error.message
-    assert isinstance(second, Err)
-    assert "ambiguous" in second.error.message
+    assert (value >> decode(Event) > run) == Ok(Created(id=1))
+    assert (value >> decode(Deleted | Created) > run) == Ok(Deleted(id=1))
+    assert (value >> decode(Created | Deleted) > run) == Ok(Created(id=1))
+    assert (encoded >> decode(Json(Deleted | Created)) > run) == Ok(
+        Deleted(id=1)
+    )
 
 
-def test_ambiguous_record_is_refused_even_with_scalar_union_members() -> None:
+def test_nested_record_unions_keep_their_own_order() -> None:
+    text = '[{"id":1}]'
+    first = Json(FrozenList[Created | Deleted])
+    second = Json(FrozenList[Deleted | Created])
+    assert first.parse(text) == Ok(FrozenList((Created(id=1),)))
+    assert second.parse(text) == Ok(FrozenList((Deleted(id=1),)))
+    assert first.parse(text) == Ok(FrozenList((Created(id=1),)))
+
+
+@final
+@record
+class Reserved:
+    id: Annotated[int, Range(least=1, most=10)]
+
+
+type Identifier = Reserved | Created
+
+
+def test_untagged_records_must_pass_every_constraint_before_selection() -> None:
+    assert validated({"id": 1}, Identifier) == Ok(Reserved(id=1))
+    assert validated({"id": 11}, Identifier) == Ok(Created(id=11))
+    assert isinstance(validated({"id": True}, Identifier), Err)
+    assert isinstance(validated({"id": 1, "extra": True}, Identifier), Err)
+    assert isinstance(
+        validated({"$type": "Reserved", "id": 11}, Identifier), Err
+    )
+    assert isinstance(validated({"$type": "Other", "id": 1}, Identifier), Err)
+
+
+def test_a_partial_record_can_shadow_a_later_detailed_record() -> None:
+    @final
+    @record(unknown="ignore")
+    class Summary:
+        id: int
+
+    data = {"id": 1, "kind": "ready"}
+    ready = Ready(id=1, kind="ready")
+    assert validated(data, Created | Ready) == Ok(ready)
+    assert validated(data, Ready | Summary) == Ok(ready)
+    assert validated(data, Summary | Ready) == Ok(Summary(id=1))
+    assert validated({"$type": "Ready", **data}, Summary | Ready) == Ok(ready)
+
+
+def test_untagged_records_keep_their_order_among_scalar_members() -> None:
     decoder = decode(Created | Deleted | int | None)
-    found = Ok({"id": 1}) >> decoder > run
-    assert isinstance(found, Err)
-    assert "ambiguous" in found.error.message
+    data = Ok({"id": 1})
+    assert (data >> decoder > run) == Ok(Created(id=1))
+    assert (data >> decode(Deleted | Created | int | None) > run) == Ok(
+        Deleted(id=1)
+    )
     assert (1 >> decoder > run) == Ok(1)
     assert (None >> decoder > run) == Ok(None)
+
+
+def test_foreign_literal_tags_use_the_declared_wire_key() -> None:
+    @final
+    @keyed({"action": "eventType"})
+    @record
+    class Add:
+        action: Literal["added"]
+        id: int
+
+    @final
+    @keyed({"action": "eventType"})
+    @record
+    class Remove:
+        action: Literal["removed"]
+        id: int
+
+    events = Json(Add | Remove)
+    removed = Remove(action="removed", id=1)
+    wire = '{"eventType":"removed","id":1}'
+    assert events.render(removed) == Ok(wire)
+    assert events.parse(wire) == Ok(removed)
+    assert isinstance(events.parse('{"eventType":"changed","id":1}'), Err)
+    assert isinstance(events.parse('{"eventType":"removed","id":false}'), Err)
 
 
 def test_a_union_uses_its_existing_literal_discriminator() -> None:
