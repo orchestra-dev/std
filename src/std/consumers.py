@@ -44,7 +44,7 @@ class Maximum:
         self, source: Stream[T, E, R] | Effect[T, E, R], /
     ) -> Effect[T, E | Empty, R]:
         if isinstance(source, Effect):
-            return source
+            return _subscription.effect_scope(source)
 
         def larger(best: Result[T, Empty], value: T) -> Result[T, Empty]:
             if isinstance(best, Err) or best.value < value:

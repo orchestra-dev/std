@@ -182,12 +182,12 @@ class Effect[T, E = Never, R = Never]:
     ) -> NotImplementedType | Effect[object, object, object]:
         match finish:
             case Collect():
-                items: Effect[FrozenList[T], E, R] = self >> _singleton
-                return Effect(_scope.scope_work(items))
+                reduced: Effect[object, E | F, R] = self >> _singleton
             case FindWhere():
-                return Effect(partial(finish.chosen, self))
+                reduced = Effect(partial(finish.chosen, self))
             case _:
                 return NotImplemented
+        return Effect(_scope.scope_work(reduced))
 
     @overload
     def __rshift__[U, F = Never, S = Never](

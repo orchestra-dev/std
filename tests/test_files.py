@@ -20,7 +20,7 @@ from std._file_publication import publish_bytes
 from std.capabilities import capability, retry
 from std.codec import Json, Toml, decode, encode
 from std.collections import FrozenList
-from std.consumers import collect
+from std.consumers import collect, find_where
 from std.effect import (
     Clock,
     ClockPort,
@@ -256,6 +256,17 @@ def test_a_held_lock_is_not_taken_without_waiting(tmp_path: Path) -> None:
     assert run(locked[path >> exclusive()](probed(path))) == Err(
         Held(path=path)
     )
+
+
+def test_a_consumed_lock_is_free_at_the_next_step(tmp_path: Path) -> None:
+    path = lock_file(tmp_path)
+    lock = path >> exclusive(wait=False)
+
+    def again(_: object) -> Effect[None, Held | OSError]:
+        return probed(path)
+
+    for source in (lock, streamed(lock)):
+        assert run((source ^ find_where(bool)) >> again) == Ok(None)
 
 
 def test_a_completed_acquisition_cannot_guard_another_scope(

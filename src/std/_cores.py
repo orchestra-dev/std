@@ -6,10 +6,10 @@ from typing import Final, Never
 
 from std import blocking
 from std.capabilities import retry
-from std.consumers import NoMatch, find_where
+from std.consumers import NoMatch
 from std.effect import Effect, Scope, Steps, do, settled
 from std.files import Held, exclusive
-from std.result import Ok
+from std.result import Err, Ok, Result
 from std.schedule import Spaced
 
 _wait_for_slots: Final = retry(on=NoMatch)[Spaced(seconds=0.05)]
@@ -64,6 +64,10 @@ def _scanned(
     return reduce(partial(_held, wanted=wanted), slots, settled(Ok(0)))
 
 
+def _nonempty(held: int) -> Result[int, NoMatch]:
+    return Ok(held) if held else Err(NoMatch())
+
+
 def _unbounded_schedule_ended(miss: NoMatch) -> Never:
     raise AssertionError(miss)
 
@@ -79,7 +83,7 @@ def held_slots(
     )
     if wait:
         return (
-            yield from _wait_for_slots(scan ^ find_where(bool)).failing_as(
+            yield from _wait_for_slots(scan >> _nonempty).failing_as(
                 _unbounded_schedule_ended
             )
         )

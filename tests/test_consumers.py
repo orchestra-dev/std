@@ -1,6 +1,8 @@
 from asyncio import Queue, sleep
 from collections.abc import AsyncGenerator, AsyncIterator, Iterable, Sequence
+from functools import partial
 from importlib.resources import files
+from operator import add
 from pathlib import Path
 from sys import executable
 from typing import Final, Never, assert_type
@@ -9,10 +11,18 @@ from hypothesis import given, strategies
 from nodejs_wheel.executable import call_node
 
 from std.collections import FrozenList, tally
-from std.consumers import Empty, NoMatch, collect, find_where, fold, maximum
-from std.effect import Clock, Effect, Random, effect, settled
+from std.consumers import (
+    Empty,
+    NoMatch,
+    collect,
+    drain,
+    find_where,
+    fold,
+    maximum,
+)
+from std.effect import Clock, Effect, Random, TimedOut, effect, settled
 from std.result import Err, Ok, Result
-from std.runtime import run
+from std.runtime import TestClock, run
 from std.stream import Stream, stream, streamed
 from tests import test_effect
 from tests.test_collections import TESTS, TYPE_CHECK_BUDGET_SECONDS
@@ -145,6 +155,52 @@ def test_early_stop_and_reuse() -> None:
     for _ in range(2):
         assert run(alarm) == Ok(2)
         assert test_effect.read(journal) == (-1, 2, "closed")
+
+
+def test_singleton_consumers_close_before_continuing() -> None:
+    journal = Queue[str]()
+    source = test_effect.resource(journal, "one")
+
+    def after(_: object) -> None:
+        journal.put_nowait("next")
+
+    for item in (source, streamed(source)):
+        for reduced in (
+            item ^ maximum(),
+            item ^ find_where(bool),
+            item ^ collect(),
+            item ^ fold(str, step=add),
+            item ^ drain(),
+        ):
+            assert run(reduced >> after) == Ok(None)
+            assert test_effect.read(journal) == (
+                "open one",
+                "close one",
+                "next",
+            )
+
+
+def test_failed_and_cancelled_consumers_close_before_recovery() -> None:
+    journal = Queue[str]()
+    source = test_effect.resource(journal, "one")
+
+    def recover(error: object) -> object:
+        journal.put_nowait("recover")
+        return error
+
+    for found, expected in (
+        (source ^ find_where(str.isdecimal), NoMatch()),
+        (
+            source >> partial(test_effect.broken, journal) ^ maximum(),
+            "broken would not open",
+        ),
+        (
+            (source >> test_effect.stalling ^ maximum()).limited(seconds=1),
+            TimedOut(seconds=1),
+        ),
+    ):
+        assert run(found | recover, clock=TestClock()) == Ok(expected)
+        assert test_effect.read(journal) == ("open one", "close one", "recover")
 
 
 @given(strategies.lists(strategies.integers()))
