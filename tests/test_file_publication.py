@@ -184,7 +184,7 @@ def test_failure_skips_body(tmp_path: Path) -> None:
 
     def inspect(path: Path) -> Effect[int, OSError]:
         seen.put_nowait(path)
-        return file_size(path)
+        return path >> file_size
 
     check_size = published[export_config](inspect)
     target = tmp_path / "tool.json"
@@ -217,7 +217,7 @@ def test_writer_resources_last_through_the_check(tmp_path: Path) -> None:
     @do
     def inspect(path: Path) -> Steps[int, OSError]:
         assert (yield from probed(source).exited()) == Err(Held(path=source))
-        return (yield from file_size(path))
+        return (yield from (path >> file_size))
 
     copy = published[held_contents >> write(bytes)](inspect)
     direct = source >> copy >> target

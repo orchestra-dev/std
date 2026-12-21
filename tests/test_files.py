@@ -955,11 +955,11 @@ def test_file_sizes_deliver_each_size_and_report_a_missing_path(
     long = tmp_path / "long"
     _ = long.write_bytes(b"long")
     _ = short.write_bytes(b"x")
-    sizes = run(streamed((long, short)) >> file_size ^ collect())
-    assert isinstance(sizes, Ok)
-    assert sorted(sizes.value) == [1, 4]
+    sizes = (long, short) >> file_size
+    _ = assert_type(sizes, Stream[int, OSError])
+    assert (sizes ^ collect() > run) == Ok(FrozenList((4, 1)))
     missing = tmp_path / "missing"
-    result = run(streamed((short, missing)) >> file_size ^ collect())
+    result = streamed((short, missing)) >> file_size ^ collect() > run
     assert isinstance(result, Err)
     assert isinstance(result.error, FileNotFoundError)
     assert str(missing) in str(result.error)
@@ -972,19 +972,19 @@ def test_file_kind_reports_the_resolved_target(tmp_path: Path) -> None:
     mkfifo(fifo)
     link = tmp_path / "link"
     link.symlink_to(tmp_path)
-    assert run(file_kind(regular)) == Ok(FileKind.REGULAR)
-    assert run(file_kind(link)) == Ok(FileKind.DIRECTORY)
-    assert run(file_kind(fifo)) == Ok(FileKind.OTHER)
+    assert (regular >> file_kind > run) == Ok(FileKind.REGULAR)
+    assert (link >> file_kind > run) == Ok(FileKind.DIRECTORY)
+    assert (fifo >> file_kind > run) == Ok(FileKind.OTHER)
 
 
 def test_file_kind_keeps_lookup_errors(tmp_path: Path) -> None:
     link = tmp_path / "dangling"
     link.symlink_to(tmp_path / "absent")
-    missing = run(file_kind(link))
+    missing = link >> file_kind > run
     assert isinstance(missing, Err)
     assert isinstance(missing.error, FileNotFoundError)
     regular = tmp_path / "file"
     regular.touch()
-    blocked = run(file_kind(regular / "nested"))
+    blocked = regular / "nested" >> file_kind > run
     assert isinstance(blocked, Err)
     assert isinstance(blocked.error, NotADirectoryError)

@@ -24,11 +24,12 @@ from std.files import (
 )
 from std.result import Err, Ok
 from std.runtime import run
+from std.stream import Pipeline
 
 
 def test_stat_observes_a_dangling_entry_at_execution(tmp_path: Path) -> None:
     link = tmp_path / "link"
-    entry = file_stat(link, follow_symlinks=False)
+    entry = link >> file_stat(follow_symlinks=False)
     _ = assert_type(entry, Effect[stat_result, OSError])
     missing = entry > run
     assert isinstance(missing, Err)
@@ -46,7 +47,7 @@ def test_stat_follows_a_link_whose_target_appears_later(tmp_path: Path) -> None:
     link = tmp_path / "link"
     target = tmp_path / "binary"
     link.symlink_to(target)
-    followed = file_stat(link, follow_symlinks=True)
+    followed = link >> file_stat(follow_symlinks=True)
     assert (followed > run).failing_as(type) == Err(FileNotFoundError)
 
     _ = target.write_bytes(b"abc")
@@ -61,8 +62,36 @@ def test_stat_follows_a_link_whose_target_appears_later(tmp_path: Path) -> None:
     assert info.st_size == 3
     assert info.st_mtime_ns == expected.st_mtime_ns
     assert info.st_ctime_ns == expected.st_ctime_ns
-    assert (file_size(link) > run) == Ok(3)
-    assert (file_kind(link) > run) == Ok(FileKind.REGULAR)
+    assert (link >> file_size > run) == Ok(3)
+    assert (link >> file_kind > run) == Ok(FileKind.REGULAR)
+
+
+def fingerprint(info: stat_result) -> tuple[int, int]:
+    return info.st_size, info.st_mtime_ns
+
+
+def test_metadata_steps_observe_the_target_on_each_run(tmp_path: Path) -> None:
+    identify = file_stat(follow_symlinks=True) >> fingerprint
+    _ = assert_type(identify, Pipeline[Path, tuple[int, int], OSError])
+    _ = assert_type(file_size, Pipeline[Path, int, OSError])
+    _ = assert_type(file_kind, Pipeline[Path, FileKind, OSError])
+    target = tmp_path / "binary"
+    link = tmp_path / "alias"
+    link.symlink_to(target)
+    size = link >> file_size
+    kind = link >> file_kind
+    observed = link >> identify
+    assert (size > run).failing_as(type) == Err(FileNotFoundError)
+    assert (observed > run).failing_as(type) == Err(FileNotFoundError)
+
+    for data in (b"abc", b"changed"):
+        _ = target.write_bytes(data)
+        assert (size > run) == Ok(len(data))
+        assert (observed > run) == Ok((len(data), target.stat().st_mtime_ns))
+    assert (kind > run) == Ok(FileKind.REGULAR)
+    target.unlink()
+    target.mkdir()
+    assert (kind > run) == Ok(FileKind.DIRECTORY)
 
 
 def test_resolution_follows_links_before_parent_and_allows_a_missing_tail(

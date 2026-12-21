@@ -13,7 +13,7 @@ type Install[E] = Callable[[Path], Effect[None, E]]
 def publish(folder: Path, target: Path) -> Effect[None, OSError]:
     @do
     def recover(error: OSError) -> Steps[None, OSError]:
-        kind = yield from file_kind(target / "indexer") | Err(error)
+        kind = yield from (target / "indexer" >> file_kind) | Err(error)
         if kind is not FileKind.REGULAR:
             yield from Err(error)
 
