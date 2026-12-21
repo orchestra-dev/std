@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from importlib.resources import files
 from pathlib import Path
 from sys import executable
@@ -225,6 +226,57 @@ def test_records_and_existing_sources() -> None:
     assert (work >> pipe) is work
     assert (Ok("7") >> pipe >> parse > run) == Ok(7)
     assert (Err("stop") >> pipe > run) == Err("stop")
+
+
+@final
+@record
+class Report:
+    name: str
+    rows: FrozenList[str]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self.rows)
+
+    def __len__(self) -> int:
+        return len(self.rows)
+
+    def __contains__(self, item: object) -> bool:
+        return item in self.rows
+
+
+@step
+def summarize(report: Report) -> str:
+    return f"{report.name} ({len(report)})"
+
+
+def test_a_collection_record_enters_the_pipeline_as_one_value() -> None:
+    report = Report(name="checks", rows=FrozenList(("4", "7")))
+    summary = report >> summarize
+    source = report >> pipe
+    _ = assert_type(summary, Effect[str])
+    _ = assert_type(source, Effect[Report])
+    assert (summary > run) == (source >> summarize > run) == Ok("checks (2)")
+    items = streamed(report) >> parse_step
+    _ = assert_type(items, Stream[int, ValueError])
+    assert (
+        (items ^ collect() > run)
+        == (report.rows >> parse_step ^ collect() > run)
+        == Ok(FrozenList((4, 7)))
+    )
+
+
+def test_an_empty_collection_record_still_runs_the_writer(
+    tmp_path: Path,
+) -> None:
+    report = Report(name="checks", rows=FrozenList())
+    target = tmp_path / "summary"
+    save = summarize >> write(str, mode="append")
+    work = report >> save >> target
+    _ = assert_type(work, Effect[None, OSError | Malformed])
+    assert not target.exists()
+    assert (work > run) == Ok(None)
+    assert target.read_text() == "checks (0)"
+    assert (streamed(report) ^ collect() > run) == Ok(FrozenList())
 
 
 def test_existing_stream(tmp_path: Path) -> None:
