@@ -4,6 +4,8 @@ from contextlib import (
     AsyncExitStack,
     aclosing,
     asynccontextmanager,
+    closing,
+    nullcontext,
 )
 from dataclasses import is_dataclass
 from functools import partial, wraps
@@ -20,6 +22,7 @@ from typing import (
     TypeIs,
     final,
     overload,
+    runtime_checkable,
 )
 lazy from collections.abc import (
     AsyncGenerator,
@@ -40,7 +43,7 @@ lazy from anyio.streams.memory import (
     MemoryObjectSendStream,
 )
 
-from std import _subscription, blocking
+from std import _batch, _subscription, blocking
 from std._consume import (
     Collect,
     FindWhere,
@@ -63,7 +66,6 @@ from std.effect import (
     Effect,
     TimedOut,
     Tracer,
-    collected,
     entered,
     settled,
 )
@@ -755,6 +757,11 @@ async def _in_order[T, E](
         return await materialized(results)
 
 
+@runtime_checkable
+class _Closable(Protocol):
+    def close(self) -> object: ...
+
+
 def each[T, U, F = Never, S = Never](
     step: Callable[[T], Effect[U, F, S] | Result[U, F] | U]
     | Pipeline[T, U, F, S],
@@ -764,11 +771,18 @@ def each[T, U, F = Never, S = Never](
 ) -> Pipeline[Iterable[T], FrozenList[U], F, S]:
     require_step(step, Pipeline)
 
+    async def process(values: Iterable[T]) -> Result[FrozenList[U], F]:
+        rows = iter(values)
+        with closing(rows) if isinstance(rows, _Closable) else nullcontext():
+            work = (Ok(value) >> step for value in rows)
+            if at_once == 1:
+                return await _in_order(work, spaced=spaced)
+            return await _batch.collected(
+                work, at_once=_batch.bounded(at_once), spaced=spaced
+            )
+
     def batch(values: Iterable[T]) -> Effect[FrozenList[U], F, S]:
-        work = (Ok(value) >> step for value in values)
-        if at_once == 1:
-            return Effect(partial(_in_order, work, spaced=spaced))
-        return collected(work, at_once=at_once, spaced=spaced)
+        return Effect(partial(process, values))
 
     return Pipeline(batch)
 

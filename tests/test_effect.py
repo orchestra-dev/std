@@ -556,6 +556,101 @@ def test_each_runs_no_more_steps_at_once_than_its_bound() -> None:
     assert most_at_once(log) == 2
 
 
+def test_bounded_each_pulls_only_when_a_worker_is_available() -> None:
+    log = Queue[Event]()
+    ready = asyncio.Event()
+    advance = asyncio.Event()
+
+    def rows(count: int) -> Iterator[int]:
+        for number in range(count):
+            log.put_nowait(("pulled", number))
+            yield number
+
+    @effect
+    async def process(number: int) -> Result[int, Never]:
+        if number == 0:
+            ready.set()
+            _ = await advance.wait()
+        elif number == 1:
+            _ = await ready.wait()
+        else:
+            advance.set()
+        log.put_nowait(("ended", number))
+        return Ok(number)
+
+    work = 3 >> step(rows) >> each(process, at_once=2)
+    assert run(work.limited(seconds=2)) == Ok(FrozenList((0, 1, 2)))
+    assert events(log) == (
+        ("pulled", 0),
+        ("pulled", 1),
+        ("ended", 1),
+        ("pulled", 2),
+        ("ended", 2),
+        ("ended", 0),
+    )
+
+
+def two_then_broken(_: int) -> Iterator[int]:
+    yield 0
+    yield 1
+    raise RefusedError(reason="third row")
+
+
+def test_bounded_each_stops_pulling_on_failure_and_joins_workers() -> None:
+    journal = Queue[str]()
+
+    @effect
+    async def process(number: int) -> Result[int, str]:
+        try:
+            if number == 0:
+                return await stalled()
+            return Err("stop")
+        finally:
+            journal.put_nowait(str(number))
+
+    work = 0 >> step(two_then_broken) >> each(process, at_once=2)
+    assert run(work) == Err("stop")
+    assert read(journal) == ("1", "0")
+
+
+def test_bounded_each_reports_an_iterator_error_when_the_row_is_due() -> None:
+    log = Queue[Event]()
+    mapped = each(partial(logged, log=log), at_once=2)
+    with pytest.raises(RefusedError) as raised:
+        _ = run(0 >> step(two_then_broken) >> mapped)
+    assert raised.value.reason == "third row"
+    assert ("ended", 0) in events(log)
+
+
+def test_cancelling_each_closes_the_iterator_without_pulling_more() -> None:
+    journal = Queue[str]()
+
+    def rows(_: int) -> Iterator[int]:
+        try:
+            yield from two_then_broken(0)
+        finally:
+            journal.put_nowait("closed")
+
+    def wait(number: int) -> Effect[int, str]:
+        return stalled().ensuring(noted(journal, str(number)))
+
+    work = 0 >> step(rows) >> each(wait, at_once=2)
+    assert run(work.limited(seconds=1), clock=TestClock()) == Err(
+        TimedOut(seconds=1)
+    )
+    assert sorted(read(journal)) == ["0", "1", "closed"]
+
+
+def test_bounded_each_replays_short_iterators() -> None:
+    def rows(count: int) -> Iterator[int]:
+        return iter(range(count))
+
+    plan = each(halved, at_once=3)
+    singleton = 1 >> step(rows) >> plan
+    assert run(0 >> step(rows) >> plan) == Ok(FrozenList())
+    assert run(singleton) == run(singleton) == Ok(FrozenList((0,)))
+
+
 def test_each_starts_no_step_after_the_first_failure() -> None:
     log = Queue[Event]()
     assert (Ok((1, 3, 2)) >> each(partial(logged, log=log)) > run) == Err(3)
