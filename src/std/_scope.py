@@ -151,7 +151,7 @@ class Opened:
 class StartGate:
     __slots__: Sequence[str] = ("earliest", "seconds")
 
-    def __init__(self, seconds: float, /) -> None:
+    def __init__(self, seconds: float) -> None:
         self.seconds: Final = seconds
         self.earliest: float = get_running_loop().time()
 

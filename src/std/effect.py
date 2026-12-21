@@ -423,12 +423,13 @@ type TracerPort = Callable[[Span], Effect[None, Never]]
 class Tracer(Service[TracerPort]):
     @staticmethod
     async def export(exporter: TracerPort, span: Span) -> None:
-        try:
+        async def send() -> None:
             await finalized(exporter(span))
-        except Exception as crashed:
+
+        if isinstance(sent := await _awaited(send, catching=Exception), Err):
             get_running_loop().call_exception_handler({
                 "message": "Span exporter failed",
-                "exception": crashed,
+                "exception": sent.error,
                 "span": span,
             })
 
@@ -884,23 +885,19 @@ async def _caught[T, U, X, F, Rest](
                     return Err(uncaught.error)
 
 
-def _cancelled_from_outside() -> bool:
-    match current_task():
-        case None:
-            return True
-        case task:
-            return task.cancelling() == 0
-
-
 async def _exited[T, E](found: Effect[T, E, object]) -> Ok[Exit[T, E]]:
-    try:
-        return Ok(await found)
-    except CancelledError:
-        if _cancelled_from_outside():
+    match await _awaited(
+        partial(ran, found), catching=(Exception, CancelledError)
+    ):
+        case Ok(result):
+            return Ok(result)
+        case Err(CancelledError() as cancelled):
+            task = current_task()
+            if task is not None and task.cancelling():
+                raise cancelled
             return Ok(Cancelled())
-        raise
-    except Exception as crashed:
-        return Ok(Defect(exception=crashed))
+        case failure:
+            return Ok(Defect(exception=failure.error))
 
 
 async def _failing_as[T, E, F](

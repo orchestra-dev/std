@@ -139,6 +139,16 @@ def test_a_test_clock_runs_timers_on_virtual_time() -> None:
     assert clock.now() == new_year + timedelta(hours=1)
 
 
+def test_virtual_time_follows_the_clock_across_runs() -> None:
+    first, second = TestClock(), TestClock()
+    for clock in (first, second, first):
+        assert run(stalled(), clock=clock) == Ok(0)
+    assert (first.now(), second.now()) == (
+        new_year + timedelta(hours=2),
+        new_year + timedelta(hours=1),
+    )
+
+
 def test_a_test_clock_holds_time_while_blocking_work_runs() -> None:
     clock = TestClock()
     pause = blocking.call(partial(time.sleep, 0.05)).limited(seconds=0.01)
