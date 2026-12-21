@@ -20,6 +20,7 @@ from std.stream import (
     Pipeline,
     PipelineWriter,
     Stream,
+    each,
     file_lines,
     pipe,
     step,
@@ -279,6 +280,22 @@ def test_an_empty_collection_record_still_runs_the_writer(
     assert (streamed(report) ^ collect() > run) == Ok(FrozenList())
 
 
+def nonempty_lines(text: str) -> Iterator[str]:
+    return (line for line in text.splitlines() if line)
+
+
+def test_a_step_can_create_a_fresh_iterator_on_every_run() -> None:
+    numbers = step(nonempty_lines) >> each(parse_step)
+    _ = assert_type(numbers, Pipeline[str, FrozenList[int], ValueError])
+    work = "4\n\n7" >> numbers
+    invalid = "4\nbad\n7" >> numbers
+    for _ in range(2):
+        assert (work > run) == Ok(FrozenList((4, 7)))
+        failure = invalid > run
+        assert isinstance(failure, Err)
+        assert isinstance(failure.error, ValueError)
+
+
 def test_existing_stream(tmp_path: Path) -> None:
     source = tmp_path / "numbers"
     _ = source.write_text("4\n7\n")
@@ -397,6 +414,12 @@ def check_invalid_schedules(report: str) -> None:
     )
 
 
+def check_invalid_operators(report: str) -> None:
+    assert report.count('Operator ">" not supported') == 11
+    assert report.count('Operator ">>" not supported') == 53
+    assert report.count('No overloads for "streamed"') == 3
+
+
 def test_type_checker_rejects_invalid_pipelines(tmp_path: Path) -> None:
     fixture = TESTS / "fixtures" / "invalid_pipeline.txt"
     module = tmp_path / "invalid_pipeline.py"
@@ -418,13 +441,12 @@ def test_type_checker_rejects_invalid_pipelines(tmp_path: Path) -> None:
     assert 'cannot be assigned to parameter "env_add"' in checked.stdout
     assert checked.stdout.count("is not callable") == 9
     check_invalid_schedules(checked.stdout)
+    check_invalid_operators(checked.stdout)
     assert "Expected 0 positional arguments" in checked.stdout
     assert 'No parameter named "found"' in checked.stdout
     assert checked.stdout.count('cannot be assigned to parameter "writer"') == 2
     assert checked.stdout.count('No overloads for "__call__"') == 4
     assert checked.stdout.count('No overloads for "__getitem__"') == 6
-    assert checked.stdout.count('Operator ">" not supported') == 11
-    assert checked.stdout.count('Operator ">>" not supported') == 50
     assert checked.stdout.count('No overloads for "read"') == 2
     assert checked.stdout.count('No overloads for "write"') == 1
     assert 'in function "encode"' in checked.stdout

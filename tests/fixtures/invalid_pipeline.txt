@@ -1,5 +1,5 @@
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import Never, override
 
@@ -21,6 +21,10 @@ def parse(row: str) -> int:
     return int(row)
 
 parse_step = step(parse)
+
+async def aiter_from_rows(rows: tuple[str, ...]) -> AsyncIterator[str]:
+    for row in rows:
+        yield row
 
 with pytest.raises(TypeError):
     _ = run_async("1" >> parse_step)
@@ -136,6 +140,20 @@ if __name__ == "__main__":
     with pytest.raises(TypeError, match="nonempty argument vector"):
         _ = argv >> pipe >> executed ^ drain() > run
     rows = ("4", "7")
+    cursor = iter(rows)
+    with pytest.raises(TypeError, match="one-shot iterator"):
+        _ = streamed(cursor)
+    with pytest.raises(TypeError, match="one-shot iterator"):
+        _ = cursor >> pipe
+    with pytest.raises(TypeError, match="one-shot iterator"):
+        _ = cursor >> parse_step
+    with pytest.raises(TypeError, match="one-shot iterator"):
+        _ = cursor >> write(str)
+    assert tuple(cursor) == rows
+    with pytest.raises(TypeError, match="one-shot iterator"):
+        _ = streamed(row for row in rows)
+    with pytest.raises(TypeError, match="one-shot iterator"):
+        _ = streamed(aiter_from_rows(rows))
     empty = streamed((log,)).taken(0)
     with pytest.raises(TypeError, match="Supply the body"):
         _ = empty >> retry
