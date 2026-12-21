@@ -279,9 +279,21 @@ def raising_in_place(step: Callable[[Call], int], *, folder: Path) -> str:
 @final
 @record
 class MissingModuleRecovery:
-    module: str | None
+    module: str
     first: Place
     second: Place
+
+
+def missing_module(ended: Exit[int, Never]) -> str:
+    match ended:
+        case Defect(
+            exception=Exception(
+                __cause__=ModuleNotFoundError(name=str() as module)
+            )
+        ):
+            return module
+        case _:
+            raise AssertionError(repr(ended))
 
 
 @do
@@ -290,13 +302,7 @@ def after_missing_module(
 ) -> Steps[MissingModuleRecovery, Never]:
     unavailable = settled(Ok(main)) >> step
     _ = yield from unavailable
-    match (yield from unavailable.exited()):
-        case Defect(
-            exception=Exception(__cause__=ModuleNotFoundError(name=module))
-        ):
-            observed = module
-        case _:
-            observed = None
+    observed = missing_module((yield from unavailable.exited()))
     healthy = settled(Ok(main)) >> where
     first = yield from healthy
     second = yield from healthy

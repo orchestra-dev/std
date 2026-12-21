@@ -4,21 +4,6 @@ rule = "FURB180"
 reason = "third-party-shape: typeshed types ABC.__slots__ as tuple[()], so basedpyright rejects a slotted subclass of ABC such as OrderedSet; the abstract collections take metaclass=ABCMeta instead"
 
 [[exception]]
-path = "src/std/runtime.py"
-rule = "structural-inheritance"
-reason = "third-party-shape: the virtual event loop and selector share TestClock state through asyncio's time() and select() hooks"
-
-[[exception]]
-path = "src/std/runtime.py"
-rule = "too-few-public-methods"
-reason = "third-party-shape: the virtual selector overrides DefaultSelector.select() to advance TestClock when the event loop has no ready work"
-
-[[exception]]
-path = "src/std/schema.py"
-rule = "keyword-only-tail"
-reason = "third-party-shape: pydantic passes the source type and schema handler by position to each constraint's bound __get_pydantic_core_schema__ hook."
-
-[[exception]]
 path = "src/std/_pydantic.py"
 rule = "B010"
 reason = "third-party-shape: pydantic reads a class's config only from its __pydantic_config__ attribute, so configured, which record and keyed share, must set it on the decorated class; B010's suggested assignment fails no-reflection and basedpyright"
@@ -26,25 +11,29 @@ reason = "third-party-shape: pydantic reads a class's config only from its __pyd
 [[exception]]
 path = "src/std/_error_parts.py"
 rule = "no-reflection"
-reason = "third-party-shape: rebuilt makes an exception whose __init__ doesn't take its own args, so it creates the instance through the class's __new__ and skips __init__, as pickle does; copyreg's __newobj__, pickle's helper for that step, has no type in typeshed, and super().__new__ binds only the defining class"
+names = ["rebuilt"]
+reason = "third-party-shape: An @error constructor takes keyword arguments. Pickle supplies positional args, so rebuilt calls the exception class's __new__ without running __init__ again."
 
 [[exception]]
 path = "src/std/_error_parts.py"
 rule = "namespaces-are-declared"
-reason = "third-party-shape: a step may raise any exception class, whose attributes std can't declare, so error_parts copies the instance's whole __dict__ and rebuilt restores it, as pickle does for an exception"
+names = ["keeps_declared_fields", "error_parts", "rebuilt"]
+reason = "third-party-shape: The @error reducer copies the exception's instance attributes, including any added after construction. Workers check that the dictionary contains every declared field before sending the exception."
 
 [[exception]]
 path = "src/std/consumers.py"
 rule = "name-each-value"
-reason = "shell-effect: _folded retains one accumulator across asynchronous stream pulls and replaces it with the step result on each success. Python's synchronous reduce cannot pull the source or close it on failure."
+names = ["Fold._reduce"]
+reason = "shell-effect: Each successful asynchronous pull replaces the accumulator with the result of the next step."
 
 [[exception]]
 path = "src/std/consumers.py"
 rule = "fold-the-accumulator"
-reason = "shell-effect: this is the implementation of incremental fold. The accumulator advances after each asynchronous pull so an early failure can stop and close the source."
+names = ["Fold._reduce"]
+reason = "shell-effect: functools.reduce cannot pull an async iterator. Fold stops at the first error so the subscription can close the source."
 
 [[exception]]
-path = "src/std/*.py"
+path = "src/std/_*.py"
 rule = "unused"
 names = ["Reflected.__rxor__", "_shift_items"]
 reason = "interpreter-only: Python dispatches ^ to the consumer's reflected operator. Singledispatch invokes _shift_items for ordered collections and results."
@@ -65,25 +54,9 @@ rule = "S301"
 reason = "third-party-shape: the decoder reads the caller's own request and its dedicated AnyIO child's reply. The process protocol needs to carry arbitrary Python callables and supported exceptions."
 
 [[exception]]
-path = "tests/losing.py"
-rule = "record-tagged-union-discriminator"
-names = ["MissingModuleRecovery"]
-reason = "test-only: the missing module name and the execution locations of two later calls are independent observations. Either call can execute locally or in a worker for any module name."
-
-[[exception]]
-path = "src/std/effect.py"
-rule = "BLE001"
-reason = "shell-effect: the tracer reports exceptions from caller-supplied exporters through the event loop exception handler without changing the work's outcome. An exporter can raise any ordinary exception. exited turns any ordinary exception the work raises into a Defect value."
-
-[[exception]]
 path = "src/std/**/__init__.py"
 rule = "RUF067"
 reason = "interpreter-only: The codec initializer defines the pipeline steps and loads the record backend lazily so importing either format for its field annotations needs only core std. The std package initializer installs the lazy shift operator before collections and results bind it."
-
-[[exception]]
-path = "src/std/effect.py"
-rule = "the-handler-concludes"
-reason = "shell-effect: exited reports a cancellation that started inside the work as a Cancelled value and re-raises one that targets the running task, so its CancelledError handler branches on which it caught."
 
 [[exception]]
 path = "**/[_fpt]*[_abci][bcfghlo][eir][elnos]*.py"

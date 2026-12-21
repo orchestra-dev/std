@@ -34,7 +34,7 @@ class FindWhere[T, F]:
     __slots__: Sequence[str] = ("_accepts", "_missing")
 
     def __init__(
-        self, accepts: Callable[[T], bool], /, *, missing: Callable[[], F]
+        self, accepts: Callable[[T], bool], *, missing: Callable[[], F]
     ) -> None:
         self._accepts: Final = accepts
         self._missing: Final = missing

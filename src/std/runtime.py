@@ -58,74 +58,58 @@ class SystemClock(Timekeeper):
         return EventLoop()
 
 
-@final
-class _VirtualTime:
-    __slots__: Sequence[str] = ("seconds", "working")
-
-    def __init__(self) -> None:
-        self.seconds: float = 0
-        self.working: int = 0
-
-    def advance(self, seconds: float) -> None:
-        self.seconds += seconds
-
-
-@final
-class _AdvancingSelector(DefaultSelector):
-    def __init__(self, time: _VirtualTime, /) -> None:
-        super().__init__()
-        self._time: Final[_VirtualTime] = time
-
-    @override
-    def select(
-        self, timeout: float | None = None
-    ) -> list[tuple[SelectorKey, int]]:
-        if timeout is None or self._time.working:
-            return super().select(timeout)
-        ready = super().select(0)
-        if not ready:
-            self._time.advance(timeout)
-        return ready
-
-
-@final
-class _VirtualLoop(SelectorEventLoop):
-    def __init__(self, time: _VirtualTime, /) -> None:
-        super().__init__(_AdvancingSelector(time))
-        self._virtual_time: Final[_VirtualTime] = time
-
-    @override
-    def time(self) -> float:
-        return self._virtual_time.seconds
-
-
 _first_of_2026: Final = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 @final
 class TestClock(Timekeeper):
     __test__: Final = False
-    __slots__: Sequence[str] = ("_start", "_time")
+    __slots__: Sequence[str] = ("_seconds", "_start", "_working")
 
     def __init__(self, *, start: datetime = _first_of_2026) -> None:
         self._start: Final[datetime] = start
-        self._time: Final[_VirtualTime] = _VirtualTime()
+        self._seconds: float = 0
+        self._working: int = 0
 
     @override
     def now(self) -> datetime:
-        return self._start + timedelta(seconds=self._time.seconds)
+        return self._start + timedelta(seconds=self._seconds)
+
+    def _advance(self, seconds: float) -> None:
+        self._seconds += seconds
 
     @override
     def loop(self) -> AbstractEventLoop:
-        return _VirtualLoop(self._time)
+        clock = self
+
+        @final
+        class AdvancingSelector(DefaultSelector):
+            @override
+            def select(
+                self, timeout: float | None = None
+            ) -> list[tuple[SelectorKey, int]]:
+                if timeout is None or clock._working:
+                    return super().select(timeout)
+                ready = super().select(0)
+                if not ready:
+                    clock._advance(timeout)
+                return ready
+
+        @final
+        class VirtualLoop(SelectorEventLoop):
+            @override
+            def time(self) -> float:
+                return clock._seconds
+
+        return VirtualLoop(AdvancingSelector())
 
     @contextmanager
     def real_work(self) -> Generator[None]:
-        self._time.working += 1
+        self._working += 1
         try:
             yield
         finally:
-            self._time.working -= 1
+            self._working -= 1
 
 
 _system_clock: Final = SystemClock()

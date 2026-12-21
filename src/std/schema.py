@@ -71,7 +71,7 @@ def _constrained(
             return {
                 **schema,
                 **{
-                    key: _combined_bound(key, schema.get(key), added)
+                    key: _combined_bound(key, schema.get(key), added=added)
                     for key, added in keys.items()
                 },
             }
@@ -84,7 +84,7 @@ def _constrained(
             return {"type": "invalid"}
 
 
-def _combined_bound(key: str, existing: object, added: object) -> object:
+def _combined_bound(key: str, existing: object, *, added: object) -> object:
     match key, existing, added:
         case (
             ("min_length" | "ge"),
@@ -119,55 +119,34 @@ def _counts_distinct(schema: CoreSchema, /) -> bool:
             return False
 
 
-def _length_schema(
-    length: Length, source: object, handler: SchemaHandler, /
-) -> CoreSchema:
-    schema = _target(source, handler)
-    if _counts_distinct(schema):
-        check = partial(
-            checked_set_length, least=length.least, most=length.most
-        )
-        return {
-            "type": "function-after",
-            "function": {"type": "no-info", "function": check},
-            "schema": schema,
-        }
-    return _constrained(
-        schema,
-        kinds=_LENGTHED,
-        keys=_bounds(
-            least=("min_length", length.least), most=("max_length", length.most)
-        ),
-    )
-
-
-def _range_schema(
-    bounds: Range, source: object, handler: SchemaHandler, /
-) -> CoreSchema:
-    return _constrained(
-        _target(source, handler),
-        kinds=_RANGED,
-        keys=_bounds(least=("ge", bounds.least), most=("le", bounds.most)),
-    )
-
-
-def _pattern_schema(
-    pattern: Pattern, source: object, handler: SchemaHandler, /
-) -> CoreSchema:
-    return _constrained(
-        _target(source, handler),
-        kinds=_PATTERNED,
-        keys={"pattern": pattern.regex},
-    )
-
-
 @final
 @record
 class Length:
     least: int = 0
     most: int | None = None
 
-    __get_pydantic_core_schema__ = _length_schema
+    def _core_schema(
+        self, source: object, handler: SchemaHandler, /
+    ) -> CoreSchema:
+        schema = _target(source, handler)
+        if _counts_distinct(schema):
+            check = partial(
+                checked_set_length, least=self.least, most=self.most
+            )
+            return {
+                "type": "function-after",
+                "function": {"type": "no-info", "function": check},
+                "schema": schema,
+            }
+        return _constrained(
+            schema,
+            kinds=_LENGTHED,
+            keys=_bounds(
+                least=("min_length", self.least), most=("max_length", self.most)
+            ),
+        )
+
+    __get_pydantic_core_schema__ = _core_schema
 
 
 @final
@@ -176,7 +155,16 @@ class Range:
     least: float | None = None
     most: float | None = None
 
-    __get_pydantic_core_schema__ = _range_schema
+    def _core_schema(
+        self, source: object, handler: SchemaHandler, /
+    ) -> CoreSchema:
+        return _constrained(
+            _target(source, handler),
+            kinds=_RANGED,
+            keys=_bounds(least=("ge", self.least), most=("le", self.most)),
+        )
+
+    __get_pydantic_core_schema__ = _core_schema
 
 
 @final
@@ -184,7 +172,16 @@ class Range:
 class Pattern:
     regex: str
 
-    __get_pydantic_core_schema__ = _pattern_schema
+    def _core_schema(
+        self, source: object, handler: SchemaHandler, /
+    ) -> CoreSchema:
+        return _constrained(
+            _target(source, handler),
+            kinds=_PATTERNED,
+            keys={"pattern": self.regex},
+        )
+
+    __get_pydantic_core_schema__ = _core_schema
 
 
 def _listed(name: str, /, *, names: Mapping[str, str]) -> str:
