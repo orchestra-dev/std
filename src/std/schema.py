@@ -3,7 +3,7 @@ from functools import partial
 from typing import Annotated, Final, Protocol, Self, TypeIs, final
 lazy from collections.abc import Callable
 
-from std._pydantic import configured
+from std._pydantic import checked_set_length, configured
 from std._representations import Representation
 from std.collections import CoreSchema, FrozenOrderedSet, SchemaHandler
 from std.record import record
@@ -45,10 +45,28 @@ def _is_schema(value: object) -> TypeIs[CoreSchema]:
     return isinstance(value, Mapping)
 
 
+def _target(source: object, handler: SchemaHandler, /) -> CoreSchema:
+    schema = handler(source)
+    if schema.get("type") != "definition-ref":
+        return schema
+    resolved = handler.resolve_ref_schema(schema)
+    return {key: value for key, value in resolved.items() if key != "ref"}
+
+
 def _constrained(
     schema: CoreSchema, /, *, kinds: Collection[str], keys: Mapping[str, object]
 ) -> CoreSchema:
     match schema:
+        case {"type": "str", "pattern": _} if "pattern" in keys:
+            return {"type": "chain", "steps": [schema, {"type": "str", **keys}]}
+        case {
+            "type": "chain",
+            "steps": [object() as first, object() as second],
+        } if _is_schema(second):
+            return {
+                **schema,
+                "steps": [first, _constrained(second, kinds=kinds, keys=keys)],
+            }
         case {"type": str() as kind} if kind in kinds:
             return {
                 **schema,
@@ -68,9 +86,17 @@ def _constrained(
 
 def _combined_bound(key: str, existing: object, added: object) -> object:
     match key, existing, added:
-        case "min_length", int() as lower, int() as bound:
+        case (
+            ("min_length" | "ge"),
+            (int() | float()) as lower,
+            (int() | float()) as bound,
+        ):
             return max(lower, bound)
-        case "max_length", int() as upper, int() as bound:
+        case (
+            ("max_length" | "le"),
+            (int() | float()) as upper,
+            (int() | float()) as bound,
+        ):
             return min(upper, bound)
         case _:
             return added
@@ -82,11 +108,32 @@ def _bounds(
     return {key: bound for key, bound in (least, most) if bound is not None}
 
 
+def _counts_distinct(schema: CoreSchema, /) -> bool:
+    match schema:
+        case {"type": "function-after", "function": check, "schema": inner} if (
+            _is_schema(check) and _is_schema(inner)
+        ):
+            normalizes = check.get("function") is FrozenOrderedSet
+            return normalizes or _counts_distinct(inner)
+        case _:
+            return False
+
+
 def _length_schema(
     length: Length, source: object, handler: SchemaHandler, /
 ) -> CoreSchema:
+    schema = _target(source, handler)
+    if _counts_distinct(schema):
+        check = partial(
+            checked_set_length, least=length.least, most=length.most
+        )
+        return {
+            "type": "function-after",
+            "function": {"type": "no-info", "function": check},
+            "schema": schema,
+        }
     return _constrained(
-        handler(source),
+        schema,
         kinds=_LENGTHED,
         keys=_bounds(
             least=("min_length", length.least), most=("max_length", length.most)
@@ -98,7 +145,7 @@ def _range_schema(
     bounds: Range, source: object, handler: SchemaHandler, /
 ) -> CoreSchema:
     return _constrained(
-        handler(source),
+        _target(source, handler),
         kinds=_RANGED,
         keys=_bounds(least=("ge", bounds.least), most=("le", bounds.most)),
     )
@@ -108,7 +155,9 @@ def _pattern_schema(
     pattern: Pattern, source: object, handler: SchemaHandler, /
 ) -> CoreSchema:
     return _constrained(
-        handler(source), kinds=_PATTERNED, keys={"pattern": pattern.regex}
+        _target(source, handler),
+        kinds=_PATTERNED,
+        keys={"pattern": pattern.regex},
     )
 
 

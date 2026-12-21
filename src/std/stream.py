@@ -453,7 +453,9 @@ def _collection[A](source: A | Collection[A]) -> TypeIs[Collection[A]]:
 
 
 def _single_input[A](source: A | Collection[A]) -> TypeGuard[A]:
-    return isinstance(source, (str, bytes, PathLike)) or is_dataclass(source)
+    return isinstance(source, (str, bytes, PathLike)) or (
+        is_dataclass(source) and not isinstance(source, type)
+    )
 
 
 def _raw_input[A](source: A | Collection[A]) -> Stream[A] | Effect[A]:
@@ -717,7 +719,6 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
         if _supplied(source):
             return self._applied(source.work)
         if _action(source):
-            require_body(source)
             return Pipeline(
                 _Composed[V, X, Y, E | F, R | S](
                     previous=source, following=self._apply
@@ -783,7 +784,8 @@ def each[T, U, F = Never, S = Never](
 def _action[V, X, F, S](
     source: _Input[X, F, S] | _Producing[V, X, F, S], /
 ) -> TypeIs[_Producing[V, X, F, S]]:
-    return callable(source)
+    require_body(source)
+    return callable(source) and not _single_input(source)
 
 
 type _Producer[V, X, F, S] = (
@@ -797,7 +799,7 @@ type _Producer[V, X, F, S] = (
 def _producer[V, X, F, S](
     source: _Input[X, F, S] | _Producer[V, X, F, S], /
 ) -> TypeIs[_Producer[V, X, F, S]]:
-    return callable(source) or isinstance(source, Pipeline)
+    return isinstance(source, Pipeline) or _action(source)
 
 
 @final
@@ -879,7 +881,6 @@ class PipelineWriter[
         /,
     ) -> object:
         if _producer(source):
-            require_body(source)
 
             def bind(
                 target: D,

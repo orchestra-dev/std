@@ -420,7 +420,17 @@ type TracerPort = Callable[[Span], Effect[None, Never]]
 
 
 @final
-class Tracer(Service[TracerPort]): ...
+class Tracer(Service[TracerPort]):
+    @staticmethod
+    async def export(exporter: TracerPort, span: Span) -> None:
+        try:
+            await finalized(exporter(span))
+        except Exception as crashed:
+            get_running_loop().call_exception_handler({
+                "message": "Span exporter failed",
+                "exception": crashed,
+                "span": span,
+            })
 
 
 @final
@@ -507,17 +517,6 @@ def _span_ending(ending: Exit[object, object]) -> SpanEnding:
             return ending
 
 
-async def _export_span(exporter: TracerPort, span: Span) -> None:
-    try:
-        await finalized(exporter(span))
-    except Exception as crashed:
-        get_running_loop().call_exception_handler({
-            "message": "Span exporter failed",
-            "exception": crashed,
-            "span": span,
-        })
-
-
 async def _traced[T, E](
     found: Effect[T, E, object],
     *,
@@ -530,11 +529,11 @@ async def _traced[T, E](
         with _open_span.set(opened):
             result = await found
     except BaseException as raised:
-        await _export_span(
+        await Tracer.export(
             exporter, opened.ended(_span_ending(_ending(raised)))
         )
         raise
-    await _export_span(exporter, opened.ended(_span_ending(result)))
+    await Tracer.export(exporter, opened.ended(_span_ending(result)))
     return result
 
 

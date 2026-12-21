@@ -1,6 +1,8 @@
 from asyncio import create_subprocess_exec
 from datetime import UTC, date, datetime, time
+from decimal import Decimal
 from math import inf
+from pathlib import Path
 from sys import executable
 from typing import (
     Annotated,
@@ -28,6 +30,7 @@ from std.codec import (
     Utf8,
     decode,
     encode,
+    toml,
     validated,
 )
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -291,6 +294,88 @@ def test_toml_keeps_infinity_and_dates() -> None:
     assert ("on = 2026-12-11" >> decode(Toml) > run) == Ok(
         FrozenOrderedDict.of({"on": date(2026, 12, 11)})
     )
+
+
+@final
+@record
+class Batch:
+    ids: frozenset[int]
+    day: str | date | None = None
+    labels: FrozenList[str] = FrozenList()
+
+
+@final
+@record
+class Manifest:
+    batch: toml.Text[Batch]
+
+
+@pytest.mark.parametrize(
+    ("field", "expected"),
+    [
+        ("", None),
+        ("day = 2026-12-20", date(2026, 12, 20)),
+        ('day = "2026-12-20"', "2026-12-20"),
+    ],
+)
+def test_toml_arrays_keep_their_field_type_beside_dates(
+    field: str, expected: date | str | None
+) -> None:
+    batch = Batch(ids=frozenset((1, 2)), day=expected)
+    for text in (f"ids = [1, 2, 1]\n{field}", f"{field}\nids = [1, 2, 1]"):
+        codec = Toml(Batch)
+        direct = codec.parse(text)
+        assert direct == (text >> decode(codec) > run) == Ok(batch)
+        assert (text >> decode(Toml) >> decode(Batch) > run) == direct
+        assert type(value(direct).labels) is FrozenList
+        wire = value(Json.render({"batch": text}))
+        assert Json(Manifest).parse(wire) == Ok(Manifest(batch=batch))
+
+
+def test_toml_can_read_an_array_of_dates_as_a_set() -> None:
+    text = 'days = [2026-12-20, "2026-12-21"]'
+    schema = Toml(dict[str, set[date]])
+    assert schema.parse(text) == Ok({
+        "days": {date(2026, 12, 20), date(2026, 12, 21)}
+    })
+
+
+def test_toml_wire_scalars_keep_their_conversions_beside_native_dates() -> None:
+    @final
+    @record
+    class Invoice:
+        file: Path
+        amount: Decimal
+        due: date | None = None
+
+    for extra, due in (("", None), ("\ndue = 2026-12-20", date(2026, 12, 20))):
+        text = f'file = "total"\namount = 2.5{extra}'
+        expected = Ok(
+            Invoice(file=Path("total"), amount=Decimal("2.5"), due=due)
+        )
+        assert Toml(Invoice).parse(text) == expected
+        assert (
+            Json(toml.Text[Invoice]).parse(value(Json.render(text))) == expected
+        )
+
+
+@pytest.mark.parametrize("item", ['"1"', "true", "1.0"])
+def test_toml_checks_each_item_before_removing_duplicates(item: str) -> None:
+    for extra in ("", "\nday = 2026-12-20"):
+        text = f"ids = [1, {item}]{extra}"
+        origin = "ids[1]: expected a valid integer"
+        failure = Toml(Batch).parse(text)
+        assert failure == (text >> decode(Toml(Batch)) > run)
+        assert message(failure).endswith(origin)
+        wire = value(Json.render({"batch": text}))
+        assert message(Json(Manifest).parse(wire)).endswith(f"batch.{origin}")
+
+
+def test_native_values_cannot_turn_into_wire_arrays_or_text() -> None:
+    for data in ({"ids": iter((1,))}, {"ids": [1], "day": b"today"}):
+        refusal = validated(data, Batch)
+        assert refusal == (Ok(data) >> decode(Batch) > run)
+        assert isinstance(refusal, Err)
 
 
 @pytest.mark.parametrize(
@@ -965,6 +1050,111 @@ def test_contradictory_lengths_admit_no_value() -> None:
 
     assert isinstance(('{"text":"a"}' >> decode(Json(Bounded)) > run), Err)
     assert isinstance(('{"text":"ab"}' >> decode(Json(Bounded)) > run), Err)
+
+
+type PairOfIds = Annotated[FrozenOrderedSet[int], Length(least=2, most=2)]
+
+
+@final
+@record
+class Selection:
+    ids: PairOfIds
+
+
+def test_length_counts_distinct_items_only_for_sets() -> None:
+    single = Json(Annotated[FrozenOrderedSet[int], Length(most=1)])
+    for text, expected in (("[]", ()), ("[1,1]", (1,))):
+        ids = value(single.parse(text))
+        assert tuple(ids) == expected
+        assert single.parse(value(single.render(ids))) == Ok(ids)
+        assert isinstance(Json(PairOfIds).parse(text), Err)
+    repeated = Json(Annotated[FrozenList[int], Length(least=2)])
+    assert repeated.parse("[1,1]") == Ok(FrozenList((1, 1)))
+
+
+def test_separate_length_bounds_both_count_distinct_items() -> None:
+    codec = Json(
+        Annotated[FrozenOrderedSet[int], Length(least=2), Length(most=2)]
+    )
+    assert isinstance(codec.parse("[1,1]"), Err)
+    ids = value(codec.parse("[2,1,2]"))
+    assert tuple(ids) == (2, 1)
+    assert codec.parse(value(codec.render(ids))) == Ok(ids)
+    assert isinstance(codec.parse("[1,2,3]"), Err)
+
+
+def test_set_length_preserves_item_diagnostics_and_first_seen_order() -> None:
+    codec = Json(Selection)
+    found = value(codec.parse('{"ids":[2,1,2]}'))
+    assert tuple(found.ids) == (2, 1)
+    assert codec.parse(value(codec.render(found))) == Ok(found)
+    assert validated({"ids": [2, 1, 2]}, Selection) == Ok(found)
+    assert Toml(Selection).parse("ids = [2,1,2]") == Ok(found)
+    for items in ([1, 1], [1, 2, 3]):
+        assert "ids:" in message(validated({"ids": items}, Selection))
+    assert "ids[1]:" in message(codec.parse('{"ids":[2,"bad"]}'))
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (Range(least=2, most=6), Range(least=0, most=4)),
+        (Range(least=0, most=4), Range(least=2, most=6)),
+    ],
+)
+def test_repeated_ranges_intersect(first: Range, second: Range) -> None:
+    bounded = Json(Annotated[int, first, second])
+    assert bounded.parse("2") == Ok(2)
+    assert bounded.parse("4") == Ok(4)
+    assert isinstance(bounded.parse("1"), Err)
+    assert isinstance(bounded.parse("5"), Err)
+
+
+def test_contradictory_ranges_admit_no_value() -> None:
+    bounded = Json(Annotated[float, Range(least=1.5), Range(most=1.25)])
+    assert isinstance(bounded.parse("1.5"), Err)
+    assert isinstance(bounded.parse("1.25"), Err)
+
+
+type StartingWithZ = Annotated[str, Pattern(regex="^z")]
+
+
+@final
+@record
+class Identifier:
+    name: Annotated[StartingWithZ, Pattern(regex="a$"), Length(most=3)]
+    prefix: StartingWithZ
+
+
+def test_pattern_on_an_alias_keeps_both_rules_local_to_the_field() -> None:
+    for name in ("a", "z", "zebra"):
+        data = {"name": name, "prefix": "z"}
+        assert "name:" in message(validated(data, Identifier))
+        assert "name:" in message(
+            Json(Identifier).parse(value(Json.render(data)))
+        )
+    accepted = {"name": "za", "prefix": "z"}
+    assert (
+        validated(accepted, Identifier)
+        == Json(Identifier).parse(value(Json.render(accepted)))
+        == Ok(Identifier(name="za", prefix="z"))
+    )
+
+
+@pytest.mark.parametrize(("first", "second"), [("^z", "a$"), ("a$", "^z")])
+def test_repeated_patterns_both_apply(first: str, second: str) -> None:
+    codec = Json(Annotated[str, Pattern(regex=first), Pattern(regex=second)])
+    assert isinstance(codec.parse('"a"'), Err)
+    assert isinstance(codec.parse('"z"'), Err)
+    assert codec.parse('"za"') == Ok("za")
+
+
+type DayName = Annotated[str, Pattern(regex="^2026"), Pattern(regex="01$")]
+
+
+def test_a_temporal_union_prefers_text_when_it_matches_every_pattern() -> None:
+    assert validated("2026-11-01", date | DayName) == Ok("2026-11-01")
+    assert validated("2026-11-02", date | DayName) == Ok(date(2026, 11, 2))
 
 
 def test_a_range_leaves_out_the_bound_it_does_not_set() -> None:

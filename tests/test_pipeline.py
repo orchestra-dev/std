@@ -1,4 +1,6 @@
+from asyncio import Queue
 from collections.abc import Iterator
+from dataclasses import field
 from importlib.resources import files
 from pathlib import Path
 from sys import executable
@@ -6,7 +8,7 @@ from typing import Final, assert_type, final
 
 from nodejs_wheel.executable import call_node
 
-from std.codec import Utf8, encode
+from std.codec import Json, Utf8, encode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import command_status
 from std.consumers import Empty, collect, maximum
@@ -226,6 +228,67 @@ def test_records_and_existing_sources() -> None:
     assert (work >> pipe) is work
     assert (Ok("7") >> pipe >> parse > run) == Ok(7)
     assert (Err("stop") >> pipe > run) == Err("stop")
+
+
+@final
+@record
+class Job:
+    name: str = field(kw_only=False)
+
+    def __call__(self, number: int) -> str:
+        return f"{self.name}-{number}"
+
+
+def test_a_callable_record_is_data_unless_made_a_step() -> None:
+    seen = Queue[Job]()
+
+    @step
+    def label(job: Job) -> str:
+        seen.put_nowait(job)
+        return job.name
+
+    job = Job(name="build")
+    direct = job >> label
+    _ = assert_type(direct, Effect[str])
+    assert type(direct) is Effect
+    assert seen.empty()
+    assert (direct > run) == (job >> pipe >> label > run) == Ok("build")
+    assert seen.get_nowait() is seen.get_nowait() is job
+    explicit = step(job) >> len
+    _ = assert_type(explicit, Pipeline[int, int])
+    assert (3 >> explicit > run) == Ok(7)
+
+
+def test_a_writer_accepts_a_callable_record_in_either_order(
+    tmp_path: Path,
+) -> None:
+    job = Job(name="build")
+    writer = write(Json(Job))
+    output = tmp_path / "job"
+    direct = job >> writer >> output
+    bound = job >> (writer >> output)
+    _ = assert_type(direct, Effect[None, OSError | Malformed])
+    _ = assert_type(bound, Effect[None, OSError | Malformed])
+    assert type(direct) is type(bound) is Effect
+    for plan in (direct, bound, job >> pipe >> writer >> output):
+        assert not output.exists()
+        assert (plan > run) == Ok(None)
+        assert (output >> read(Json(Job)) > run) == Ok(job)
+        output.unlink()
+
+
+def test_a_record_class_still_composes_as_a_constructor(tmp_path: Path) -> None:
+    def name(job: Job) -> str:
+        return job.name
+
+    label = Job >> step(name)
+    _ = assert_type(label, Pipeline[str, str])
+    assert ("build" >> label > run) == Ok("build")
+    save = Job >> write(Json(Job))
+    _ = assert_type(save, PipelineWriter[str, Path, OSError | Malformed])
+    target = tmp_path / "job"
+    assert ("check" >> save >> target > run) == Ok(None)
+    assert (target >> read(Json(Job)) > run) == Ok(Job(name="check"))
 
 
 @final
