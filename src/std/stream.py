@@ -401,6 +401,12 @@ def _settled_inputs[T](values: Iterable[T]) -> Iterator[Effect[T]]:
     return (settled(Ok(value)) for value in values)
 
 
+def _require_reusable(source: object, /) -> None:
+    if isinstance(source, (Iterator, AsyncIterator)):
+        message = "A one-shot iterator cannot start a pipeline. Create it inside a step or @stream."
+        raise TypeError(message)
+
+
 @overload
 def streamed[T, E = Never, R = Never](
     found: _Operand[T, E, R], /
@@ -422,6 +428,7 @@ def streamed[T, E, R](
         case Ok() | Err():
             return Stream(_reading(partial(iter, (settled(found),))))
         case _:
+            _require_reusable(found)
             return Stream(_reading(partial(_settled_inputs, found)))
 
 
@@ -455,6 +462,7 @@ def _single_input[A](source: A | Collection[A]) -> TypeGuard[A]:
 
 
 def _raw_input[A](source: A | Collection[A]) -> Stream[A] | Effect[A]:
+    _require_reusable(source)
     if _single_input(source):
         return settled(Ok(source))
     if _collection(source):
@@ -873,10 +881,12 @@ class PipelineWriter[
 
             return PipelineWriter(bind)
 
+        started = _started(source)
+
         def finish(
             target: D,
         ) -> Effect[B, E | F, R | S] | Stream[B, E | F, R | S]:
-            return _Supplied(work=_started(source)) >> self._bind(target)
+            return _Supplied(work=started) >> self._bind(target)
 
         return _Destination(finish=finish)
 
