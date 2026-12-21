@@ -1,5 +1,5 @@
 from contextvars import ContextVar
-from typing import Final, Never, TypeIs, final
+from typing import Final, TypeIs, final
 lazy from collections.abc import Awaitable, Iterator, Sequence
 
 from std._scope import Opened, within
@@ -8,56 +8,71 @@ from std.result import Err, Ok, Result
 
 
 @final
-class Binding[A]:
-    __slots__: Sequence[str] = ("_implementation", "_shape", "_tag")
+class Key[T]:
+    __slots__: Sequence[str] = ("shape", "tag")
 
-    def __init__(
-        self, *, tag: type, shape: type | None, implementation: A
-    ) -> None:
-        self._tag: Final[type] = tag
-        self._shape: Final[type | None] = shape
-        self._implementation: Final[A] = implementation
+    def __init__(self, *, tag: type, shape: type[T] | None = None) -> None:
+        self.tag: Final[type] = tag
+        self.shape: Final[type | None] = shape
 
     @property
-    def tag(self) -> type:
-        return self._tag
+    def identity(self) -> tuple[int, int]:
+        return id(self.tag), id(self.shape)
+
+    def found(self) -> T:
+        services = current.get()
+        match services.get(self.identity):
+            case _Binding() as found if _matches(found, self):
+                return found.implementation
+            case _:
+                raise LookupError(self.tag)
+
+    def requested(self) -> Ok[T]:
+        return Ok(self.found())
+
+
+@final
+class _Binding[T]:
+    __slots__: Sequence[str] = ("_implementation", "_key")
+
+    def __init__(self, key: Key[T], implementation: T) -> None:
+        self._key: Final[Key[object]] = key
+        self._implementation: Final[T] = implementation
 
     @property
-    def shape(self) -> type | None:
-        return self._shape
+    def identity(self) -> tuple[int, int]:
+        return self._key.identity
 
     @property
-    def implementation(self) -> A:
+    def implementation(self) -> T:
         return self._implementation
 
 
-type Services = FrozenOrderedDict[type, Binding[object]]
+def _matches[T](found: _Binding[object], key: Key[T]) -> TypeIs[_Binding[T]]:
+    return found.identity == key.identity
+
+
+type Services = FrozenOrderedDict[tuple[int, int], _Binding[object]]
 
 
 @final
 class Build[E]:
-    __slots__: Sequence[str] = ("_build", "_shape", "_tag")
+    __slots__: Sequence[str] = ("_build", "_key")
 
-    def __init__(
-        self,
-        *,
-        tag: type,
-        build: Awaitable[Result[object, E]],
-        shape: type | None = None,
+    def __init__[T](
+        self, *, key: Key[T], build: Awaitable[Result[T, E]]
     ) -> None:
-        self._tag: Final[type] = tag
+        self._key: Final[Key[object]] = key
         self._build: Final[Awaitable[Result[object, E]]] = build
-        self._shape: Final[type | None] = shape
 
     def tags(self) -> Iterator[type]:
-        yield self._tag
+        yield self._key.tag
 
     async def services(self, scope: Opened) -> Result[Services, E]:
         match await within(scope, found=self._build):
             case Ok(implementation):
-                return Ok(
-                    _serving(implementation, tag=self._tag, shape=self._shape)
-                )
+                binding = _Binding(self._key, implementation)
+                return Ok(FrozenOrderedDict.of({binding.identity: binding}))
             case failure:
                 return Err(failure.error)
 
@@ -66,28 +81,3 @@ empty: Final[Services] = FrozenOrderedDict()
 current: Final[ContextVar[Services]] = ContextVar(
     "_provided_services", default=empty
 )
-
-
-def _serves_capability[T](
-    found: Binding[object], *, tag: type, shape: type[T]
-) -> TypeIs[Binding[T]]:
-    return found.tag is tag and found.shape is shape
-
-
-def requested[T](tag: type, *, shape: type[T]) -> Result[T, Never]:
-    services = current.get()
-    match services.get(tag):
-        case Binding() as found if _serves_capability(
-            found, tag=tag, shape=shape
-        ):
-            return Ok(found.implementation)
-        case _:
-            raise LookupError(tag)
-
-
-def _serving(
-    implementation: object, *, tag: type, shape: type | None
-) -> Services:
-    return FrozenOrderedDict.of({
-        tag: Binding(tag=tag, shape=shape, implementation=implementation)
-    })

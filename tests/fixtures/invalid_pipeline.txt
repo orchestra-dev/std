@@ -10,12 +10,12 @@ from std.codec import Json, Toml, Utf8, decode, encode
 from std.collections import FrozenList
 from std.command import ToFile, command, command_lines, command_status, executed
 from std.consumers import collect, drain, find_where
-from std.effect import Effect, Random, variable
-from std.files import exclusive, file_size, locked, published, read, with_suffix, write
+from std.effect import Effect, Random, Service, variable
+from std.files import exclusive, file_lines, file_size, locked, published, read, with_suffix, write
 from std.result import Err, Ok, Result
 from std.runtime import run, run_async
 from std.schedule import Jittered, Linear, Schedule, Times, jitter, take
-from std.stream import each, file_lines, pipe, step, streamed
+from std.stream import each, pipe, step, streamed
 
 def parse(row: str) -> int:
     return int(row)
@@ -68,6 +68,21 @@ retail = capability(Retail, str)
 
 def invalid_capability(needs_wholesale: Effect[int, ValueError, Wholesale]) -> None:
     _ = retail["retail"](needs_wholesale) > run
+
+
+class Scale(Service[int]): ...
+
+
+def invalid_bindings() -> None:
+    count = capability(Scale, int)
+    other = capability(Retail, int)
+    wholesale = capability(Wholesale, str)
+    _ = count.provides(12)(Scale.need()) > run
+    _ = Scale.provides(12).provide(count >> abs) > run
+    _ = retail.provides("a")(other >> abs) > run
+    _ = retail.provides("a")(wholesale >> str.upper) > run
+    _ = retail.provides("a")(streamed(other >> abs)) ^ collect() > run
+    _ = count.provides(12)(streamed(Scale.need())) ^ collect() > run
 
 
 def invalid_step() -> None:

@@ -15,7 +15,7 @@ lazy from collections.abc import AsyncGenerator, Generator
 
 import pytest
 
-from std.capabilities import capability
+from std.capabilities import Capability, capability
 from std.collections import FrozenList
 from std.consumers import collect
 from std.effect import Effect, Scope, TimedOut, entered
@@ -54,7 +54,7 @@ def count_rows(connection: Connection) -> int:
 
 
 @step
-def summary(_: Path) -> Effect[int, Error, Database]:
+def summary(_: Path) -> Effect[int, Error, Capability[Connection, Database]]:
     return db >> count_rows
 
 
@@ -65,7 +65,7 @@ def contains(connection: Connection, *, item: int) -> bool:
 
 
 @step
-def exists(item: int) -> Effect[bool, Error, Database]:
+def exists(item: int) -> Effect[bool, Error, Capability[Connection, Database]]:
     return db >> partial(contains, item=item)
 
 

@@ -10,7 +10,6 @@ from contextlib import AbstractAsyncContextManager
 from contextvars import ContextVar
 from functools import partial, wraps
 from itertools import chain
-from operator import attrgetter
 from secrets import token_hex
 from time import time_ns
 from types import NotImplementedType
@@ -30,23 +29,19 @@ lazy from types import TracebackType
 from anyio import TaskCancelled, TaskHandle
 lazy from _typeshed import DataclassInstance
 
-import std.result
-from std import _bindings, _scope
+from std import _batch, _bindings, _scope
 from std._consume import Collect, FindWhere, Reflected
 from std._placement import placed_call
 from std._scope import (
     FailedError,
     Opened,
-    StartGate,
     before_deadline,
     check_cancellation,
     current_scope,
     finalized,
     no_attributes,
-    passed,
     ran,
     released_after,
-    task_group,
 )
 from std._steps import require_body
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
@@ -182,12 +177,12 @@ class Effect[T, E = Never, R = Never]:
     ) -> NotImplementedType | Effect[object, object, object]:
         match finish:
             case Collect():
-                items: Effect[FrozenList[T], E, R] = self >> _singleton
-                return Effect(_scope.scope_work(items))
+                reduced: Effect[object, E | F, R] = self >> _singleton
             case FindWhere():
-                return Effect(partial(finish.chosen, self))
+                reduced = Effect(partial(finish.chosen, self))
             case _:
                 return NotImplemented
+        return Effect(_scope.scope_work(reduced))
 
     @overload
     def __rshift__[U, F = Never, S = Never](
@@ -339,41 +334,22 @@ class _On[T, E, R, X]:
         return Effect(_Chain(self._work, caught))
 
 
-def _serves[A](
-    found: _bindings.Binding[object], *, tag: type[Service[A]]
-) -> TypeIs[_bindings.Binding[A]]:
-    return found.tag is tag and found.shape is None
-
-
-def _found[A](tag: type[Service[A]]) -> A:
-    services = _bindings.current.get()
-    match services.get(tag):
-        case _bindings.Binding() as found if _serves(found, tag=tag):
-            return found.implementation
-        case _:
-            raise LookupError(tag)
-
-
-def _needed[A](tag: type[Service[A]]) -> Result[A, Never]:
-    return Ok(_found(tag))
-
-
 class Service[S](Protocol):
     @classmethod
     def need(cls) -> Effect[S, Never, Self]:
-        return Effect(partial(_needed, cls))
+        return Effect(_bindings.Key[S](tag=cls).requested)
 
     @classmethod
     def provides(cls, implementation: S) -> Provides[Self]:
-        return Provides(
-            _bindings.Build(tag=cls, build=settled(Ok(implementation)))
-        )
+        return cls.built_by(settled(Ok(implementation)))
 
     @classmethod
     def built_by[E, Rest = Never](
         cls, build: Effect[S, E, Scope | Rest]
     ) -> Provides[Self, E, Rest]:
-        return Provides(_bindings.Build(tag=cls, build=build))
+        return Provides(
+            _bindings.Build(key=_bindings.Key[S](tag=cls), build=build)
+        )
 
 
 class ClockPort(Protocol):
@@ -548,7 +524,7 @@ async def _traced[T, E](
     name: str,
     attributes: OrderedMapping[str, Attribute],
 ) -> Result[T, E]:
-    exporter = _found(Tracer)
+    exporter = _bindings.Key[TracerPort](tag=Tracer).found()
     opened = _Open(name=name, parent=_open_span.get(), attributes=attributes)
     try:
         with _open_span.set(opened):
@@ -974,85 +950,6 @@ async def _awaited[T, X: BaseException](
         return Err(error)
 
 
-def _failed[T, E](found: Result[T, E]) -> TypeIs[Err[E, T]]:
-    return isinstance(found, Err)
-
-
-def _kept_on(_: Result[object, object]) -> bool:
-    return False
-
-
-@final
-@record
-class _Done[T, E]:
-    index: int
-    result: Result[T, E]
-
-
-async def _batch[T, E](
-    found: Sequence[Effect[T, E, object] | Result[T, E]],
-    *,
-    at_once: int | None,
-    spaced: float,
-    stops: Callable[[Result[T, E]], bool],
-) -> Sequence[_Done[T, E]]:
-    queued = enumerate(found)
-    gate = StartGate(spaced)
-    completed = list[_Done[T, E]]()
-    async with task_group() as group:
-
-        async def work() -> None:
-            for index, item in queued:
-                await passed(gate)
-                result = await item
-                if group.cancel_scope.cancel_called:
-                    return
-                completed.append(_Done(index=index, result=result))
-                if stops(result):
-                    group.cancel_scope.cancel()
-                    return
-
-        for _ in range(
-            min(at_once, len(found)) if at_once is not None else len(found)
-        ):
-            _ = group.start_soon(work)
-    if len(completed) < len(found) and not any(
-        stops(done.result) for done in completed
-    ):
-        raise CancelledError
-    return completed
-
-
-def _bounded(at_once: int | None) -> int | None:
-    if at_once is not None and at_once < 1:
-        raise ValueError(at_once)
-    return at_once
-
-
-async def _finished_together[T, E](
-    found: Sequence[Effect[T, E, object] | Result[T, E]],
-    *,
-    at_once: int | None,
-    spaced: float,
-    stops: Callable[[Result[T, E]], bool],
-) -> Iterator[Result[T, E]]:
-    completed = await _batch(found, at_once=at_once, spaced=spaced, stops=stops)
-    return (done.result for done in sorted(completed, key=attrgetter("index")))
-
-
-async def _collected[T, E](
-    found: Sequence[Effect[T, E, object] | Result[T, E]],
-    *,
-    at_once: int | None,
-    spaced: float,
-) -> Result[FrozenList[T], E]:
-    return std.result.collected(
-        await _finished_together(
-            found, at_once=at_once, spaced=spaced, stops=_failed
-        )
-    )
-
-
 def collected[T, E, R = Never](
     found: Iterable[Effect[T, E, R] | Result[T, E]],
     /,
@@ -1062,25 +959,10 @@ def collected[T, E, R = Never](
 ) -> Effect[FrozenList[T], E, R]:
     return Effect(
         partial(
-            _collected,
+            _batch.collected,
             FrozenList(found),
-            at_once=_bounded(at_once),
+            at_once=_batch.bounded(at_once),
             spaced=spaced,
-        )
-    )
-
-
-async def _partitioned[T, E](
-    found: Sequence[Effect[T, E, object] | Result[T, E]],
-    *,
-    at_once: int | None,
-    spaced: float,
-) -> Result[Partition[T, E], Never]:
-    return Ok(
-        std.result.partitioned(
-            await _finished_together(
-                found, at_once=at_once, spaced=spaced, stops=_kept_on
-            )
         )
     )
 
@@ -1094,9 +976,9 @@ def partitioned[T, E, R = Never](
 ) -> Effect[Partition[T, E], Never, R]:
     return Effect(
         partial(
-            _partitioned,
+            _batch.partitioned,
             FrozenList(found),
-            at_once=_bounded(at_once),
+            at_once=_batch.bounded(at_once),
             spaced=spaced,
         )
     )

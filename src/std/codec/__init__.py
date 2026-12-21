@@ -117,12 +117,14 @@ class _Format[V]:
 @final
 class _Utf8:
     @staticmethod
-    def parse(data: bytes, /) -> Result[str, Malformed]:
+    def parse(data: bytes, /, *, offset: int = 0) -> Result[str, Malformed]:
         try:
             return Ok(data.decode("utf-8"))
         except UnicodeDecodeError as error:
             return Err(
-                Malformed(message=f"Invalid UTF-8 at byte {error.start}")
+                Malformed(
+                    message=f"Invalid UTF-8 at byte {offset + error.start}"
+                )
             )
 
     @staticmethod
@@ -139,7 +141,7 @@ Protobuf: Final = protobuf.Protobuf
 Json: Final = _Format[JsonValue](syntax=JSON)
 Toml: Final = _Format[TomlTable](syntax=TOML)
 Yaml: Final = _Yaml()
-Utf8: Final[Codec[bytes, str]] = _Utf8()
+Utf8: Final = _Utf8()
 
 
 def _is_decoder[Wire, T](

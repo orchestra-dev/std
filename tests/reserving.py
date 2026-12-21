@@ -55,15 +55,24 @@ def check(count: int) -> Effect[Finished, CommandFailed | OSError, Environment]:
     return command(args, group=True)
 
 
+@final
+@record
+class Capacity:
+    first: str
+    second: str
+    after: int
+
+
 @do
 def successive_checks() -> Steps[
-    tuple[str, str], CommandFailed | OSError, Environment
+    Capacity, CommandFailed | OSError, Environment | Scope
 ]:
     reserve = jobs.built_by(reserved_cores(at_most=12, wait=True))
     work = reserve(jobs >> check)
     first = yield from work
     second = yield from work
-    return first.stdout, second.stdout
+    available = yield from reserved_cores()
+    return Capacity(first=first.stdout, second=second.stdout, after=available)
 
 
 @effect

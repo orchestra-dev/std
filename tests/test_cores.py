@@ -12,7 +12,7 @@ from std.command import command
 from std.effect import TimedOut
 from std.result import Defect, Ok
 from std.runtime import reserved_cores, run
-from tests.reserving import AllHeld
+from tests.reserving import AllHeld, Capacity
 
 ROOT: Final = Path(__file__).parent.parent
 
@@ -54,7 +54,7 @@ def test_each_check_holds_its_slots_only_until_the_command_ends(
     tmp_path: Path,
 ) -> None:
     assert reported("checks", temporary=tmp_path) == repr(
-        Ok(("12 4\n", "12 4\n"))
+        Ok(Capacity(first="12 4\n", second="12 4\n", after=16))
     )
 
 
