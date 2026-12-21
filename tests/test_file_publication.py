@@ -24,6 +24,7 @@ from std.effect import (
 )
 from std.files import (
     Held,
+    ensured_directory,
     exclusive,
     file_size,
     locked,
@@ -102,6 +103,38 @@ def test_polling_stops_at_a_malformed_read(tmp_path: Path) -> None:
     assert run(export, clock=clock).failing_as(type) == Err(Malformed)
     assert clock.now() == start
     assert not target.exists()
+
+
+@step
+@do
+def prepare_parent(target: Path) -> Steps[Path, OSError]:
+    yield from (target.parent >> ensured_directory)
+    return target
+
+
+def test_prepare_parent_before_locking_and_replacing_a_cache(
+    tmp_path: Path,
+) -> None:
+    def replace(target: Path) -> Effect[None, OSError]:
+        return b"new" >> write(bytes, mode="replace") >> target
+
+    guard = with_suffix(".lock") >> exclusive(wait=False)
+    publish = prepare_parent >> locked[guard](replace)
+    _ = assert_type(publish, Pipeline[Path, None, Held | OSError])
+    target = tmp_path / "cache" / "timings" / "checks.txt"
+    lock = target.with_suffix(".lock")
+    work = target >> publish
+    assert not target.parent.exists()
+    assert (replace(target) > run).failing_as(type) == Err(FileNotFoundError)
+    assert (target >> guard > run).failing_as(type) == Err(FileNotFoundError)
+    assert (work > run) == Ok(None)
+    assert target.read_bytes() == b"new"
+
+    _ = target.write_bytes(b"old")
+    assert (locked[lock >> exclusive()](work) > run) == Err(Held(path=lock))
+    assert target.read_bytes() == b"old"
+    assert (work > run) == Ok(None)
+    assert target.read_bytes() == b"new"
 
 
 def test_readback_uses_the_destination(tmp_path: Path) -> None:
