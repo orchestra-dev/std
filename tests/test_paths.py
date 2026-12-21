@@ -1,4 +1,5 @@
 from errno import ELOOP
+from functools import partial
 from os import geteuid, stat_result
 from pathlib import Path
 from stat import S_IMODE, S_ISLNK, S_ISREG
@@ -7,6 +8,7 @@ from typing import assert_type
 
 import pytest
 
+from std import blocking
 from std.collections import FrozenList
 from std.command import Exited, executed
 from std.consumers import collect
@@ -123,12 +125,43 @@ def test_resolution_preserves_lookup_failures(tmp_path: Path) -> None:
     assert blocked.failing_as(type) == Err(NotADirectoryError)
 
 
+@pytest.mark.skipif(
+    geteuid() == 0, reason="root can search directories without execute access"
+)
+def test_resolution_reports_an_inaccessible_parent(tmp_path: Path) -> None:
+    parent = tmp_path / "private"
+    parent.mkdir(mode=0o700)
+    parent.chmod(0o600)
+    try:
+        result = parent / "missing" >> resolved_path > run
+        assert result.failing_as(type) == Err(PermissionError)
+    finally:
+        parent.chmod(0o700)
+
+
+def test_strict_resolution_requires_the_symlink_target(tmp_path: Path) -> None:
+    target = tmp_path / "output"
+    path = tmp_path / "alias"
+    path.symlink_to(target)
+    output = path >> resolved_path
+    required = blocking.call(
+        partial(path.resolve, strict=True), catching=OSError
+    )
+    _ = assert_type(required, Effect[Path, OSError])
+    assert (output > run) == Ok(target)
+    assert (required > run).failing_as(type) == Err(FileNotFoundError)
+    target.touch()
+    assert (output > run) == (required > run) == Ok(target)
+
+
 def test_resolving_dependencies_preserves_input_order(tmp_path: Path) -> None:
     file = tmp_path / "file"
     alias = tmp_path / "alias"
     alias.symlink_to(file)
     pending = tmp_path / "missing"
-    places = (pending, alias) >> resolved_path ^ collect()
+    dependencies = FrozenList((pending, alias))
+    places = dependencies >> resolved_path ^ collect()
+    _ = assert_type(places, Effect[FrozenList[Path], OSError])
     assert (places > run) == Ok(FrozenList((pending, file)))
     contents = alias >> resolved_path >> read(bytes)
     assert (b"ready" >> write(bytes) >> file > run) == Ok(None)
