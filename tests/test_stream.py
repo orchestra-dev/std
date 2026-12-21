@@ -30,10 +30,12 @@ from std.effect import (
     entered,
     settled,
 )
+from std.files import file_lines
 from std.record import error, record, stateful
 from std.result import Defect, Err, Ok, Result
 from std.runtime import TestClock, run
-from std.stream import Stream, each, file_lines, step, stream, streamed
+from std.schema import Malformed
+from std.stream import Stream, each, step, stream, streamed
 
 
 def stream_scope[T, E, Rest = Never](
@@ -983,7 +985,7 @@ def test_traced_ends_cancelled_when_its_consumer_is_cancelled() -> None:
 
 type ScopedHalf = Stream[int, str | Cancelled]
 
-type FileLines = Stream[str, OSError]
+type FileLines = Stream[str, OSError | Malformed]
 
 
 def test_file_lines_joins_lines_that_span_blocks(tmp_path: Path) -> None:
@@ -994,6 +996,66 @@ def test_file_lines_joins_lines_that_span_blocks(tmp_path: Path) -> None:
     assert run(flow ^ collect()) == Ok(
         FrozenList(("first line", "", "second", "last"))
     )
+
+
+@pytest.mark.parametrize("block_size", [1, 2, 3, 8, 64])
+def test_file_lines_preserves_utf8_and_universal_newlines(
+    tmp_path: Path, block_size: int
+) -> None:
+    path = tmp_path / "lines"
+    _ = path.write_bytes("å\r\n日\r\r\n🌍\nlast".encode())
+    assert run(file_lines(path, block_size=block_size) ^ collect()) == Ok(
+        FrozenList(("å", "日", "", "🌍", "last"))
+    )
+
+
+@pytest.mark.parametrize("bad", [b"\xff\n", b"\xc3"])
+def test_file_lines_reports_the_absolute_byte_once(
+    tmp_path: Path, bad: bytes
+) -> None:
+    path = tmp_path / "malformed"
+    prefix = b"1\n" * 5000 + "å".encode()
+    _ = path.write_bytes(prefix + bad)
+    expected = Err(Malformed(message=f"{path}: Invalid UTF-8 at byte 10002"))
+    assert run(file_lines(path, block_size=4096) ^ drain()) == expected
+    assert not run(_held(path)).value
+
+
+@pytest.mark.parametrize("block_size", [1, 5, 64])
+def test_file_lines_recovers_after_the_valid_prefix(
+    tmp_path: Path, block_size: int
+) -> None:
+    path = tmp_path / "malformed"
+    _ = path.write_bytes(b"good\r\n\xc3\xa5\xff")
+    lines = file_lines(path, block_size=block_size)
+    assert run(lines.taken(1) ^ collect()) == Ok(FrozenList(("good",)))
+    recovered = lines.on(Malformed) | Ok("bad")
+    _ = assert_type(recovered, Stream[str, OSError])
+    assert run(recovered ^ collect()) == Ok(FrozenList(("good", "bad")))
+    assert run(lines ^ collect()) == Err(
+        Malformed(message=f"{path}: Invalid UTF-8 at byte 8")
+    )
+    assert not run(_held(path)).value
+
+
+def test_file_lines_closes_the_descriptor_on_cancellation(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "waiting"
+    _ = path.write_bytes(b"first\nsecond")
+    observed = Queue[bool]()
+
+    @effect
+    async def wait(_: str) -> Result[str, Never]:
+        observed.put_nowait(_held_open(path))
+        return await sleep(10, Ok("late"))
+
+    work = file_lines(path) >> wait ^ collect()
+    assert run(work.limited(seconds=1), clock=TestClock()) == Err(
+        TimedOut(seconds=1)
+    )
+    assert observed.get_nowait()
+    assert not run(_held(path)).value
 
 
 def test_file_lines_of_an_empty_file_is_empty(tmp_path: Path) -> None:

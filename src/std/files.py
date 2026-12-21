@@ -18,19 +18,34 @@ from typing import (
     overload,
     override,
 )
-lazy from collections.abc import Callable, Mapping
+lazy from collections.abc import (
+    AsyncGenerator,
+    Callable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 lazy from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, flock
+lazy from io import BufferedReader
 
 from std import _file_publication, _scope, _subscription, blocking
 from std._steps import NeedsBody, require_step
 from std.capabilities import Capability, Derived, Provider, capability, retry
 from std.codec import Codec, Utf8
-from std.effect import Effect, Ending, Environment, Scope, Steps, do
+from std.effect import Effect, Ending, Environment, Scope, Steps, do, entered
 from std.record import record, stateful
 from std.result import Err, Ok, Result
 from std.schedule import Spaced
 from std.schema import Malformed
-from std.stream import Pipeline, PipelineWriter, pipe, step
+from std.stream import (
+    Pipeline,
+    PipelineWriter,
+    Stream,
+    pipe,
+    step,
+    stream,
+    streamed,
+)
 
 
 @final
@@ -403,6 +418,74 @@ def _converted[A, T](
     convert: Callable[[A], Result[T, Malformed]],
 ) -> Result[T, Malformed]:
     return convert(data).failing_as(partial(Malformed.at, origin=str(path)))
+
+
+_block_size: Final = 1 << 16
+
+
+@final
+class _FileLines:
+    __slots__: Sequence[str] = ("_after_cr", "_offset", "_path", "_pending")
+
+    def __init__(self, path: Path) -> None:
+        self._path: Final = path
+        self._pending: Final = bytearray()
+        self._offset: int = 0
+        self._after_cr: bool = False
+
+    def _decoded(self) -> Result[str, Malformed]:
+        data = bytes(self._pending)
+        self._pending.clear()
+        start = self._offset
+        self._offset += len(data)
+        return _converted(
+            data.removesuffix(b"\n").removesuffix(b"\r"),
+            path=self._path,
+            convert=partial(Utf8.parse, offset=start),
+        )
+
+    def feed(self, block: bytes) -> Iterator[Result[str, Malformed]]:
+        skip = self._after_cr and block.startswith(b"\n")
+        self._after_cr = block.endswith(b"\r")
+        self._offset += int(skip)
+        for part in block[int(skip) :].splitlines(keepends=True):
+            self._pending.extend(part)
+            if part.endswith((b"\n", b"\r")):
+                yield self._decoded()
+
+    def finish(self) -> Iterator[Result[str, Malformed]]:
+        if self._pending:
+            yield self._decoded()
+
+
+@stream
+async def _lines(
+    file: BufferedReader, *, path: Path, block_size: int
+) -> AsyncGenerator[Result[str, OSError | Malformed]]:
+    read_block = blocking.call(
+        partial(file.read1, block_size), catching=OSError
+    )
+    lines = _FileLines(path)
+    while isinstance(block := await read_block, Ok) and block.value:
+        for line in lines.feed(block.value):
+            yield line
+    if isinstance(block, Err):
+        yield Err(block.error)
+        return
+    for last in lines.finish():
+        yield last
+
+
+def file_lines(
+    path: Path, /, *, block_size: int = _block_size
+) -> Stream[str, OSError | Malformed]:
+    def opened() -> BufferedReader:
+        return path.open("rb")
+
+    file = entered(opened, catching=OSError)
+    size = block_size if block_size > 0 else _block_size
+    lines = streamed(file) >> partial(_lines, path=path, block_size=size)
+    return Stream(_subscription.in_scope(lines.subscribed))
 
 
 def _reader[T](

@@ -9,9 +9,6 @@ from contextlib import (
 )
 from dataclasses import is_dataclass
 from functools import partial, wraps
-from itertools import repeat
-from operator import not_
-from pathlib import Path
 from types import NotImplementedType
 from typing import (
     Final,
@@ -34,7 +31,6 @@ lazy from collections.abc import (
     Mapping,
     Sequence,
 )
-lazy from io import TextIOWrapper
 lazy from os import PathLike
 
 lazy from _typeshed import DataclassInstance
@@ -43,7 +39,7 @@ lazy from anyio.streams.memory import (
     MemoryObjectSendStream,
 )
 
-from std import _batch, _subscription, blocking
+from std import _batch, _subscription
 from std._consume import (
     Collect,
     FindWhere,
@@ -66,7 +62,6 @@ from std.effect import (
     Effect,
     TimedOut,
     Tracer,
-    entered,
     settled,
 )
 from std.record import record, stateful
@@ -83,8 +78,6 @@ type _Each[A, X, U, F] = Callable[
 ]
 
 type _Reads[T, E, R] = Callable[[], Iterator[Effect[T, E, R]]]
-
-_block_size: Final = 1 << 16
 
 
 @final
@@ -1109,26 +1102,3 @@ async def _union[T, E](
                     yield items
                 finally:
                     group.cancel()
-
-
-def _blocks(
-    file: TextIOWrapper, *, block_size: int
-) -> Stream[Sequence[str], OSError]:
-    read = blocking.call(partial(file.readlines, block_size), catching=OSError)
-
-    def reads() -> Iterator[Effect[Sequence[str], OSError]]:
-        return repeat(read)
-
-    return Stream(_reading(reads)).until(not_)
-
-
-def _unterminated(block: Sequence[str]) -> Stream[str]:
-    return streamed(FrozenList(line.removesuffix("\n") for line in block))
-
-
-def file_lines(
-    path: Path, /, *, block_size: int = _block_size
-) -> Stream[str, OSError]:
-    opened = entered(partial(path.open, encoding="utf-8"), catching=OSError)
-    blocks = streamed(opened) >> partial(_blocks, block_size=block_size)
-    return Stream(_subscription.in_scope(blocks.subscribed)) >> _unterminated

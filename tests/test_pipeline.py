@@ -11,7 +11,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import command_status
 from std.consumers import Empty, collect, maximum
 from std.effect import Effect, Environment, Unset, settled, variable
-from std.files import read, temp_directory, write
+from std.files import file_lines, read, temp_directory, write
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import run
@@ -21,7 +21,6 @@ from std.stream import (
     PipelineWriter,
     Stream,
     each,
-    file_lines,
     pipe,
     step,
     streamed,
@@ -303,7 +302,7 @@ def test_existing_stream(tmp_path: Path) -> None:
     assert result == Ok(7)
 
 
-def test_named_file_pipeline_parses_each_line_and_retains_both_errors(
+def test_named_file_pipeline_parses_each_line_and_retains_errors(
     tmp_path: Path,
 ) -> None:
     first, second = tmp_path / "a", tmp_path / "b"
@@ -312,9 +311,9 @@ def test_named_file_pipeline_parses_each_line_and_retains_both_errors(
     inline = paths >> file_lines >> parse
     grouped = paths >> numbers
     wrapped = paths >> (step(file_lines) >> parse)
-    _ = assert_type(inline, Stream[int, OSError | ValueError])
-    _ = assert_type(grouped, Stream[int, OSError | ValueError])
-    _ = assert_type(wrapped, Stream[int, OSError | ValueError])
+    _ = assert_type(inline, Stream[int, OSError | Malformed | ValueError])
+    _ = assert_type(grouped, Stream[int, OSError | Malformed | ValueError])
+    _ = assert_type(wrapped, Stream[int, OSError | Malformed | ValueError])
     _ = first.write_text("4\n7\n")
     _ = second.write_text("2\n")
     for work in (inline, grouped, wrapped):
