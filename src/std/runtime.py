@@ -1,10 +1,12 @@
 from asyncio import (
     AbstractEventLoop,
+    CancelledError,
     EventLoop,
     SelectorEventLoop,
     get_running_loop,
 )
 from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from os import environ
@@ -16,7 +18,7 @@ lazy from collections.abc import Generator, Mapping, Sequence
 from std import _subscription, _workers
 from std._cores import held_slots
 from std._placement import in_worker
-from std._scope import clock_work, ran, run_with_clock
+from std._scope import clock_work, run_with_clock, task_group
 from std.collections import FrozenOrderedDict
 from std.effect import Clock, Effect, Environment, Random, RandomPort, Scope
 from std.record import error
@@ -31,9 +33,9 @@ class NestedRunError(Exception):
     @override
     def __str__(self) -> str:
         return (
-            "run was called while an event loop is already running. run"
-            " belongs at the program's edge: return the effect and let the"
-            " outer run await it."
+            "An event loop is already running. Inside the outer run, await"
+            " the effect directly. Use run_async only at an external host's"
+            " entry point."
         )
 
 
@@ -128,11 +130,10 @@ class TestClock(Timekeeper):
 
 _system_clock: Final = SystemClock()
 _system_random: Final = SystemRandom()
+_active: Final = ContextVar("std_runtime_active", default=False)
 
 
-def _refuse_nested_run() -> None:
-    if in_worker.get():
-        raise NestedRunError
+def _require_idle_loop() -> None:
     try:
         _ = get_running_loop()
     except RuntimeError:
@@ -155,9 +156,30 @@ class _ExpectedEffectError(TypeError):
         return "run requires an Effect. Consume a Stream with ^ first."
 
 
-def _require_effect(found: object) -> None:
+def _check_entry(found: object, *, core_limit: int | None) -> None:
     if not isinstance(found, Effect):
         raise _ExpectedEffectError
+    _refuse_below_one(core_limit)
+    if in_worker.get() or _active.get():
+        raise NestedRunError
+
+
+async def _execute[T, E](
+    found: Effect[T, E, _RuntimeServices],
+    *,
+    clock: Timekeeper,
+    random: RandomPort,
+    environment: Mapping[str, str],
+    core_limit: int | None,
+) -> Result[T, E]:
+    services = (
+        Clock.provides(clock)
+        & Random.provides(random)
+        & Environment.provides(environment)
+    )
+    work = services.provide(_subscription.effect_scope(found))
+    with _active.set(True):
+        return await _workers.ran_on_cores(work, limit=core_limit)
 
 
 @final
@@ -193,27 +215,85 @@ class _Run:
         environment: Mapping[str, str] = environ,
         core_limit: int | None = None,
     ) -> Result[T, E]:
-        _require_effect(found)
-        _refuse_below_one(core_limit)
-        _refuse_nested_run()
-        services = (
-            Clock.provides(clock)
-            & Random.provides(random)
-            & Environment.provides(environment)
-        )
-        work = _workers.ran_on_cores(
-            services.provide(_subscription.effect_scope(found)),
-            limit=core_limit,
+        _check_entry(found, core_limit=core_limit)
+        _require_idle_loop()
+        work = partial(
+            _execute,
+            found,
+            clock=clock,
+            random=random,
+            environment=environment,
+            core_limit=core_limit,
         )
         with clock_work.set(
             clock.real_work if isinstance(clock, TestClock) else nullcontext
         ):
-            return run_with_clock(partial(ran, work), loop=clock.loop)
+            return run_with_clock(work, loop=clock.loop)
 
     __lt__ = __call__
 
 
 run: Final = _Run()
+
+
+@final
+class _RunAsync:
+    __slots__: Sequence[str] = ("_core_limit", "_environment", "_random")
+
+    def __init__(
+        self,
+        *,
+        random: RandomPort = _system_random,
+        environment: Mapping[str, str] = environ,
+        core_limit: int | None = None,
+    ) -> None:
+        self._random: Final = random
+        self._environment: Final = environment
+        self._core_limit: Final = core_limit
+
+    def __call__(
+        self,
+        *,
+        random: RandomPort = _system_random,
+        environment: Mapping[str, str] = environ,
+        core_limit: int | None = None,
+    ) -> _RunAsync:
+        return _RunAsync(
+            random=random, environment=environment, core_limit=core_limit
+        )
+
+    @overload
+    async def _run[T](
+        self, found: Effect[T, Never, _RuntimeServices], /
+    ) -> Ok[T]: ...
+
+    @overload
+    async def _run[T, E](
+        self, found: Effect[T, E, _RuntimeServices], /
+    ) -> Result[T, E]: ...
+
+    async def _run[T, E](
+        self, found: Effect[T, E, _RuntimeServices], /
+    ) -> Result[T, E]:
+        _check_entry(found, core_limit=self._core_limit)
+        work = partial(
+            _execute,
+            found,
+            clock=_system_clock,
+            random=self._random,
+            environment=self._environment,
+            core_limit=self._core_limit,
+        )
+        async with task_group() as group:
+            pending = group.start_soon(work)
+        if pending.status is pending.Status.CANCELLED:
+            raise CancelledError
+        return pending.return_value
+
+    __lt__ = _run
+
+
+run_async: Final = _RunAsync()
 
 
 def reserved_cores(

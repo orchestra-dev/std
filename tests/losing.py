@@ -7,6 +7,7 @@ from typing import Final, Never, TypeForm, final
 from std import _subscription
 from std.codec import Json, encode
 from std.collections import FrozenList, FrozenOrderedDict
+from std.consumers import NoMatch
 from std.effect import (
     Effect,
     Exit,
@@ -17,7 +18,7 @@ from std.effect import (
     settled,
 )
 from std.record import record
-from std.result import Defect, Ok
+from std.result import Defect, Ok, raised
 from std.runtime import RemoteStepError, run
 from std.stream import each
 from tests import lost_steps
@@ -47,8 +48,8 @@ from tests.lost_steps import (
     unencodable,
     unprintable,
 )
-from tests.moved_steps import Place, where, worker_pid
-from tests.placing import WARMING, held_worker, moved, warmed
+from tests.moved_steps import Place, where
+from tests.placing import held_worker, warmed, worker_placement, worker_process
 lazy from tests.parent_only_steps import work
 
 CORE_LIMIT: Final = 2
@@ -137,7 +138,7 @@ def generated_report(folder: Path) -> str:
     flow = warmed(
         generated_observations(expected, journal=moved_journal), main=main
     )
-    moved = run(flow, core_limit=CORE_LIMIT).value
+    moved = raised(run(flow, core_limit=CORE_LIMIT))
     report = GeneratedReport(
         expected=expected,
         local=local,
@@ -154,24 +155,22 @@ def call(number: int, *, journal: Path) -> Call:
 
 
 @do
-def cancelled_after_start(call: Call) -> Steps[int, Never, Scope]:
+def cancelled_after_start(call: Call) -> Steps[int, NoMatch, Scope]:
     worker = yield from held_worker(call)
     yield from worker.interrupted()
     return -1
 
 
 @do
-def lost[T](
-    lost_call: Effect[T, Never],
+def lost[T, E](
+    lost_call: Effect[T, E],
     *,
     first: Effect[object, Never],
     given: Call,
-) -> Steps[Lost, Never]:
+) -> Steps[Lost, NoMatch]:
     _ = yield from first
-    ended: Exit[T, Never] = yield from lost_call.exited()
-    later = yield from (settled(Ok(given.main)) >> where).repeated(
-        WARMING, until=moved
-    )
+    ended = yield from lost_call.exited()
+    later = yield from given.main >> worker_placement
     return Lost(ended=repr(ended), journal=journal_entries(given), later=later)
 
 
@@ -183,7 +182,7 @@ def stepped[T](step: Callable[[Call], T], *, folder: Path) -> Lost:
         first=settled(Ok(first)) >> step,
         given=first,
     )
-    return run(warmed(flow, main=first.main), core_limit=CORE_LIMIT).value
+    return raised(run(warmed(flow, main=first.main), core_limit=CORE_LIMIT))
 
 
 def cancelled(folder: Path) -> tuple[Lost, bool]:
@@ -194,7 +193,7 @@ def cancelled(folder: Path) -> tuple[Lost, bool]:
         first=settled(Ok(first)) >> held,
         given=first,
     )
-    result = run(warmed(flow, main=first.main), core_limit=CORE_LIMIT).value
+    result = raised(run(warmed(flow, main=first.main), core_limit=CORE_LIMIT))
     ((_, worker),) = (
         (number, pid) for number, pid in calls(first) if number == 1
     )
@@ -206,7 +205,7 @@ def each_over_three(folder: Path) -> str:
     calls = FrozenList(
         call(number, journal=folder / "each") for number in range(INPUTS)
     )
-    flow = (Ok(calls) >> each(exiting_after)).exited()
+    flow = (Ok(calls) >> each(exiting_after, at_once=INPUTS)).exited()
     found = run(warmed(flow, main=getpid()), core_limit=CORE_LIMIT)
     counted = FrozenList(number for number, _ in journal_entries(first))
     once = all(counted.count(number) <= 1 for number in range(INPUTS))
@@ -244,17 +243,12 @@ def described(ended: Exit[int, Never]) -> str:
 @do
 def raised_after(
     step: Callable[[Call], int], *, first: Call, second: Call
-) -> Steps[Raising, Never]:
+) -> Steps[Raising, NoMatch]:
     _ = yield from settled(Ok(first)) >> step
     before = children(first.main)
     ended = yield from (settled(Ok(second)) >> step).exited()
     after = children(first.main)
-    healthy = settled(Ok(first.main)) >> worker_pid
-
-    def in_worker(pid: int) -> bool:
-        return pid != first.main
-
-    pid = yield from healthy.repeated(WARMING, until=in_worker)
+    pid = yield from first.main >> worker_process
     (raised_in,) = (
         process for number, process in calls(first) if number == second.number
     )
@@ -272,7 +266,7 @@ def raising(step: Callable[[Call], int], *, folder: Path) -> str:
     first = call(0, journal=folder / step.__name__)
     second = call(1, journal=folder / step.__name__)
     flow = raised_after(step, first=first, second=second)
-    found = run(warmed(flow, main=first.main), core_limit=CORE_LIMIT).value
+    found = raised(run(warmed(flow, main=first.main), core_limit=CORE_LIMIT))
     return encoded(found, schema=Raising)
 
 

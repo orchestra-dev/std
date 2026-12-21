@@ -1,33 +1,58 @@
+import asyncio
+import concurrent.futures
 import time
-from asyncio import Future, get_running_loop, sleep
+from asyncio import (
+    CancelledError,
+    Event,
+    Future,
+    TaskGroup,
+    get_running_loop,
+    sleep,
+    wait_for,
+)
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from gc import collect
 from os import close, environ, pipe
+from pathlib import Path
 from random import SystemRandom
 from typing import Final, Never, assert_type, final
 from warnings import catch_warnings, simplefilter
+lazy from asyncio import AbstractEventLoop
 
 import pytest
 
-from std import _blocking
+from std import blocking
 from std.effect import (
+    Cancelled,
     Clock,
     ClockPort,
+    Effect,
+    Ending,
     Environment,
     Random,
     RandomPort,
+    Scope,
     TimedOut,
     Unset,
     effect,
     settled,
     variable,
 )
+from std.files import temp_directory
 from std.record import record
 from std.result import Err, Ok, Result
-from std.runtime import NestedRunError, SystemClock, TestClock, exit_status, run
+from std.runtime import (
+    NestedRunError,
+    SystemClock,
+    TestClock,
+    exit_status,
+    run,
+    run_async,
+)
 from std.stream import each
+from tests.test_effect import blocked_worker
 
 type Counted = Ok[int]
 type Parsed = Result[int, str]
@@ -116,8 +141,8 @@ def test_a_test_clock_runs_timers_on_virtual_time() -> None:
 
 def test_a_test_clock_holds_time_while_blocking_work_runs() -> None:
     clock = TestClock()
-    blocking = _blocking.call(partial(time.sleep, 0.05)).limited(seconds=0.01)
-    assert run(blocking, clock=clock) == Ok(None)
+    pause = blocking.call(partial(time.sleep, 0.05)).limited(seconds=0.01)
+    assert run(pause, clock=clock) == Ok(None)
     assert clock.now() == new_year
 
 
@@ -203,6 +228,160 @@ def test_run_reads_the_process_environment_by_default() -> None:
 def test_an_inner_environment_wins_over_the_one_run_provides() -> None:
     inner = Environment.provides({"X": "inner"}).provide(variable("X"))
     assert run(inner, environment={"X": "outer"}) == Ok("inner")
+
+
+def test_a_server_started_by_run_awaits_work_in_its_handlers() -> None:
+    @effect
+    async def serve() -> Result[str, Unset]:
+        async with TaskGroup() as requests:
+            request = requests.create_task(handler())
+        return request.result()
+
+    async def handler() -> Result[str, Unset]:
+        return await variable("PROFILE")
+
+    assert run(serve(), environment={"PROFILE": "lint"}) == Ok("lint")
+
+
+def test_an_external_host_keeps_its_loop_and_gets_runtime_services() -> None:
+    @effect
+    async def loop() -> Ok[AbstractEventLoop]:
+        return await sleep(0, Ok(get_running_loop()))
+
+    async def request(profile: str) -> None:
+        work = (variable("PROFILE") & loop()) & (Random.need() >> drawn)
+        terminal = run_async(
+            environment={"PROFILE": profile},
+            random=FixedRandom(drawn=0.25),
+            core_limit=1,
+        )
+        found = await (work > terminal)
+        assert found == Ok(((profile, get_running_loop()), 0.25))
+
+    async def host() -> None:
+        async with TaskGroup() as requests:
+            _ = requests.create_task(request("lint"))
+            _ = requests.create_task(request("build"))
+        defaults = await (Clock.need() & Random.need() > run_async)
+        _ = assert_type(defaults, Defaults)
+        clock, numbers = defaults.value
+        assert (type(clock), type(numbers)) == (SystemClock, SystemRandom)
+        with pytest.raises(LookupError):
+            _ = await Environment.need()
+
+    asyncio.run(host())
+
+
+def test_an_external_host_receives_the_result_after_scope_cleanup(
+    tmp_path: Path,
+) -> None:
+    def refused(directory: Path) -> Result[int, str]:
+        assert directory.is_dir()
+        return Err("refused")
+
+    async def host() -> None:
+        directory = temp_directory(inside=tmp_path)
+        success = await (directory > run_async)
+        _ = assert_type(success, Result[Path, OSError])
+        assert isinstance(success, Ok)
+        assert not success.value.exists()
+        failure = await (directory >> refused > run_async)
+        _ = assert_type(failure, Result[int, OSError | str])
+        assert failure == Err("refused")
+
+    asyncio.run(host())
+    assert not tuple(tmp_path.iterdir())
+
+
+def test_the_async_entry_rejects_a_nested_runtime_and_invalid_limits() -> None:
+    @effect
+    async def nested_entry() -> Ok[int]:
+        return await (counted("test") > run_async)
+
+    async def host() -> None:
+        with pytest.raises(NestedRunError):
+            _ = await (nested_entry() > run_async)
+        with pytest.raises(NestedRunError):
+            _ = run(counted("test"))
+        with pytest.raises(ValueError, match=r"^0$"):
+            _ = await (counted("test") > run_async(core_limit=0))
+
+    with pytest.raises(NestedRunError):
+        _ = nested_entry() > run
+    asyncio.run(host())
+
+
+def test_an_external_host_observes_cancellation_from_the_effect() -> None:
+    @effect
+    async def interrupted() -> Ok[None]:
+        await sleep(0)
+        raise CancelledError
+
+    with pytest.raises(CancelledError):
+        _ = asyncio.run(interrupted() > run_async)
+
+
+def blocked_request(
+    acquiring: Event,
+    *,
+    acquired: Event,
+    proceed: concurrent.futures.Future[None],
+    released: Future[Ending],
+) -> Effect[None, Never, Scope]:
+    start = partial(
+        blocked_worker,
+        get_running_loop(),
+        started=acquiring,
+        proceed=proceed,
+        problem=None,
+    )
+
+    @effect
+    async def release(_: None, ending: Ending) -> Ok[None]:
+        await sleep(0)
+        released.set_result(ending)
+        return Ok(None)
+
+    @effect
+    async def waiting() -> Ok[None]:
+        _ = await Event().wait()
+        return Ok(None)
+
+    def hold(_resource: None) -> Effect[None]:
+        acquired.set()
+        return waiting()
+
+    return blocking.call(start).released(by=release) >> hold
+
+
+async def cancel_request(*, during_acquisition: bool) -> Ending:
+    acquiring, acquired = Event(), Event()
+    proceed = concurrent.futures.Future[None]()
+    released = Future[Ending]()
+    work = blocked_request(
+        acquiring, acquired=acquired, proceed=proceed, released=released
+    )
+    if not during_acquisition:
+        proceed.set_result(None)
+    async with TaskGroup() as requests:
+        task = requests.create_task(work > run_async)
+        _ = await (acquiring if during_acquisition else acquired).wait()
+        _ = task.cancel()
+        await sleep(0)
+        if during_acquisition:
+            proceed.set_result(None)
+        with pytest.raises(CancelledError):
+            _ = await task
+    assert acquired.is_set() != during_acquisition
+    return released.result()
+
+
+@pytest.mark.parametrize("during_acquisition", [True, False])
+def test_host_cancellation_waits_for_release(
+    *, during_acquisition: bool
+) -> None:
+    request = cancel_request(during_acquisition=during_acquisition)
+    assert asyncio.run(wait_for(request, timeout=10)) == Cancelled()
 
 
 @final

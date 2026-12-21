@@ -11,3 +11,5 @@ Make a scope visible when it changes which work can run again or how long a reso
 Replace a superseded API in place. Remove the old spelling and update std’s own callers and examples together. Adopters move to the endorsed API when they upgrade. We maintain no compatibility aliases or backport branches.
 
 When proposing a public operation, show a real caller and try composing the existing API first. State the guarantee std supplies and the choice the caller keeps. If composition falls short, show where it fails and test the smallest change that fixes it.
+
+When we adopt a pattern, check the guidance adopters get from [Standards](https://github.com/orchestra-dev/standards). File any missing or conflicting rule with an example to flag, the working std replacement and a similar case the check should leave alone.

@@ -21,6 +21,7 @@ lazy from types import TracebackType
 
 import anyio
 import anyio.abc
+from anyio.lowlevel import checkpoint_if_cancelled
 lazy from anyio.streams.memory import (
     MemoryObjectReceiveStream,
     MemoryObjectSendStream,
@@ -245,6 +246,10 @@ async def ran[T, E](found: Awaitable[Result[T, E]]) -> Result[T, E]:
     return await found
 
 
+async def check_cancellation() -> None:
+    await checkpoint_if_cancelled()
+
+
 async def finalized(cleanup: Awaitable[object]) -> None:
     with anyio.CancelScope(shield=True):
         _ = await cleanup
@@ -268,6 +273,7 @@ async def _running[T, E](
         result = await work(
             Opened(identity=object(), releases=releases, forks=forks)
         )
+        await check_cancellation()
         forks.cancel()
         return result
 

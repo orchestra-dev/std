@@ -1,5 +1,4 @@
 import os
-from asyncio import sleep
 from enum import Enum, auto
 from errno import EIO
 from functools import partial
@@ -19,26 +18,28 @@ from typing import (
     overload,
     override,
 )
-lazy from collections.abc import Callable
+lazy from collections.abc import Callable, Mapping
 lazy from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, flock
 
-from std import _blocking, _file_publication, _scope, _subscription
+from std import _file_publication, _scope, _subscription, blocking
 from std._steps import NeedsBody, require_step
-from std.capabilities import Derived, Provider, capability
+from std.capabilities import Derived, Provider, capability, retry
 from std.codec import Codec, Utf8
-from std.effect import Effect, Ending, Scope, Steps, do, effect
+from std.effect import Effect, Ending, Environment, Scope, Steps, do
 from std.record import record, stateful
 from std.result import Err, Ok, Result
+from std.schedule import Spaced
 from std.schema import Malformed
 from std.stream import Pipeline, PipelineWriter, pipe, step
-
-_poll_seconds: Final = 0.05
 
 
 @final
 @record
 class Held:
     path: Path
+
+
+_wait_for_lock: Final = retry(on=Held)[Spaced(seconds=0.05)]
 
 
 def _tried(
@@ -64,19 +65,8 @@ def _opened_lock(path: Path, *, shared: bool) -> Result[int, Held | OSError]:
             return Err(failure.error)
 
 
-@effect
-async def _waited(
-    descriptor: int, *, path: Path, shared: bool
-) -> Result[None, Held | OSError]:
-    while True:
-        tried = _tried(descriptor, path=path, shared=shared)
-        if not (isinstance(tried, Err) and isinstance(tried.error, Held)):
-            return tried
-        await sleep(_poll_seconds)
-
-
 def _closed_lock(descriptor: int, _: Ending) -> Effect[None, Never]:
-    return _blocking.call(partial(close, descriptor))
+    return blocking.call(partial(close, descriptor))
 
 
 @final
@@ -90,13 +80,15 @@ def _lock(
     path: Path, /, *, shared: bool, wait: bool
 ) -> Steps[_Lock, Held | OSError, Scope]:
     if wait:
-        opened = _blocking.call(
+        opened = blocking.call(
             partial(os.open, path, O_RDWR | O_CREAT, 0o644), catching=OSError
         )
         descriptor = yield from opened.released(by=_closed_lock)
-        yield from _waited(descriptor, path=path, shared=shared)
+        yield from _wait_for_lock(
+            Effect(partial(_tried, descriptor, path=path, shared=shared))
+        )
     else:
-        tried = _blocking.call(
+        tried = blocking.call(
             partial(_opened_lock, path, shared=shared), catching=OSError
         )
         yield from tried.released(by=_closed_lock)
@@ -174,35 +166,72 @@ class _Locking:
 locked: Final = _Locking()
 
 
+def _allocated(inside: Path | None, /, *, prefix: str) -> Effect[Path, OSError]:
+    def make() -> Path:
+        return Path(mkdtemp(prefix=prefix, dir=inside))
+
+    return blocking.call(make, catching=OSError)
+
+
+def _temporary_root(environment: Mapping[str, str]) -> Path | None:
+    parent = environment.get("TMPDIR")
+    return Path(parent) if parent else None
+
+
+@overload
+def allocate_directory(
+    *, prefix: str = "std-", inside: Path
+) -> Effect[Path, OSError]: ...
+
+
+@overload
 def allocate_directory(
     *, prefix: str = "std-", inside: Path | None = None
-) -> Effect[Path, OSError]:
+) -> Effect[Path, OSError, Environment]: ...
+
+
+def allocate_directory(
+    *, prefix: str = "std-", inside: Path | None = None
+) -> Effect[Path, OSError, Environment]:
+    if inside is not None:
+        return _allocated(inside, prefix=prefix)
     return (
-        _blocking.call(
-            partial(mkdtemp, prefix=prefix, dir=inside), catching=OSError
-        )
-        >> Path
+        Environment.need()
+        >> _temporary_root
+        >> partial(_allocated, prefix=prefix)
     )
 
 
 def _removed_directory(path: Path, _: Ending) -> Effect[None]:
-    return _blocking.call(partial(rmtree, path, ignore_errors=True))
+    return blocking.call(partial(rmtree, path, ignore_errors=True))
+
+
+@overload
+def temp_directory(
+    *, prefix: str = "std-", inside: Path
+) -> Effect[Path, OSError, Scope]: ...
+
+
+@overload
+def temp_directory(
+    *, prefix: str = "std-", inside: Path | None = None
+) -> Effect[Path, OSError, Scope | Environment]: ...
 
 
 def temp_directory(
     *, prefix: str = "std-", inside: Path | None = None
-) -> Effect[Path, OSError, Scope]:
+) -> Effect[Path, OSError, Scope | Environment]:
     return allocate_directory(prefix=prefix, inside=inside).released(
         by=_removed_directory
     )
 
 
 def renamed(path: Path, /, *, to: Path) -> Effect[None, OSError]:
-    return _blocking.call(partial(rename, path, to), catching=OSError)
+    return blocking.call(partial(rename, path, to), catching=OSError)
 
 
 def _unlinked(path: Path, /) -> Effect[None, OSError]:
-    return _blocking.call(path.unlink, catching=OSError)
+    return blocking.call(path.unlink, catching=OSError)
 
 
 unlinked: Final = step(_unlinked)
@@ -210,7 +239,7 @@ unlinked: Final = step(_unlinked)
 
 def _ensured_directory(path: Path, /) -> Effect[None, OSError]:
     make = partial(path.mkdir, parents=True, exist_ok=True)
-    return _blocking.call(make, catching=OSError)
+    return blocking.call(make, catching=OSError)
 
 
 ensured_directory: Final = step(_ensured_directory)
@@ -218,7 +247,7 @@ ensured_directory: Final = step(_ensured_directory)
 
 def _resolved_path(path: Path, /) -> Effect[Path, OSError]:
     resolve = partial(realpath, path, strict=ALLOW_MISSING)
-    return _blocking.call(resolve, catching=OSError) >> Path
+    return blocking.call(resolve, catching=OSError) >> Path
 
 
 resolved_path: Final = step(_resolved_path)
@@ -234,7 +263,7 @@ def file_stat(
     path: Path, /, *, follow_symlinks: bool
 ) -> Effect[stat_result, OSError]:
     observe = partial(path.stat, follow_symlinks=follow_symlinks)
-    return _blocking.call(observe, catching=OSError)
+    return blocking.call(observe, catching=OSError)
 
 
 def _kind(info: stat_result) -> FileKind:
@@ -250,7 +279,7 @@ def file_kind(path: Path, /) -> Effect[FileKind, OSError]:
 
 
 def _read_bytes(path: Path, /) -> Effect[bytes, OSError]:
-    return _blocking.call(path.read_bytes, catching=OSError)
+    return blocking.call(path.read_bytes, catching=OSError)
 
 
 def _truncate(path: Path, data: bytes) -> None:
@@ -271,15 +300,15 @@ def _write_bytes(
 ) -> Effect[None, OSError]:
     match mode:
         case "truncate":
-            return _blocking.call(
+            return blocking.call(
                 partial(_truncate, target, data), catching=OSError
             )
         case "append":
-            return _blocking.call(
+            return blocking.call(
                 partial(_append, target, data), catching=OSError
             )
         case "exclusive" | "replace":
-            return _blocking.call(
+            return blocking.call(
                 partial(
                     _file_publication.publish_bytes,
                     target,

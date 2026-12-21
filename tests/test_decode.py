@@ -1,8 +1,17 @@
 from asyncio import create_subprocess_exec
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 from math import inf
 from sys import executable
-from typing import Annotated, Final, Literal, Never, TypedDict, TypeForm, final
+from typing import (
+    Annotated,
+    Final,
+    Literal,
+    Never,
+    TypedDict,
+    TypeForm,
+    assert_type,
+    final,
+)
 lazy from collections.abc import Callable, Mapping, Sequence
 
 import pytest
@@ -14,12 +23,14 @@ from std.codec import (
     JsonValue,
     Recoverable,
     Toml,
+    TomlTable,
     TomlValue,
     Utf8,
     decode,
     encode,
+    validated,
 )
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.effect import effect
 from std.record import record
 from std.result import Err, Ok, Result, raised
@@ -50,6 +61,21 @@ class Entry(TypedDict, total=False, extra_items=TomlValue):
     names: Recoverable[Sequence[str]]
 
 
+class Release(TypedDict, extra_items=TomlValue):
+    release: str | date
+
+
+type ReleaseDay = date
+type ReleaseName = Annotated[str, Length(least=4)]
+
+
+@final
+@record
+class Milestones:
+    planned: ReleaseDay | ReleaseName
+    shipped: ReleaseName | ReleaseDay
+
+
 @final
 @record
 class Owner:
@@ -68,6 +94,28 @@ class Tool:
 @record
 class Scores:
     points: FrozenList[int]
+
+
+@final
+@record
+class Impact:
+    command: Literal["impact"]
+    tags: FrozenList[str] = FrozenList()
+    symbols: FrozenList[str] = FrozenList(("B", "A"))
+    counts: FrozenOrderedDict[str, int] = FrozenOrderedDict()
+    scores: FrozenOrderedDict[str, int] = FrozenOrderedDict.of({"B": 2, "A": 1})
+    seen: FrozenOrderedSet[str] = FrozenOrderedSet(("B", "A", "B"))
+    depth: Literal[1, 2] = 1
+
+
+@final
+@record
+class Show:
+    command: Literal["show"]
+    default: Literal[1] = 1
+
+
+type Commands = Impact | Show
 
 
 class Counted(TypedDict, extra_items=int):
@@ -182,6 +230,44 @@ def value[T](decoded: Result[T, Malformed]) -> T:
     return decoded.value
 
 
+def test_validation_treats_frozen_collections_as_single_values() -> None:
+    rows = FrozenList((FrozenOrderedDict.of({"case": "a"}),))
+    table = FrozenOrderedDict.of({"fault": rows})
+    found = validated(table, Faults)
+    _ = assert_type(found, Result[Faults, Malformed])
+    expected = FrozenList((Fault(case="a"),))
+    assert (
+        found
+        == (Ok(table) >> decode(Faults) > run)
+        == Ok(Faults(fault=expected))
+    )
+    entries = validated(rows, FrozenList[Fault])
+    _ = assert_type(entries, Result[FrozenList[Fault], Malformed])
+    assert (
+        entries == (Ok(rows) >> decode(FrozenList[Fault]) > run) == Ok(expected)
+    )
+
+
+def test_a_synchronous_callback_can_validate_inside_a_running_effect() -> None:
+    def receive(table: object) -> Result[Faults, Malformed]:
+        return validated(table, Faults)
+
+    data = {"fault": [{"case": "a"}]}
+    assert (Ok(data) >> receive > run) == Ok(
+        Faults(fault=FrozenList((Fault(case="a"),)))
+    )
+
+
+def test_validation_preserves_nested_refusals_from_decode() -> None:
+    data = {"fault": [{}, {"case": 3, "extra": 1}]}
+    found = validated(data, Faults)
+    assert found == (Ok(data) >> decode(Faults) > run)
+    assert message(found) == (
+        "Invalid data for Faults: fault[0].case: missing;"
+        " fault[1].case: expected a valid string; fault[1].extra: unknown field"
+    )
+
+
 def test_toml_requires_the_declared_field_type() -> None:
     assert (
         "enabled = true" >> decode(Toml) >> decode(dict[str, bool]) > run
@@ -208,6 +294,79 @@ def test_toml_keeps_infinity_and_dates() -> None:
 
 
 @pytest.mark.parametrize(
+    "schema",
+    FrozenList((TomlTable, FrozenOrderedDict[str, TomlValue], Release)),
+)
+@pytest.mark.parametrize("extra", FrozenList(("", "\nother = 2026-11-30")))
+def test_quoted_toml_values_survive_validation_and_rewriting(
+    schema: TypeForm[object], extra: str
+) -> None:
+    text = (
+        'msrv = "1.90"\nrelease = "2026-11-30"'
+        f"{extra}\n[custom]\n"
+        'time = "12:00:01"\nstamp = "2026-11-30T12:00:01Z"'
+    )
+    expected = Toml.parse(text)
+    codec = Toml(schema)
+    parsed = codec.parse(text)
+    assert parsed == expected
+    assert (text >> decode(Toml) >> decode(schema) > run) == expected
+    assert validated(value(expected), schema) == expected
+    rendered = value(codec.render(value(parsed)))
+    assert codec.parse(rendered) == expected
+
+
+def test_unquoted_toml_dates_and_times_keep_their_native_types() -> None:
+    text = (
+        "release = 2026-11-30\nstart = 12:00:01\nstamp = 2026-11-30T12:00:01Z"
+    )
+    codec = Toml(Release)
+    parsed = codec.parse(text)
+    assert parsed == Ok({
+        "release": date(2026, 11, 30),
+        "start": time(12, 0, 1),
+        "stamp": datetime(2026, 11, 30, 12, 0, 1, tzinfo=UTC),
+    })
+    rendered = value(codec.render(value(parsed)))
+    assert codec.parse(rendered) == parsed
+    assert isinstance(codec.parse("release = 42"), Err)
+
+
+def test_strings_win_in_either_temporal_union_order() -> None:
+    day = "2026-11-30"
+    assert Json(Release).parse('{"release": "2026-11-30"}') == Ok({
+        "release": day
+    })
+    assert validated(day, date | str) == Ok(day)
+    assert Json(date | str).parse('"2026-11-30"') == Ok(day)
+    assert validated("1.90", str | datetime) == Ok("1.90")
+    assert validated("12:00:01", time | str) == Ok("12:00:01")
+
+
+def test_temporal_unions_respect_constraints_and_explicit_order() -> None:
+    day = "2026-11-30"
+    parsed = Ok(date(2026, 11, 30))
+    assert validated(day, date) == parsed
+    assert Json(date).parse('"2026-11-30"') == parsed
+    assert validated(day, date | Annotated[str, Length(least=5)]) == Ok(day)
+    assert validated(day, date | Annotated[str, Length(most=3)]) == parsed
+    assert isinstance(
+        validated("invalid", date | Annotated[str, Length(most=3)]), Err
+    )
+    assert (
+        validated(day, Annotated[date | str, Field(union_mode="left_to_right")])
+        == parsed
+    )
+
+
+def test_reused_type_aliases_keep_dates_and_text_distinct() -> None:
+    dates = value(
+        Toml(Milestones).parse('planned = "2026-11-30"\nshipped = "2026-12-01"')
+    )
+    assert (dates.planned, dates.shipped) == ("2026-11-30", "2026-12-01")
+
+
+@pytest.mark.parametrize(
     "schema", FrozenList((dict[str, object], list[list[object]], int | object))
 )
 def test_a_schema_that_allows_untyped_values_is_refused(
@@ -230,8 +389,7 @@ def test_a_schema_typing_its_added_fields_is_accepted() -> None:
 
 def test_a_schema_that_does_not_compile_is_malformed() -> None:
     assert message(
-        1 >> decode(list[Annotated[Left | Right, Field(discriminator="kind")]])
-        > run
+        validated(1, list[Annotated[Left | Right, Field(discriminator="kind")]])
     ).startswith("The schema for list doesn't compile: ")
 
 
@@ -246,7 +404,7 @@ def test_a_schema_that_does_not_compile_is_malformed() -> None:
 def test_a_schema_that_fails_to_build_is_malformed(
     schema: TypeForm[object],
 ) -> None:
-    assert message("abc" >> decode(schema) > run).startswith("The schema for ")
+    assert message(validated("abc", schema)).startswith("The schema for ")
 
 
 @pytest.mark.parametrize(
@@ -357,7 +515,7 @@ def test_a_refusal_names_each_path_and_kind() -> None:
         "Invalid data for Pair: a: expected a valid integer;"
         " b: expected a valid integer"
     )
-    assert message(1 >> decode(Pair) > run) == (
+    assert message(validated(1, Pair)) == (
         "Invalid data for Pair: expected an object"
     )
 
@@ -475,6 +633,7 @@ def test_configured_records_reject_undeclared_keys_by_default() -> None:
 
 def test_a_report_reads_only_its_declared_fields() -> None:
     @final
+    @keyed(camel)
     @record(unknown="ignore")
     class Finding:
         rule_id: str
@@ -486,16 +645,23 @@ def test_a_report_reads_only_its_declared_fields() -> None:
         main_finding: Finding
         owner: Owner
 
-    report = '{"main-finding": {"rule_id": "a", "line": 3}, "owner": {"name": "b"}, "version": 1}'
+    report = '{"main-finding": {"ruleId": "a", "line": 3}, "owner": {"name": "b"}, "version": 1}'
     read = raised(Ok(report) >> decode(Json) >> decode(Report) > run)
     assert (read.main_finding.rule_id, read.owner) == ("a", Owner(name="b"))
     assert not hasattr(read, "version")
     assert not hasattr(read.main_finding, "line")
+    assert (read >> encode(Json(Report, preserve_type=False)) > run) == Ok(
+        '{"main-finding":{"ruleId":"a"},"owner":{"name":"b"}}'
+    )
+    missing = '{"main-finding": {"line": 3}, "owner": {"name": "b"}}'
+    assert message(missing >> decode(Json(Report)) > run) == (
+        "Invalid JSON for Report: main-finding.ruleId: missing"
+    )
     bad_fields = (
-        '{"main-finding": {"rule_id": 3}, "owner": {"name": "b", "typo": 1}}'
+        '{"main-finding": {"ruleId": 3}, "owner": {"name": "b", "typo": 1}}'
     )
     assert message(bad_fields >> decode(Json) >> decode(Report) > run) == (
-        "Invalid data for Report: main-finding.rule_id: expected a valid string"
+        "Invalid data for Report: main-finding.ruleId: expected a valid string"
         "; owner.typo: unknown field"
     )
 
@@ -558,6 +724,83 @@ def test_a_frozen_list_field_decodes_from_toml_and_json() -> None:
         is type(value(from_json).points)
         is FrozenList
     )
+
+
+@pytest.mark.parametrize("schema", FrozenList((Impact, Commands)))
+def test_omitted_and_supplied_fields_keep_the_same_frozen_types(
+    schema: TypeForm[Commands],
+) -> None:
+    direct = Impact(command="impact")
+    omitted = {"command": "impact"}
+    supplied = {
+        "command": "impact",
+        "tags": [],
+        "symbols": ["B", "A"],
+        "counts": {},
+        "scores": {"B": 2, "A": 1},
+        "seen": ["B", "A", "B"],
+        "depth": 1,
+    }
+    for result in (
+        validated(omitted, schema),
+        validated(supplied, schema),
+        Ok(omitted) >> decode(schema) > run,
+        Json(schema).parse('{"command":"impact"}'),
+        Toml(schema).parse('command = "impact"'),
+    ):
+        found = value(result)
+        assert isinstance(found, Impact)
+        assert found == direct
+        assert type(found.tags) is type(found.symbols) is FrozenList
+        assert type(found.counts) is type(found.scores) is FrozenOrderedDict
+        assert type(found.seen) is FrozenOrderedSet
+        assert tuple(found.scores) == tuple(found.seen) == ("B", "A")
+        assert hash(found) == hash(direct)
+
+
+@pytest.mark.parametrize("schema", FrozenList((Impact, Commands)))
+def test_supplied_fields_still_obey_their_declared_schema(
+    schema: TypeForm[Commands],
+) -> None:
+    command = {"command": "impact"}
+    for invalid in (
+        {"tags": [3]},
+        {"counts": {"A": "1"}},
+        {"depth": 3},
+        {"depth": True},
+    ):
+        assert isinstance(validated(command | invalid, schema), Err)
+    changed = value(validated(command | {"tags": ["hot"], "depth": 2}, schema))
+    assert isinstance(changed, Impact)
+    assert changed.tags == FrozenList(("hot",))
+    assert (changed.command, changed.depth) == ("impact", 2)
+
+
+def test_a_field_named_default_still_checks_exact_literals() -> None:
+    shown = value(validated({"command": "show"}, Commands))
+    assert isinstance(shown, Show)
+    assert (shown.command, shown.default) == ("show", 1)
+    assert isinstance(
+        validated({"command": "show", "default": True}, Commands), Err
+    )
+
+
+def test_default_mappings_that_resemble_schemas_remain_data() -> None:
+    @final
+    @record
+    class Settings:
+        default: FrozenOrderedDict[str, str] = FrozenOrderedDict.of({
+            "type": "any"
+        })
+        labels: FrozenOrderedDict[str, str] = FrozenOrderedDict.of({
+            "type": "date"
+        })
+
+    settings = value(validated({}, Settings))
+    assert settings == Settings()
+    assert settings.default.get("type") == "any"
+    assert settings.labels.get("type") == "date"
+    assert isinstance(validated({"default": {"type": 3}}, Settings), Err)
 
 
 def test_json_bytes_decode_as_their_text() -> None:
@@ -767,17 +1010,20 @@ def test_a_constraint_on_a_type_it_cannot_bound_is_malformed() -> None:
     )
 
 
-def test_a_record_refuses_an_undeclared_key_under_its_wire_keys() -> None:
+def test_keyed_preserves_strict_records_in_either_decorator_order() -> None:
     @final
-    @keyed(kebab)
     @record
+    @keyed(kebab)
     class Renamed:
         kind_name: str
 
-    assert (
-        '{"kind-name": "a"}' >> decode(Json) >> decode(Renamed) > run
-    ) == Ok(Renamed(kind_name="a"))
+    valid = '{"kind-name": "a"}'
+    assert (valid >> decode(Json(Wired)) > run) == Ok(Wired(kind_name="a"))
+    assert (valid >> decode(Json(Renamed)) > run) == Ok(Renamed(kind_name="a"))
     extra = '{"kind-name": "a", "extra": 1}'
+    assert message(extra >> decode(Json) >> decode(Wired) > run) == (
+        "Invalid data for Wired: extra: unknown field"
+    )
     assert message(extra >> decode(Json) >> decode(Renamed) > run) == (
         "Invalid data for Renamed: extra: unknown field"
     )
@@ -806,7 +1052,7 @@ def test_a_renaming_map_renames_only_the_fields_it_lists() -> None:
     )
 
 
-BLOCKED: Final = "import sys\nsys.modules['pydantic'] = None\nsys.modules['pydantic_core'] = None\n"
+BLOCKED: Final = "import sys\nsys.modules['yaml'] = None\nsys.modules['google.protobuf'] = None\nsys.modules['pydantic'] = None\nsys.modules['pydantic_core'] = None\n"
 CORE: Final = (
     "collections result record schema schedule effect stream runtime"
     " telemetry files command"
@@ -838,9 +1084,10 @@ FIELD_DECLARATIONS: Final = (
     "from typing import get_type_hints\n"
     "from tests.codec_records import Edit, Entry, Reference, TomlEntry\n"
     "from std.schema import TextForm\n"
-    "from std.codec import Json, Toml, decode, encode, json, toml\n"
+    "from std.codec import Json, Toml, Yaml, decode, encode, json, toml\n"
     "assert 'std.stream' not in sys.modules\n"
     "validation = decode(Entry)\n"
+    "yaml_step = decode(Yaml(Entry))\n"
     "document = decode(Json(Entry))\n"
     "pipeline = decode(Json) >> validation >> encode(Toml(Entry))\n"
     "from std.result import Ok\n"

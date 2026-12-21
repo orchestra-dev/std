@@ -1,21 +1,26 @@
-from asyncio import sleep
 from functools import partial, reduce
 from operator import add
-from os import getuid, process_cpu_count
+from os import environ, process_cpu_count
 from pathlib import Path
-from tempfile import gettempdir
 from typing import Final, Never
 
-from std import _blocking
+from std import blocking
+from std.capabilities import retry
+from std.consumers import NoMatch, find_where
 from std.effect import Effect, Scope, Steps, do, settled
 from std.files import Held, exclusive
-from std.result import Ok, Result, value
+from std.result import Ok
+from std.schedule import Spaced
 
-_poll_seconds: Final = 0.05
+_wait_for_slots: Final = retry(on=NoMatch)[Spaced(seconds=0.05)]
 
 
 def _slot_folder() -> Path:
-    return Path(gettempdir()) / f"std-cores-{getuid()}"
+    cache = environ.get("XDG_CACHE_HOME")
+    root = Path(cache) if cache else Path.home() / ".cache"
+    folder = root / "standards" / "slots"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return folder
 
 
 def _machine_cores() -> int:
@@ -59,25 +64,23 @@ def _scanned(
     return reduce(partial(_held, wanted=wanted), slots, settled(Ok(0)))
 
 
-async def _waited(scan: Effect[int, Never, Scope]) -> Result[int, Never]:
-    while True:
-        found = await scan
-        if value(found):
-            return found
-        await sleep(_poll_seconds)
+def _unbounded_schedule_ended(miss: NoMatch) -> Never:
+    raise AssertionError(miss)
 
 
 @do
 def held_slots(
     *, at_most: int | None, wait: bool = False
 ) -> Steps[int, Never, Scope]:
-    folder = _slot_folder()
-    made = partial(folder.mkdir, mode=0o700, parents=True, exist_ok=True)
-    yield from _blocking.call(made)
+    folder = yield from blocking.call(_slot_folder)
     size = _machine_cores()
     scan = _scanned(
         folder, size=size, wanted=at_most if at_most is not None else size
     )
     if wait:
-        return (yield from Effect[int, Never, Scope](partial(_waited, scan)))
+        return (
+            yield from _wait_for_slots(scan ^ find_where(bool)).failing_as(
+                _unbounded_schedule_ended
+            )
+        )
     return (yield from scan)

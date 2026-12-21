@@ -10,10 +10,12 @@ from typing import (
 
 from std._formats import _values
 from std._formats.syntax import JSON, TOML, Syntax
+from std.codec import protobuf
 from std.record import stateful
 from std.result import Err, Ok, Result
 from std.schema import Malformed
 lazy from std import _decode
+lazy from std._formats import yaml
 lazy from std.codec._model import rendered, typed_value
 lazy from std.stream import Pipeline, step
 
@@ -24,9 +26,18 @@ type TomlTable = _values.TomlTable
 
 
 @runtime_checkable
+class Decoder[Wire, T](Protocol):
+    def parse(self, data: Wire, /) -> Result[T, Malformed]: ...
+
+
+@runtime_checkable
 class Codec[Wire, T](Protocol):
     def parse(self, data: Wire, /) -> Result[T, Malformed]: ...
     def render(self, value: T, /) -> Result[Wire, Malformed]: ...
+
+
+def validated[T](value: object, schema: TypeForm[T], /) -> Result[T, Malformed]:
+    return typed_value(value, target=schema, origin="data")
 
 
 @final
@@ -35,7 +46,32 @@ class _Validator[T]:
     schema: TypeForm[T]
 
     def __call__(self, value: object, /) -> Result[T, Malformed]:
-        return typed_value(value, target=self.schema, origin="data")
+        return validated(value, self.schema)
+
+
+def _decoded[T](
+    parsed: Result[object, Malformed], schema: TypeForm[T], /, *, origin: str
+) -> Result[T, Malformed]:
+    match parsed:
+        case Ok(value):
+            return typed_value(value, target=schema, origin=origin)
+        case failure:
+            return Err(failure.error)
+
+
+@final
+@stateful
+class _YamlDocument[T]:
+    schema: TypeForm[T]
+
+    def parse(self, text: str, /) -> Result[T, Malformed]:
+        return _decoded(yaml.decode(text), self.schema, origin="YAML")
+
+
+@final
+class _Yaml:
+    def __call__[T](self, schema: TypeForm[T], /) -> Decoder[str, T]:
+        return _YamlDocument(schema=schema)
 
 
 @final
@@ -46,13 +82,9 @@ class Document[T, V]:
     preserve_type: bool
 
     def parse(self, text: str, /) -> Result[T, Malformed]:
-        match self.syntax.parse(text):
-            case Ok(value):
-                return typed_value(
-                    value, target=self.schema, origin=self.syntax.name
-                )
-            case failure:
-                return Err(failure.error)
+        return _decoded(
+            self.syntax.parse(text), self.schema, origin=self.syntax.name
+        )
 
     def render(self, value: T, /) -> Result[str, Malformed]:
         return rendered(
@@ -103,15 +135,17 @@ class _Utf8:
             )
 
 
+Protobuf: Final = protobuf.Protobuf
 Json: Final = _Format[JsonValue](syntax=JSON)
 Toml: Final = _Format[TomlTable](syntax=TOML)
+Yaml: Final = _Yaml()
 Utf8: Final[Codec[bytes, str]] = _Utf8()
 
 
-def _is_codec[Wire, T](
-    source: TypeForm[T] | Codec[Wire, T], /
-) -> TypeIs[Codec[Wire, T]]:
-    return not isinstance(source, type) and isinstance(source, Codec)
+def _is_decoder[Wire, T](
+    source: TypeForm[T] | Decoder[Wire, T], /
+) -> TypeIs[Decoder[Wire, T]]:
+    return not isinstance(source, type) and isinstance(source, Decoder)
 
 
 @overload
@@ -120,14 +154,14 @@ def decode[T](source: TypeForm[T], /) -> Pipeline[object, T, Malformed]: ...
 
 @overload
 def decode[Wire, T](
-    source: Codec[Wire, T], /
+    source: Decoder[Wire, T], /
 ) -> Pipeline[Wire, T, Malformed]: ...
 
 
 def decode[Wire, T](
-    source: TypeForm[T] | Codec[Wire, T], /
+    source: TypeForm[T] | Decoder[Wire, T], /
 ) -> Pipeline[Wire, T, Malformed]:
-    if _is_codec(source):
+    if _is_decoder(source):
         return step(source.parse)
     return step(_Validator(schema=source))
 

@@ -13,7 +13,7 @@ from collections.abc import (
     Sequence,
     ValuesView,
 )
-from itertools import accumulate
+from itertools import accumulate, islice
 from types import GenericAlias
 from typing import (
     Final,
@@ -301,14 +301,21 @@ def totals[T, K, N: (int, float)](
     return FrozenOrderedDict.of(sums)
 
 
-def duplicates[T](items: Iterable[T], /) -> FrozenList[T]:
+def _duplicates[T](items: Iterable[T], /) -> Iterator[T]:
     seen = set[T]()
-    repeated = dict[T, None]()
+    reported = set[T]()
     for item in items:
-        if item in seen:
-            repeated.setdefault(item)
-        seen.add(item)
-    return FrozenList(repeated)
+        if item not in seen:
+            seen.add(item)
+        elif item not in reported:
+            reported.add(item)
+            yield item
+
+
+def duplicates[T](
+    items: Iterable[T], /, *, at_most: int | None = None
+) -> FrozenList[T]:
+    return FrozenList(islice(_duplicates(items), at_most))
 
 
 def scanned[T, A](

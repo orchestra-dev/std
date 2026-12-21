@@ -25,7 +25,11 @@ def reported(
     *, temporary: Path, cores: int, program: Sequence[str], root: Path = ROOT
 ) -> str:
     argv = [executable, "-X", f"cpu_count={cores}", *program]
-    environment = {"TMPDIR": str(temporary), "PYTHONPATH": str(root)}
+    environment = {
+        "TMPDIR": str(temporary),
+        "HOME": str(temporary),
+        "PYTHONPATH": str(root),
+    }
     ran = run(
         command(argv, cwd=root, env=environment).limited(seconds=CHILD_SECONDS)
     )

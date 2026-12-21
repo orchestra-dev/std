@@ -39,6 +39,7 @@ from std._scope import (
     Opened,
     StartGate,
     before_deadline,
+    check_cancellation,
     current_scope,
     finalized,
     no_attributes,
@@ -152,10 +153,6 @@ def _singleton[T](value: T) -> FrozenList[T]:
     return FrozenList((value,))
 
 
-class _Delays[S](Protocol):
-    def steps(self) -> Iterator[Ok[float] | Effect[float, Never, S]]: ...
-
-
 @final
 class Effect[T, E = Never, R = Never]:
     __slots__: Sequence[str] = ("_work",)
@@ -260,23 +257,6 @@ class Effect[T, E = Never, R = Never]:
 
     def exited(self) -> Effect[Exit[T, E], Never, R]:
         return Effect(partial(_exited, self))
-
-    def repeated[S = Never](
-        self,
-        schedule: _Delays[S],
-        /,
-        *,
-        until: Callable[[T], bool] | None = None,
-    ) -> Effect[T, E, R | S]:
-        again = partial(_unmet, until=until)
-        return Effect(
-            partial(
-                _scope.rerun,
-                self,
-                delays=schedule.steps,
-                again=again,
-            )
-        )
 
     def limited(self, *, seconds: float) -> Effect[T, E | TimedOut, R]:
         return Effect(partial(_limited, self, seconds=seconds))
@@ -862,8 +842,9 @@ class _Then[T, E, U, F]:
         self._link: Final[_Chain[T, E, U, F]] = link
         self._to: Final[_Fed[U, F]] = to
 
-    def set_result(self, result: Result[T, E], /) -> _Pending:
-        return _delivered(self._link.follow(result), self._to)
+    async def set_result(self, result: Result[T, E], /) -> _Pending | None:
+        await check_cancellation()
+        return self._to.set_result(await self._link.follow(result))
 
     def earlier(self) -> _Then[object, object, T, E] | _Begun:
         previous = self._link.previous
@@ -1182,16 +1163,6 @@ def do[**P, T, E, R = Never](
         return Effect(partial(_done, partial(steps, *args, **kwargs)))
 
     return made
-
-
-def _unmet[T](
-    ran: Result[T, object], *, until: Callable[[T], bool] | None
-) -> bool:
-    match ran:
-        case Ok(value):
-            return until is None or not until(value)
-        case _:
-            return False
 
 
 async def _limited[T, E](

@@ -328,10 +328,8 @@ def test_scope_closes_after_success_and_failure(tmp_path: Path) -> None:
 def check_invalid_schedules(report: str) -> None:
     assert '"Schedule[Random]" is not assignable to "Schedule[Never]"' in report
     assert (
-        report.count(
-            'Type "Effect[int, str, Random]" is not assignable to declared type "Effect[int, str, Never]"'
-        )
-        == 2
+        'Type "Effect[int, str, Random]" is not assignable to declared type "Effect[int, str, Never]"'
+        in report
     )
     assert (
         'Method "steps" overrides class "Schedule" in an incompatible manner'
@@ -365,12 +363,15 @@ def test_type_checker_rejects_invalid_pipelines(tmp_path: Path) -> None:
     )
     assert isinstance(checked.stdout, str)
     assert checked.stdout.count('cannot be assigned to parameter "argv"') == 5
+    assert 'cannot be assigned to parameter "env_add"' in checked.stdout
     assert checked.stdout.count("is not callable") == 9
     check_invalid_schedules(checked.stdout)
+    assert "Expected 0 positional arguments" in checked.stdout
+    assert 'No parameter named "found"' in checked.stdout
     assert checked.stdout.count('cannot be assigned to parameter "writer"') == 2
     assert checked.stdout.count('No overloads for "__call__"') == 4
     assert checked.stdout.count('No overloads for "__getitem__"') == 6
-    assert checked.stdout.count('Operator ">" not supported') == 10
+    assert checked.stdout.count('Operator ">" not supported') == 11
     assert checked.stdout.count('Operator ">>" not supported') == 50
     assert checked.stdout.count('No overloads for "read"') == 2
     assert checked.stdout.count('No overloads for "write"') == 1

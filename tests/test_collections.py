@@ -308,6 +308,38 @@ def test_duplicates_reports_each_repeat_once_at_its_second_sight(
     assert duplicates(iter(items)) == FrozenList(repeated)
 
 
+@pytest.mark.parametrize(
+    ("limit", "repeated", "tail"),
+    [
+        (0, "", "ABBBACA"),
+        (1, "B", "BACA"),
+        (2, "BA", "CA"),
+        (3, "BA", ""),
+        (None, "BA", ""),
+    ],
+)
+def test_duplicates_stops_at_the_requested_number_of_distinct_repeats(
+    limit: int | None, repeated: str, tail: str
+) -> None:
+    items = iter("ABBBACA")
+    found = duplicates(items, at_most=limit)
+    _ = assert_type(found, FrozenList[str])
+    assert found == FrozenList(repeated)
+    assert FrozenList(items) == FrozenList(tail)
+
+
+def test_a_repeated_none_is_distinct_from_no_duplicate() -> None:
+    assert duplicates((None, "a", None), at_most=1) == FrozenList((None,))
+    assert duplicates((None, "a"), at_most=1) == FrozenList()
+
+
+def test_duplicates_rejects_a_negative_limit_before_reading() -> None:
+    items = iter("abba")
+    with pytest.raises(ValueError, match="islice"):
+        _ = duplicates(items, at_most=-1)
+    assert next(items) == "a"
+
+
 @given(words)
 def test_duplicates_are_the_items_tallied_more_than_once(
     values: Sequence[str],

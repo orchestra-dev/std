@@ -15,9 +15,9 @@ from contextlib import (
     asynccontextmanager,
     contextmanager,
 )
-from datetime import UTC, datetime, timedelta
+from contextvars import ContextVar
 from functools import partial, reduce
-from itertools import accumulate, count
+from itertools import accumulate
 from traceback import format_exception
 from typing import Final, Never, Protocol, assert_type, final, override
 lazy from asyncio import AbstractEventLoop
@@ -32,7 +32,7 @@ lazy from collections.abc import (
 import pytest
 from anyio import create_task_group
 
-from std import _blocking, _subscription
+from std import _subscription, blocking
 from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import (
     Cancelled,
@@ -42,7 +42,6 @@ from std.effect import (
     Exit,
     Fork,
     Provides,
-    Random,
     Scope,
     Service,
     Steps,
@@ -60,8 +59,7 @@ from std.effect import (
 from std.record import error, record
 from std.result import Defect, Err, Ok, Partition, Result, outcome
 from std.runtime import TestClock, run
-from std.schedule import Spaced, Times, jitter
-from std.stream import each
+from std.stream import each, step
 
 
 @final
@@ -153,7 +151,7 @@ def test_a_partial_of_a_step_that_cannot_be_hashed_runs_as_a_step() -> None:
 
 def test_an_effect_does_nothing_until_it_runs() -> None:
     numbers = iter((1, 2, 3))
-    taken = _blocking.call(partial(next, numbers), catching=StopIteration)
+    taken = blocking.call(partial(next, numbers), catching=StopIteration)
     assert (run(taken), run(taken), FrozenList(numbers)) == (
         Ok(1),
         Ok(2),
@@ -161,15 +159,24 @@ def test_an_effect_does_nothing_until_it_runs() -> None:
     )
 
 
+def test_a_blocking_call_copies_the_context_of_each_run() -> None:
+    label = ContextVar[str]("label")
+    work = blocking.call(label.get)
+    with label.set("first"):
+        assert run(work, core_limit=1) == Ok("first")
+    with label.set("second"):
+        assert run(work, core_limit=1) == Ok("second")
+
+
 def test_blocking_call_returns_the_exception_it_declares() -> None:
-    parsed = _blocking.call(partial(int, "seven"), catching=ValueError)
+    parsed = blocking.call(partial(int, "seven"), catching=ValueError)
     assert reason_of(run(parsed)) == (
         "invalid literal for int() with base 10: 'seven'"
     )
 
 
 def test_blocking_call_raises_an_exception_it_does_not_declare() -> None:
-    parsed = _blocking.call(partial(int, "seven"), catching=KeyError)
+    parsed = blocking.call(partial(int, "seven"), catching=KeyError)
     with pytest.raises(ValueError, match="seven"):
         _ = run(parsed)
 
@@ -178,7 +185,7 @@ type ParsedOrMissing = Effect[int, KeyError | ValueError]
 
 
 def test_blocking_call_with_several_kinds_fails_as_their_union() -> None:
-    parsed = _blocking.call(
+    parsed = blocking.call(
         partial(int, "seven"), catching=(KeyError, ValueError)
     )
     _ = assert_type(parsed, ParsedOrMissing)
@@ -191,26 +198,39 @@ def checked_half(number: int) -> Result[int, str]:
     return Ok(number // 2)
 
 
+def test_only_a_successful_blocking_call_reaches_the_next_step() -> None:
+    seen = Queue[int]()
+
+    @step
+    def half(number: int) -> Effect[int, str]:
+        return blocking.call(partial(checked_half, number))
+
+    noted = half >> seen.put_nowait
+    assert (3 >> noted > run) == Err("3 is odd")
+    assert (8 >> noted > run) == Ok(None)
+    assert read(seen) == FrozenList((4,))
+
+
 def test_blocking_call_without_a_catch_gives_the_result_the_work_returns() -> (
     None
 ):
-    halved_on_a_thread: Effect[int, str] = _blocking.call(
+    halved_on_a_thread: Effect[int, str] = blocking.call(
         partial(checked_half, 4)
     )
     assert (
         run(halved_on_a_thread),
-        run(_blocking.call(partial(checked_half, 3))),
+        run(blocking.call(partial(checked_half, 3))),
     ) == (Ok(2), Err("3 is odd"))
 
 
 def test_blocking_call_without_a_catch_succeeds_with_a_plain_value() -> None:
-    counted: Effect[int, Never] = _blocking.call(partial(len, "seven"))
+    counted: Effect[int, Never] = blocking.call(partial(len, "seven"))
     assert run(counted) == Ok(5)
 
 
 def test_blocking_call_raises_what_the_work_raises_off_the_event_loop() -> None:
     with pytest.raises(RuntimeError, match="no running event loop"):
-        _ = run(_blocking.call(get_running_loop))
+        _ = run(blocking.call(get_running_loop))
 
 
 async def ran[T, E](work: Effect[T, E]) -> Result[T, E]:
@@ -231,10 +251,15 @@ def blocked_worker(
 
 
 @effect
-async def cancelled_thread(*, problem: Exception | None) -> Result[None, Never]:
+async def cancelled_thread(
+    *, problem: Exception | None, continue_after: bool = True
+) -> Result[None, Never]:
     started = asyncio.Event()
+    following = Queue[None]()
+    released = Queue[Ending]()
     proceed = concurrent.futures.Future[None]()
-    work = _blocking.call(
+
+    work = blocking.call(
         partial(
             blocked_worker,
             get_running_loop(),
@@ -242,24 +267,30 @@ async def cancelled_thread(*, problem: Exception | None) -> Result[None, Never]:
             proceed=proceed,
             problem=problem,
         )
-    )
+    ).released(by=partial(ending_noted, released))
+    plan = work >> following.put_nowait if continue_after else work
     async with create_task_group() as group:
-        task = group.start_soon(ran, work)
+        task = group.start_soon(ran, _subscription.effect_scope(plan))
         try:
             _ = await started.wait()
             task.cancel()
             await sleep(0)
             await sleep(0)
             assert task.status == task.Status.CANCELLING
+            assert released.empty()
         finally:
             proceed.set_result(None)
+    assert following.empty()
+    assert read(released) == FrozenList((Cancelled(),))
     return Ok(None)
 
 
-def test_blocking_call_joins_blocking_work_before_finishing_cancellation() -> (
-    None
-):
-    assert run(cancelled_thread(problem=None)) == Ok(None)
+@pytest.mark.parametrize("continue_after", [True, False])
+def test_interrupted_blocking_calls_release_and_skip_the_next_step(
+    *, continue_after: bool
+) -> None:
+    work = cancelled_thread(problem=None, continue_after=continue_after)
+    assert run(work, core_limit=1) == Ok(None)
 
 
 def test_blocking_call_observes_an_undeclared_worker_error_during_cancellation() -> (
@@ -475,12 +506,12 @@ def test_each_is_a_pipeline_before_it_receives_input() -> None:
 
 
 def test_each_takes_the_values_of_a_step() -> None:
-    summed = _blocking.call(partial(range, 2, 9, 2), catching=ValueError)
+    summed = blocking.call(partial(range, 2, 9, 2), catching=ValueError)
     assert run(summed >> each(halved) >> sum) == Ok(10)
 
 
 def test_each_cancels_the_rest_at_the_first_failure() -> None:
-    assert (Ok((1, 3, 2)) >> each(small) > run) == Err(3)
+    assert (Ok((1, 3, 2)) >> each(small, at_once=3) > run) == Err(3)
 
 
 type Event = tuple[str, int]
@@ -504,11 +535,11 @@ def most_at_once(log: Queue[Event]) -> int:
     )
 
 
-def test_each_at_once_one_runs_its_steps_one_after_another_in_order() -> None:
+def test_each_finishes_one_step_before_starting_the_next_by_default() -> None:
     log = Queue[Event]()
-    assert (
-        Ok((2, 0)) >> each(partial(logged, log=log), at_once=1) > run
-    ) == Ok(FrozenList((2, 0)))
+    assert (Ok((2, 0)) >> each(partial(logged, log=log)) > run) == Ok(
+        FrozenList((2, 0))
+    )
     assert events(log) == (
         ("started", 2),
         ("ended", 2),
@@ -527,9 +558,7 @@ def test_each_runs_no_more_steps_at_once_than_its_bound() -> None:
 
 def test_each_starts_no_step_after_the_first_failure() -> None:
     log = Queue[Event]()
-    assert (
-        Ok((1, 3, 2)) >> each(partial(logged, log=log), at_once=1) > run
-    ) == Err(3)
+    assert (Ok((1, 3, 2)) >> each(partial(logged, log=log)) > run) == Err(3)
     assert tuple(
         number for kind, number in events(log) if kind == "started"
     ) == (1, 3)
@@ -565,7 +594,7 @@ def called_with(number: int, *, calls: Queue[int]) -> Result[int, Never]:
 
 def test_each_runs_a_result_step_only_when_the_effect_runs() -> None:
     calls = Queue[int]()
-    flow = Ok((1, 2, 3)) >> each(partial(called_with, calls=calls), at_once=1)
+    flow = Ok((1, 2, 3)) >> each(partial(called_with, calls=calls))
     assert calls.empty()
     assert (run(flow), run(flow)) == (Ok(FrozenList((1, 2, 3))),) * 2
     assert tuple(calls.get_nowait() for _ in range(calls.qsize())) == (
@@ -580,7 +609,7 @@ def started_now(number: int, *, starts: Queue[float]) -> Result[int, Never]:
 
 def test_each_spaced_starts_its_result_steps_that_far_apart() -> None:
     starts = Queue[float]()
-    spaced = each(partial(started_now, starts=starts), at_once=1, spaced=5)
+    spaced = each(partial(started_now, starts=starts), spaced=5)
     assert run(Ok((1, 2, 3)) >> spaced, clock=TestClock()) == Ok(
         FrozenList((1, 2, 3))
     )
@@ -598,10 +627,10 @@ def test_each_spaced_waits_for_a_slot_when_the_bound_is_slower() -> None:
     assert start_times(starts) == (0, 10, 20)
 
 
-def test_each_unspaced_starts_its_steps_at_once() -> None:
+def test_each_starts_all_steps_together_with_at_once_none() -> None:
     starts = Queue[float]()
-    unspaced = each(partial(started_then_slept, starts=starts), at_once=4)
-    assert run(Ok((1, 1, 1)) >> unspaced, clock=TestClock()) == Ok(
+    unbounded = each(partial(started_then_slept, starts=starts), at_once=None)
+    assert run(Ok((1, 1, 1)) >> unbounded, clock=TestClock()) == Ok(
         FrozenList((1, 1, 1))
     )
     assert start_times(starts) == (0, 0, 0)
@@ -785,69 +814,6 @@ def test_a_limited_collection_cancels_both_children() -> None:
         Err(TimedOut(seconds=0.01)),
         FrozenList(("cleaned", "cleaned")),
     )
-
-
-@effect
-async def counted(numbers: Iterator[int]) -> Result[int, str]:
-    return await sleep(0, Ok(next(numbers)))
-
-
-def at_least_three(number: int) -> bool:
-    return number >= 3
-
-
-start: Final = datetime(2026, 1, 1, tzinfo=UTC)
-
-
-def test_repeated_until_ends_at_the_first_value_that_meets_it() -> None:
-    clock = TestClock(start=start)
-    numbers = count(1)
-    repeated = counted(numbers).repeated(
-        Spaced(seconds=1), until=at_least_three
-    )
-    assert (run(repeated, clock=clock), clock.now() - start, next(numbers)) == (
-        Ok(3),
-        timedelta(seconds=2),
-        4,
-    )
-
-
-def test_repeated_until_gives_the_last_value_when_its_schedule_runs_out() -> (
-    None
-):
-    repeated = counted(count(1)).repeated(Times(count=1), until=at_least_three)
-    assert run(repeated, clock=TestClock()) == Ok(2)
-
-
-def test_repeated_until_ends_at_a_failure() -> None:
-    clock = TestClock(start=start)
-    outcomes = iter((Err("first"), Ok(2)))
-    repeated = replayed(outcomes).repeated(
-        Spaced(seconds=1), until=at_least_three
-    )
-    assert (
-        run(repeated, clock=clock),
-        clock.now() - start,
-        FrozenList(outcomes),
-    ) == (Err("first"), timedelta(0), FrozenList((Ok(2),)))
-
-
-def test_repeated_runs_again_while_it_succeeds() -> None:
-    numbers = count(1)
-    assert (
-        run(counted(numbers).repeated(Times(count=2)), clock=TestClock()),
-        next(numbers),
-    ) == (Ok(3), 4)
-
-
-def test_repeated_inherits_the_schedule_services() -> None:
-    outcomes = iter((Ok(1), Ok(2)))
-    fixed = replayed(outcomes).repeated(Times(count=1))
-    _ = assert_type(fixed, Effect[int, str])
-    assert asyncio.run(ran(fixed)) == Ok(2)
-    varied = sized("uv").repeated(Spaced(seconds=1) >> jitter, until=bool)
-    _ = assert_type(varied, Effect[int, str, Registry | Random])
-    assert run(tools.provide(varied)) == Ok(7)
 
 
 def test_limited_fails_an_effect_that_outlasts_its_seconds() -> None:
@@ -1085,7 +1051,7 @@ def test_on_joins_the_requirements_of_its_handler() -> None:
 
 def test_a_fallback_effect_runs_only_on_a_failure() -> None:
     numbers = iter((7, 9))
-    fallback = _blocking.call(partial(next, numbers), catching=StopIteration)
+    fallback = blocking.call(partial(next, numbers), catching=StopIteration)
     recovered: Effect[int, StopIteration] = halved(3) | fallback
     assert (run(recovered), run(halved(8) | fallback), FrozenList(numbers)) == (
         Ok(7),
@@ -1628,7 +1594,7 @@ type Endings = Queue[Ending]
 
 @effect
 async def ending_noted(
-    endings: Endings, _: int, ending: Ending
+    endings: Endings, _: object, ending: Ending
 ) -> Result[None, Never]:
     return await sleep(0, Ok(endings.put_nowait(ending)))
 

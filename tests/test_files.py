@@ -17,7 +17,7 @@ import pytest
 
 from std import _subscription
 from std._file_publication import publish_bytes
-from std.capabilities import retry
+from std.capabilities import capability, retry
 from std.codec import Json, Toml, decode, encode
 from std.collections import FrozenList
 from std.consumers import collect
@@ -25,9 +25,12 @@ from std.effect import (
     Clock,
     ClockPort,
     Effect,
+    Environment,
+    Exit,
     Fork,
     Scope,
     Steps,
+    TimedOut,
     do,
     effect,
     settled,
@@ -328,40 +331,45 @@ def test_a_lock_in_a_missing_directory_is_not_found(tmp_path: Path) -> None:
             pytest.fail(f"expected FileNotFoundError, got {other!r}")
 
 
-type Seen = Queue[Path]
+@final
+class Workspace: ...
 
 
-def made_then_succeeded(seen: Seen) -> Effect[None, OSError]:
-    return _subscription.effect_scope(temp_directory() >> seen.put_nowait)
-
-
-def made_then_failed(seen: Seen) -> Effect[None, OSError | str]:
-    @do
-    def fail() -> Steps[None, OSError | str, Scope]:
-        yield from (temp_directory() >> seen.put_nowait)
-        yield Err("broken")
-
-    return _subscription.effect_scope(fail())
-
-
-def made_then_interrupted(seen: Seen) -> Effect[None, object]:
-    @do
-    def waiting_in_directory() -> Steps[None, OSError, Scope]:
-        yield from (temp_directory() >> seen.put_nowait)
-        yield from slept(3600)
-
-    return _subscription.effect_scope(waiting_in_directory()).limited(seconds=1)
+workspace: Final = capability(Workspace, Path)
 
 
 @pytest.mark.parametrize(
-    "ended", [made_then_succeeded, made_then_failed, made_then_interrupted]
+    ("ending", "expected"),
+    [
+        (settled(Ok(None)), Ok(None)),
+        (settled(Err("broken")), Err("broken")),
+        (slept(3600), Err(TimedOut(seconds=1))),
+    ],
 )
-def test_a_temp_directory_is_removed_once_its_scope_ends(
-    ended: Callable[[Seen], Effect[None, object]],
+def test_the_workspace_is_removed_before_the_next_step(
+    tmp_path: Path,
+    ending: Effect[None, str],
+    expected: Result[None, str | TimedOut],
 ) -> None:
-    seen: Seen = Queue()
-    _ = run(ended(seen).exited(), clock=TestClock())
-    assert (seen.qsize(), seen.get_nowait().exists()) == (1, False)
+    seen = Queue[Path]()
+
+    def check(folder: Path) -> Effect[None, str]:
+        assert folder.parent == tmp_path
+        assert folder.is_dir()
+        seen.put_nowait(folder)
+        return ending
+
+    def after(result: Exit[None, object]) -> None:
+        assert result == expected
+        assert not seen.get_nowait().exists()
+
+    during = workspace.built_by(temp_directory(prefix="check-"))
+    work = during(workspace >> check)
+    _ = assert_type(work, Effect[None, OSError | str, Environment])
+
+    checked = work.limited(seconds=1).exited() >> after
+    environment = {"TMPDIR": str(tmp_path)}
+    assert run(checked, clock=TestClock(), environment=environment) == Ok(None)
 
 
 @final
@@ -379,6 +387,7 @@ def test_each_run_creates_a_directory_owned_by_the_caller(
     tmp_path: Path,
 ) -> None:
     allocate = allocate_directory(prefix="logs-", inside=tmp_path)
+    _ = assert_type(allocate, Effect[Path, OSError])
     assert not tuple(tmp_path.iterdir())
     match run(allocate), run(allocate):
         case Ok(first), Ok(second):
@@ -404,9 +413,12 @@ def test_allocating_a_directory_reports_a_missing_parent(
 def test_a_temp_directory_is_created_in_the_chosen_parent(
     tmp_path: Path,
 ) -> None:
-    match run(temp_directory(inside=tmp_path)):
+    stage = temp_directory(inside=tmp_path)
+    _ = assert_type(stage, Effect[Path, OSError, Scope])
+    match run(stage, environment={"TMPDIR": str(tmp_path / "missing")}):
         case Ok(path):
             assert path.parent == tmp_path
+            assert not path.exists()
         case other:
             pytest.fail(f"expected a directory, got {other!r}")
 
@@ -417,6 +429,44 @@ def test_a_temp_directory_exists_in_its_scope_named_with_its_prefix() -> None:
             assert name.startswith("lane-")
         case other:
             pytest.fail(f"expected a directory, got {other!r}")
+
+
+def test_each_allocation_uses_the_current_runtime_environment(
+    tmp_path: Path,
+) -> None:
+    allocate = allocate_directory(prefix="logs-")
+    _ = assert_type(allocate, Effect[Path, OSError, Environment])
+    other = tmp_path / "other"
+    other.mkdir()
+    local = Environment.provides({"TMPDIR": str(other)}).provide(allocate)
+    environment = {"TMPDIR": str(tmp_path)}
+    match run(allocate & local, environment=environment):
+        case Ok((first, second)):
+            assert first.parent == tmp_path
+            assert second.parent == other
+            assert first.is_dir()
+            assert second.is_dir()
+        case result:
+            pytest.fail(f"expected two retained directories, got {result!r}")
+
+
+def test_a_missing_runtime_temp_parent_reports_the_error(
+    tmp_path: Path,
+) -> None:
+    allocate = temp_directory()
+    _ = assert_type(allocate, Effect[Path, OSError, Scope | Environment])
+    result = run(allocate, environment={"TMPDIR": str(tmp_path / "missing")})
+    assert isinstance(result, Err)
+    assert isinstance(result.error, FileNotFoundError)
+
+
+def test_an_unset_or_empty_tmpdir_uses_the_system_default() -> None:
+    stage = temp_directory()
+    for environment in ({}, {"TMPDIR": ""}):
+        result = run(stage, environment=environment)
+        assert isinstance(result, Ok)
+        assert result.value.parent == Path(gettempdir())
+        assert not result.value.exists()
 
 
 def test_binary_read_runs_lazily(tmp_path: Path) -> None:
@@ -854,11 +904,11 @@ async def interrupted_once(
     pytest.fail("the acquisition never reached the OS")
 
 
-def cancelled_at_the_gate(
-    acquired: Effect[object, object, Scope], *, done: Callable[[], bool]
-) -> Effect[None, Never]:
+def cancelled_at_the_gate[R = Never](
+    acquired: Effect[object, object, Scope | R], *, done: Callable[[], bool]
+) -> Effect[None, Never, R]:
     @do
-    def stay() -> Steps[None, object, Scope]:
+    def stay() -> Steps[None, object, Scope | R]:
         yield from acquired
         yield from slept(3600)
 

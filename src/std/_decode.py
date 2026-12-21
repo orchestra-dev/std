@@ -6,7 +6,7 @@ from typing import (
     get_args,
     get_origin,
 )
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Callable, Iterator, Mapping, Sequence
 
 import typing_extensions
 from pydantic import (
@@ -45,6 +45,17 @@ def _is_sequence(value: object) -> TypeIs[Sequence[object]]:
     return isinstance(value, list | tuple)
 
 
+def _declared_default(node: Mapping[object, object], key: object, /) -> bool:
+    return key == "default" and node.get("type") == "default"
+
+
+def schema_items(
+    node: Mapping[object, object], transform: Callable[[object], object], /
+) -> Iterator[tuple[object, object]]:
+    for key, item in node.items():
+        yield key, item if _declared_default(node, key) else transform(item)
+
+
 def _allows_untyped(value: object) -> bool:
     if is_mapping(value):
         added_fields_are_untyped = (
@@ -54,7 +65,11 @@ def _allows_untyped(value: object) -> bool:
         return (
             value.get("type") == "any"
             or added_fields_are_untyped
-            or any(map(_allows_untyped, value.values()))
+            or any(
+                _allows_untyped(child)
+                for key, child in value.items()
+                if not _declared_default(value, key)
+            )
         )
     return _is_sequence(value) and any(map(_allows_untyped, value))
 
@@ -126,7 +141,7 @@ def _exact(value: object, *, expected: Sequence[object]) -> object:
 
 def exact_literals(value: object) -> object:
     if is_mapping(value):
-        rebuilt = {key: exact_literals(item) for key, item in value.items()}
+        rebuilt = dict(schema_items(value, exact_literals))
         expected = value.get("expected")
         if value.get("type") == "literal" and _is_sequence(expected):
             definition = {"ref": rebuilt.pop("ref")} if "ref" in rebuilt else {}
