@@ -397,6 +397,37 @@ def test_a_command_that_exits_non_zero_fails_with_its_status() -> None:
     assert run(command(argv)) == Err(failed)
 
 
+def test_a_failed_command_skips_the_next_and_keeps_its_output(
+    tmp_path: Path,
+) -> None:
+    trace = tmp_path / "trace"
+    script = (
+        "import sys\n"
+        "with open(sys.argv[1], 'a') as log: print(sys.argv[2], file=log)\n"
+        "print('partial output')\n"
+        "print(sys.argv[2], 'refused', file=sys.stderr)\n"
+        "sys.exit(int(sys.argv[3]))"
+    )
+    child = (executable, "-c", script, str(trace))
+    first = (*child, "first", "23")
+
+    def follow_up(_: Finished) -> tuple[str, ...]:
+        return (*child, "second", "41")
+
+    work = command(first) >> follow_up >> command
+    assert not trace.exists()
+    result = work > run
+    assert trace.read_text() == "first\n"
+    assert result == Err(
+        CommandFailed(
+            argv=FrozenList(first),
+            status=23,
+            stdout="partial output\n",
+            stderr="first refused\n",
+        )
+    )
+
+
 def test_a_missing_program_is_not_found() -> None:
     match run(command(["std-no-such-program"])):
         case Err(FileNotFoundError()):
