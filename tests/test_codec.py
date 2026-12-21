@@ -144,6 +144,110 @@ def test_nested_record_identity_survives_round_trip() -> None:
     assert decoded.value.event.id == 1
 
 
+def test_external_tag_preserves_records_with_identical_fields() -> None:
+    wire = Json(json.External[Event])
+    _ = assert_type(wire, Document[Event, JsonValue])
+    deleted = Deleted(id=1)
+    encoded = deleted >> encode(wire) > run
+    assert encoded == Ok('{"Deleted":{"id":1}}')
+    assert (encoded >> decode(wire) > run) == Ok(deleted)
+    assert validated({"Created": {"id": 1}}, json.External[Event]) == Ok(
+        Created(id=1)
+    )
+    assert validated(deleted, json.External[Event]) == Ok(deleted)
+    assert isinstance(encoded >> decode(Json(Event)) > run, Err)
+
+
+@final
+@record
+class History:
+    previous: FrozenList[json.External[Event]]
+    current: Event
+
+
+def test_external_tags_are_local_to_the_declared_field() -> None:
+    history = History(
+        previous=FrozenList((Created(id=1), Deleted(id=2))),
+        current=Deleted(id=3),
+    )
+    wire = Json(History)
+    encoded = wire.render(history)
+    assert encoded == Ok(
+        '{"$type":"History","previous":[{"Created":{"id":1}},{"Deleted":{"id":2}}],"current":{"$type":"Deleted","id":3}}'
+    )
+    assert (encoded >> decode(wire) > run) == Ok(history)
+    failure = wire.parse(
+        '{"previous":[{"Deleted":{"id":true}}],"current":{"id":3}}'
+    )
+    assert isinstance(failure, Err)
+    assert "previous[0].id" in failure.error.message
+
+
+def test_external_tag_leaves_nested_record_tags_intact() -> None:
+    wire = Json(json.External[EventEntry | Created])
+    entry = EventEntry(event=Deleted(id=1))
+    encoded = wire.render(entry)
+    assert encoded == Ok('{"EventEntry":{"event":{"$type":"Deleted","id":1}}}')
+    assert (encoded >> decode(wire) > run) == Ok(entry)
+
+
+def test_explicit_external_tags_survive_plain_document_encoding() -> None:
+    wire = Json(json.External[Ready | Waiting], preserve_type=False)
+    ready = Ready(id=1, kind="ready")
+    encoded = wire.render(ready)
+    assert encoded == Ok('{"Ready":{"id":1,"kind":"ready"}}')
+    assert (encoded >> decode(wire) > run) == Ok(ready)
+    assert isinstance(wire.parse('{"Waiting":{"id":1,"kind":"ready"}}'), Err)
+
+
+def test_external_tag_selects_only_its_declared_record() -> None:
+    wire = Json(json.External[Event | Ready])
+    assert wire.parse('{"Ready":{"id":1,"kind":"ready"}}') == Ok(
+        Ready(id=1, kind="ready")
+    )
+    for text in (
+        "{}",
+        '{"id":1}',
+        '{"$type":"Created","id":1}',
+        '{"Created":{"id":1},"Deleted":{"id":1}}',
+        '{"Unknown":{"id":1}}',
+        '{"Deleted":{"$type":"Deleted","id":1}}',
+        '{"Created":{"$type":"Deleted","id":1}}',
+        '{"Ready":{"id":1}}',
+        '{"Created":null}',
+        '{"Deleted":{"id":1,"extra":2}}',
+    ):
+        assert isinstance(wire.parse(text), Err)
+
+
+def test_external_schema_requires_distinct_record_names() -> None:
+    @final
+    @record
+    class Deleted:
+        reason: str
+
+    collision = Json(json.External[Event | Deleted])
+    failure = collision.parse('{"Deleted":{"reason":"removed"}}')
+    assert isinstance(failure, Err)
+    assert "distinct external tags" in failure.error.message
+    assert isinstance(collision.render(Deleted(reason="removed")), Err)
+
+
+def test_external_schema_requires_a_union_of_records_without_type_fields() -> (
+    None
+):
+    @final
+    @keyed({"label": "$type"})
+    @record
+    class Tagged:
+        label: str
+
+    text = '{"Created":{"id":1}}'
+    assert isinstance(Json(json.External[Created]).parse(text), Err)
+    assert isinstance(Json(json.External[Created | int]).parse(text), Err)
+    assert isinstance(Json(json.External[Created | Tagged]).parse(text), Err)
+
+
 def test_untagged_records_follow_the_declared_union_order() -> None:
     encoded = Deleted(id=1) >> encode(Json(Deleted, preserve_type=False)) > run
     assert encoded == Ok('{"id":1}')

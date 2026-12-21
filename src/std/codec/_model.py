@@ -246,7 +246,7 @@ def _record_fields(
     if owns_tag or not is_mapping(value):
         return value
     if _TAG not in value or value.get(_TAG) == identity:
-        return {key: field for key, field in value.items() if key != _TAG}
+        return _untagged(value)
     message = "expected record tag {tag}"
     raise _invalid(message, kind="record_tag", context={"tag": identity})
 
@@ -501,7 +501,7 @@ def _write_union(
     if not is_mapping(fields):
         return fields
     if discriminator is not None:
-        return {key: field for key, field in fields.items() if key != _TAG}
+        return _untagged(fields)
     if (
         not mode.is_plain
         and sum(member.__name__ == record.__name__ for member in members) > 1
@@ -510,20 +510,34 @@ def _write_union(
     return fields
 
 
+def _untagged(fields: Mapping[object, object], /) -> Mapping[object, object]:
+    return {key: field for key, field in fields.items() if key != _TAG}
+
+
 def _record_union(
     ref: str | None, records: Sequence[DataclassSchema]
 ) -> CoreSchema:
+    members = tuple(record.get("cls") for record in records)
+    discriminator = _discriminator(records)
+    return _variant_schema(
+        partial(_read_union, members=members, discriminator=discriminator),
+        partial(_write_union, members=members, discriminator=discriminator),
+        ref=ref,
+    )
+
+
+def _variant_schema(
+    read: Callable[[object], object],
+    write: Callable[[object, SerializationInfo], object],
+    *,
+    ref: str | None,
+) -> CoreSchema:
     try:
-        members = tuple(record.get("cls") for record in records)
-        discriminator = _discriminator(records)
         return core_schema.no_info_plain_validator_function(
-            partial(_read_union, members=members, discriminator=discriminator),
+            read,
             ref=ref,
             serialization=core_schema.plain_serializer_function_ser_schema(
-                partial(
-                    _write_union, members=members, discriminator=discriminator
-                ),
-                info_arg=True,
+                write, info_arg=True
             ),
         )
     except SchemaError as error:
@@ -542,6 +556,81 @@ def _choice(
             return definitions.get(ref, item)
         case _:
             return item
+
+
+def _external_variants(
+    node: CoreSchema | tuple[CoreSchema, str],
+    *,
+    definitions: Mapping[str, CoreSchema],
+) -> Iterator[type]:
+    match node:
+        case (labeled, _):
+            yield from _external_variants(labeled, definitions=definitions)
+        case {"type": "definition-ref", "schema_ref": ref} if (
+            target := definitions.get(ref)
+        ) is not None:
+            yield from _external_variants(target, definitions=definitions)
+        case {"type": "union", "choices": items}:
+            for item in items:
+                yield from _external_variants(item, definitions=definitions)
+        case {"type": "dataclass", "cls": member}:
+            _, owns_tag = _record_field_names(node)
+            if owns_tag:
+                message = "external record field collides with $type"
+                raise _invalid(message, kind="record_tag")
+            yield member
+        case _:
+            message = "expected a union of records for json.External"
+            raise _invalid(message, kind="record_variant")
+
+
+def _read_external(value: object, /, *, members: Mapping[str, type]) -> object:
+    if type(value) in members.values():
+        return value
+    if not is_mapping(value) or len(value) != 1:
+        message = "expected a single external record tag"
+        raise _invalid(message, kind="record_tag")
+    ((tag, body),) = value.items()
+    if not isinstance(tag, str) or (member := members.get(tag)) is None:
+        message = "unknown external record tag"
+        raise _invalid(message, kind="record_tag")
+    if not is_mapping(body) or _TAG in body:
+        message = "expected a record body without $type"
+        raise _invalid(message, kind="record_tag")
+    return _validated(body, member)
+
+
+def _write_external(
+    value: object, info: SerializationInfo, /, *, members: Mapping[str, type]
+) -> object:
+    member = type(value)
+    if members.get(member.__name__) is not member:
+        message = "unexpected record variant"
+        raise _invalid(message, kind="record_variant")
+    mode = cast("_WriteMode", info.context)
+    fields = _serialized(value, target=member, mode=mode)
+    if not is_mapping(fields):
+        message = "expected a record body"
+        raise _invalid(message, kind="record_variant")
+    return {member.__name__: _untagged(fields)}
+
+
+def _external_schema(
+    source: CoreSchema,
+    *,
+    ref: str | None,
+    definitions: Mapping[str, CoreSchema],
+) -> CoreSchema:
+    variants = frozenset(_external_variants(source, definitions=definitions))
+    members = {member.__name__: member for member in variants}
+    if len(members) <= 1 or len(members) != len(variants):
+        message = "expected a union of records with distinct external tags"
+        raise _invalid(message, kind="record_variant")
+    return _variant_schema(
+        partial(_read_external, members=members),
+        partial(_write_external, members=members),
+        ref=ref,
+    )
 
 
 def _prefer_text(
@@ -689,6 +778,12 @@ def _transform_schema(
 ) -> CoreSchema:
     ref = node.get("ref")
     match cast("object", node.get("metadata")):
+        case {"std_representation": Representation.JSON_EXTERNAL}:
+            return _external_schema(
+                cast("CoreSchema", node.get("values_schema")),
+                ref=ref,
+                definitions=definitions,
+            )
         case {"std_representation": (object() as kind, object() as target)}:
             return _representation(kind, target, ref=ref)
         case _:
