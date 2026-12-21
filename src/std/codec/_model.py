@@ -591,7 +591,8 @@ def _read_external(value: object, /, *, members: Mapping[str, type]) -> object:
         message = "expected a single external record tag"
         raise _invalid(message, kind="record_tag")
     ((tag, body),) = value.items()
-    if not isinstance(tag, str) or (member := members.get(tag)) is None:
+    member = members.get(tag) if isinstance(tag, str) else None
+    if member is None:
         message = "unknown external record tag"
         raise _invalid(message, kind="record_tag")
     if not is_mapping(body) or _TAG in body:
