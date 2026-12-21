@@ -24,9 +24,9 @@ from std.command import (
     Finished,
     LineTooLong,
     ToFile,
+    checked,
     command,
     command_lines,
-    command_logged,
     command_status,
     executed,
 )
@@ -34,7 +34,7 @@ from std.consumers import collect
 from std.effect import Effect, Environment, TimedOut
 from std.result import Err, Ok, Result, raised
 from std.runtime import run
-from std.stream import Stream
+from std.stream import Pipeline, Stream
 
 PROFILE: Final = (
     executable,
@@ -104,7 +104,7 @@ def test_a_stream_supplies_one_complete_command_per_item() -> None:
 def test_empty_command_has_no_program(tmp_path: Path) -> None:
     log = tmp_path / "log"
     with pytest.raises(TypeError, match="nonempty argument vector"):
-        _ = command_logged((), log=log)
+        _ = executed((), stdout=ToFile(path=log), stderr=MERGED)
     assert not log.exists()
 
 
@@ -165,13 +165,19 @@ def test_streams_and_logs_merge_the_same_overrides(tmp_path: Path) -> None:
         lines, Stream[str, CommandFailed | LineTooLong | OSError, Environment]
     )
     log = tmp_path / "out"
-    logged = command_logged(PROFILE, log=log, env_add=changes)
-    _ = assert_type(logged, Effect[None, CommandFailed | OSError, Environment])
+    logged = (
+        executed(PROFILE, stdout=ToFile(path=log), env_add=changes) >> checked
+    )
+    _ = assert_type(
+        logged, Effect[Finished, CommandFailed | OSError, Environment]
+    )
     changes.clear()
     assert run(lines ^ collect(), environment=parent) == Ok(
         FrozenList((" run False",))
     )
-    assert run(logged, environment=parent) == Ok(None)
+    assert run(logged, environment=parent) == Ok(
+        Finished(argv=FrozenList(PROFILE), stdout="", stderr="")
+    )
     assert log.read_text() == " run False\n"
 
 
@@ -366,7 +372,12 @@ def test_a_command_status_spawn_error_keeps_its_type(tmp_path: Path) -> None:
 def test_a_command_that_exits_zero_gives_its_output() -> None:
     argv = [executable, "-c", "print('hi')"]
     finished = Finished(argv=FrozenList(argv), stdout="hi\n", stderr="")
-    assert run(command(argv)) == Ok(finished)
+    _ = assert_type(checked, Pipeline[Exited, Finished, CommandFailed])
+    assert (
+        (executed(argv) >> checked > run)
+        == (command(argv) > run)
+        == Ok(finished)
+    )
 
 
 @pytest.mark.parametrize(
@@ -394,7 +405,21 @@ def test_a_command_that_exits_non_zero_fails_with_its_status() -> None:
     failed = CommandFailed(
         argv=FrozenList(argv), status=3, stdout="out\n", stderr="no\n"
     )
-    assert run(command(argv)) == Err(failed)
+    assert (
+        (executed(argv) >> checked > run)
+        == (command(argv) > run)
+        == Err(failed)
+    )
+
+
+def test_checked_decodes_only_captured_bytes_with_replacement() -> None:
+    work = executed(INTERLEAVED, env={}, stderr=MERGED) >> checked
+    _ = assert_type(work, Effect[Finished, CommandFailed | OSError])
+    assert (work > run) == Err(
+        CommandFailed(
+            argv=FrozenList(INTERLEAVED), status=7, stdout="a\ufffdb", stderr=""
+        )
+    )
 
 
 def test_a_failed_command_skips_the_next_and_keeps_its_output(
@@ -447,8 +472,11 @@ def test_a_limited_command_ends_its_child(
         "time.sleep(60)"
     )
     argv = [executable, "-c", script]
+    log = ToFile(path=tmp_path / "log", mode="append")
     work = (
-        command_logged(argv, log=tmp_path / "log") if logged else command(argv)
+        executed(argv, stdout=log, stderr=MERGED) >> checked
+        if logged
+        else command(argv)
     )
     assert run(work.limited(seconds=1)) == Err(TimedOut(seconds=1))
     pid = int(pid_file.read_text())
@@ -580,31 +608,53 @@ def test_command_lines_releases_a_child_after_oversized_output(
             assert str(fd.readlink()) != pipe
 
 
-def test_command_logged_appends_stdout_and_stderr(tmp_path: Path) -> None:
-    log = tmp_path / "log"
-    _ = log.write_text("before\n")
-    argv = ["sh", "-c", "echo out; echo no >&2"]
-    assert run(command_logged(argv, log=log)) == Ok(None)
-    assert log.read_text() == "before\nout\nno\n"
-
-
-def test_command_logged_fails_with_empty_stderr(tmp_path: Path) -> None:
-    log = tmp_path / "log"
-    argv = ["sh", "-c", "echo no >&2; exit 3"]
-    failed = CommandFailed(argv=FrozenList(argv), status=3, stderr="")
-    assert run(command_logged(argv, log=log)) == Err(failed)
-    assert log.read_text() == "no\n"
-
-
-def test_command_logged_to_a_missing_folder_is_not_found(
+def test_checked_appends_both_streams_directly_to_the_log(
     tmp_path: Path,
 ) -> None:
-    log = tmp_path / "missing" / "log"
-    match run(command_logged(["true"], log=log)):
-        case Err(FileNotFoundError()):
-            pass
-        case other:
-            pytest.fail(f"expected FileNotFoundError, got {other!r}")
+    log = tmp_path / "log"
+    script = (
+        "import os, stat\n"
+        "assert stat.S_ISREG(os.fstat(1).st_mode)\n"
+        "assert os.path.sameopenfile(1, 2)\n"
+        "os.write(1, b'out')\n"
+        "os.write(2, b'err')"
+    )
+    argv = (executable, "-c", script)
+    output = ToFile(path=log, mode="append")
+    work = executed(argv, stdout=output, stderr=MERGED) >> checked
+    assert not log.exists()
+    _ = log.write_bytes(b"before")
+    for _ in range(2):
+        assert (work > run) == Ok(
+            Finished(argv=FrozenList(argv), stdout="", stderr="")
+        )
+    assert log.read_bytes() == b"before" + b"outerr" * 2
+
+
+def test_checked_keeps_the_status_and_leaves_raw_bytes_in_the_log(
+    tmp_path: Path,
+) -> None:
+    log = tmp_path / "log"
+    output = ToFile(path=log, mode="append")
+    work = executed(INTERLEAVED, stdout=output, stderr=MERGED) >> checked
+    failed = CommandFailed(argv=FrozenList(INTERLEAVED), status=7, stderr="")
+    assert (work > run) == Err(failed)
+    assert log.read_bytes() == b"a\xffb"
+
+
+def test_checked_preserves_file_and_launch_failures(
+    tmp_path: Path,
+) -> None:
+    missing = tmp_path / "missing"
+    output = ToFile(path=missing / "log", mode="append")
+    blocked = executed(INTERLEAVED, stdout=output, stderr=MERGED) >> checked
+    assert (blocked > run).failing_as(type) == Err(FileNotFoundError)
+    log = tmp_path / "log"
+    _ = log.write_bytes(b"prior")
+    append = ToFile(path=log, mode="append")
+    refused = executed((str(missing),), stdout=append, stderr=MERGED) >> checked
+    assert (refused > run).failing_as(type) == Err(FileNotFoundError)
+    assert log.read_bytes() == b"prior"
 
 
 @pytest.mark.skipif(platform != "linux", reason="adopts grandchildren on Linux")

@@ -8,7 +8,7 @@ import pytest
 from std.capabilities import capability, retry
 from std.codec import Json, Toml, Utf8, decode, encode
 from std.collections import FrozenList
-from std.command import command, command_lines, command_logged, command_status, executed
+from std.command import ToFile, command, command_lines, command_status, executed
 from std.consumers import collect, drain, find_where
 from std.effect import Effect, Random, variable
 from std.files import exclusive, file_size, locked, published, read, with_suffix, write
@@ -119,9 +119,9 @@ if __name__ == "__main__":
     with pytest.raises(TypeError, match="argument vector of strings"):
         _ = executed("git")
     with pytest.raises(TypeError, match="argument vector of strings"):
-        _ = command_logged(("git", log), log=log)
+        _ = executed(("git", log), stdout=ToFile(path=log))
     with pytest.raises(TypeError, match="either env or env_add"):
-        _ = command_logged(argv, log=log, env={}, env_add={})
+        _ = executed(argv, stdout=ToFile(path=log), env={}, env_add={})
     assert not log.exists()
     with pytest.raises(TypeError, match="argument vector of strings"):
         _ = command_lines(["git", b"status"])

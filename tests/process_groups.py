@@ -10,10 +10,11 @@ from typing import Final
 from std.capabilities import retry
 from std.command import (
     MERGED,
+    Argv,
     ToFile,
+    checked,
     command,
     command_lines,
-    command_logged,
     command_status,
     executed,
 )
@@ -64,6 +65,19 @@ def interrupted(
     yield from running.interrupted()
 
 
+def check_log(args: Argv, *, folder: Path, append: bool) -> None:
+    log = folder / "log"
+    _ = log.write_bytes(b"prior\n")
+    output = ToFile(path=log, mode="append" if append else "truncate")
+    routed = executed(
+        args, cwd=folder, group=True, stdout=output, stderr=MERGED
+    )
+    work = routed >> checked if append else routed
+    assert run(interrupted(work, folder=folder)) == Ok(None)
+    prefix = b"prior\n" if append else b""
+    assert log.read_bytes() == prefix + b"diagnostic\nready\n"
+
+
 def exercised(folder: Path, *, mode: str) -> None:
     args = (executable, "-c", PROGRAM, mode)
     match mode:
@@ -71,20 +85,7 @@ def exercised(folder: Path, *, mode: str) -> None:
             lines = command_lines(args, cwd=folder, group=True).taken(1)
             assert run(lines ^ collect()) == Ok(("ready",))
         case "logged" | "redirected":
-            log = folder / "log"
-            logged = (
-                command_logged(args, log=log, cwd=folder, group=True)
-                if mode == "logged"
-                else executed(
-                    args,
-                    cwd=folder,
-                    group=True,
-                    stdout=ToFile(path=log),
-                    stderr=MERGED,
-                )
-            )
-            assert run(interrupted(logged, folder=folder)) == Ok(None)
-            assert log.read_bytes() == b"diagnostic\nready\n"
+            check_log(args, folder=folder, append=mode == "logged")
         case "status":
             status = command_status(args, cwd=folder, group=True, env={})
             assert run(interrupted(status, folder=folder)) == Ok(None)

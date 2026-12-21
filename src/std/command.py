@@ -37,7 +37,7 @@ from std.effect import (
 )
 from std.record import record
 from std.result import Err, Ok, Result, failing
-from std.stream import Stream, stream, streamed
+from std.stream import Stream, step, stream, streamed
 
 _line_limit: Final = 1 << 20
 
@@ -373,6 +373,9 @@ def _ok_on_zero(exited: Exited) -> Finished | CommandFailed:
     return Finished(argv=exited.argv, stdout=stdout, stderr=stderr)
 
 
+checked: Final = step(_ok_on_zero)
+
+
 @overload
 def command[S: str](
     argv: Argv[S],
@@ -407,7 +410,7 @@ def command[S: str](
     **options: Unpack[_Options],
 ) -> Effect[Finished, CommandFailed | OSError, Environment]:
     planned = _planned(argv, **options)
-    return planned >> partial(_executed, stdin=stdin) >> _ok_on_zero
+    return planned >> partial(_executed, stdin=stdin) >> checked
 
 
 def _failed(
@@ -514,53 +517,6 @@ async def _logged_status(
 
 @final
 class _LoggedChild(Service[Popen[bytes]]): ...
-
-
-@overload
-def command_logged[S: str](
-    argv: Argv[S],
-    /,
-    *,
-    log: Path,
-    cwd: Path | None = None,
-    group: bool = False,
-    env: Mapping[str, str],
-    env_add: None = None,
-) -> Effect[None, CommandFailed | OSError]: ...
-
-
-@overload
-def command_logged[S: str](
-    argv: Argv[S],
-    /,
-    *,
-    log: Path,
-    cwd: Path | None = None,
-    group: bool = False,
-    env: None = None,
-    env_add: Mapping[str, str] | None = None,
-) -> Effect[None, CommandFailed | OSError, Environment]: ...
-
-
-def command_logged[S: str](
-    argv: Argv[S],
-    /,
-    *,
-    log: Path,
-    **options: Unpack[_Options],
-) -> Effect[None, CommandFailed | OSError, Environment]:
-    planned = _planned(argv, **options)
-
-    def logged(
-        invocation: _Invocation,
-    ) -> Effect[None, CommandFailed | OSError]:
-        return _logged(
-            invocation,
-            requested=invocation,
-            output_file=partial(log.open, "ab"),
-        )
-
-    return planned >> logged
 
 
 def _logged(
