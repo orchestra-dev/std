@@ -3,7 +3,7 @@ from functools import partial
 from typing import Annotated, Final, Protocol, Self, TypeIs, final
 lazy from collections.abc import Callable
 
-from std._pydantic import configured
+from std._pydantic import checked_set_length, configured
 from std._representations import Representation
 from std.collections import CoreSchema, FrozenOrderedSet, SchemaHandler
 from std.record import record
@@ -108,11 +108,32 @@ def _bounds(
     return {key: bound for key, bound in (least, most) if bound is not None}
 
 
+def _counts_distinct(schema: CoreSchema, /) -> bool:
+    match schema:
+        case {"type": "function-after", "function": check, "schema": inner} if (
+            _is_schema(check) and _is_schema(inner)
+        ):
+            normalizes = check.get("function") is FrozenOrderedSet
+            return normalizes or _counts_distinct(inner)
+        case _:
+            return False
+
+
 def _length_schema(
     length: Length, source: object, handler: SchemaHandler, /
 ) -> CoreSchema:
+    schema = _target(source, handler)
+    if _counts_distinct(schema):
+        check = partial(
+            checked_set_length, least=length.least, most=length.most
+        )
+        return {
+            "type": "function-after",
+            "function": {"type": "no-info", "function": check},
+            "schema": schema,
+        }
     return _constrained(
-        _target(source, handler),
+        schema,
         kinds=_LENGTHED,
         keys=_bounds(
             least=("min_length", length.least), most=("max_length", length.most)

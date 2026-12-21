@@ -1052,6 +1052,49 @@ def test_contradictory_lengths_admit_no_value() -> None:
     assert isinstance(('{"text":"ab"}' >> decode(Json(Bounded)) > run), Err)
 
 
+type PairOfIds = Annotated[FrozenOrderedSet[int], Length(least=2, most=2)]
+
+
+@final
+@record
+class Selection:
+    ids: PairOfIds
+
+
+def test_length_counts_distinct_items_only_for_sets() -> None:
+    single = Json(Annotated[FrozenOrderedSet[int], Length(most=1)])
+    for text, expected in (("[]", ()), ("[1,1]", (1,))):
+        ids = value(single.parse(text))
+        assert tuple(ids) == expected
+        assert single.parse(value(single.render(ids))) == Ok(ids)
+        assert isinstance(Json(PairOfIds).parse(text), Err)
+    repeated = Json(Annotated[FrozenList[int], Length(least=2)])
+    assert repeated.parse("[1,1]") == Ok(FrozenList((1, 1)))
+
+
+def test_separate_length_bounds_both_count_distinct_items() -> None:
+    codec = Json(
+        Annotated[FrozenOrderedSet[int], Length(least=2), Length(most=2)]
+    )
+    assert isinstance(codec.parse("[1,1]"), Err)
+    ids = value(codec.parse("[2,1,2]"))
+    assert tuple(ids) == (2, 1)
+    assert codec.parse(value(codec.render(ids))) == Ok(ids)
+    assert isinstance(codec.parse("[1,2,3]"), Err)
+
+
+def test_set_length_preserves_item_diagnostics_and_first_seen_order() -> None:
+    codec = Json(Selection)
+    found = value(codec.parse('{"ids":[2,1,2]}'))
+    assert tuple(found.ids) == (2, 1)
+    assert codec.parse(value(codec.render(found))) == Ok(found)
+    assert validated({"ids": [2, 1, 2]}, Selection) == Ok(found)
+    assert Toml(Selection).parse("ids = [2,1,2]") == Ok(found)
+    for items in ([1, 1], [1, 2, 3]):
+        assert "ids:" in message(validated({"ids": items}, Selection))
+    assert "ids[1]:" in message(codec.parse('{"ids":[2,"bad"]}'))
+
+
 @pytest.mark.parametrize(
     ("first", "second"),
     [
