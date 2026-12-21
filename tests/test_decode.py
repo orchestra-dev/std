@@ -1052,6 +1052,68 @@ def test_contradictory_lengths_admit_no_value() -> None:
     assert isinstance(('{"text":"ab"}' >> decode(Json(Bounded)) > run), Err)
 
 
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (Range(least=2, most=6), Range(least=0, most=4)),
+        (Range(least=0, most=4), Range(least=2, most=6)),
+    ],
+)
+def test_repeated_ranges_intersect(first: Range, second: Range) -> None:
+    bounded = Json(Annotated[int, first, second])
+    assert bounded.parse("2") == Ok(2)
+    assert bounded.parse("4") == Ok(4)
+    assert isinstance(bounded.parse("1"), Err)
+    assert isinstance(bounded.parse("5"), Err)
+
+
+def test_contradictory_ranges_admit_no_value() -> None:
+    bounded = Json(Annotated[float, Range(least=1.5), Range(most=1.25)])
+    assert isinstance(bounded.parse("1.5"), Err)
+    assert isinstance(bounded.parse("1.25"), Err)
+
+
+type StartingWithZ = Annotated[str, Pattern(regex="^z")]
+
+
+@final
+@record
+class Identifier:
+    name: Annotated[StartingWithZ, Pattern(regex="a$"), Length(most=3)]
+    prefix: StartingWithZ
+
+
+def test_pattern_on_an_alias_keeps_both_rules_local_to_the_field() -> None:
+    for name in ("a", "z", "zebra"):
+        data = {"name": name, "prefix": "z"}
+        assert "name:" in message(validated(data, Identifier))
+        assert "name:" in message(
+            Json(Identifier).parse(value(Json.render(data)))
+        )
+    accepted = {"name": "za", "prefix": "z"}
+    assert (
+        validated(accepted, Identifier)
+        == Json(Identifier).parse(value(Json.render(accepted)))
+        == Ok(Identifier(name="za", prefix="z"))
+    )
+
+
+@pytest.mark.parametrize(("first", "second"), [("^z", "a$"), ("a$", "^z")])
+def test_repeated_patterns_both_apply(first: str, second: str) -> None:
+    codec = Json(Annotated[str, Pattern(regex=first), Pattern(regex=second)])
+    assert isinstance(codec.parse('"a"'), Err)
+    assert isinstance(codec.parse('"z"'), Err)
+    assert codec.parse('"za"') == Ok("za")
+
+
+type DayName = Annotated[str, Pattern(regex="^2026"), Pattern(regex="01$")]
+
+
+def test_a_temporal_union_prefers_text_when_it_matches_every_pattern() -> None:
+    assert validated("2026-11-01", date | DayName) == Ok("2026-11-01")
+    assert validated("2026-11-02", date | DayName) == Ok(date(2026, 11, 2))
+
+
 def test_a_range_leaves_out_the_bound_it_does_not_set() -> None:
     assert TypeAdapter(Annotated[int, Range(least=0)]).core_schema == {
         "type": "int",

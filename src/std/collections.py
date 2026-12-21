@@ -33,6 +33,7 @@ type CoreSchema = Mapping[str, object]
 
 class SchemaHandler(Protocol):
     def __call__(self, source: object, /) -> CoreSchema: ...
+    def resolve_ref_schema(self, schema: CoreSchema, /) -> CoreSchema: ...
 
 
 type Shape = type[tuple[object, ...] | dict[object, object]]

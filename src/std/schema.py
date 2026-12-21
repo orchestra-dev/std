@@ -45,10 +45,28 @@ def _is_schema(value: object) -> TypeIs[CoreSchema]:
     return isinstance(value, Mapping)
 
 
+def _target(source: object, handler: SchemaHandler, /) -> CoreSchema:
+    schema = handler(source)
+    if schema.get("type") != "definition-ref":
+        return schema
+    resolved = handler.resolve_ref_schema(schema)
+    return {key: value for key, value in resolved.items() if key != "ref"}
+
+
 def _constrained(
     schema: CoreSchema, /, *, kinds: Collection[str], keys: Mapping[str, object]
 ) -> CoreSchema:
     match schema:
+        case {"type": "str", "pattern": _} if "pattern" in keys:
+            return {"type": "chain", "steps": [schema, {"type": "str", **keys}]}
+        case {
+            "type": "chain",
+            "steps": [object() as first, object() as second],
+        } if _is_schema(second):
+            return {
+                **schema,
+                "steps": [first, _constrained(second, kinds=kinds, keys=keys)],
+            }
         case {"type": str() as kind} if kind in kinds:
             return {
                 **schema,
@@ -68,9 +86,17 @@ def _constrained(
 
 def _combined_bound(key: str, existing: object, added: object) -> object:
     match key, existing, added:
-        case "min_length", int() as lower, int() as bound:
+        case (
+            ("min_length" | "ge"),
+            (int() | float()) as lower,
+            (int() | float()) as bound,
+        ):
             return max(lower, bound)
-        case "max_length", int() as upper, int() as bound:
+        case (
+            ("max_length" | "le"),
+            (int() | float()) as upper,
+            (int() | float()) as bound,
+        ):
             return min(upper, bound)
         case _:
             return added
@@ -86,7 +112,7 @@ def _length_schema(
     length: Length, source: object, handler: SchemaHandler, /
 ) -> CoreSchema:
     return _constrained(
-        handler(source),
+        _target(source, handler),
         kinds=_LENGTHED,
         keys=_bounds(
             least=("min_length", length.least), most=("max_length", length.most)
@@ -98,7 +124,7 @@ def _range_schema(
     bounds: Range, source: object, handler: SchemaHandler, /
 ) -> CoreSchema:
     return _constrained(
-        handler(source),
+        _target(source, handler),
         kinds=_RANGED,
         keys=_bounds(least=("ge", bounds.least), most=("le", bounds.most)),
     )
@@ -108,7 +134,9 @@ def _pattern_schema(
     pattern: Pattern, source: object, handler: SchemaHandler, /
 ) -> CoreSchema:
     return _constrained(
-        handler(source), kinds=_PATTERNED, keys={"pattern": pattern.regex}
+        _target(source, handler),
+        kinds=_PATTERNED,
+        keys={"pattern": pattern.regex},
     )
 
 

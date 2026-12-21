@@ -649,8 +649,13 @@ def _prefer_text(
 
 
 def _is_text_choice(choice: CoreSchema, /) -> bool:
-    metadata = choice.get("metadata", {})
-    return choice.get("type") == "str" and "std_representation" not in metadata
+    match choice:
+        case {"type": "chain", "steps": steps}:
+            return all(map(_is_text_choice, steps))
+        case {"type": "str"}:
+            return "std_representation" not in choice.get("metadata", {})
+        case _:
+            return False
 
 
 def _temporal_union(
