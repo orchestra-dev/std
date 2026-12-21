@@ -259,11 +259,15 @@ class FileKind(Enum):
     OTHER = auto()
 
 
-def file_stat(
+def _file_stat(
     path: Path, /, *, follow_symlinks: bool
 ) -> Effect[stat_result, OSError]:
     observe = partial(path.stat, follow_symlinks=follow_symlinks)
     return blocking.call(observe, catching=OSError)
+
+
+def file_stat(*, follow_symlinks: bool) -> Pipeline[Path, stat_result, OSError]:
+    return step(partial(_file_stat, follow_symlinks=follow_symlinks))
 
 
 def _kind(info: stat_result) -> FileKind:
@@ -274,8 +278,12 @@ def _kind(info: stat_result) -> FileKind:
     return FileKind.OTHER
 
 
-def file_kind(path: Path, /) -> Effect[FileKind, OSError]:
-    return file_stat(path, follow_symlinks=True) >> _kind
+def _size(info: stat_result) -> int:
+    return info.st_size
+
+
+file_kind: Final = file_stat(follow_symlinks=True) >> _kind
+file_size: Final = file_stat(follow_symlinks=True) >> _size
 
 
 def _read_bytes(path: Path, /) -> Effect[bytes, OSError]:
@@ -478,14 +486,6 @@ def write[T](
     if _text(target):
         return _writer(Utf8.render, mode=mode)
     return _writer(_file_codec(target).render, mode=mode)
-
-
-def _size(info: stat_result) -> int:
-    return info.st_size
-
-
-def file_size(path: Path, /) -> Effect[int, OSError]:
-    return file_stat(path, follow_symlinks=True) >> _size
 
 
 @NeedsBody.register

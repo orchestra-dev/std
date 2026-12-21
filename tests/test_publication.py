@@ -89,7 +89,7 @@ def test_a_failed_install_cleans_the_stage_without_publishing(
 def test_a_directory_lookup_reports_a_symlink_loop(tmp_path: Path) -> None:
     target = tmp_path / "loop"
     target.symlink_to(target)
-    result = file_kind(target) > run
+    result = target >> file_kind > run
     assert isinstance(result, Err)
     assert result.error.errno == ELOOP
 
