@@ -23,7 +23,7 @@ lazy from asyncio import AbstractEventLoop
 
 import pytest
 
-from std import _blocking
+from std import blocking
 from std.effect import (
     Cancelled,
     Clock,
@@ -141,8 +141,8 @@ def test_a_test_clock_runs_timers_on_virtual_time() -> None:
 
 def test_a_test_clock_holds_time_while_blocking_work_runs() -> None:
     clock = TestClock()
-    blocking = _blocking.call(partial(time.sleep, 0.05)).limited(seconds=0.01)
-    assert run(blocking, clock=clock) == Ok(None)
+    pause = blocking.call(partial(time.sleep, 0.05)).limited(seconds=0.01)
+    assert run(pause, clock=clock) == Ok(None)
     assert clock.now() == new_year
 
 
@@ -343,12 +343,15 @@ def blocked_request(
         return Ok(None)
 
     @effect
-    async def hold(_resource: None) -> Ok[None]:
-        acquired.set()
+    async def waiting() -> Ok[None]:
         _ = await Event().wait()
         return Ok(None)
 
-    return _blocking.call(start).released(by=release) >> hold
+    def hold(_resource: None) -> Effect[None]:
+        acquired.set()
+        return waiting()
+
+    return blocking.call(start).released(by=release) >> hold
 
 
 async def cancel_request(*, during_acquisition: bool) -> Ending:

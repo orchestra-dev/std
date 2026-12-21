@@ -4,7 +4,7 @@ from os import environ, process_cpu_count
 from pathlib import Path
 from typing import Final, Never
 
-from std import _blocking
+from std import blocking
 from std.capabilities import retry
 from std.consumers import NoMatch, find_where
 from std.effect import Effect, Scope, Steps, do, settled
@@ -72,7 +72,7 @@ def _unbounded_schedule_ended(miss: NoMatch) -> Never:
 def held_slots(
     *, at_most: int | None, wait: bool = False
 ) -> Steps[int, Never, Scope]:
-    folder = yield from _blocking.call(_slot_folder)
+    folder = yield from blocking.call(_slot_folder)
     size = _machine_cores()
     scan = _scanned(
         folder, size=size, wanted=at_most if at_most is not None else size

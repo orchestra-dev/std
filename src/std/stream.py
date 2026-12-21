@@ -39,7 +39,7 @@ lazy from anyio.streams.memory import (
     MemoryObjectSendStream,
 )
 
-from std import _blocking, _subscription
+from std import _subscription, blocking
 from std._consume import (
     Collect,
     FindWhere,
@@ -1089,7 +1089,7 @@ async def _union[T, E](
 def _blocks(
     file: TextIOWrapper, *, block_size: int
 ) -> Stream[Sequence[str], OSError]:
-    read = _blocking.call(partial(file.readlines, block_size), catching=OSError)
+    read = blocking.call(partial(file.readlines, block_size), catching=OSError)
 
     def reads() -> Iterator[Effect[Sequence[str], OSError]]:
         return repeat(read)

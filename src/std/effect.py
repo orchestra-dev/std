@@ -39,6 +39,7 @@ from std._scope import (
     Opened,
     StartGate,
     before_deadline,
+    check_cancellation,
     current_scope,
     finalized,
     no_attributes,
@@ -841,8 +842,9 @@ class _Then[T, E, U, F]:
         self._link: Final[_Chain[T, E, U, F]] = link
         self._to: Final[_Fed[U, F]] = to
 
-    def set_result(self, result: Result[T, E], /) -> _Pending:
-        return _delivered(self._link.follow(result), self._to)
+    async def set_result(self, result: Result[T, E], /) -> _Pending | None:
+        await check_cancellation()
+        return self._to.set_result(await self._link.follow(result))
 
     def earlier(self) -> _Then[object, object, T, E] | _Begun:
         previous = self._link.previous
