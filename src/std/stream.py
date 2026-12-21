@@ -5,6 +5,7 @@ from contextlib import (
     aclosing,
     asynccontextmanager,
 )
+from dataclasses import is_dataclass
 from functools import partial, wraps
 from itertools import repeat
 from operator import not_
@@ -450,7 +451,7 @@ def _collection[A](source: A | Collection[A]) -> TypeIs[Collection[A]]:
 
 
 def _single_input[A](source: A | Collection[A]) -> TypeGuard[A]:
-    return isinstance(source, (str, bytes, PathLike))
+    return isinstance(source, (str, bytes, PathLike)) or is_dataclass(source)
 
 
 def _raw_input[A](source: A | Collection[A]) -> Stream[A] | Effect[A]:
