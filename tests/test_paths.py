@@ -2,13 +2,15 @@ from errno import ELOOP
 from os import geteuid, stat_result
 from pathlib import Path
 from stat import S_IMODE, S_ISLNK, S_ISREG
+from sys import executable
 from typing import assert_type
 
 import pytest
 
 from std.collections import FrozenList
+from std.command import Exited, executed
 from std.consumers import collect
-from std.effect import Effect, Scope, Steps, do
+from std.effect import Effect, Environment, Scope, Steps, do
 from std.files import (
     FileKind,
     Held,
@@ -24,7 +26,7 @@ from std.files import (
 )
 from std.result import Err, Ok
 from std.runtime import run
-from std.stream import Pipeline
+from std.stream import Pipeline, step
 
 
 def test_stat_observes_a_dangling_entry_at_execution(tmp_path: Path) -> None:
@@ -150,17 +152,44 @@ def test_unlink_removes_a_live_or_dangling_link_only(tmp_path: Path) -> None:
     assert target.read_bytes() == b"kept"
 
 
-def test_only_the_caller_can_accept_an_absent_report(tmp_path: Path) -> None:
-    report = tmp_path / "report"
-    reset = (report >> unlinked).on(FileNotFoundError) | Ok(None)
-    _ = assert_type(reset, Effect[None, OSError])
+@step
+@do
+def clear_report(report: Path) -> Steps[Path, OSError]:
+    yield from ((report >> unlinked).on(FileNotFoundError) | Ok(None))
+    return report
+
+
+def tool_args(report: Path) -> tuple[str, ...]:
+    script = "import os, sys\nprint(os.path.lexists(sys.argv[1]))\nsys.exit(23)"
+    return executable, "-c", script, str(report)
+
+
+def test_a_failing_tool_starts_without_a_stale_report(tmp_path: Path) -> None:
+    report = tmp_path / "report.json"
     _ = report.write_bytes(b"stale")
-    assert (reset > run) == Ok(None)
-    assert not report.exists()
-    assert (reset > run) == Ok(None)
+    attempt = report >> clear_report >> tool_args >> executed
+    _ = assert_type(attempt, Effect[Exited, OSError, Environment])
+    assert report.read_bytes() == b"stale"
+    for _ in range(2):
+        result = attempt > run
+        assert isinstance(result, Ok)
+        assert result.value.status == 23
+        assert result.value.stdout == b"False\n"
+        assert not report.exists()
     report.mkdir()
-    assert (reset > run).failing_as(type) == Err(IsADirectoryError)
+    assert (attempt > run).failing_as(type) == Err(IsADirectoryError)
     assert report.is_dir()
+
+
+def test_an_absent_report_is_allowed_but_a_missing_tool_fails(
+    tmp_path: Path,
+) -> None:
+    def missing_tool(report: Path) -> tuple[str, ...]:
+        return str(tmp_path / "missing-tool"), str(report)
+
+    attempt = clear_report >> missing_tool >> executed
+    result = tmp_path / "report.json" >> attempt > run
+    assert result.failing_as(type) == Err(FileNotFoundError)
 
 
 @pytest.mark.skipif(
@@ -171,7 +200,7 @@ def test_unlink_reports_an_inaccessible_parent(tmp_path: Path) -> None:
     report.touch()
     tmp_path.chmod(0o500)
     try:
-        refused = report >> unlinked > run
+        refused = report >> clear_report > run
         assert refused.failing_as(type) == Err(PermissionError)
         assert report.exists()
     finally:
