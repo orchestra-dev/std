@@ -1,4 +1,4 @@
-from functools import cache, partial
+from functools import partial
 from typing import (
     Annotated,
     Final,
@@ -165,7 +165,6 @@ def is_core_schema(value: object) -> TypeIs[CoreSchema]:
     return is_mapping(value) and "type" in value
 
 
-@cache
 def adapter[T](
     schema: typing_extensions.TypeForm[T],
 ) -> Result[TypeAdapter[T], Malformed]:
