@@ -61,6 +61,9 @@ _WIRE_SCALARS: Final = frozenset((
     "enum",
     "uuid",
     "bytes",
+    "decimal",
+    "fraction",
+    "complex",
 ))
 
 
@@ -137,12 +140,8 @@ def _read_embedded[V](
     syntax: Syntax[V],
 ) -> object:
     match found := syntax.parse(text):
-        case Ok(value) if syntax.name == "TOML":
-            return cast(
-                "object", _codec(target).validator.validate_python(value)
-            )
         case Ok(value):
-            return _validated(value, target)
+            return _validated(value, target, origin=syntax.name)
         case _:
             error = found.error
             message = "{message}"
@@ -721,7 +720,7 @@ def _read_wire_scalar(
     *,
     validator: SchemaValidator,
 ) -> object:
-    if isinstance(value, str):
+    if type(value) in {str, int, float, bool}:
         return cast(
             "object", validator.validate_json(_json_bytes(value), strict=True)
         )
@@ -761,6 +760,24 @@ def _tuple_schema(body: CoreSchema, *, ref: str | None) -> CoreSchema:
         raise _schema_error(error) from error
 
 
+def _set_schema(body: CoreSchema) -> CoreSchema:
+    inner = _without_ref(body)
+    kind = set if body.get("type") == "set" else frozenset
+    try:
+        return core_schema.json_or_python_schema(
+            json_schema=inner,
+            python_schema=core_schema.chain_schema([
+                core_schema.is_instance_schema(
+                    (list, kind), cls_repr=f"list or {kind.__name__}"
+                ),
+                cast("CoreSchema", cast("object", {**inner, "strict": False})),
+            ]),
+            ref=body.get("ref"),
+        )
+    except SchemaError as error:
+        raise _schema_error(error) from error
+
+
 def _represented(rebuilt: CoreSchema) -> CoreSchema:
     ref = rebuilt.get("ref")
     match rebuilt:
@@ -768,6 +785,13 @@ def _represented(rebuilt: CoreSchema) -> CoreSchema:
             return _record_schema(rebuilt)
         case {"type": "tuple"}:
             return _tuple_schema(rebuilt, ref=ref)
+        case {"type": "set" | "frozenset"}:
+            return _set_schema(rebuilt)
+        case {
+            "type": "json-or-python",
+            "python_schema": {"type": "is-instance"},
+        }:
+            return _wire_scalar(_without_ref(rebuilt), ref=ref)
         case {"type": str(kind)} if kind in _WIRE_SCALARS:
             return _wire_scalar(_without_ref(rebuilt), ref=ref)
         case _:
@@ -926,9 +950,11 @@ def _json_shaped(value: object) -> bool:
             return False
 
 
-def _validated(value: object, target: TypeForm[object], /) -> object:
+def _validated(
+    value: object, target: TypeForm[object], /, *, origin: str = "data"
+) -> object:
     validator = _codec(target).validator
-    if _json_shaped(value):
+    if origin != "TOML" and _json_shaped(value):
         return cast(
             "object", validator.validate_json(_json_bytes(value), strict=True)
         )
@@ -942,7 +968,7 @@ def typed_value[T](
     origin: str,
 ) -> Result[T, Malformed]:
     try:
-        return Ok(cast("T", _validated(value, target)))
+        return Ok(cast("T", _validated(value, target, origin=origin)))
     except ValidationError as error:
         return Err(
             Malformed(

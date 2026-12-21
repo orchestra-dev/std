@@ -1,6 +1,8 @@
 from asyncio import create_subprocess_exec
 from datetime import UTC, date, datetime, time
+from decimal import Decimal
 from math import inf
+from pathlib import Path
 from sys import executable
 from typing import (
     Annotated,
@@ -28,6 +30,7 @@ from std.codec import (
     Utf8,
     decode,
     encode,
+    toml,
     validated,
 )
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -291,6 +294,88 @@ def test_toml_keeps_infinity_and_dates() -> None:
     assert ("on = 2026-12-11" >> decode(Toml) > run) == Ok(
         FrozenOrderedDict.of({"on": date(2026, 12, 11)})
     )
+
+
+@final
+@record
+class Batch:
+    ids: frozenset[int]
+    day: str | date | None = None
+    labels: FrozenList[str] = FrozenList()
+
+
+@final
+@record
+class Manifest:
+    batch: toml.Text[Batch]
+
+
+@pytest.mark.parametrize(
+    ("field", "expected"),
+    [
+        ("", None),
+        ("day = 2026-12-20", date(2026, 12, 20)),
+        ('day = "2026-12-20"', "2026-12-20"),
+    ],
+)
+def test_toml_arrays_keep_their_field_type_beside_dates(
+    field: str, expected: date | str | None
+) -> None:
+    batch = Batch(ids=frozenset((1, 2)), day=expected)
+    for text in (f"ids = [1, 2, 1]\n{field}", f"{field}\nids = [1, 2, 1]"):
+        codec = Toml(Batch)
+        direct = codec.parse(text)
+        assert direct == (text >> decode(codec) > run) == Ok(batch)
+        assert (text >> decode(Toml) >> decode(Batch) > run) == direct
+        assert type(value(direct).labels) is FrozenList
+        wire = value(Json.render({"batch": text}))
+        assert Json(Manifest).parse(wire) == Ok(Manifest(batch=batch))
+
+
+def test_toml_can_read_an_array_of_dates_as_a_set() -> None:
+    text = 'days = [2026-12-20, "2026-12-21"]'
+    schema = Toml(dict[str, set[date]])
+    assert schema.parse(text) == Ok({
+        "days": {date(2026, 12, 20), date(2026, 12, 21)}
+    })
+
+
+def test_toml_wire_scalars_keep_their_conversions_beside_native_dates() -> None:
+    @final
+    @record
+    class Invoice:
+        file: Path
+        amount: Decimal
+        due: date | None = None
+
+    for extra, due in (("", None), ("\ndue = 2026-12-20", date(2026, 12, 20))):
+        text = f'file = "total"\namount = 2.5{extra}'
+        expected = Ok(
+            Invoice(file=Path("total"), amount=Decimal("2.5"), due=due)
+        )
+        assert Toml(Invoice).parse(text) == expected
+        assert (
+            Json(toml.Text[Invoice]).parse(value(Json.render(text))) == expected
+        )
+
+
+@pytest.mark.parametrize("item", ['"1"', "true", "1.0"])
+def test_toml_checks_each_item_before_removing_duplicates(item: str) -> None:
+    for extra in ("", "\nday = 2026-12-20"):
+        text = f"ids = [1, {item}]{extra}"
+        origin = "ids[1]: expected a valid integer"
+        failure = Toml(Batch).parse(text)
+        assert failure == (text >> decode(Toml(Batch)) > run)
+        assert message(failure).endswith(origin)
+        wire = value(Json.render({"batch": text}))
+        assert message(Json(Manifest).parse(wire)).endswith(f"batch.{origin}")
+
+
+def test_native_values_cannot_turn_into_wire_arrays_or_text() -> None:
+    for data in ({"ids": iter((1,))}, {"ids": [1], "day": b"today"}):
+        refusal = validated(data, Batch)
+        assert refusal == (Ok(data) >> decode(Batch) > run)
+        assert isinstance(refusal, Err)
 
 
 @pytest.mark.parametrize(
