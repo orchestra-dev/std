@@ -2,7 +2,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Final, final
 
-from std.capabilities import capability
+from std.capabilities import Capability, capability
 from std.effect import Effect, Scope, Steps, do
 from std.files import FileKind, file_kind, renamed, temp_directory
 from std.result import Err
@@ -35,7 +35,9 @@ def staged_install[E](
     target: Path, install: Install[E]
 ) -> Effect[None, E | OSError]:
     @do
-    def build(destination: Path) -> Steps[None, E | OSError, Stage]:
+    def build(
+        destination: Path,
+    ) -> Steps[None, E | OSError, Capability[Path, Stage]]:
         folder = yield from stage
         yield from install(folder)
         yield from publish(folder, destination)

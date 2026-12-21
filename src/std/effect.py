@@ -339,41 +339,22 @@ class _On[T, E, R, X]:
         return Effect(_Chain(self._work, caught))
 
 
-def _serves[A](
-    found: _bindings.Binding[object], *, tag: type[Service[A]]
-) -> TypeIs[_bindings.Binding[A]]:
-    return found.tag is tag and found.shape is None
-
-
-def _found[A](tag: type[Service[A]]) -> A:
-    services = _bindings.current.get()
-    match services.get(tag):
-        case _bindings.Binding() as found if _serves(found, tag=tag):
-            return found.implementation
-        case _:
-            raise LookupError(tag)
-
-
-def _needed[A](tag: type[Service[A]]) -> Result[A, Never]:
-    return Ok(_found(tag))
-
-
 class Service[S](Protocol):
     @classmethod
     def need(cls) -> Effect[S, Never, Self]:
-        return Effect(partial(_needed, cls))
+        return Effect(_bindings.Key[S](tag=cls).requested)
 
     @classmethod
     def provides(cls, implementation: S) -> Provides[Self]:
-        return Provides(
-            _bindings.Build(tag=cls, build=settled(Ok(implementation)))
-        )
+        return cls.built_by(settled(Ok(implementation)))
 
     @classmethod
     def built_by[E, Rest = Never](
         cls, build: Effect[S, E, Scope | Rest]
     ) -> Provides[Self, E, Rest]:
-        return Provides(_bindings.Build(tag=cls, build=build))
+        return Provides(
+            _bindings.Build(key=_bindings.Key[S](tag=cls), build=build)
+        )
 
 
 class ClockPort(Protocol):
@@ -548,7 +529,7 @@ async def _traced[T, E](
     name: str,
     attributes: OrderedMapping[str, Attribute],
 ) -> Result[T, E]:
-    exporter = _found(Tracer)
+    exporter = _bindings.Key[TracerPort](tag=Tracer).found()
     opened = _Open(name=name, parent=_open_span.get(), attributes=attributes)
     try:
         with _open_span.set(opened):

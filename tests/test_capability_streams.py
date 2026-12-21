@@ -3,7 +3,7 @@ from collections.abc import AsyncGenerator
 from functools import partial
 from typing import Never, assert_type, final
 
-from std.capabilities import Provider
+from std.capabilities import Capability, Provider, capability
 from std.collections import FrozenList
 from std.consumers import collect
 from std.effect import Effect, Ending, Scope, Service, TimedOut, settled
@@ -115,3 +115,49 @@ def test_provided_keeps_other_service_requirements() -> None:
     _ = assert_type(found, Stream[tuple[int, int], Never, Other])
     outer = Other.provides(9)
     assert run(outer.provide(found ^ collect())) == Ok(FrozenList(((7, 9),)))
+
+
+def test_service_and_capability_with_the_same_tag_remain_independent() -> None:
+    number = capability(Value, int)
+    service = Value.provides(9)
+    needs_service = number.provides(7)(Value.need())
+    needs_number = service.provide(number >> abs)
+    _ = assert_type(needs_service, Effect[int, Never, Value])
+    _ = assert_type(needs_number, Effect[int, Never, Capability[int, Value]])
+    assert run(service.provide(needs_service)) == Ok(9)
+    assert run(number.provides(7)(needs_number)) == Ok(7)
+
+
+def test_one_tag_can_hold_two_shapes_through_a_stream_override() -> None:
+    events = Queue[str]()
+    number = capability(Value, int)
+    text = capability(Value, str)
+    override = capability(Value, int).provides(11)
+    read_number = number >> abs
+    read_text = text >> str.upper
+    pair = read_number & read_text
+    inside = override(pair)
+    _ = assert_type(
+        inside, Effect[tuple[int, str], Never, Capability[str, Value]]
+    )
+
+    def reading(
+        row: int,
+    ) -> Effect[
+        tuple[int, str], Never, Capability[int, Value] | Capability[str, Value]
+    ]:
+        return inside if row == 1 else pair
+
+    source = streamed(range(3)) >> reading
+    during = number.built_by(built(events))(source)
+    _ = assert_type(
+        during, Stream[tuple[int, str], Never, Capability[str, Value]]
+    )
+    bound = text.provides("ok")(during)
+    for _ in range(2):
+        assert run(bound ^ collect()) == Ok(
+            FrozenList(((7, "OK"), (11, "OK"), (7, "OK")))
+        )
+        assert events.get_nowait() == "acquired"
+        assert events.get_nowait() == "released"
+        assert events.empty()

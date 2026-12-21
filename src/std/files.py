@@ -23,7 +23,7 @@ lazy from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, flock
 
 from std import _file_publication, _scope, _subscription, blocking
 from std._steps import NeedsBody, require_step
-from std.capabilities import Derived, Provider, capability, retry
+from std.capabilities import Capability, Derived, Provider, capability, retry
 from std.codec import Codec, Utf8
 from std.effect import Effect, Ending, Environment, Scope, Steps, do
 from std.record import record, stateful
@@ -138,21 +138,24 @@ class _Locking:
     @overload
     def __getitem__[E, R = Never](
         self, acquire: Effect[_Lock, E, Scope | R]
-    ) -> Provider[_Lock, E, R]: ...
+    ) -> Provider[Capability[_Lock, _Lock], E, R]: ...
 
     @overload
     def __getitem__[A, E, R = Never](
         self,
         acquire: Callable[[A], Effect[_Lock, E, Scope | R]]
         | Pipeline[A, _Lock, E, Scope | R],
-    ) -> Derived[A, _Lock, E, R]: ...
+    ) -> Derived[A, Capability[_Lock, _Lock], E, R]: ...
 
     def __getitem__[A, E, R = Never](
         self,
         acquire: Effect[_Lock, E, Scope | R]
         | Callable[[A], Effect[_Lock, E, Scope | R]]
         | Pipeline[A, _Lock, E, Scope | R],
-    ) -> Provider[_Lock, E, R] | Derived[A, _Lock, E, R]:
+    ) -> (
+        Provider[Capability[_Lock, _Lock], E, R]
+        | Derived[A, Capability[_Lock, _Lock], E, R]
+    ):
         match acquire:
             case Effect():
                 return self._locks.built_by(acquire >> _current_lock)

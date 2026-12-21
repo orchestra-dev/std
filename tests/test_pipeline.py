@@ -415,7 +415,7 @@ def check_invalid_schedules(report: str) -> None:
 
 
 def check_invalid_operators(report: str) -> None:
-    assert report.count('Operator ">" not supported') == 11
+    assert report.count('Operator ">" not supported') == 17
     assert report.count('Operator ">>" not supported') == 53
     assert report.count('No overloads for "streamed"') == 3
 

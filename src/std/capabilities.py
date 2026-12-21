@@ -1,7 +1,7 @@
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from functools import partial
-from typing import Final, Never, cast, final, overload
+from typing import Final, Never, Self, cast, final, overload
 lazy from collections.abc import Callable, Generator, Sequence
 
 from std import _bindings, _scope, _subscription
@@ -131,47 +131,42 @@ class Derived[A, I, E, R]:
 @NeedsBody.register
 @final
 class Capability[T, I]:
-    __slots__: Sequence[str] = ("_shape", "_tag")
+    __slots__: Sequence[str] = ("_key",)
 
     def __init__(self, tag: type[I], shape: type[T], /) -> None:
-        self._tag: Final = tag
-        self._shape: Final = shape
+        self._key: Final = _bindings.Key(tag=tag, shape=shape)
 
     @property
-    def _effect(self) -> Effect[T, Never, I]:
-        return Effect(
-            partial(_bindings.requested, self._tag, shape=self._shape)
-        )
+    def _effect(self) -> Effect[T, Never, Self]:
+        return Effect(self._key.requested)
 
     def _built_by[E, Rest = Never](
         self, build: Effect[T, E, Scope | Rest]
-    ) -> Provides[I, E, Rest]:
-        return Provides(
-            _bindings.Build(tag=self._tag, build=build, shape=self._shape)
-        )
+    ) -> Provides[Self, E, Rest]:
+        return Provides(_bindings.Build(key=self._key, build=build))
 
-    def __iter__(self) -> Generator[Effect[T, Never, I], None, T]:
+    def __iter__(self) -> Generator[Effect[T, Never, Self], None, T]:
         return iter(self._effect)
 
     def __rshift__[B, E = Never, R = Never](
         self, following: _Body[T, B, E, R], /
-    ) -> Effect[B, E, I | R]:
+    ) -> Effect[B, E, Self | R]:
         return self._effect >> following
 
-    def _fixed(self, value: T, /) -> Provides[I]:
+    def _fixed(self, value: T, /) -> Provides[Self]:
         return self._built_by(settled(Ok(value)))
 
-    def provides(self, value: T, /) -> Provider[I]:
+    def provides(self, value: T, /) -> Provider[Self]:
         return Provider(self._fixed(value))
 
     def built_by[E, R = Never](
         self, acquire: Effect[T, E, Scope | R], /
-    ) -> Provider[I, E, R]:
+    ) -> Provider[Self, E, R]:
         return Provider(self._built_by(acquire))
 
     def managed[**P](
         self, acquire: Callable[P, T], release: Callable[[T], object], /
-    ) -> Callable[P, Provider[I]]:
+    ) -> Callable[P, Provider[Self]]:
         @contextmanager
         def resource(*args: P.args, **kwargs: P.kwargs) -> Generator[T]:
             with ExitStack() as exits:
@@ -179,7 +174,7 @@ class Capability[T, I]:
                 _ = exits.callback(release, value)
                 yield value
 
-        def configure(*args: P.args, **kwargs: P.kwargs) -> Provider[I]:
+        def configure(*args: P.args, **kwargs: P.kwargs) -> Provider[Self]:
             build: Effect[T, Never, Scope] = entered(
                 partial(resource, *args, **kwargs), catching=()
             )
@@ -194,11 +189,11 @@ class Capability[T, I]:
 
     @overload
     def __call__[B, F = Never, Rest = Never](
-        self, body: _Body[T, B, F, I | Rest], /
+        self, body: _Body[T, B, F, Self | Rest], /
     ) -> Pipeline[T, B, F, Rest]: ...
 
     def __call__[B, F = Never, Rest = Never](
-        self, body: _Body[T, B, F, I | Rest], /
+        self, body: _Body[T, B, F, Self | Rest], /
     ) -> Pipeline[T, B, F, Rest]:
         require_step(body, Pipeline)
         return _segment(self._fixed, body)
@@ -206,26 +201,26 @@ class Capability[T, I]:
     @overload
     def __getitem__[A, E = Never](
         self, derive: _Body[A, T, E, Scope], /
-    ) -> Derived[A, I, E, Never]: ...
+    ) -> Derived[A, Self, E, Never]: ...
 
     @overload
     def __getitem__[A, E = Never, R = Never](
         self, derive: _Body[A, T, E, Scope | R], /
-    ) -> Derived[A, I, E, R]: ...
+    ) -> Derived[A, Self, E, R]: ...
 
     @overload
-    def __getitem__(self, value: T, /) -> Provider[I]: ...
+    def __getitem__(self, value: T, /) -> Provider[Self]: ...
 
     def __getitem__[A, E, R](
         self, value: _Body[A, T, E, Scope | R] | T, /
-    ) -> Derived[A, I, E, R] | Provider[I]:
+    ) -> Derived[A, Self, E, R] | Provider[Self]:
         if not isinstance(value, Pipeline) and not callable(value):
             return self.provides(value)
 
         derive = cast("_Body[A, T, E, Scope | R]", value)
         require_body(derive)
 
-        def bind(source: A) -> Provides[I, E, R]:
+        def bind(source: A) -> Provides[Self, E, R]:
             build: Effect[T, E, Scope | R] = _plan(source, derive)
             return self._built_by(build)
 
