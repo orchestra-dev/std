@@ -25,6 +25,7 @@ from std.effect import (
     SpanEnding,
     Steps,
     Succeeded,
+    Tracer,
     TracerPort,
     Unset,
     do,
@@ -203,7 +204,7 @@ async def _fanned(
     span: Span, *, ports: Sequence[TracerPort]
 ) -> Result[None, Never]:
     for port in ports:
-        _ = await port(span)
+        await Tracer.export(port, span)
     return Ok(None)
 
 

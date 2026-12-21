@@ -29,6 +29,7 @@ from std.record import error
 from std.result import Defect, Err, Ok, Result
 from std.runtime import TestClock, run
 from std.stream import streamed
+from std.telemetry import exported_to
 
 type Spans = Queue[Span]
 
@@ -181,6 +182,48 @@ def test_exporter_factory_failure_preserves_a_success() -> None:
     )
 
 
+def test_exporters_receive_the_same_span_in_order_across_failures() -> None:
+    events: ExportFailures = Queue()
+
+    @effect
+    async def received(span: Span, *, name: str) -> Result[None, Never]:
+        await sleep(0)
+        return Ok(events.put_nowait((span, name)))
+
+    ports = exported_to(
+        partial(received, name="first"),
+        failed_export_factory,
+        failed_export,
+        partial(received, name="last"),
+    )
+    work = Tracer.provides(ports).provide(halved(3).traced("halve"))
+    assert run(observing_exports(work, events)) == Err("3 is odd")
+    span, name = events.get_nowait()
+    assert isinstance(span, Span)
+    assert (span.ending, name) == (Failed(error_type="str"), "first")
+    for expected in (
+        BrokenError(reason="halve"),
+        BrokenError(reason="halve"),
+        "last",
+    ):
+        delivered, outcome = events.get_nowait()
+        assert delivered is span
+        assert outcome == expected
+    assert events.empty()
+
+
+def test_direct_composite_export_reports_failures_and_finishes() -> None:
+    result, sent = recorded(halved(4).traced("halve"))
+    assert result == Ok(2)
+    [span] = read(sent)
+    failures: ExportFailures = Queue()
+    ports = exported_to(failed_export, partial(queued, spans=sent))
+    assert run(observing_exports(ports(span), failures)) == Ok(None)
+    assert failures.get_nowait() == (span, BrokenError(reason="halve"))
+    assert failures.empty()
+    assert read(sent) == (span,)
+
+
 def test_exporter_failure_preserves_a_stream_result() -> None:
     failures: ExportFailures = Queue()
     work = Tracer.provides(failed_export).provide(
@@ -212,7 +255,9 @@ def test_exporter_failure_preserves_a_stream_typed_error() -> None:
 
 def test_exporter_failure_preserves_the_body_exception_and_traceback() -> None:
     failures: ExportFailures = Queue()
-    work = Tracer.provides(failed_export).provide(broken().traced("break"))
+    spans: Spans = Queue()
+    ports = exported_to(failed_export, partial(queued, spans=spans))
+    work = Tracer.provides(ports).provide(broken().traced("break"))
     with pytest.raises(BrokenError) as raised:
         _ = run(observing_exports(work, failures))
     span, exception = failures.get_nowait()
@@ -223,11 +268,14 @@ def test_exporter_failure_preserves_the_body_exception_and_traceback() -> None:
         BrokenError(reason="break"),
     )
     assert "in broken" in "".join(format_exception(raised.value))
+    assert read(spans) == (span,)
 
 
 def test_exporter_failure_preserves_host_cancellation() -> None:
     failures: ExportFailures = Queue()
-    work = Tracer.provides(failed_export).provide(
+    spans: Spans = Queue()
+    ports = exported_to(failed_export, partial(queued, spans=spans))
+    work = Tracer.provides(ports).provide(
         streamed(stalled()).traced("stall") ^ collect()
     )
     limited = observing_exports(work, failures).limited(seconds=1)
@@ -238,6 +286,7 @@ def test_exporter_failure_preserves_host_cancellation() -> None:
         Cancelled(),
         BrokenError(reason="stall"),
     )
+    assert read(spans) == (span,)
 
 
 @do
