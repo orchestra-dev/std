@@ -21,7 +21,7 @@ from std._placement import in_worker
 from std._scope import clock_work, run_with_clock, task_group
 from std.collections import FrozenOrderedDict
 from std.effect import Clock, Effect, Environment, Random, RandomPort, Scope
-from std.record import error
+from std.record import error, stateful
 from std.result import Ok, Result
 
 RemoteStepError: Final = _workers.RemoteStepError
@@ -86,7 +86,8 @@ class TestClock(Timekeeper):
         class AdvancingSelector(DefaultSelector):
             @override
             def select(
-                self, timeout: float | None = None
+                self,
+                timeout: float | None = None,
             ) -> list[tuple[SelectorKey, int]]:
                 if timeout is None or clock._working:
                     return super().select(timeout)
@@ -167,7 +168,55 @@ async def _execute[T, E](
 
 
 @final
+@stateful
+class _ConfiguredRun:
+    clock: Timekeeper
+    random: RandomPort
+    environment: Mapping[str, str]
+    core_limit: int | None
+
+    @overload
+    def _run[T](
+        self,
+        found: Effect[T, Never, _RuntimeServices],
+        /,
+    ) -> Ok[T]: ...
+
+    @overload
+    def _run[T, E](
+        self,
+        found: Effect[T, E, _RuntimeServices],
+        /,
+    ) -> Result[T, E]: ...
+
+    def _run[T, E](
+        self,
+        found: Effect[T, E, _RuntimeServices],
+        /,
+    ) -> Result[T, E]:
+        return run(
+            found,
+            clock=self.clock,
+            random=self.random,
+            environment=self.environment,
+            core_limit=self.core_limit,
+        )
+
+    __lt__ = _run
+
+
+@final
 class _Run:
+    @overload
+    def __call__(
+        self,
+        *,
+        clock: Timekeeper = _system_clock,
+        random: RandomPort = _system_random,
+        environment: Mapping[str, str] = environ,
+        core_limit: int | None = None,
+    ) -> _ConfiguredRun: ...
+
     @overload
     def __call__[T](
         self,
@@ -192,13 +241,20 @@ class _Run:
 
     def __call__[T, E](
         self,
-        found: Effect[T, E, _RuntimeServices],
+        found: Effect[T, E, _RuntimeServices] | None = None,
         *,
         clock: Timekeeper = _system_clock,
         random: RandomPort = _system_random,
         environment: Mapping[str, str] = environ,
         core_limit: int | None = None,
-    ) -> Result[T, E]:
+    ) -> Result[T, E] | _ConfiguredRun:
+        if found is None:
+            return _ConfiguredRun(
+                clock=clock,
+                random=random,
+                environment=environment,
+                core_limit=core_limit,
+            )
         _check_entry(found, core_limit=core_limit)
         _require_idle_loop()
         work = partial(
@@ -248,16 +304,22 @@ class _RunAsync:
 
     @overload
     async def _run[T](
-        self, found: Effect[T, Never, _RuntimeServices], /
+        self,
+        found: Effect[T, Never, _RuntimeServices],
+        /,
     ) -> Ok[T]: ...
 
     @overload
     async def _run[T, E](
-        self, found: Effect[T, E, _RuntimeServices], /
+        self,
+        found: Effect[T, E, _RuntimeServices],
+        /,
     ) -> Result[T, E]: ...
 
     async def _run[T, E](
-        self, found: Effect[T, E, _RuntimeServices], /
+        self,
+        found: Effect[T, E, _RuntimeServices],
+        /,
     ) -> Result[T, E]:
         _check_entry(found, core_limit=self._core_limit)
         work = partial(
@@ -281,7 +343,9 @@ run_async: Final = _RunAsync()
 
 
 def reserved_cores(
-    *, at_most: int | None = None, wait: bool = False
+    *,
+    at_most: int | None = None,
+    wait: bool = False,
 ) -> Effect[int, Never, Scope]:
     _refuse_below_one(at_most)
     return held_slots(at_most=at_most, wait=wait)
