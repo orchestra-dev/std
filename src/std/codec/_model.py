@@ -824,6 +824,11 @@ def _transformed_structure(
     node: CoreSchema, *, definitions: Mapping[str, CoreSchema]
 ) -> CoreSchema:
     match node:
+        case {"type": "typed-dict"}:
+            return _rebuilt(
+                {**node, "config": {**node.get("config", {}), "strict": True}},
+                definitions=definitions,
+            )
         case {"type": "union", "choices": items}:
             choices = tuple(
                 _choice(item, definitions=definitions) for item in items
