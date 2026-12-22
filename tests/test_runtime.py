@@ -71,13 +71,13 @@ async def parsed(text: str) -> Result[int, str]:
 
 
 def test_an_effect_that_cannot_fail_gives_its_value() -> None:
-    found = run(counted("four"))
+    found = counted("four") > run
     _ = assert_type(found, Counted)
     assert found.value == len("four")
 
 
 def test_an_effect_that_can_fail_gives_a_result() -> None:
-    found = run(parsed("x"))
+    found = parsed("x") > run(core_limit=1)
     _ = assert_type(found, Parsed)
     assert (found, run(parsed("12"))) == (Err("x is no number"), Ok(12))
 
@@ -104,8 +104,7 @@ new_year: Final = datetime(2026, 1, 1, tzinfo=UTC)
 
 def test_run_provides_the_clock_and_random_it_is_given() -> None:
     clock = TestClock(start=new_year)
-    found = run(
-        Clock.need() >> now & (Random.need() >> drawn),
+    found = Clock.need() >> now & (Random.need() >> drawn) > run(
         clock=clock,
         random=FixedRandom(drawn=0.25),
     )
@@ -142,7 +141,7 @@ def test_a_test_clock_runs_timers_on_virtual_time() -> None:
 def test_virtual_time_follows_the_clock_across_runs() -> None:
     first, second = TestClock(), TestClock()
     for clock in (first, second, first):
-        assert run(stalled(), clock=clock) == Ok(0)
+        assert (stalled() > run(clock=clock)) == Ok(0)
     assert (first.now(), second.now()) == (
         new_year + timedelta(hours=2),
         new_year + timedelta(hours=1),
@@ -209,7 +208,7 @@ def test_run_with_a_core_limit_of_one_gives_the_default_results(
 ) -> None:
     flow = Ok(range(8)) >> each(squared, at_once=8)
     squares = Ok((0, 1, 4, 9, 16, 25, 36, 49))
-    assert (run(flow, clock=clock, core_limit=1), run(flow, clock=clock)) == (
+    assert (flow > run(clock=clock, core_limit=1), run(flow, clock=clock)) == (
         squares,
         squares,
     )
@@ -218,11 +217,11 @@ def test_run_with_a_core_limit_of_one_gives_the_default_results(
 @pytest.mark.parametrize("limit", [0, -1])
 def test_run_refuses_a_core_limit_below_one(limit: int) -> None:
     with pytest.raises(ValueError, match=rf"^{limit}$"):
-        _ = run(settled(Ok(1)), core_limit=limit)
+        _ = settled(Ok(1)) > run(core_limit=limit)
 
 
 def test_run_provides_the_environment_it_is_given() -> None:
-    found = run(variable("HOME"), environment={"HOME": "/x"})
+    found = variable("HOME") > run(environment={"HOME": "/x"})
     assert found == Ok("/x")
 
 
@@ -388,7 +387,8 @@ async def cancel_request(*, during_acquisition: bool) -> Ending:
 
 @pytest.mark.parametrize("during_acquisition", [True, False])
 def test_host_cancellation_waits_for_release(
-    *, during_acquisition: bool
+    *,
+    during_acquisition: bool,
 ) -> None:
     request = cancel_request(during_acquisition=during_acquisition)
     assert asyncio.run(wait_for(request, timeout=10)) == Cancelled()

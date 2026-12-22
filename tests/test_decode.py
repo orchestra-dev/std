@@ -64,6 +64,14 @@ class Entry(TypedDict, total=False, extra_items=TomlValue):
     names: Recoverable[Sequence[str]]
 
 
+class Flags(TypedDict, total=False, extra_items=TomlValue):
+    enabled: bool
+
+
+class Options(TypedDict, total=False, extra_items=TomlValue):
+    tool: Flags
+
+
 class Release(TypedDict, extra_items=TomlValue):
     release: str | date
 
@@ -278,6 +286,15 @@ def test_toml_requires_the_declared_field_type() -> None:
     assert message(
         'enabled = "true"' >> decode(Toml) >> decode(dict[str, bool]) > run
     ) == ("Invalid data for dict: enabled: expected a valid boolean")
+
+
+def test_toml_keeps_nested_typed_dictionary_fields_strict() -> None:
+    codec = Toml(Options)
+    assert codec.parse("[tool]\nenabled = true") == Ok(
+        Options(tool=Flags(enabled=True))
+    )
+    for invalid in ("1", '"yes"'):
+        assert isinstance(codec.parse(f"[tool]\nenabled = {invalid}"), Err)
 
 
 def test_toml_syntax_error_reports_location_without_content() -> None:
