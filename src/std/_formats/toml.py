@@ -4,7 +4,7 @@ from typing import cast
 
 lazy from tomli_w import dumps
 
-from std._formats._values import TomlTable, TomlValue, is_toml_table, is_unicode
+from std._formats._values import TomlTable, TomlValue, is_unicode
 from std.result import Err, Ok, Result
 from std.schema import Malformed
 
@@ -28,13 +28,8 @@ def _table(value: Table, /) -> Mapping[str, object]:
     return {key: _serialized(item) for key, item in value.items()}
 
 
-def encode(value: Table, /) -> Result[str, Malformed]:
-    try:
-        if not is_toml_table(cast("object", value)):
-            return Err(Malformed(message="Expected a TOML table"))
-        return Ok(dumps(_table(value)))
-    except (TypeError, ValueError, RecursionError) as error:
-        return Err(Malformed(message=str(error)))
+def encode(value: Table, /) -> str:
+    return dumps(_table(value))
 
 
 def decode(text: str, /) -> Result[Table, Malformed]:

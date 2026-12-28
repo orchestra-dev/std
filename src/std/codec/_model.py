@@ -1020,15 +1020,12 @@ def _document[V](
     syntax: Syntax[V],
     preserve_type: bool,
 ) -> Result[str, Malformed]:
+    def invalid() -> str:
+        return f"Invalid {syntax.name} value in {schema_name(target)}"
+
     mode = _mode(toml=syntax.name == "TOML", preserve_type=preserve_type)
     data = _serialized(value, target=target, mode=mode)
-    if syntax.accepts(data):
-        return syntax.render(data)
-    return Err(
-        Malformed(
-            message=f"Invalid {syntax.name} value in {schema_name(target)}"
-        )
-    )
+    return syntax.render(data, invalid=invalid)
 
 
 def rendered[V](

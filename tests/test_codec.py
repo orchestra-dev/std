@@ -431,6 +431,24 @@ def test_raw_json_pair_preserves_a_document_value() -> None:
     assert decoded == Ok({"ids": [1, 2]})
 
 
+def test_json_refuses_nonfinite_numbers_with_the_document_context() -> None:
+    assert Json(float).render(nan) == Err(
+        Malformed(message="Invalid JSON value in float")
+    )
+    assert Json.render(FrozenList((nan,))) == Err(
+        Malformed(message="Expected a JSON value with finite numbers")
+    )
+
+
+def test_toml_checks_the_table_and_its_nested_strings() -> None:
+    assert Toml(int).render(3) == Err(
+        Malformed(message="Invalid TOML value in int")
+    )
+    assert Toml.render(FrozenOrderedDict.of({"name": "\ud800"})) == Err(
+        Malformed(message="Expected a TOML table")
+    )
+
+
 def test_raw_toml_pair_preserves_a_table_with_native_dates() -> None:
     date = datetime(2026, 1, 1, tzinfo=UTC)
     table = FrozenOrderedDict.of({"created": date})
