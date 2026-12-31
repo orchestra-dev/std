@@ -9,6 +9,18 @@ rule = "B010"
 reason = "third-party-shape: pydantic reads a class's config only from its __pydantic_config__ attribute, so configured, which record and keyed share, must set it on the decorated class; B010's suggested assignment fails no-reflection and basedpyright"
 
 [[exception]]
+path = "src/std/record.py"
+rule = "classes-are-named"
+names = ["_keeping_hash"]
+reason = "interpreter-only: dataclass builds the slotted record class and has no hook for one more slot. record derives a class that adds the slot for the hash and gives it the record's own name."
+
+[[exception]]
+path = "src/std/record.py"
+rule = "attributes-are-declared"
+names = ["_HashedOnce.__hash__"]
+reason = "interpreter-only: A frozen record refuses assignment. The first hash is stored in the record's hash slot through object.__setattr__, as dataclass stores the fields."
+
+[[exception]]
 path = "src/std/_error_parts.py"
 rule = "no-reflection"
 names = ["rebuilt"]

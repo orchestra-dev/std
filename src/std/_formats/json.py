@@ -1,13 +1,15 @@
 from collections.abc import Mapping, Sequence
 from json import JSONDecodeError, dumps, loads
 from math import isfinite
-from typing import Never, cast
+from typing import Final, Never, cast
 
 from std._formats._values import JsonValue, is_json_value, is_unicode
 from std.result import Err, Ok, Result
 from std.schema import Malformed
 
 type Value = JsonValue
+
+_ESCAPE: Final = "\\u"
 
 
 def _container(value: object, /) -> object:
@@ -65,9 +67,9 @@ def decode(text: str, /) -> Result[Value, Malformed]:
                 parse_constant=_invalid_constant,
             ),
         )
-        if not is_json_value(parsed):
+        if _ESCAPE in text and not is_json_value(parsed):
             return Err(Malformed(message="Invalid JSON string"))
-        return Ok(parsed)
+        return Ok(cast("Value", parsed))
     except JSONDecodeError as error:
         return Err(
             Malformed(message=f"Invalid JSON for Value: invalid JSON: {error}")

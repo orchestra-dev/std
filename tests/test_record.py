@@ -5,13 +5,15 @@ from copy import copy
 from dataclasses import field, replace
 from importlib.resources import files
 from inspect import Parameter, signature
+from itertools import count
 from pathlib import Path
 from sys import executable
-from typing import Final, final
+from typing import Final, final, override
 
 import pytest
 from nodejs_wheel.executable import call_node
 
+from std.codec import validated
 from std.collections import FrozenList, FrozenOrderedSet
 from std.record import error, record, stateful
 from std.result import Err, Ok
@@ -43,6 +45,41 @@ class OrderedRefused:
     __match_args__ = ("message", "status")
     message: str
     status: int
+
+
+HASHES: Final = count()
+
+
+@final
+class Restless:
+    __slots__ = ()
+
+    @override
+    def __hash__(self) -> int:
+        return next(HASHES)
+
+
+@final
+@record
+class Holding:
+    held: Restless
+
+
+@final
+@record
+class Ranked:
+    name: str
+    rank: int
+
+    @override
+    def __hash__(self) -> int:
+        return hash(self.rank)
+
+
+@final
+@record
+class Boxed[T]:
+    item: T
 
 
 @final
@@ -119,6 +156,34 @@ def test_a_record_takes_its_fields_by_keyword_only() -> None:
 def test_equal_records_hash_alike() -> None:
     found = FrozenOrderedSet((Point(across=1, down=2), Point(across=1, down=2)))
     assert FrozenList(found) == FrozenList((Point(across=1, down=2),))
+
+
+def test_a_record_hashes_its_fields_once() -> None:
+    holding = Holding(held=Restless())
+    assert hash(holding) == hash(holding)
+
+
+def test_a_record_that_declares_its_hash_computes_it_once() -> None:
+    ranked = Ranked(name="a", rank=7)
+    assert (hash(ranked), hash(ranked)) == (hash(7), hash(7))
+
+
+def is_closed(refused: Refused) -> bool:
+    return refused in FrozenOrderedSet((Refused(message="closed", status=1),))
+
+
+def test_a_hashed_record_is_found_by_its_fields_in_a_worker_process(
+    worker: ProcessPoolExecutor,
+) -> None:
+    sent = Refused(message="closed", status=1)
+    assert sent in FrozenOrderedSet((sent,))
+    assert worker.submit(is_closed, sent).result()
+
+
+def test_a_generic_record_takes_its_type_argument() -> None:
+    assert Boxed[int](item=1) == Boxed(item=1)
+    assert validated({"item": 1}, Boxed[int]) == Ok(Boxed(item=1))
+    assert isinstance(validated({"item": "a"}, Boxed[int]), Err)
 
 
 def test_a_record_keeps_no_attribute_dictionary() -> None:

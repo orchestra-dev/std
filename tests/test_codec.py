@@ -44,6 +44,19 @@ REFERENCE: Final = Reference(module="billing.py", symbol="total")
 ENTRY: Final = Entry(edit=Edit(source=REFERENCE))
 
 
+@final
+@record
+class DatedInner:
+    name: str
+
+
+@final
+@record
+class Dated:
+    at: datetime
+    inner: DatedInner
+
+
 def test_format_descriptions_retain_their_parsed_value_types() -> None:
     _ = assert_type(Json(Entry), Document[Entry, JsonValue])
     _ = assert_type(Toml(Entry), Document[Entry, TomlTable])
@@ -68,6 +81,29 @@ def test_utf8_refusals_locate_bytes_on_input_and_characters_on_output() -> None:
     )
     assert ("å\ud800" >> encode(Utf8) > run) == Err(
         Malformed(message="Invalid UTF-8 at character 1")
+    )
+
+
+def test_json_text_refuses_an_escaped_surrogate_at_any_depth() -> None:
+    refused = Err(Malformed(message="Invalid JSON string"))
+    assert Json.parse('"\\ud800"') == refused
+    assert Json.parse('{"held": ["\\udfff"]}') == refused
+
+
+def test_json_text_reads_an_escaped_character() -> None:
+    assert Json.parse('{"held": "\\u00e5"}') == Ok({"held": "å"})
+
+
+def test_a_record_decodes_from_a_frozen_mapping_beside_a_native_value() -> None:
+    found = validated(
+        FrozenOrderedDict.of({
+            "at": datetime(2026, 1, 1, tzinfo=UTC),
+            "inner": FrozenOrderedDict.of({"name": "a"}),
+        }),
+        Dated,
+    )
+    assert found == Ok(
+        Dated(at=datetime(2026, 1, 1, tzinfo=UTC), inner=DatedInner(name="a"))
     )
 
 
