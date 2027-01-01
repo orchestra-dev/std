@@ -1577,7 +1577,10 @@ def step[A, **P, B, E, R](
     ready = takes_one_input(work)
     if _lazy_kind(declared_result(work)):
         return Step(work) if ready else Settings(work=work)
-    kept = remembered(work, returns=declared_result(work))
+    kept = remembered(
+        cast("Callable[Concatenate[A, P], Result[B, E] | B]", work),
+        returns=declared_result(work),
+    )
     if ready:
         return PureStep(cast("Ready[A, P, Result[B, E] | B]", kept))
     return PureSettings(

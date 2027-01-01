@@ -1,4 +1,4 @@
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from functools import partial
 from itertools import count, islice
 from typing import Final
@@ -24,7 +24,9 @@ def paired(
     return value, scale
 
 
-def sampling(calls: Iterator[int], *, seconds: int) -> Callable[..., Paired]:
+def sampling(
+    calls: Iterator[int], *, seconds: int
+) -> Memo[object, ..., Paired]:
     ticks = count()
     return Memo(
         partial(paired, ticks=ticks, calls=calls, seconds=seconds),
@@ -32,7 +34,7 @@ def sampling(calls: Iterator[int], *, seconds: int) -> Callable[..., Paired]:
     )
 
 
-def warmed(calls: Iterator[int], *, seconds: int) -> Callable[..., Paired]:
+def warmed(calls: Iterator[int], *, seconds: int) -> Memo[object, ..., Paired]:
     memo = sampling(calls, seconds=seconds)
     for index in range(WARMUP):
         _ = memo(index % 8)
