@@ -505,19 +505,24 @@ def test_type_checker_rejects_invalid_pipelines(tmp_path: Path) -> None:
         text=True,
     )
     assert isinstance(checked.stdout, str)
-    assert checked.stdout.count('cannot be assigned to parameter "argv"') == 5
-    assert 'cannot be assigned to parameter "env_add"' in checked.stdout
-    assert checked.stdout.count("is not callable") == 8
-    check_invalid_schedules(checked.stdout)
-    check_invalid_operators(checked.stdout)
-    check_invalid_settings(checked.stdout)
-    assert 'No parameter named "found"' in checked.stdout
-    assert checked.stdout.count('cannot be assigned to parameter "writer"') == 2
-    assert checked.stdout.count('No overloads for "__call__"') == 4
-    assert checked.stdout.count('No overloads for "__getitem__"') == 6
-    assert checked.stdout.count('No overloads for "read"') == 2
-    assert checked.stdout.count('No overloads for "write"') == 1
-    assert 'in function "encode"' in checked.stdout
+    printed = "\n".join(
+        line
+        for line in checked.stdout.splitlines()
+        if not line.startswith("::")
+    )
+    assert printed.count('cannot be assigned to parameter "argv"') == 5
+    assert 'cannot be assigned to parameter "env_add"' in printed
+    assert printed.count("is not callable") == 8
+    check_invalid_schedules(printed)
+    check_invalid_operators(printed)
+    check_invalid_settings(printed)
+    assert 'No parameter named "found"' in printed
+    assert printed.count('cannot be assigned to parameter "writer"') == 2
+    assert printed.count('No overloads for "__call__"') == 4
+    assert printed.count('No overloads for "__getitem__"') == 6
+    assert printed.count('No overloads for "read"') == 2
+    assert printed.count('No overloads for "write"') == 1
+    assert 'in function "encode"' in printed
 
 
 def test_frozen_collection_starts() -> None:
