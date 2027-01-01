@@ -659,7 +659,11 @@ async def _some[T, E](
     subscription: Subscription[T, E],
 ) -> AsyncGenerator[AsyncIterator[Result[T, E]]]:
     granted = shared.get()
-    sharing = amend(granted, to(Sharing, every=False)) if granted is not None else None
+    sharing = (
+        amend(granted, to(Sharing, every=False))
+        if granted is not None
+        else None
+    )
     async with _subscription.wanting(subscription, sharing=sharing) as items:
         yield items
 

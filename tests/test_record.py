@@ -414,8 +414,8 @@ def test_asdict_builds_with_the_given_dictionary_type() -> None:
 
 def test_a_change_gives_a_new_record_and_keeps_the_old_one() -> None:
     start = Point(across=1, down=2)
-    assert amend(start, to(Point, down=3)) == Point(across=1, down=3)
-    assert start == Point(across=1, down=2)
+    moved = amend(start, to(Point, down=3))
+    assert (start.across, start.down, moved.across, moved.down) == (1, 2, 1, 3)
 
 
 def test_a_change_is_a_step_in_a_pipeline() -> None:

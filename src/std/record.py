@@ -2,6 +2,7 @@ import dataclasses
 from collections.abc import Callable
 from copyreg import pickle
 from dataclasses import dataclass, is_dataclass
+from dataclasses import replace as _replaced
 from functools import partial
 from typing import (
     Final,
@@ -28,7 +29,7 @@ def amend[R](old: R, new: partial[R], /) -> R:
     if new.args or not is_dataclass(old) or isinstance(old, type):
         message = "amend takes a record and to(Record, field=value)"
         raise TypeError(message)
-    return dataclasses.replace(old, **new.keywords)
+    return _replaced(old, **new.keywords)
 
 
 def amended[R](*, by: partial[R]) -> Callable[[R], R]:
