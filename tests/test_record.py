@@ -1,5 +1,6 @@
 from asyncio import Queue
-from collections.abc import Iterator, Sequence
+from collections import OrderedDict
+from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from copy import copy, deepcopy
 from importlib.resources import files
@@ -13,10 +14,11 @@ import pytest
 from nodejs_wheel.executable import call_node
 
 from std.codec import validated
-from std.collections import FrozenList, FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import (
     amend,
     amended,
+    asdict,
     error,
     field,
     fields,
@@ -371,6 +373,50 @@ def test_a_record_of_a_narrower_type_is_read_as_a_wider_one() -> None:
     box = Boxed[int](item=1)
     wide: Boxed[object] = box
     assert wide is box
+
+
+@final
+@record
+class Route:
+    stops: FrozenList[Point]
+    items: tuple[Point, ...]
+    named: Mapping[str, Point]
+    kept: FrozenOrderedDict[str, Point]
+
+
+def _route() -> Route:
+    here = Point(across=1, down=2)
+    return Route(
+        stops=FrozenList((here,)),
+        items=(here,),
+        named={"start": here},
+        kept=FrozenOrderedDict.of({"start": here}),
+    )
+
+
+def test_asdict_turns_nested_records_into_dictionaries() -> None:
+    plain = {"across": 1, "down": 2}
+    assert asdict(_route()) == {
+        "stops": FrozenList((plain,)),
+        "items": (plain,),
+        "named": {"start": plain},
+        "kept": FrozenOrderedDict.of({"start": Point(across=1, down=2)}),
+    }
+
+
+def test_asdict_keeps_each_collection_s_own_type() -> None:
+    assert repr(asdict(_route())) == (
+        "{'stops': FrozenList(({'across': 1, 'down': 2},)), "
+        "'items': ({'across': 1, 'down': 2},), "
+        "'named': {'start': {'across': 1, 'down': 2}}, "
+        "'kept': FrozenOrderedDict({'start': Point(across=1, down=2)})}"
+    )
+
+
+def test_asdict_builds_with_the_given_dictionary_type() -> None:
+    made = asdict(Point(across=1, down=2), dict_factory=OrderedDict)
+    assert made == OrderedDict(across=1, down=2)
+    assert type(made) is OrderedDict
 
 
 def test_a_change_gives_a_new_record_and_keeps_the_old_one() -> None:
