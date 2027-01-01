@@ -6,7 +6,7 @@ from types import NoneType
 from typing import Final, final
 
 from std._trips import observing
-from std.collections import FrozenList
+from std.collections import FrozenList, FrozenOrderedDict
 from std.consumers import NoMatch, collect, find_where, fold
 from std.effect import Effect
 from std.files import optional, read, unlinked, write
@@ -14,7 +14,7 @@ from std.record import error
 from std.result import Err, Ok
 from std.runtime import run
 from std.schema import Malformed
-from std.stream import Pipeline, step, streamed
+from std.stream import Pipeline, keyed, step, streamed
 
 _carried: Final[ContextVar[int]] = ContextVar("carried", default=0)
 
@@ -218,7 +218,20 @@ def test_a_declared_pure_step_after_a_read_keeps_the_shared_trips() -> None:
     assert max(found.value) > 2
 
 
-def test_a_keyed_observing_step_pairs_each_input_with_its_result() -> None:
-    sized = Pipeline(observing(len, catching=()).keyed())
-    pairs = ("a", "bcd") >> sized ^ collect() > run
-    assert pairs == Ok(FrozenList(("a", 1), ("bcd", 3)))
+def test_a_keyed_read_shares_trips_and_pairs_each_path_with_its_text(
+    tmp_path: Path,
+) -> None:
+    paths = _files(tmp_path, 3)
+    (tmp_path / "1.txt").unlink()
+    texts = paths >> keyed(optional(read(str))) ^ collect(FrozenOrderedDict)
+    assert (texts > run) == Ok(
+        FrozenOrderedDict.of({
+            tmp_path / "0.txt": "0",
+            tmp_path / "1.txt": None,
+            tmp_path / "2.txt": "2",
+        })
+    )
+    places = streamed(range(200)) >> counted >> keyed(position) ^ collect()
+    found = places > run
+    assert isinstance(found, Ok)
+    assert max(place for _, place in found.value) > 1
