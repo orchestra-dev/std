@@ -20,7 +20,6 @@ from typing import (
     Final,
     Never,
     Protocol,
-    Self,
     SupportsIndex,
     TypeIs,
     TypeVar,
@@ -231,8 +230,16 @@ class OrderedItemsView(OrderedSet[tuple[_K, _V_co]], ItemsView[_K, _V_co]):
 class FrozenList[T](tuple[T, ...], OrderedSequence[T]):
     __slots__: Sequence[str] = ()
 
-    def __new__(cls, *items: T, source: Iterable[T] | None = None) -> Self:
-        return super().__new__(cls, items if source is None else source)
+    @overload
+    def __new__(cls) -> FrozenList[Never]: ...
+    @overload
+    def __new__(
+        cls, *items: T, source: Iterable[T] | None = None
+    ) -> FrozenList[T]: ...
+    def __new__(
+        cls, *items: T, source: Iterable[T] | None = None
+    ) -> FrozenList[T] | FrozenList[Never]:
+        return super().__new__(cls, source if source is not None else items)
 
     @staticmethod
     def of[S](items: Iterable[S], /) -> FrozenList[S]:
@@ -278,7 +285,7 @@ class FrozenOrderedSet[T](OrderedSet[T]):
 
     def __init__(self, *items: T, source: Iterable[T] | None = None) -> None:
         self._items: Final[KeysView[T]] = frozendict.fromkeys(
-            items if source is None else source
+            source if source is not None else items
         ).keys()
         self._hashed: int | None = None
 
@@ -388,7 +395,7 @@ class FrozenOrderedDict[K, V](OrderedMapping[K, V]):
         source: Mapping[K, V] | Iterable[tuple[K, V]] | None = None,
     ) -> None:
         self._items: Final[Mapping[K, V]] = frozendict() | dict(
-            items if source is None else source
+            source if source is not None else items
         )
 
     @staticmethod
@@ -488,7 +495,7 @@ class Relation[K, V](OrderedMapping[K, FrozenOrderedSet[V]]):
         self, *pairs: tuple[K, V], source: Iterable[tuple[K, V]] | None = None
     ) -> None:
         groups = dict[K, list[V]]()
-        for key, value in pairs if source is None else source:
+        for key, value in source if source is not None else pairs:
             groups.setdefault(key, []).append(value)
         self._items: Final[Mapping[K, FrozenOrderedSet[V]]] = frozendict() | {
             key: FrozenOrderedSet.of(members) for key, members in groups.items()

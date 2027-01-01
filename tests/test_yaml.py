@@ -59,7 +59,7 @@ def test_one_yaml_decoder_handles_text_and_a_lazy_file_pipeline(
 def test_only_plain_core_boolean_words_resolve_to_booleans() -> None:
     raw = "[on, OFF, Yes, no, true, True, TRUE, false, False, FALSE, \"true\", 'false', !!str true, tRuE]"
     assert Yaml(FrozenList[str | bool]).parse(raw) == Ok(
-        FrozenList(
+        FrozenList.of((
             "on",
             "OFF",
             "Yes",
@@ -74,7 +74,7 @@ def test_only_plain_core_boolean_words_resolve_to_booleans() -> None:
             "false",
             "true",
             "tRuE",
-        )
+        ))
     )
     assert Yaml(bool).parse('"true"') == Err(
         Malformed(message="Invalid YAML for bool: expected a valid boolean")

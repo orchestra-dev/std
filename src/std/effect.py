@@ -153,10 +153,6 @@ class Provides[R, E = Never, S = Never]:
         )
 
 
-def _singleton[T](value: T) -> FrozenList[T]:
-    return FrozenList(value)
-
-
 class _Fusing[T, U, F](Protocol):
     def after[E](
         self, work: Callable[[], Awaitable[Result[T, E]]], /
@@ -198,7 +194,7 @@ class Effect[T, E = Never, R = Never]:
     ) -> NotImplementedType | Effect[object, object, object]:
         match finish:
             case Collect():
-                reduced: Effect[object, E | F, R] = self >> _singleton
+                reduced: Effect[object, E | F, R] = self >> FrozenList[T]
             case FindWhere():
                 reduced = Effect(partial(finish.chosen, self))
             case _:
