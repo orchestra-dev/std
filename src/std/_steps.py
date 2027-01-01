@@ -32,6 +32,16 @@ class NeedsSettings(ABC):
     def __call__(self, *args: Never, **kwargs: Never) -> object: ...
 
 
+class Fuses(ABC):
+    @abstractmethod
+    def after(self, work: Never, /) -> object: ...
+
+
+class Configures(ABC):
+    @abstractmethod
+    def bound(self, *args: Never) -> object: ...
+
+
 @final
 class _MissingSettingsError(TypeError):
     @override
