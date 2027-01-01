@@ -462,7 +462,7 @@ class Relation[K, V](OrderedMapping[K, FrozenOrderedSet[V]]):
         return OrderedValuesView(self._items)
 
     @override
-    def items(self) -> OrderedItemsView[K, FrozenOrderedSet[V]]:
+    def items(self) -> ItemsView[K, FrozenOrderedSet[V]]:
         return OrderedItemsView(self._items)
 
     @override
