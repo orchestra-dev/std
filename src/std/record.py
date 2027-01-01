@@ -18,7 +18,6 @@ from std._record_class import record_class
 
 field: Final = dataclasses.field
 fields: Final = dataclasses.fields
-replace: Final = dataclasses.replace
 is_record: Final = is_dataclass
 MISSING: Final = dataclasses.MISSING
 type Field[T] = dataclasses.Field[T]
@@ -29,7 +28,7 @@ def amend[R](old: R, new: partial[R], /) -> R:
     if new.args or not is_dataclass(old) or isinstance(old, type):
         message = "amend takes a record and to(Record, field=value)"
         raise TypeError(message)
-    return replace(old, **new.keywords)
+    return dataclasses.replace(old, **new.keywords)
 
 
 def amended[R](*, by: partial[R]) -> Callable[[R], R]:
