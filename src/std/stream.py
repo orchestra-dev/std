@@ -1,4 +1,4 @@
-from asyncio import get_running_loop, sleep
+from asyncio import Future, get_running_loop, sleep
 from contextlib import (
     AbstractAsyncContextManager,
     AsyncExitStack,
@@ -18,6 +18,7 @@ from typing import (
     Protocol,
     TypeGuard,
     TypeIs,
+    cast,
     final,
     overload,
     override,
@@ -26,6 +27,7 @@ from typing import (
 lazy from collections.abc import (
     AsyncGenerator,
     AsyncIterator,
+    Awaitable,
     Callable,
     Collection,
     Iterable,
@@ -49,9 +51,11 @@ from std._consume import (
     Subscription,
     materialized,
 )
+from std._placement import placed_as, step_key
 from std._scope import (
     StartGate,
     before_deadline,
+    check_cancellation,
     memory_channel,
     no_attributes,
     passed,
@@ -77,7 +81,7 @@ from std.effect import (
     settled,
 )
 from std.record import record, stateful
-from std.result import Err, Ok, ReflectedShift, Result
+from std.result import Err, Ok, ReflectedShift, Result, outcome
 
 type _Plan[T, E, R] = Stream[T, E, R] | Effect[T, E, R]
 type _Operand[T, E, R] = _Plan[T, E, R] | Result[T, E]
@@ -86,10 +90,16 @@ type _Handler[A, T, E, R] = (
     Callable[[A], _Operand[T, E, R] | T] | _Operand[T, E, R]
 )
 type _Each[A, X, U, F] = Callable[
+    [Result[A, X]], Awaitable[Result[_Joining[U, F] | U, F]]
+]
+type _EachEffect[A, X, U, F] = Callable[
     [Effect[A, X]], Effect[_Joining[U, F] | U, F, object]
 ]
+type _Advance = Callable[
+    [Result[object, object]], Awaitable[Result[object, object]]
+]
 
-type _Reads[T, E, R] = Callable[[], Iterator[Effect[T, E, R]]]
+type _Reads[T, E, R] = Callable[[], Iterator[Effect[T, E, R] | Result[T, E]]]
 
 
 @final
@@ -309,11 +319,70 @@ class _Joining[T, E]:
         self.stream = stream
 
 
+def _runs[U, F](
+    found: _Operand[U, F, object] | U, /
+) -> TypeIs[Effect[U, F, object]]:
+    return isinstance(found, Effect)
+
+
+async def _applied[T, U, F](
+    value: T, *, step: Callable[[T], _Operand[U, F, object] | U], key: object
+) -> Result[_Joining[U, F] | U, F]:
+    placed = placed_as(value, step=step, key=key)
+    found = await placed if placed is not None else step(value)
+    return _joined(await found if _runs(found) else outcome(found))
+
+
+@final
+@stateful
+class _Stepping[T, U, F]:
+    step: Callable[[T], _Operand[U, F, object] | U]
+    key: object
+
+    async def __call__[E](
+        self, found: Result[_Joining[T, E] | T, E], /
+    ) -> Result[_Joining[U, E | F] | U, E | F]:
+        await check_cancellation()
+        match found:
+            case Ok(value):
+                if _is_joining(value):
+                    return Ok(_Joining(value.stream >> self.step))
+                return await _applied(value, step=self.step, key=self.key)
+            case failure:
+                return Err(failure.error)
+
+
+@final
+@stateful
+class _Fused[A, T, E]:
+    steps: Pipeline[A, T, E, object]
+
+    def __call__(self, item: Result[A, E], /) -> Effect[T, E, object]:
+        return settled(item) >> self.steps
+
+
+type _Pending = Awaitable[_Pending | None]
+
+
+async def _advanced(
+    found: Awaitable[Result[object, object]],
+    /,
+    *,
+    later: Iterator[_Advance],
+    ended: Future[Result[object, object]],
+) -> _Pending | None:
+    match next(later, None):
+        case None:
+            return ended.set_result(await found)
+        case advance:
+            return _advanced(advance(await found), later=later, ended=ended)
+
+
 @final
 @stateful
 class _Mapped[A, T, E]:
     source: Subscription[A, E]
-    steps: Pipeline[A, _Joining[T, E] | T, E, object]
+    advances: FrozenList[_Advance]
     fused: Pipeline[A, T, E, object] | None
 
     def __call__(
@@ -321,10 +390,16 @@ class _Mapped[A, T, E]:
     ) -> AbstractAsyncContextManager[AsyncIterator[Result[T, E]]]:
         return _bound(self.source, each=self._on_item)
 
-    def _on_item(
-        self, item: Effect[A, E]
-    ) -> Effect[_Joining[T, E] | T, E, object]:
-        return item >> self.steps
+    async def _on_item(
+        self, item: Result[A, E]
+    ) -> Result[_Joining[T, E] | T, E]:
+        ended: Future[Result[object, object]] = (
+            get_running_loop().create_future()
+        )
+        pending = _advanced(item, later=iter(self.advances), ended=ended)
+        while (pending := await pending) is not None:
+            ...
+        return cast("Result[_Joining[T, E] | T, E]", ended.result())
 
 
 def _mapped_source[T, E](
@@ -339,34 +414,44 @@ def _fuses[T, U, F, S](
     return isinstance(step, Fuses)
 
 
+def _stepping[T, U, F](
+    step: Callable[[T], _Operand[U, F, object] | U], /
+) -> _Advance:
+    return cast("_Advance", _Stepping(step=step, key=step_key(step)))
+
+
+def _fused[A, T, E](steps: Pipeline[A, T, E, object], /) -> _Advance:
+    return cast("_Advance", _Fused(steps=steps))
+
+
 def _mapped[T, E, U, F, S](
     source: Subscription[T, E],
     step: Callable[[T], _Operand[U, F, S] | U],
     /,
 ) -> Subscription[U, E | F]:
-    def following(
-        value: _Joining[T, E] | T,
-    ) -> Effect[_Joining[U, E | F] | U, E | F, S] | _Joining[U, E | F]:
-        if _is_joining(value):
-            return _Joining(value.stream >> step)
-        return settled(Ok(value)) >> step >> _joining
-
     if _mapped_source(source):
         if source.fused is not None and _fuses(step):
             fused: Pipeline[object, U, E | F, object] = source.fused >> step
             return _Mapped[object, U, E | F](
-                source=source.source, steps=fused, fused=fused
+                source=source.source,
+                advances=FrozenList((_fused(fused),)),
+                fused=fused,
             )
+        following = _stepping(step)
         return _Mapped[object, U, E | F](
             source=source.source,
-            steps=source.steps >> following,
+            advances=FrozenList((*source.advances, following)),
             fused=None,
         )
     if _fuses(step):
         first = Pipeline[T, U, E | F, object](step)
-        return _Mapped[T, U, E | F](source=source, steps=first, fused=first)
+        return _Mapped[T, U, E | F](
+            source=source, advances=FrozenList((_fused(first),)), fused=first
+        )
     return _Mapped[T, U, E | F](
-        source=source, steps=Pipeline(step) >> _joining, fused=None
+        source=source,
+        advances=FrozenList((_stepping(step),)),
+        fused=None,
     )
 
 
@@ -385,10 +470,16 @@ async def _read_from[T, E](
         yield await work
 
 
+def _settled_each[A, X, U, F](
+    each: _EachEffect[A, X, U, F], item: Result[A, X], /
+) -> Effect[_Joining[U, F] | U, F, object]:
+    return each(settled(item))
+
+
 def _each[A, X, U, F](
-    subscription: Subscription[A, X], each: _Each[A, X, U, F], /
+    subscription: Subscription[A, X], each: _EachEffect[A, X, U, F], /
 ) -> Subscription[U, F]:
-    return partial(_bound, subscription, each=each)
+    return partial(_bound, subscription, each=partial(_settled_each, each))
 
 
 def _reading[T, E](reads: _Reads[T, E, object]) -> Subscription[T, E]:
@@ -411,6 +502,16 @@ def _joining[U, F](found: Stream[U, F, object] | U) -> _Joining[U, F] | U:
     return _Joining(found) if _is_stream(found) else found
 
 
+def _joined[U, F](
+    found: Result[Stream[U, F, object] | U, F], /
+) -> Result[_Joining[U, F] | U, F]:
+    match found:
+        case Ok(value):
+            return Ok(_joining(value))
+        case failure:
+            return Err(failure.error)
+
+
 def _handling[X, U, F, S](
     handle: _Handler[X, U, F, S],
 ) -> Callable[[X], Effect[_Joining[U, F] | U, F, S]]:
@@ -422,8 +523,8 @@ def _handling[X, U, F, S](
     return recovered
 
 
-def _settled_inputs[T](values: Iterable[T]) -> Iterator[Effect[T]]:
-    return (settled(Ok(value)) for value in values)
+def _ok_inputs[T](values: Iterable[T]) -> Iterator[Ok[T]]:
+    return (Ok(value) for value in values)
 
 
 def _require_reusable(source: object, /) -> None:
@@ -454,7 +555,7 @@ def streamed[T, E, R](
             return Stream(_reading(partial(iter, (settled(found),))))
         case _:
             _require_reusable(found)
-            return Stream(_reading(partial(_settled_inputs, found)))
+            return Stream(_reading(partial(_ok_inputs, found)))
 
 
 type _Items[T] = (
@@ -755,12 +856,95 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
             )
         return self._applied(_started(source))
 
+    def on[V, U, F, S, X](
+        self: Pipeline[V, U, F, S], kind: type[X], /
+    ) -> _StepOn[V, U, F, S, X]:
+        return _StepOn(self._apply, kind=kind)
+
     def _applied[F, S](
         self, started: _Plan[A, F, S], /
     ) -> _Plan[B, E | F, R | S]:
         if _composed(self._apply):
             return _applied_to(self._apply, started)
         return started >> self._apply
+
+
+@final
+@stateful
+class _Recovering[A, B, Rest, R, X, U, F, S]:
+    apply: Callable[[A], Effect[B, X | Rest, R] | Result[B, X | Rest] | B]
+    kind: type[X]
+    handle: (
+        Callable[[X], Effect[U, F, S] | Result[U, F] | U]
+        | Effect[U, F, S]
+        | Result[U, F]
+    )
+
+    def __call__(self, value: A, /) -> Effect[B | U, F | Rest, R | S]:
+        return (settled(Ok(value)) >> self.apply).on(self.kind) | self.handle
+
+
+@final
+class _StepOn[A, B, E, R, X]:
+    __slots__: Sequence[str] = ("_apply", "_kind")
+
+    def __init__(
+        self,
+        apply: Callable[[A], Effect[B, E, R] | Result[B, E] | B],
+        /,
+        *,
+        kind: type[X],
+    ) -> None:
+        self._apply: Final = apply
+        self._kind: Final[type[X]] = kind
+
+    @overload
+    def __or__[U, F = Never, S = Never](
+        self: _StepOn[A, B, X, R, X],
+        handle: Callable[[X], Effect[U, F, S] | Result[U, F]],
+    ) -> Pipeline[A, B | U, F, R | S]: ...
+
+    @overload
+    def __or__[U, F = Never, S = Never, Rest = Never](
+        self: _StepOn[A, B, X | Rest, R, X],
+        handle: Callable[[X], Effect[U, F, S] | Result[U, F]],
+    ) -> Pipeline[A, B | U, F | Rest, R | S]: ...
+
+    @overload
+    def __or__[U, F = Never, S = Never](
+        self: _StepOn[A, B, X, R, X],
+        handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
+        | Effect[U, F, S]
+        | Result[U, F],
+    ) -> Pipeline[A, B | U, F, R | S]: ...
+
+    @overload
+    def __or__[U, F = Never, S = Never, Rest = Never](
+        self: _StepOn[A, B, X | Rest, R, X],
+        handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
+        | Effect[U, F, S]
+        | Result[U, F],
+    ) -> Pipeline[A, B | U, F | Rest, R | S]: ...
+
+    def __or__[U, F, S, Rest](
+        self: _StepOn[A, B, X | Rest, R, X],
+        handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
+        | Effect[U, F, S]
+        | Result[U, F],
+    ) -> Pipeline[A, B | U, F | Rest, R | S]:
+        return Pipeline(
+            _Recovering(apply=self._apply, kind=self._kind, handle=handle)
+        )
+
+
+def _or_default[T](found: T | None, /, *, default: T) -> T:
+    if found is None:
+        return default
+    return found
+
+
+def otherwise[T](default: T, /) -> Pipeline[T | None, T]:
+    return Pipeline(partial(_or_default, default=default))
 
 
 @final
@@ -1049,11 +1233,14 @@ async def _bound_items[A, X, U, F](
     inner: AsyncExitStack[bool | None],
 ) -> AsyncGenerator[Result[U, F]]:
     async for item in items:
-        following = await each(settled(item))
-        async for result in _resolved(following, inner=inner):
-            yield result
-            if isinstance(result, Err):
-                return
+        match await each(item):
+            case Ok(value) if not _is_joining(value):
+                yield Ok(value)
+            case following:
+                async for result in _resolved(following, inner=inner):
+                    yield result
+                    if isinstance(result, Err):
+                        return
 
 
 async def _resolved[T, E](

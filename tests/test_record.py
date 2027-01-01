@@ -1,20 +1,28 @@
 from asyncio import Queue
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from concurrent.futures import ProcessPoolExecutor
-from copy import copy
+from copy import copy, deepcopy
 from importlib.resources import files
 from inspect import Parameter, signature
 from itertools import count
 from pathlib import Path
 from sys import executable
-from typing import Final, final, override
+from typing import ClassVar, Final, Protocol, final, override
 
 import pytest
 from nodejs_wheel.executable import call_node
 
 from std.codec import validated
 from std.collections import FrozenList, FrozenOrderedSet
-from std.record import error, field, record, replace, stateful
+from std.record import (
+    error,
+    field,
+    fields,
+    is_record,
+    record,
+    replace,
+    stateful,
+)
 from std.result import Err, Ok
 
 TESTS: Final = Path(__file__).parent
@@ -79,6 +87,36 @@ class Ranked:
 @record
 class Boxed[T]:
     item: T
+
+
+class Teller(Protocol):
+    name: str
+
+    def told(self) -> str:
+        return f"told by {self.name}"
+
+
+@final
+@record
+class Retold(Teller):
+    name: str
+
+    @override
+    def told(self) -> str:
+        return f"{super().told()} again"
+
+
+@final
+@record
+class Limited:
+    LIMIT: ClassVar[int] = 3
+    size: int
+
+
+@final
+@record
+class Unbuilt:
+    size: int
 
 
 @final
@@ -187,6 +225,62 @@ def test_a_generic_record_takes_its_type_argument() -> None:
 
 def test_a_record_keeps_no_attribute_dictionary() -> None:
     assert not hasattr(Point(across=1, down=2), "__dict__")
+
+
+@pytest.mark.parametrize("name", ["down", "depth"])
+def test_a_record_refuses_assignment_to_any_name(name: str) -> None:
+    point = Point(across=1, down=2)
+    with pytest.raises(
+        AttributeError, match=f"cannot assign to field '{name}'"
+    ):
+        setattr(point, name, 3)
+    assert point == Point(across=1, down=2)
+
+
+@pytest.mark.parametrize("name", ["down", "depth"])
+def test_a_record_refuses_deletion_of_any_name(name: str) -> None:
+    point = Point(across=1, down=2)
+    with pytest.raises(AttributeError, match=f"cannot delete field '{name}'"):
+        delattr(point, name)
+    assert point == Point(across=1, down=2)
+
+
+def _listed() -> type:
+    @final
+    @record
+    class Listed:
+        items: Sequence[int] = []
+
+    return Listed
+
+
+def test_a_mutable_default_fails_where_the_record_is_declared() -> None:
+    with pytest.raises(ValueError, match="mutable default"):
+        _ = _listed()
+
+
+def test_a_record_lists_its_fields_before_it_is_first_built() -> None:
+    assert is_record(Unbuilt)
+    assert FrozenList(item.name for item in fields(Unbuilt)) == FrozenList((
+        "size",
+    ))
+
+
+def test_a_record_method_reaches_its_base_through_super() -> None:
+    assert Retold(name="a").told() == "told by a again"
+
+
+def test_a_copied_record_equals_the_original() -> None:
+    point = Point(across=1, down=2)
+    assert hash(point) == hash(point)
+    assert (copy(point), deepcopy(point)) == (point, point)
+
+
+def test_a_class_variable_is_not_a_field() -> None:
+    assert (Limited(size=1), Limited.LIMIT) == (Limited(size=1), 3)
+    assert FrozenList(item.name for item in fields(Limited)) == FrozenList((
+        "size",
+    ))
 
 
 def test_a_stateful_class_takes_its_fields_by_keyword_and_keeps_no_dictionary() -> (

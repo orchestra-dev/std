@@ -528,6 +528,12 @@ def read[T](
     return _reader(_file_codec(source).parse)
 
 
+def optional[A, B, E, R](
+    step: Pipeline[A, B, E, R], /
+) -> Pipeline[A, B | None, E, R]:
+    return step.on(FileNotFoundError) | Ok(None)
+
+
 def _writer[T](
     convert: Callable[[T], Result[bytes, Malformed]], *, mode: WriteMode
 ) -> PipelineWriter[T, Path, OSError | Malformed]:

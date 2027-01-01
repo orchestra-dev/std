@@ -29,6 +29,7 @@ from typing import (
     get_origin,
 )
 
+from std._record_class import completing_seconds
 from std.collections import FrozenList, FrozenOrderedSet, OrderedSet
 from std.result import Err, Ok, catching
 
@@ -62,15 +63,19 @@ placing: Final[ContextVar[Placing | None]] = ContextVar("placing", default=None)
 in_worker: Final[ContextVar[bool]] = ContextVar("in_worker", default=False)
 
 
-def placed_call[A, T](
-    given: A, /, *, step: Callable[[A], T]
+def placed_as[A, T](
+    given: A, /, *, step: Callable[[A], T], key: object
 ) -> Awaitable[T] | None:
     found = placing.get()
     return (
-        found.placed(given, step=step, key=step_key(step))
-        if found is not None
-        else None
+        found.placed(given, step=step, key=key) if found is not None else None
     )
+
+
+def placed_call[A, T](
+    given: A, /, *, step: Callable[[A], T]
+) -> Awaitable[T] | None:
+    return placed_as(given, step=step, key=step_key(step))
 
 
 def unwrap_partial(step: object) -> object:
@@ -135,11 +140,11 @@ class Placement:
     def measured[A, T](
         self, given: A, /, *, step: Callable[[A], T], key: object
     ) -> T:
-        began = thread_time()
+        began = thread_time() - completing_seconds()
         try:
             return step(given)
         finally:
-            self.sampled(key, thread_time() - began)
+            self.sampled(key, thread_time() - completing_seconds() - began)
 
 
 def may_move(step: object) -> bool:

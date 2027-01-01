@@ -2,10 +2,11 @@ import collections.abc
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from importlib.resources import files
+from itertools import count
 from operator import add
 from pathlib import Path
 from sys import executable
-from typing import Final, TypedDict, assert_type, final
+from typing import Final, TypedDict, assert_type, final, override
 
 import pytest
 from hypothesis import given, strategies
@@ -118,6 +119,23 @@ def test_set_equality_ignores_order(
     assert (a <= b) is (set(left) <= set(right))
     assert hash(FrozenOrderedSet(reversed(left))) == hash(a)
     assert hash(a) == hash(frozenset(left))
+
+
+HASHES: Final = count()
+
+
+@final
+class Restless:
+    __slots__ = ()
+
+    @override
+    def __hash__(self) -> int:
+        return next(HASHES)
+
+
+def test_a_set_hashes_its_items_once() -> None:
+    held = FrozenOrderedSet((Restless(),))
+    assert hash(held) == hash(held)
 
 
 @given(tables, tables)
