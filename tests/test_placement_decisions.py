@@ -14,7 +14,6 @@ from std._placement import (
 )
 from tests.declared_steps import DECLARED
 from tests.moved_steps import (
-    Working,
     closure,
     logged,
     where,
