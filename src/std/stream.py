@@ -65,6 +65,7 @@ from std._consume import (
     materialized,
     shared,
 )
+from std._memo import remembered
 from std._placement import placed_as, step_key
 from std._scope import (
     StartGate,
@@ -925,6 +926,10 @@ def _supplied[X, V, F, S](
     return isinstance(source, _Supplied)
 
 
+@final
+class _Pairing: ...
+
+
 class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
     __slots__: Sequence[str] = ("_apply",)
 
@@ -971,6 +976,11 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
                 previous=self._apply, following=action
             )
         )
+
+    @overload
+    def __rrshift__[K, V, F, S](
+        self: Pipeline[K, V, F, S], source: _Pairing, /
+    ) -> Pipeline[K, tuple[K, V], F, S]: ...
 
     @overload
     def __rrshift__[X, F = Never, S = Never](
@@ -1030,9 +1040,14 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
 
     def __rrshift__[X, V, F, S, Y, M: _RequiresRows](
         self: Pipeline[X, Y, E, R, M],
-        source: _Input[X, F, S] | _Producing[V, X, F, S] | _Supplied[X, F, S],
+        source: _Input[X, F, S]
+        | _Producing[V, X, F, S]
+        | _Supplied[X, F, S]
+        | _Pairing,
         /,
     ) -> object:
+        if isinstance(source, _Pairing):
+            return self._beside()
         if _supplied(source):
             return self._applied(source.work)
         if _action(source):
@@ -1042,6 +1057,14 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
                 )
             )
         return self._applied(_started(source))
+
+    def _beside[K, V, F, S, M: _RequiresRows](
+        self: Pipeline[K, V, F, S, M],
+    ) -> Pipeline[K, tuple[K, V], F, S]:
+        if _observing(self._apply):
+            return Pipeline(self._apply.keyed())
+        plain = cast("Pipeline[K, V, F, S]", self)
+        return Pipeline(partial(_paired, step=plain))
 
     def on[V, U, F, S, X](
         self: Pipeline[V, U, F, S], kind: type[X], /
@@ -1629,11 +1652,13 @@ def step[A, **P, B, E, R](
     ready = takes_one_input(work)
     if _lazy_kind(declared_result(work)):
         return Step(work) if ready else Settings(work=work)
-    if ready:
-        return PureStep(cast("Ready[A, P, Result[B, E] | B]", work))
-    return PureSettings(
-        work=cast("Callable[Concatenate[A, P], Result[B, E] | B]", work)
+    kept = remembered(
+        cast("Callable[Concatenate[A, P], Result[B, E] | B]", work),
+        returns=declared_result(work),
     )
+    if ready:
+        return PureStep(cast("Ready[A, P, Result[B, E] | B]", kept))
+    return PureSettings(work=kept)
 
 
 async def _in_order[T, E](
@@ -2014,6 +2039,16 @@ def _beside[K, V](key: K, value: V, /) -> tuple[K, V]:
     return key, value
 
 
+def _paired[K, V, F, S](
+    key: K,
+    /,
+    *,
+    step: Callable[[K], Effect[V, F, S] | Result[V, F] | V]
+    | Pipeline[K, V, F, S],
+) -> Effect[tuple[K, V], F, S]:
+    return (Ok(key) >> step) >> partial(_beside, key)
+
+
 def keyed[K, V, F = Never, S = Never](
     step: Callable[[K], Effect[V, F, S] | Result[V, F] | V]
     | Pipeline[K, V, F, S]
@@ -2022,12 +2057,10 @@ def keyed[K, V, F = Never, S = Never](
 ) -> Pipeline[K, tuple[K, V], F, S]:
     if _pure(step):
         return keyed(_lazy(step.work))
+    if isinstance(step, Pipeline):
+        return _Pairing() >> step
     require_step(step, Pipeline)
-
-    def paired(key: K) -> Effect[tuple[K, V], F, S]:
-        return (Ok(key) >> step) >> partial(_beside, key)
-
-    return Pipeline(paired)
+    return Pipeline(partial(_paired, step=step))
 
 
 type _Arrange = Callable[[Iterable[object]], Iterable[object]]
