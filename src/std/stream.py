@@ -403,7 +403,7 @@ class _Mapped[A, T, E]:
 
 
 def _mapped_source[T, E](
-    source: Subscription[T, E],
+    source: Subscription[T, E] | _Mapped[object, T, E],
 ) -> TypeIs[_Mapped[object, T, E]]:
     return isinstance(source, _Mapped)
 
