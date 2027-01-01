@@ -29,6 +29,7 @@ from typing import (
     get_origin,
 )
 
+from std._memo import Memo
 from std._record_class import completing_seconds
 from std.collections import FrozenList, FrozenOrderedSet, OrderedSet
 from std.result import Err, Ok, catching
@@ -79,7 +80,13 @@ def placed_call[A, T](
 
 
 def unwrap_partial(step: object) -> object:
-    return unwrap_partial(step.func) if isinstance(step, partial) else step
+    match step:
+        case partial():
+            return unwrap_partial(step.func)
+        case Memo():
+            return unwrap_partial(step.work)
+        case _:
+            return step
 
 
 def step_key(step: object) -> object:
