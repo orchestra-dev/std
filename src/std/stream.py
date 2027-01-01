@@ -66,6 +66,7 @@ from std._scope import (
     task_group,
 )
 from std._shapes import declared_result, takes_one_input
+from std._memo import remembered
 from std._steps import (
     Configures,
     Declared,
@@ -1448,10 +1449,11 @@ def step[A, **P, B, E, R](
     ready = takes_one_input(work)
     if _lazy_kind(declared_result(work)):
         return Step(work) if ready else Settings(work=work)
+    kept = remembered(work, returns=declared_result(work))
     if ready:
-        return PureStep(cast("Ready[A, P, Result[B, E] | B]", work))
+        return PureStep(cast("Ready[A, P, Result[B, E] | B]", kept))
     return PureSettings(
-        work=cast("Callable[Concatenate[A, P], Result[B, E] | B]", work)
+        work=cast("Callable[Concatenate[A, P], Result[B, E] | B]", kept)
     )
 
 
