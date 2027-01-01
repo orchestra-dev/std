@@ -34,6 +34,7 @@ from std._trips import observing
 from std.capabilities import Capability, Derived, Provider, capability, retry
 from std.codec import Codec, Utf8
 from std.effect import Effect, Ending, Environment, Scope, Steps, do, entered
+from std.places import Sink, Source
 from std.record import record, stateful
 from std.result import Err, Ok, Result
 from std.schedule import Spaced
@@ -310,7 +311,7 @@ def _read_bytes(path: Path, /) -> bytes:
 def _read_converted[T](
     path: Path, /, *, convert: Callable[[bytes], Result[T, Malformed]]
 ) -> Result[T, Malformed]:
-    return _converted(path.read_bytes(), path=path, convert=convert)
+    return _converted(path.read_bytes(), origin=str(path), convert=convert)
 
 
 def _truncate(path: Path, data: bytes) -> None:
@@ -356,23 +357,31 @@ def _write_bytes(
 class _ExpectedPathError(TypeError):
     @override
     def __str__(self) -> str:
-        return "write requires a Path as to=."
+        return "write requires a Path or a Sink as to=."
 
 
-def _destination(path: object) -> Path:
-    if isinstance(path, Path):
-        return path
-    raise _ExpectedPathError
+def _require_place(place: object) -> None:
+    if not isinstance(place, (Path, Sink)):
+        raise _ExpectedPathError
 
 
-def _written(
-    data: bytes, /, *, to: Path, mode: WriteMode
-) -> Effect[Path, OSError]:
-    return _write_bytes(to, data, mode=mode) >> partial(_placed, to=to)
+def _written[P: Path | Sink](
+    data: bytes, /, *, to: P, mode: WriteMode
+) -> Effect[P, OSError]:
+    match to:
+        case Sink():
+            moved = to.give(data)
+        case _:
+            moved = _write_bytes(to, data, mode=mode)
+    return moved >> partial(_placed, to=to)
 
 
-def _placed(_: None, /, *, to: Path) -> Ok[Path]:
+def _placed[P: Path | Sink](_: None, /, *, to: P) -> Ok[P]:
     return Ok(to)
+
+
+def _named(place: Path | Sink, /) -> str:
+    return place.name if isinstance(place, Sink) else str(place)
 
 
 def _bytes(target: object) -> TypeIs[type[bytes]]:
@@ -422,10 +431,10 @@ def _converted[A, T](
     data: A,
     /,
     *,
-    path: Path,
+    origin: str,
     convert: Callable[[A], Result[T, Malformed]],
 ) -> Result[T, Malformed]:
-    return convert(data).failing_as(partial(Malformed.at, origin=str(path)))
+    return convert(data).failing_as(partial(Malformed.at, origin=origin))
 
 
 _block_size: Final = 1 << 16
@@ -448,7 +457,7 @@ class _FileLines:
         self._offset += len(data)
         return _converted(
             data.removesuffix(b"\n").removesuffix(b"\r"),
-            path=self._path,
+            origin=str(self._path),
             convert=partial(Utf8.parse, offset=start),
         )
 
@@ -518,31 +527,41 @@ def read[T](
 
 
 @overload
-def read(source: type[bytes], /, *, at: Path) -> Effect[bytes, OSError]: ...
+def read(
+    source: type[bytes], /, *, at: Path | Source
+) -> Effect[bytes, OSError]: ...
 
 
 @overload
 def read(
-    source: type[str], /, *, at: Path
+    source: type[str], /, *, at: Path | Source
 ) -> Effect[str, OSError | Malformed]: ...
 
 
 @overload
 def read[T](
-    source: Codec[str, T], /, *, at: Path
+    source: Codec[str, T], /, *, at: Path | Source
 ) -> Effect[T, OSError | Malformed]: ...
 
 
 def read[T](
-    source: type[bytes | str] | Codec[str, T], /, *, at: Path | None = None
+    source: type[bytes | str] | Codec[str, T],
+    /,
+    *,
+    at: Path | Source | None = None,
 ) -> (
     Pipeline[Path, bytes | str | T, OSError | Malformed]
     | Effect[bytes | str | T, OSError | Malformed]
 ):
-    content = _content(source)
-    if at is None:
-        return content
-    return _origin(at) >> content
+    match at:
+        case None:
+            return _content(source)
+        case Source():
+            return at.take() >> partial(
+                _converted, origin=at.name, convert=_parser(source)
+            )
+        case _:
+            return _origin(at) >> _content(source)
 
 
 def _content[T](
@@ -550,16 +569,28 @@ def _content[T](
 ) -> Pipeline[Path, bytes | str | T, OSError | Malformed]:
     if _bytes(source):
         return Pipeline(observing(_read_bytes, catching=OSError))
+    return _reader(_parser(source))
+
+
+def _whole(data: bytes, /) -> Ok[bytes]:
+    return Ok(data)
+
+
+def _parser[T](
+    source: type[bytes | str] | Codec[str, T], /
+) -> Callable[[bytes], Result[bytes | str | T, Malformed]]:
+    if _bytes(source):
+        return _whole
     if _text(source):
-        return _reader(Utf8.parse)
-    return _reader(_file_codec(source).parse)
+        return Utf8.parse
+    return _file_codec(source).parse
 
 
 @final
 class _ExpectedOriginError(TypeError):
     @override
     def __str__(self) -> str:
-        return "read requires a Path as at=."
+        return "read requires a Path or a Source as at=."
 
 
 def _origin(path: object) -> Path:
@@ -574,15 +605,15 @@ def optional[A, B, E, R](
     return step.on(FileNotFoundError) | Ok(None)
 
 
-def _writer[T](
+def _writer[T, P: Path | Sink](
     convert: Callable[[T], Result[bytes, Malformed]],
     *,
-    to: Path,
+    to: P,
     mode: WriteMode,
-) -> Pipeline[T, Path, OSError | Malformed]:
-    return Pipeline(partial(_converted, path=to, convert=convert)) >> partial(
-        _written, to=to, mode=mode
-    )
+) -> Pipeline[T, P, OSError | Malformed]:
+    return Pipeline(
+        partial(_converted, origin=_named(to), convert=convert)
+    ) >> partial(_written, to=to, mode=mode)
 
 
 @overload
@@ -603,23 +634,41 @@ def write[T](
 ) -> Pipeline[T, Path, OSError | Malformed]: ...
 
 
+@overload
+def write(
+    content: type[bytes], /, *, to: Sink
+) -> Pipeline[bytes, Sink, OSError]: ...
+
+
+@overload
+def write(
+    content: type[str], /, *, to: Sink
+) -> Pipeline[str, Sink, OSError | Malformed]: ...
+
+
+@overload
+def write[T](
+    content: Codec[str, T], /, *, to: Sink
+) -> Pipeline[T, Sink, OSError | Malformed]: ...
+
+
 def write[T](
     content: type[bytes | str] | Codec[str, T],
     /,
     *,
-    to: Path,
+    to: Path | Sink,
     mode: WriteMode = "truncate",
 ) -> (
-    Pipeline[bytes, Path, OSError]
-    | Pipeline[str, Path, OSError | Malformed]
-    | Pipeline[T, Path, OSError | Malformed]
+    Pipeline[bytes, Path | Sink, OSError]
+    | Pipeline[str, Path | Sink, OSError | Malformed]
+    | Pipeline[T, Path | Sink, OSError | Malformed]
 ):
-    target = _destination(to)
+    _require_place(to)
     if _bytes(content):
-        return Pipeline(partial(_written, to=target, mode=mode))
+        return Pipeline(partial(_written, to=to, mode=mode))
     if _text(content):
-        return _writer(Utf8.render, to=target, mode=mode)
-    return _writer(_file_codec(content).render, to=target, mode=mode)
+        return _writer(Utf8.render, to=to, mode=mode)
+    return _writer(_file_codec(content).render, to=to, mode=mode)
 
 
 @NeedsBody.register

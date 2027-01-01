@@ -499,8 +499,8 @@ def test_type_checker_rejects_invalid_pipelines(tmp_path: Path) -> None:
     assert printed.count('cannot be assigned to parameter "writer"') == 2
     assert printed.count('No overloads for "__call__"') == 4
     assert printed.count('No overloads for "__getitem__"') == 6
-    assert printed.count('No overloads for "read"') == 3
-    assert printed.count('No overloads for "write"') == 6
+    assert printed.count('No overloads for "read"') == 4
+    assert printed.count('No overloads for "write"') == 7
     assert 'in function "encode"' in printed
 
 

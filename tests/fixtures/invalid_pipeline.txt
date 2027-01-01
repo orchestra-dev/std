@@ -12,6 +12,7 @@ from std.command import ToFile, command, command_lines, command_status, executed
 from std.consumers import collect, drain, find_where
 from std.effect import Effect, Random, Service, variable
 from std.files import exclusive, file_lines, file_size, locked, published, read, with_suffix, write
+from std.places import STDOUT
 from std.result import Err, Ok, Result
 from std.runtime import run, run_async
 from std.schedule import Jittered, Linear, Schedule, Times, jitter, take
@@ -108,6 +109,8 @@ def invalid_conversions() -> None:
     _ = Ok(3) >> encode(Json(str))
     _ = read(Json(str)) >> write(str, to="target")
     _ = read(Json(str)) >> write(str)
+    _ = read(Json(str)) >> write(str, to=STDOUT, mode="append")
+    _ = read(str, at=STDOUT)
     _ = encode(int)
 
 
