@@ -1,7 +1,7 @@
 from collections.abc import Iterator
 from functools import partial
 from itertools import count, islice
-from typing import Final
+from typing import Final, Never, TypeIs
 
 from std._memo import PROBATION, WARMUP, Memo
 from std._placement import may_move, step_key
@@ -196,9 +196,9 @@ def test_a_remembered_step_keeps_its_own_placement() -> None:
 
 
 @step
-def scaled(pair: tuple[str, int], *, by: object = 1) -> tuple[str, int, object]:
-    text, number = pair
-    return text, number, by
+def scaled(pair: tuple[str, int], *, by: object = 1) -> tuple[int, object]:
+    _, number = pair
+    return number, by
 
 
 @step
@@ -207,7 +207,7 @@ def spelled(pair: tuple[str, int]) -> Iterator[str]:
     return iter(text)
 
 
-def kept_whole(work: object) -> bool:
+def kept_whole(work: object) -> TypeIs[Memo[Never, ..., object]]:
     return isinstance(work, Memo)
 
 
