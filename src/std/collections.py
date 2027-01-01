@@ -230,16 +230,8 @@ class OrderedItemsView(OrderedSet[tuple[_K, _V_co]], ItemsView[_K, _V_co]):
 class FrozenList[T](tuple[T, ...], OrderedSequence[T]):
     __slots__: Sequence[str] = ()
 
-    @overload
-    def __new__(cls) -> FrozenList[Never]: ...
-    @overload
-    def __new__(
-        cls, *items: T, source: Iterable[T] | None = None
-    ) -> FrozenList[T]: ...
-    def __new__(
-        cls, *items: T, source: Iterable[T] | None = None
-    ) -> FrozenList[T] | FrozenList[Never]:
-        return super().__new__(cls, source if source is not None else items)
+    def __new__(cls, *items: T, source: Iterable[T] = ()) -> FrozenList[T]:
+        return super().__new__(cls, items or source)
 
     @staticmethod
     def of[S](items: Iterable[S], /) -> FrozenList[S]:
