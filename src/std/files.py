@@ -42,7 +42,6 @@ from std.stream import (
     PipelineWriter,
     Stream,
     pipe,
-    step,
     stream,
     streamed,
 )
@@ -113,17 +112,17 @@ def _lock(
 def exclusive(
     *, wait: bool = True
 ) -> Pipeline[Path, _Lock, Held | OSError, Scope]:
-    return step(partial(_lock, shared=False, wait=wait))
+    return Pipeline(partial(_lock, shared=False, wait=wait))
 
 
 def shared(
     *, wait: bool = True
 ) -> Pipeline[Path, _Lock, Held | OSError, Scope]:
-    return step(partial(_lock, shared=True, wait=wait))
+    return Pipeline(partial(_lock, shared=True, wait=wait))
 
 
 def with_suffix(suffix: str, /) -> Pipeline[Path, Path]:
-    return step(partial(Path.with_suffix, suffix=suffix))
+    return Pipeline(partial(Path.with_suffix, suffix=suffix))
 
 
 @final
@@ -178,7 +177,7 @@ class _Locking:
                 return self._locks[acquire >> _current_lock]
             case _:
                 require_step(acquire, Pipeline)
-                return self._locks[step(acquire) >> _current_lock]
+                return self._locks[Pipeline(acquire) >> _current_lock]
 
 
 locked: Final = _Locking()
@@ -248,27 +247,29 @@ def renamed(path: Path, /, *, to: Path) -> Effect[None, OSError]:
     return blocking.call(partial(rename, path, to), catching=OSError)
 
 
-def _unlinked(path: Path, /) -> Effect[None, OSError]:
-    return blocking.call(path.unlink, catching=OSError)
+def _unlinked(path: Path, /) -> None:
+    path.unlink()
 
 
-unlinked: Final = step(_unlinked)
+unlinked: Final = Pipeline(blocking.stage(_unlinked, catching=OSError))
 
 
-def _ensured_directory(path: Path, /) -> Effect[None, OSError]:
-    make = partial(path.mkdir, parents=True, exist_ok=True)
-    return blocking.call(make, catching=OSError)
+def _ensured_directory(path: Path, /) -> None:
+    path.mkdir(parents=True, exist_ok=True)
 
 
-ensured_directory: Final = step(_ensured_directory)
+ensured_directory: Final = Pipeline(
+    blocking.stage(_ensured_directory, catching=OSError)
+)
 
 
-def _resolved_path(path: Path, /) -> Effect[Path, OSError]:
-    resolve = partial(realpath, path, strict=ALLOW_MISSING)
-    return blocking.call(resolve, catching=OSError) >> Path
+def _resolved_path(path: Path, /) -> Path:
+    return Path(realpath(path, strict=ALLOW_MISSING))
 
 
-resolved_path: Final = step(_resolved_path)
+resolved_path: Final = Pipeline(
+    blocking.stage(_resolved_path, catching=OSError)
+)
 
 
 class FileKind(Enum):
@@ -277,15 +278,13 @@ class FileKind(Enum):
     OTHER = auto()
 
 
-def _file_stat(
-    path: Path, /, *, follow_symlinks: bool
-) -> Effect[stat_result, OSError]:
-    observe = partial(path.stat, follow_symlinks=follow_symlinks)
-    return blocking.call(observe, catching=OSError)
+def _file_stat(path: Path, /, *, follow_symlinks: bool) -> stat_result:
+    return path.stat(follow_symlinks=follow_symlinks)
 
 
 def file_stat(*, follow_symlinks: bool) -> Pipeline[Path, stat_result, OSError]:
-    return step(partial(_file_stat, follow_symlinks=follow_symlinks))
+    observe = partial(_file_stat, follow_symlinks=follow_symlinks)
+    return Pipeline(blocking.stage(observe, catching=OSError))
 
 
 def _kind(info: stat_result) -> FileKind:
@@ -304,8 +303,14 @@ file_kind: Final = file_stat(follow_symlinks=True) >> _kind
 file_size: Final = file_stat(follow_symlinks=True) >> _size
 
 
-def _read_bytes(path: Path, /) -> Effect[bytes, OSError]:
-    return blocking.call(path.read_bytes, catching=OSError)
+def _read_bytes(path: Path, /) -> bytes:
+    return path.read_bytes()
+
+
+def _read_converted[T](
+    path: Path, /, *, convert: Callable[[bytes], Result[T, Malformed]]
+) -> Result[T, Malformed]:
+    return _converted(path.read_bytes(), path=path, convert=convert)
 
 
 def _truncate(path: Path, data: bytes) -> None:
@@ -491,12 +496,8 @@ def file_lines(
 def _reader[T](
     convert: Callable[[bytes], Result[T, Malformed]],
 ) -> Pipeline[Path, T, OSError | Malformed]:
-    def at(path: Path) -> Effect[T, OSError | Malformed]:
-        return _read_bytes(path) >> partial(
-            _converted, path=path, convert=convert
-        )
-
-    return step(at)
+    at = partial(_read_converted, convert=convert)
+    return Pipeline(blocking.stage(at, catching=OSError))
 
 
 @overload
@@ -521,10 +522,16 @@ def read[T](
     | Pipeline[Path, T, OSError | Malformed]
 ):
     if _bytes(source):
-        return step(_read_bytes)
+        return Pipeline(blocking.stage(_read_bytes, catching=OSError))
     if _text(source):
         return _reader(Utf8.parse)
     return _reader(_file_codec(source).parse)
+
+
+def optional[A, B, E, R](
+    step: Pipeline[A, B, E, R], /
+) -> Pipeline[A, B | None, E, R]:
+    return step.on(FileNotFoundError) | Ok(None)
 
 
 def _writer[T](
@@ -532,7 +539,7 @@ def _writer[T](
 ) -> PipelineWriter[T, Path, OSError | Malformed]:
     def bind(path: Path) -> Pipeline[T, None, OSError | Malformed]:
         target = _destination(path)
-        return step(
+        return Pipeline(
             partial(_converted, path=target, convert=convert)
         ) >> partial(_write_bytes, target, mode=mode)
 

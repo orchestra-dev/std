@@ -11,6 +11,7 @@ from dataclasses import is_dataclass
 from functools import partial, wraps
 from types import NotImplementedType
 from typing import (
+    Concatenate,
     Final,
     Literal,
     Never,
@@ -19,6 +20,7 @@ from typing import (
     TypeIs,
     final,
     overload,
+    override,
     runtime_checkable,
 )
 lazy from collections.abc import (
@@ -55,7 +57,17 @@ from std._scope import (
     passed,
     task_group,
 )
-from std._steps import require_body, require_callable, require_step
+from std._shapes import takes_one_input
+from std._steps import (
+    Configures,
+    Fuses,
+    NeedsSettings,
+    Ready,
+    TakesSettings,
+    require_body,
+    require_callable,
+    require_step,
+)
 from std.collections import FrozenList, OrderedCollection
 from std.effect import (
     Attribute,
@@ -131,7 +143,7 @@ class Stream[T, E = Never, R = Never]:
         step: Callable[[T], _Operand[U, F, S] | U] | ReflectedShift,
     ) -> NotImplementedType | Stream[U, E | F, R | S]:
         require_body(step)
-        if not callable(step):
+        if not callable(step) or isinstance(step, TakesSettings):
             return NotImplemented
 
         return Stream(_mapped(self._subscription, step))
@@ -302,6 +314,7 @@ class _Joining[T, E]:
 class _Mapped[A, T, E]:
     source: Subscription[A, E]
     steps: Pipeline[A, _Joining[T, E] | T, E, object]
+    fused: Pipeline[A, T, E, object] | None
 
     def __call__(
         self,
@@ -320,6 +333,12 @@ def _mapped_source[T, E](
     return isinstance(source, _Mapped)
 
 
+def _fuses[T, U, F, S](
+    step: Callable[[T], _Operand[U, F, S] | U], /
+) -> TypeGuard[Callable[[T], Effect[U, F, S]]]:
+    return isinstance(step, Fuses)
+
+
 def _mapped[T, E, U, F, S](
     source: Subscription[T, E],
     step: Callable[[T], _Operand[U, F, S] | U],
@@ -333,11 +352,22 @@ def _mapped[T, E, U, F, S](
         return settled(Ok(value)) >> step >> _joining
 
     if _mapped_source(source):
+        if source.fused is not None and _fuses(step):
+            fused: Pipeline[object, U, E | F, object] = source.fused >> step
+            return _Mapped[object, U, E | F](
+                source=source.source, steps=fused, fused=fused
+            )
         return _Mapped[object, U, E | F](
             source=source.source,
             steps=source.steps >> following,
+            fused=None,
         )
-    return _Mapped[T, U, E | F](source=source, steps=Pipeline(step) >> _joining)
+    if _fuses(step):
+        first = Pipeline[T, U, E | F, object](step)
+        return _Mapped[T, U, E | F](source=source, steps=first, fused=first)
+    return _Mapped[T, U, E | F](
+        source=source, steps=Pipeline(step) >> _joining, fused=None
+    )
 
 
 @final
@@ -607,7 +637,6 @@ def _supplied[X, V, F, S](
     return isinstance(source, _Supplied)
 
 
-@final
 class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
     __slots__: Sequence[str] = ("_apply",)
 
@@ -726,6 +755,11 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
             )
         return self._applied(_started(source))
 
+    def on[V, U, F, S, X](
+        self: Pipeline[V, U, F, S], kind: type[X], /
+    ) -> _StepOn[V, U, F, S, X]:
+        return _StepOn(self._apply, kind=kind)
+
     def _applied[F, S](
         self, started: _Plan[A, F, S], /
     ) -> _Plan[B, E | F, R | S]:
@@ -734,7 +768,157 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
         return started >> self._apply
 
 
-step: Final = Pipeline
+@final
+@stateful
+class _Recovering[A, B, Rest, R, X, U, F, S]:
+    apply: Callable[[A], Effect[B, X | Rest, R] | Result[B, X | Rest] | B]
+    kind: type[X]
+    handle: (
+        Callable[[X], Effect[U, F, S] | Result[U, F] | U]
+        | Effect[U, F, S]
+        | Result[U, F]
+    )
+
+    def __call__(self, value: A, /) -> Effect[B | U, F | Rest, R | S]:
+        return (settled(Ok(value)) >> self.apply).on(self.kind) | self.handle
+
+
+@final
+class _StepOn[A, B, E, R, X]:
+    __slots__: Sequence[str] = ("_apply", "_kind")
+
+    def __init__(
+        self,
+        apply: Callable[[A], Effect[B, E, R] | Result[B, E] | B],
+        /,
+        *,
+        kind: type[X],
+    ) -> None:
+        self._apply: Final = apply
+        self._kind: Final[type[X]] = kind
+
+    @overload
+    def __or__[U, F = Never, S = Never](
+        self: _StepOn[A, B, X, R, X],
+        handle: Callable[[X], Effect[U, F, S] | Result[U, F]],
+    ) -> Pipeline[A, B | U, F, R | S]: ...
+
+    @overload
+    def __or__[U, F = Never, S = Never, Rest = Never](
+        self: _StepOn[A, B, X | Rest, R, X],
+        handle: Callable[[X], Effect[U, F, S] | Result[U, F]],
+    ) -> Pipeline[A, B | U, F | Rest, R | S]: ...
+
+    @overload
+    def __or__[U, F = Never, S = Never](
+        self: _StepOn[A, B, X, R, X],
+        handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
+        | Effect[U, F, S]
+        | Result[U, F],
+    ) -> Pipeline[A, B | U, F, R | S]: ...
+
+    @overload
+    def __or__[U, F = Never, S = Never, Rest = Never](
+        self: _StepOn[A, B, X | Rest, R, X],
+        handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
+        | Effect[U, F, S]
+        | Result[U, F],
+    ) -> Pipeline[A, B | U, F | Rest, R | S]: ...
+
+    def __or__[U, F, S, Rest](
+        self: _StepOn[A, B, X | Rest, R, X],
+        handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
+        | Effect[U, F, S]
+        | Result[U, F],
+    ) -> Pipeline[A, B | U, F | Rest, R | S]:
+        return Pipeline(
+            _Recovering(apply=self._apply, kind=self._kind, handle=handle)
+        )
+
+
+def _or_default[T](found: T | None, /, *, default: T) -> T:
+    if found is None:
+        return default
+    return found
+
+
+def otherwise[T](default: T, /) -> Pipeline[T | None, T]:
+    return Pipeline(partial(_or_default, default=default))
+
+
+@final
+class _KeywordSettingsError(TypeError):
+    @override
+    def __str__(self) -> str:
+        return "Pass a step's settings by keyword."
+
+
+class _Configuring[A, **P, T](Protocol):
+    def bound(self, *args: P.args, **kwargs: P.kwargs) -> Callable[[A], T]: ...
+
+
+def _configures[A, **P, T](
+    work: Callable[Concatenate[A, P], T], /
+) -> TypeGuard[_Configuring[A, P, T]]:
+    return isinstance(work, Configures)
+
+
+def _configured[A, **P, T](
+    work: Callable[Concatenate[A, P], T],
+    /,
+    *args: P.args,
+    **kwargs: P.kwargs,
+) -> Callable[[A], T]:
+    if args:
+        raise _KeywordSettingsError
+    if _configures(work):
+        return work.bound(*args, **kwargs)
+    return partial(work, **kwargs)
+
+
+@TakesSettings.register
+@NeedsSettings.register
+@final
+@stateful
+class Settings[A, **P, B, E = Never, R = Never]:
+    work: Callable[Concatenate[A, P], Effect[B, E, R] | Result[B, E] | B]
+
+    def __call__(
+        self, *args: P.args, **kwargs: P.kwargs
+    ) -> Pipeline[A, B, E, R]:
+        return Pipeline(_configured(self.work, *args, **kwargs))
+
+
+@TakesSettings.register
+@final
+class Step[A, **P, B, E = Never, R = Never](Pipeline[A, B, E, R]):
+    __slots__: Sequence[str] = ()
+
+    def __call__(
+        self, *args: P.args, **kwargs: P.kwargs
+    ) -> Pipeline[A, B, E, R]:
+        return Pipeline(_configured(self._apply, *args, **kwargs))
+
+
+@overload
+def step[A, **P, B, E = Never, R = Never](
+    work: Ready[A, P, Effect[B, E, R] | Result[B, E] | B], /
+) -> Step[A, P, B, E, R]: ...
+
+
+@overload
+def step[A, **P, B, E = Never, R = Never](
+    work: Callable[Concatenate[A, P], Effect[B, E, R] | Result[B, E] | B], /
+) -> Settings[A, P, B, E, R]: ...
+
+
+def step[A, **P, B, E, R](
+    work: Ready[A, P, Effect[B, E, R] | Result[B, E] | B]
+    | Callable[Concatenate[A, P], Effect[B, E, R] | Result[B, E] | B],
+    /,
+) -> Step[A, P, B, E, R] | Settings[A, P, B, E, R]:
+    require_callable(work)
+    return Step(work) if takes_one_input(work) else Settings(work=work)
 
 
 async def _in_order[T, E](
