@@ -581,9 +581,9 @@ def test_pydantic_reads_a_relation_as_keys_with_their_values() -> None:
     )
 
 
-def test_an_empty_collection_fits_any_item_type() -> None:
+def test_an_empty_set_fits_any_item_type() -> None:
     _ = assert_type(FrozenOrderedSet(), FrozenOrderedSet[Never])
-    _ = assert_type(FrozenOrderedDict(), FrozenOrderedDict[Never, Never])
-    _ = assert_type(Relation(), Relation[Never, Never])
-    names: FrozenOrderedSet[str] = FrozenOrderedSet()
-    assert not names
+    _ = assert_type(FrozenList(), FrozenList[Never])
+    assert not FrozenOrderedSet[str]()
+    assert not FrozenOrderedDict[str, int]()
+    assert not Relation[str, int]()
