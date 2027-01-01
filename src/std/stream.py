@@ -9,8 +9,10 @@ from contextlib import (
 )
 from dataclasses import is_dataclass
 from functools import partial, wraps
+from inspect import signature
 from types import NotImplementedType
 from typing import (
+    Concatenate,
     Final,
     Literal,
     Never,
@@ -19,6 +21,7 @@ from typing import (
     TypeIs,
     final,
     overload,
+    override,
     runtime_checkable,
 )
 lazy from collections.abc import (
@@ -55,7 +58,14 @@ from std._scope import (
     passed,
     task_group,
 )
-from std._steps import require_body, require_callable, require_step
+from std._steps import (
+    NeedsSettings,
+    Ready,
+    TakesSettings,
+    require_body,
+    require_callable,
+    require_step,
+)
 from std.collections import FrozenList, OrderedCollection
 from std.effect import (
     Attribute,
@@ -65,7 +75,7 @@ from std.effect import (
     settled,
 )
 from std.record import record, stateful
-from std.result import Err, Ok, ReflectedShift, Result
+from std.result import Err, Ok, ReflectedShift, Result, catching
 
 type _Plan[T, E, R] = Stream[T, E, R] | Effect[T, E, R]
 type _Operand[T, E, R] = _Plan[T, E, R] | Result[T, E]
@@ -131,7 +141,7 @@ class Stream[T, E = Never, R = Never]:
         step: Callable[[T], _Operand[U, F, S] | U] | ReflectedShift,
     ) -> NotImplementedType | Stream[U, E | F, R | S]:
         require_body(step)
-        if not callable(step):
+        if not callable(step) or isinstance(step, TakesSettings):
             return NotImplemented
 
         return Stream(_mapped(self._subscription, step))
@@ -607,7 +617,6 @@ def _supplied[X, V, F, S](
     return isinstance(source, _Supplied)
 
 
-@final
 class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
     __slots__: Sequence[str] = ("_apply",)
 
@@ -734,7 +743,68 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
         return started >> self._apply
 
 
-step: Final = Pipeline
+@final
+class _KeywordSettingsError(TypeError):
+    @override
+    def __str__(self) -> str:
+        return "Pass a step's settings by keyword."
+
+
+@TakesSettings.register
+@NeedsSettings.register
+@final
+@stateful
+class Settings[A, **P, B, E = Never, R = Never]:
+    work: Callable[Concatenate[A, P], Effect[B, E, R] | Result[B, E] | B]
+
+    def __call__(
+        self, *args: P.args, **kwargs: P.kwargs
+    ) -> Pipeline[A, B, E, R]:
+        if args:
+            raise _KeywordSettingsError
+        return Pipeline(partial(self.work, **kwargs))
+
+
+@TakesSettings.register
+@final
+class Step[A, **P, B, E = Never, R = Never](Pipeline[A, B, E, R]):
+    __slots__: Sequence[str] = ()
+
+    def __call__(
+        self, *args: P.args, **kwargs: P.kwargs
+    ) -> Pipeline[A, B, E, R]:
+        if args:
+            raise _KeywordSettingsError
+        return Pipeline(partial(self._apply, **kwargs))
+
+
+def _takes_one_input[**P](work: Callable[P, object], /) -> bool:
+    match catching(ValueError)(signature)(work):
+        case Ok(found):
+            return isinstance(catching(TypeError)(found.bind)(None), Ok)
+        case _:
+            return True
+
+
+@overload
+def step[A, **P, B, E = Never, R = Never](
+    work: Ready[A, P, Effect[B, E, R] | Result[B, E] | B], /
+) -> Step[A, P, B, E, R]: ...
+
+
+@overload
+def step[A, **P, B, E = Never, R = Never](
+    work: Callable[Concatenate[A, P], Effect[B, E, R] | Result[B, E] | B], /
+) -> Settings[A, P, B, E, R]: ...
+
+
+def step[A, **P, B, E, R](
+    work: Ready[A, P, Effect[B, E, R] | Result[B, E] | B]
+    | Callable[Concatenate[A, P], Effect[B, E, R] | Result[B, E] | B],
+    /,
+) -> Step[A, P, B, E, R] | Settings[A, P, B, E, R]:
+    require_callable(work)
+    return Step(work) if _takes_one_input(work) else Settings(work=work)
 
 
 async def _in_order[T, E](

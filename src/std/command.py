@@ -37,7 +37,7 @@ from std.effect import (
 )
 from std.record import record
 from std.result import Err, Ok, Result, failing
-from std.stream import Stream, step, stream, streamed
+from std.stream import Pipeline, Stream, stream, streamed
 
 _line_limit: Final = 1 << 20
 
@@ -373,7 +373,7 @@ def _ok_on_zero(exited: Exited) -> Finished | CommandFailed:
     return Finished(argv=exited.argv, stdout=stdout, stderr=stderr)
 
 
-checked: Final = step(_ok_on_zero)
+checked: Final = Pipeline(_ok_on_zero)
 
 
 @overload
