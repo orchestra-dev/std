@@ -1019,10 +1019,19 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
         | _Staging,
         /,
     ) -> object:
-        if isinstance(source, _Pairing):
-            return self._beside()
-        if isinstance(source, _Staging):
-            return self._apply if _observing(self._apply) else None
+        match source:
+            case _Pairing():
+                return self._beside()
+            case _Staging():
+                return self._apply if _observing(self._apply) else None
+            case _:
+                return self._after(source)
+
+    def _after[X, V, F, S, Y, M: _RequiresRows](
+        self: Pipeline[X, Y, E, R, M],
+        source: _Input[X, F, S] | _Producing[V, X, F, S] | _Supplied[X, F, S],
+        /,
+    ) -> object:
         if _supplied(source):
             return self._applied(source.work)
         if _action(source):
