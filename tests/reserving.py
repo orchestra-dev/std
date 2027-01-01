@@ -6,7 +6,7 @@ from typing import Final, Never, final
 from std import _subscription
 from std.capabilities import capability
 from std.collections import FrozenList
-from std.command import CommandFailed, Finished, command
+from std.command import CommandFailed, Finished, Stops, command
 from std.effect import (
     Effect,
     Environment,
@@ -52,7 +52,7 @@ def check(count: int) -> Effect[Finished, CommandFailed | OSError, Environment]:
         "--jobs",
         str(count),
     )
-    return command(args, group=True)
+    return command(args, stops=Stops.GROUP)
 
 
 @final

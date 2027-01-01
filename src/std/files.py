@@ -277,13 +277,16 @@ class FileKind(Enum):
     OTHER = auto()
 
 
-def _file_stat(path: Path, /, *, follow_symlinks: bool) -> stat_result:
-    return path.stat(follow_symlinks=follow_symlinks)
+def _file_stat(path: Path, /) -> stat_result:
+    return path.stat()
 
 
-def file_stat(*, follow_symlinks: bool) -> Pipeline[Path, stat_result, OSError]:
-    observe = partial(_file_stat, follow_symlinks=follow_symlinks)
-    return Pipeline(observing(observe, catching=OSError))
+def _link_stat(path: Path, /) -> stat_result:
+    return path.lstat()
+
+
+file_stat: Final = Pipeline(observing(_file_stat, catching=OSError))
+link_stat: Final = Pipeline(observing(_link_stat, catching=OSError))
 
 
 def _kind(info: stat_result) -> FileKind:
@@ -298,8 +301,8 @@ def _size(info: stat_result) -> int:
     return info.st_size
 
 
-file_kind: Final = file_stat(follow_symlinks=True) >> _kind
-file_size: Final = file_stat(follow_symlinks=True) >> _size
+file_kind: Final = file_stat >> _kind
+file_size: Final = file_stat >> _size
 
 
 def _read_bytes(path: Path, /) -> bytes:

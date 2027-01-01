@@ -18,25 +18,16 @@ from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import run
 from std.schema import Malformed
-from std.stream import (
-    Pipeline,
-    PipelineWriter,
-    Step,
-    Stream,
-    each,
-    pipe,
-    step,
-    streamed,
-)
+from std.stream import Pipeline, PipelineWriter, Stream, each, pipe, streamed
 from tests.test_collections import TESTS, TYPE_CHECK_BUDGET_SECONDS
 from tests.test_consumers import parse
 
-parse_step: Final = step(parse)
+parse_step: Final = Pipeline(parse)
 
 
 def test_operator_aware_start() -> None:
     rows = ("4", "7")
-    _ = assert_type(parse_step, Step[str, [], int, ValueError])
+    _ = assert_type(parse_step, Pipeline[str, int, ValueError])
     assert (
         ("17" >> parse_step > run)
         == ("17" >> pipe >> parse_step > run)
@@ -157,7 +148,7 @@ def test_a_named_writer_streams_tuple_rows_in_either_binding_order(
     tmp_path: Path,
 ) -> None:
     target = tmp_path / "report"
-    report = step(encoded_row) >> write(bytes, mode="append")
+    report = Pipeline(encoded_row) >> write(bytes, mode="append")
     _ = assert_type(report, PipelineWriter[tuple[str, int], Path, OSError])
     rows = (("one", 1), ("two", 2))
     first = rows >> report >> target
@@ -175,7 +166,7 @@ def encoded_digit(digit: int) -> bytes:
 
 def test_a_named_writer_takes_a_range_as_a_stream(tmp_path: Path) -> None:
     target = tmp_path / "digits"
-    digits = step(encoded_digit) >> write(bytes, mode="append")
+    digits = Pipeline(encoded_digit) >> write(bytes, mode="append")
     log = range(3) >> digits >> target
     _ = assert_type(log, Stream[None, OSError])
     assert (log ^ collect() > run) == Ok(FrozenList((None, None, None)))
@@ -220,7 +211,7 @@ def label_size(label: Label) -> int:
 def test_records_and_existing_sources() -> None:
     label = Label(text="ready")
     assert (label >> pipe >> label_size > run) == Ok(5)
-    measure = step(label_size)
+    measure = Pipeline(label_size)
     assert (label >> measure > run) == Ok(5)
     source = streamed((1, 2))
     assert (source >> pipe) is source
@@ -242,7 +233,7 @@ class Job:
 def test_a_callable_record_is_data_unless_made_a_step() -> None:
     seen = Queue[Job]()
 
-    @step
+    @Pipeline
     def label(job: Job) -> str:
         seen.put_nowait(job)
         return job.name
@@ -254,7 +245,7 @@ def test_a_callable_record_is_data_unless_made_a_step() -> None:
     assert seen.empty()
     assert (direct > run) == (job >> pipe >> label > run) == Ok("build")
     assert seen.get_nowait() is seen.get_nowait() is job
-    explicit = step(job) >> len
+    explicit = Pipeline(job) >> len
     _ = assert_type(explicit, Pipeline[int, int])
     assert (3 >> explicit > run) == Ok(7)
 
@@ -281,7 +272,7 @@ def test_a_record_class_still_composes_as_a_constructor(tmp_path: Path) -> None:
     def name(job: Job) -> str:
         return job.name
 
-    label = Job >> step(name)
+    label = Job >> Pipeline(name)
     _ = assert_type(label, Pipeline[str, str])
     assert ("build" >> label > run) == Ok("build")
     save = Job >> write(Json(Job))
@@ -307,7 +298,7 @@ class Report:
         return item in self.rows
 
 
-@step
+@Pipeline
 def summarize(report: Report) -> str:
     return f"{report.name} ({len(report)})"
 
@@ -347,7 +338,7 @@ def nonempty_lines(text: str) -> Iterator[str]:
 
 
 def test_a_step_can_create_a_fresh_iterator_on_every_run() -> None:
-    numbers = step(nonempty_lines) >> each(parse_step)
+    numbers = Pipeline(nonempty_lines) >> each(parse_step)
     _ = assert_type(numbers, Pipeline[str, FrozenList[int], ValueError])
     work = "4\n\n7" >> numbers
     invalid = "4\nbad\n7" >> numbers
@@ -373,7 +364,7 @@ def test_named_file_pipeline_parses_each_line_and_retains_errors(
     numbers = file_lines >> parse_step
     inline = paths >> file_lines >> parse
     grouped = paths >> numbers
-    wrapped = paths >> (step(file_lines) >> parse)
+    wrapped = paths >> (Pipeline(file_lines) >> parse)
     _ = assert_type(inline, Stream[int, OSError | Malformed | ValueError])
     _ = assert_type(grouped, Stream[int, OSError | Malformed | ValueError])
     _ = assert_type(wrapped, Stream[int, OSError | Malformed | ValueError])
@@ -399,8 +390,8 @@ def test_grouped_file_writer_binds_each_line_in_either_order(
     _ = keys.write_text("FIRST\nSECOND\n")
     paths = (keys,)
     append = write(str, mode="append")
-    save = step(file_lines) >> variable >> append
-    inline = paths >> step(file_lines) >> variable >> append >> output
+    save = Pipeline(file_lines) >> variable >> append
+    inline = paths >> Pipeline(file_lines) >> variable >> append >> output
     named = paths >> save >> output
     bound = paths >> (save >> output)
     _ = assert_type(
@@ -424,7 +415,7 @@ def test_streaming_lines_directly_to_a_writer_keeps_io_failures(
     source = tmp_path / "source"
     output = tmp_path / "output"
     append = write(str, mode="append")
-    joined = step(file_lines) >> append
+    joined = Pipeline(file_lines) >> append
     work = (source,) >> joined >> output
     _ = assert_type(work, Stream[None, OSError | Malformed])
     _ = assert_type(
@@ -549,7 +540,8 @@ def test_ordered_set_mapping_and_views_start_from_their_items() -> None:
     assert (counts >> len ^ collect() > run) == Ok(FrozenList((3, 1)))
     assert (counts.keys() >> len ^ collect() > run) == Ok(FrozenList((3, 1)))
     assert (counts.values() >> abs ^ collect() > run) == Ok(FrozenList((8, 4)))
-    assert (counts.items() >> len ^ collect() > run) == Ok(FrozenList((2, 2)))
+    pairs = FrozenList(counts.items())
+    assert (pairs >> len ^ collect() > run) == Ok(FrozenList((2, 2)))
 
 
 def test_collection_effect_steps_run_lazily(tmp_path: Path) -> None:
@@ -591,7 +583,7 @@ def test_collections_load_the_stream_runtime_on_first_shift() -> None:
         "assert 'std.stream' not in sys.modules\n"
         "assert 'std.effect' not in sys.modules\n"
         "plan = rows >> int\n"
-        "from std.stream import Stream\n"
+        "from std.stream import Pipeline, Stream\n"
         "assert isinstance(plan, Stream)\n"
     )
     assert (command_status((executable, "-c", script)) > run) == Ok(0)

@@ -71,7 +71,7 @@ class Trip[A, E, T, F]:
 
 
 def _tripped[A, F](
-    work: Callable[[], Awaitable[Result[A, F]]], /
+    work: Callable[[], Awaitable[Result[A, F]]] | Trip[object, F, A, F], /
 ) -> TypeGuard[Trip[object, F, A, F]]:
     return isinstance(work, Trip)
 

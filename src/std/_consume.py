@@ -1,7 +1,13 @@
 from contextlib import AbstractAsyncContextManager
 from contextvars import ContextVar
-from typing import Final, Never, Protocol, final
-lazy from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from typing import Final, Never, Protocol, final, runtime_checkable
+lazy from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Iterable,
+    Sequence,
+)
 
 from std.collections import FrozenList
 from std.record import stateful
@@ -25,6 +31,11 @@ shared: Final[ContextVar[Sharing | None]] = ContextVar(
 
 class Reflected[Source = Never, Output = object](Protocol):
     def __rxor__(self, source: Source, /) -> Output: ...
+
+
+@runtime_checkable
+class Reduction[T, Out](Protocol):
+    def reduced(self, items: Iterable[T], /) -> Out: ...
 
 
 @final

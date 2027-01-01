@@ -1,5 +1,6 @@
 import os
 from contextlib import AsyncExitStack, ExitStack, asynccontextmanager
+from enum import Enum, auto
 from functools import partial
 from pathlib import Path
 from subprocess import DEVNULL, PIPE, STDOUT, Popen
@@ -51,13 +52,17 @@ class _ExpectedArgumentsError(TypeError):
         return "A command requires a nonempty argument vector of strings."
 
 
+class Stops(Enum):
+    COMMAND = auto()
+    GROUP = auto()
+
+
 @final
 @record
 class _Invocation:
     argv: FrozenList[str]
     cwd: Path | None
     env: FrozenOrderedDict[str, str]
-    group: bool = False
 
 
 def _strings(values: Sequence[object]) -> TypeIs[Sequence[str]]:
@@ -78,7 +83,6 @@ class _Options(TypedDict, total=False, closed=True):
     cwd: Path | None
     env: Mapping[str, str] | None
     env_add: Mapping[str, str] | None
-    group: bool
 
 
 def _planned(
@@ -88,7 +92,6 @@ def _planned(
     cwd: Path | None = None,
     env: Mapping[str, str] | None = None,
     env_add: Mapping[str, str] | None = None,
-    group: bool = False,
 ) -> Effect[_Invocation, Never, Environment]:
     arguments = _arguments(argv)
     if env is not None:
@@ -96,7 +99,7 @@ def _planned(
             message = "Supply either env or env_add"
             raise TypeError(message)
         exact = _Invocation(
-            argv=arguments, cwd=cwd, group=group, env=FrozenOrderedDict.of(env)
+            argv=arguments, cwd=cwd, env=FrozenOrderedDict.of(env)
         )
         return settled(Ok(exact))
     additions = (
@@ -107,7 +110,7 @@ def _planned(
 
     def inherited(parent: Mapping[str, str]) -> _Invocation:
         child = FrozenOrderedDict.of({**parent, **additions})
-        return _Invocation(argv=arguments, cwd=cwd, group=group, env=child)
+        return _Invocation(argv=arguments, cwd=cwd, env=child)
 
     return Environment.need() >> inherited
 
@@ -211,6 +214,7 @@ def _started(
     stdin: int | None,
     stdout: _Descriptor,
     stderr: _Descriptor,
+    stops: Stops,
 ) -> Popen[bytes]:
     return Popen(
         invocation.argv,
@@ -220,8 +224,14 @@ def _started(
         stdout=stdout,
         stderr=stderr,
         bufsize=0,
-        start_new_session=invocation.group,
+        start_new_session=stops is Stops.GROUP,
     )
+
+
+def _killer(stops: Stops) -> Callable[[Popen[bytes]], None]:
+    if stops is Stops.GROUP:
+        return _child_process.group_killed
+    return _child_process.killed
 
 
 @asynccontextmanager
@@ -231,14 +241,15 @@ async def _running(
     stdin: int | None = DEVNULL,
     stdout: _Descriptor = None,
     stderr: _Descriptor = None,
+    stops: Stops = Stops.COMMAND,
 ) -> AsyncGenerator[Popen[bytes]]:
     with _started(
-        invocation, stdin=stdin, stdout=stdout, stderr=stderr
+        invocation, stdin=stdin, stdout=stdout, stderr=stderr, stops=stops
     ) as child:
         try:
             yield child
         finally:
-            await _child_process.ended(child, group=invocation.group)
+            await _child_process.ended(child, kill=_killer(stops))
 
 
 @catching(OSError)
@@ -248,6 +259,7 @@ async def _executed(
     stdin: _Input,
     stdout: _Output = CAPTURE,
     stderr: _Errors = CAPTURE,
+    stops: Stops = Stops.COMMAND,
 ) -> Exited:
     if (
         isinstance(stdout, ToFile)
@@ -261,7 +273,7 @@ async def _executed(
         output = 2 if stdout is PARENT_STDERR else _destination(stdout, files)
         errors = STDOUT if stderr is MERGED else _destination(stderr, files)
         async with _running(
-            invocation, stdin=source, stdout=output, stderr=errors
+            invocation, stdin=source, stdout=output, stderr=errors, stops=stops
         ) as child:
             async with task_group() as tasks:
                 out = tasks.start_soon(_child_process.drained, child.stdout)
@@ -282,7 +294,7 @@ def executed[S: str](
     /,
     *,
     cwd: Path | None = None,
-    group: bool = False,
+    stops: Stops = Stops.COMMAND,
     env: Mapping[str, str],
     env_add: None = None,
     stdin: _Input = None,
@@ -297,7 +309,7 @@ def executed[S: str](
     /,
     *,
     cwd: Path | None = None,
-    group: bool = False,
+    stops: Stops = Stops.COMMAND,
     env: None = None,
     env_add: Mapping[str, str] | None = None,
     stdin: _Input = None,
@@ -313,11 +325,12 @@ def executed[S: str](
     stdin: _Input = None,
     stdout: _Output = CAPTURE,
     stderr: _Errors = CAPTURE,
+    stops: Stops = Stops.COMMAND,
     **options: Unpack[_Options],
 ) -> Effect[Exited, OSError, Environment]:
     planned = _planned(argv, **options)
     return planned >> partial(
-        _executed, stdin=stdin, stdout=stdout, stderr=stderr
+        _executed, stdin=stdin, stdout=stdout, stderr=stderr, stops=stops
     )
 
 
@@ -331,7 +344,7 @@ def command_status[S: str](
     /,
     *,
     cwd: Path | None = None,
-    group: bool = False,
+    stops: Stops = Stops.COMMAND,
     env: Mapping[str, str],
     env_add: None = None,
     stdin: bytes | str | None = None,
@@ -344,7 +357,7 @@ def command_status[S: str](
     /,
     *,
     cwd: Path | None = None,
-    group: bool = False,
+    stops: Stops = Stops.COMMAND,
     env: None = None,
     env_add: Mapping[str, str] | None = None,
     stdin: bytes | str | None = None,
@@ -356,10 +369,13 @@ def command_status[S: str](
     /,
     *,
     stdin: bytes | str | None = None,
+    stops: Stops = Stops.COMMAND,
     **options: Unpack[_Options],
 ) -> Effect[int, OSError, Environment]:
     planned = _planned(argv, **options)
-    inherited = partial(_executed, stdin=stdin, stdout=INHERIT, stderr=INHERIT)
+    inherited = partial(
+        _executed, stdin=stdin, stdout=INHERIT, stderr=INHERIT, stops=stops
+    )
     return planned >> inherited >> _status
 
 
@@ -382,7 +398,7 @@ def command[S: str](
     /,
     *,
     cwd: Path | None = None,
-    group: bool = False,
+    stops: Stops = Stops.COMMAND,
     env: Mapping[str, str],
     env_add: None = None,
     stdin: bytes | str | None = None,
@@ -395,7 +411,7 @@ def command[S: str](
     /,
     *,
     cwd: Path | None = None,
-    group: bool = False,
+    stops: Stops = Stops.COMMAND,
     env: None = None,
     env_add: Mapping[str, str] | None = None,
     stdin: bytes | str | None = None,
@@ -407,10 +423,11 @@ def command[S: str](
     /,
     *,
     stdin: bytes | str | None = None,
+    stops: Stops = Stops.COMMAND,
     **options: Unpack[_Options],
 ) -> Effect[Finished, CommandFailed | OSError, Environment]:
     planned = _planned(argv, **options)
-    return planned >> partial(_executed, stdin=stdin) >> checked
+    return planned >> partial(_executed, stdin=stdin, stops=stops) >> checked
 
 
 def _failed(
@@ -430,11 +447,12 @@ async def _lines(
     /,
     *,
     invocation: _Invocation,
+    stops: Stops,
 ) -> AsyncGenerator[Result[str, CommandFailed | LineTooLong | OSError]]:
     resources = AsyncExitStack()
     try:
         child = await resources.enter_async_context(
-            _running(invocation, stdout=PIPE, stderr=errors)
+            _running(invocation, stdout=PIPE, stderr=errors, stops=stops)
         )
     except OSError as error:
         yield Err(error)
@@ -467,7 +485,7 @@ def command_lines[S: str](
     /,
     *,
     cwd: Path | None = None,
-    group: bool = False,
+    stops: Stops = Stops.COMMAND,
     env: Mapping[str, str],
     env_add: None = None,
 ) -> Stream[str, CommandFailed | LineTooLong | OSError]: ...
@@ -479,7 +497,7 @@ def command_lines[S: str](
     /,
     *,
     cwd: Path | None = None,
-    group: bool = False,
+    stops: Stops = Stops.COMMAND,
     env: None = None,
     env_add: Mapping[str, str] | None = None,
 ) -> Stream[str, CommandFailed | LineTooLong | OSError, Environment]: ...
@@ -488,6 +506,8 @@ def command_lines[S: str](
 def command_lines[S: str](
     argv: Argv[S],
     /,
+    *,
+    stops: Stops = Stops.COMMAND,
     **options: Unpack[_Options],
 ) -> Stream[str, CommandFailed | LineTooLong | OSError, Environment]:
     planned = _planned(argv, **options)
@@ -499,7 +519,7 @@ def command_lines[S: str](
         with_errors = Provider(_ErrorOutput.built_by(errors))
         return with_errors(
             streamed(_ErrorOutput.need())
-            >> partial(_lines, invocation=invocation)
+            >> partial(_lines, invocation=invocation, stops=stops)
         )
 
     return streamed(planned) >> lines
