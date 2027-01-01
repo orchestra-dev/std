@@ -127,6 +127,8 @@ if __name__ == "__main__":
         _ = read(int)
     with pytest.raises(TypeError, match="Select bytes, str or a text codec"):
         _ = read("JSON")
+    with pytest.raises(TypeError, match="read requires a Path"):
+        _ = read(str, at="document")
     with pytest.raises(TypeError, match="Select bytes, str or a text codec"):
         _ = write(Utf8, to=Path("output"))
     with pytest.raises(TypeError, match="write requires a Path"):

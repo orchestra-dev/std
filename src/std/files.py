@@ -517,18 +517,55 @@ def read[T](
 ) -> Pipeline[Path, T, OSError | Malformed]: ...
 
 
+@overload
+def read(source: type[bytes], /, *, at: Path) -> Effect[bytes, OSError]: ...
+
+
+@overload
+def read(
+    source: type[str], /, *, at: Path
+) -> Effect[str, OSError | Malformed]: ...
+
+
+@overload
 def read[T](
-    source: type[bytes | str] | Codec[str, T], /
+    source: Codec[str, T], /, *, at: Path
+) -> Effect[T, OSError | Malformed]: ...
+
+
+def read[T](
+    source: type[bytes | str] | Codec[str, T], /, *, at: Path | None = None
 ) -> (
-    Pipeline[Path, bytes, OSError]
-    | Pipeline[Path, str, OSError | Malformed]
-    | Pipeline[Path, T, OSError | Malformed]
+    Pipeline[Path, bytes | str | T, OSError | Malformed]
+    | Effect[bytes | str | T, OSError | Malformed]
 ):
+    content = _content(source)
+    if at is None:
+        return content
+    return _origin(at) >> content
+
+
+def _content[T](
+    source: type[bytes | str] | Codec[str, T], /
+) -> Pipeline[Path, bytes | str | T, OSError | Malformed]:
     if _bytes(source):
         return Pipeline(observing(_read_bytes, catching=OSError))
     if _text(source):
         return _reader(Utf8.parse)
     return _reader(_file_codec(source).parse)
+
+
+@final
+class _ExpectedOriginError(TypeError):
+    @override
+    def __str__(self) -> str:
+        return "read requires a Path as at=."
+
+
+def _origin(path: object) -> Path:
+    if isinstance(path, Path):
+        return path
+    raise _ExpectedOriginError
 
 
 def optional[A, B, E, R](
