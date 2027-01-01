@@ -102,4 +102,4 @@ reason = "interpreter-only: On first use _fill puts the methods dataclass genera
 [[exception]]
 path = ".github/workflows/standards.yml"
 rule = "workflows/verify-only"
-reason = "external-caller: GitHub's merge queue builds the merged tree and is the only caller that has it before main does. The pinned Standards only reads passes there, and the sessions that write std's changes cannot push passes, so the queue runs the checks on that tree and then verifies them. Remove this when std pins a Standards that runs missing checks in the queue itself."
+reason = "external-caller: GitHub builds the tree a pull request or the merge queue would put on main, and is the only caller that has it before main does. The pinned Standards only reads passes there, and the sessions that write std's changes cannot push passes, so the workflow runs the checks on that tree and then verifies them: on the pull request, where it stores the passes so a finding shows before queueing and the queue can verify from them, and in the queue for whatever those passes do not prove. Remove this when std pins a Standards that runs missing checks in the queue itself."
