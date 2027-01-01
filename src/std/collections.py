@@ -403,6 +403,17 @@ def grouped[T, K](
     )
 
 
+def gathered[K, V](
+    pairs: Iterable[tuple[K, V]], /
+) -> FrozenOrderedDict[K, FrozenOrderedSet[V]]:
+    groups = dict[K, dict[V, None]]()
+    for key, value in pairs:
+        _ = groups.setdefault(key, {}).setdefault(value)
+    return FrozenOrderedDict(
+        (key, FrozenOrderedSet(members)) for key, members in groups.items()
+    )
+
+
 def totals[T, K, N: (int, float)](
     items: Iterable[T], /, *, by: Callable[[T], K], of: Callable[[T], N]
 ) -> FrozenOrderedDict[K, N]:

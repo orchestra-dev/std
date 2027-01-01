@@ -1,5 +1,5 @@
 import collections.abc
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from copy import deepcopy
 from importlib.resources import files
 from operator import add
@@ -21,6 +21,7 @@ from std.collections import (
     OrderedSequence,
     OrderedSet,
     duplicates,
+    gathered,
     grouped,
     scanned,
     tally,
@@ -42,6 +43,7 @@ TYPE_CHECK_BUDGET_SECONDS: Final = 30
 
 SCALE_ITEMS: Final = 10**6
 SCALE_DISTINCT: Final = 10**4
+SCALE_REPEATED: Final = 5 * SCALE_DISTINCT
 
 SHELF: Final = b'{"titles":[2,1],"tags":["b","a"],"rows":{"top":[3]}}'
 
@@ -79,7 +81,7 @@ type Summed = FrozenOrderedDict[str, int]
 type Measured = FrozenOrderedDict[str, float]
 
 
-def unique(values: Sequence[str]) -> FrozenList[str]:
+def unique[T](values: Iterable[T]) -> FrozenList[T]:
     return FrozenList(dict.fromkeys(values))
 
 
@@ -262,6 +264,48 @@ def test_tally_and_grouped_scale_to_a_million_items() -> None:
 def test_tally_and_grouped_infer_their_types(values: Sequence[str]) -> None:
     _ = assert_type(tally(values), Tallied)
     _ = assert_type(grouped(values, by=len), GroupedByLength)
+
+
+pairs: Final = strategies.lists(
+    strategies.tuples(strategies.text(max_size=1), strategies.integers(0, 3)),
+    max_size=12,
+)
+type Gathered = FrozenOrderedDict[str, FrozenOrderedSet[int]]
+
+
+@given(pairs)
+def test_gathered_keeps_first_seen_keys_and_each_value_once(
+    found: Sequence[tuple[str, int]],
+) -> None:
+    groups = gathered(iter(found))
+    assert FrozenList(
+        (key, FrozenList(values)) for key, values in groups.items()
+    ) == FrozenList(
+        (key, unique(value for owner, value in found if owner == key))
+        for key in unique(key for key, _ in found)
+    )
+
+
+@given(pairs)
+def test_gathered_is_grouped_with_each_value_once(
+    found: Sequence[tuple[str, int]],
+) -> None:
+    groups = gathered(found)
+    _ = assert_type(groups, Gathered)
+    assert FrozenList(groups.items()) == FrozenList(
+        (key, FrozenOrderedSet(value for _, value in members))
+        for key, members in grouped(found, by=first).items()
+    )
+
+
+def test_gathered_scales_to_a_million_pairs() -> None:
+    groups = gathered(
+        (item % SCALE_DISTINCT, item % SCALE_REPEATED)
+        for item in range(SCALE_ITEMS)
+    )
+    assert FrozenList(map(len, groups.values())) == FrozenList(
+        SCALE_REPEATED // SCALE_DISTINCT for _ in range(SCALE_DISTINCT)
+    )
 
 
 def first(pair: tuple[str, int]) -> str:
