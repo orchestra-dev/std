@@ -1009,7 +1009,8 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
     ) -> Pipeline[K, tuple[K, V], F, S]:
         if _observing(self._apply):
             return Pipeline(self._apply.keyed())
-        return Pipeline(partial(_paired, step=self))
+        plain = cast("Pipeline[K, V, F, S]", self)
+        return Pipeline(partial(_paired, step=plain))
 
     def on[V, U, F, S, X](
         self: Pipeline[V, U, F, S], kind: type[X], /
