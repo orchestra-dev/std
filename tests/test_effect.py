@@ -59,7 +59,7 @@ from std.effect import (
 from std.record import error, record
 from std.result import Defect, Err, Ok, Partition, Result, outcome
 from std.runtime import TestClock, run
-from std.stream import each, step
+from std.stream import Pipeline, each
 
 
 @final
@@ -201,7 +201,7 @@ def checked_half(number: int) -> Result[int, str]:
 def test_only_a_successful_blocking_call_reaches_the_next_step() -> None:
     seen = Queue[int]()
 
-    @step
+    @Pipeline
     def half(number: int) -> Effect[int, str]:
         return blocking.call(partial(checked_half, number))
 
@@ -578,7 +578,7 @@ def test_bounded_each_pulls_only_when_a_worker_is_available() -> None:
         log.put_nowait(("ended", number))
         return Ok(number)
 
-    work = 3 >> step(rows) >> each(process, at_once=2)
+    work = 3 >> Pipeline(rows) >> each(process, at_once=2)
     assert run(work.limited(seconds=2)) == Ok(FrozenList((0, 1, 2)))
     assert events(log) == (
         ("pulled", 0),
@@ -608,7 +608,7 @@ def test_bounded_each_stops_pulling_on_failure_and_joins_workers() -> None:
         finally:
             journal.put_nowait(str(number))
 
-    work = 0 >> step(two_then_broken) >> each(process, at_once=2)
+    work = 0 >> Pipeline(two_then_broken) >> each(process, at_once=2)
     assert run(work) == Err("stop")
     assert read(journal) == ("1", "0")
 
@@ -617,7 +617,7 @@ def test_bounded_each_reports_an_iterator_error_when_the_row_is_due() -> None:
     log = Queue[Event]()
     mapped = each(partial(logged, log=log), at_once=2)
     with pytest.raises(RefusedError) as raised:
-        _ = run(0 >> step(two_then_broken) >> mapped)
+        _ = run(0 >> Pipeline(two_then_broken) >> mapped)
     assert raised.value.reason == "third row"
     assert ("ended", 0) in events(log)
 
@@ -634,7 +634,7 @@ def test_cancelling_each_closes_the_iterator_without_pulling_more() -> None:
     def wait(number: int) -> Effect[int, str]:
         return stalled().ensuring(noted(journal, str(number)))
 
-    work = 0 >> step(rows) >> each(wait, at_once=2)
+    work = 0 >> Pipeline(rows) >> each(wait, at_once=2)
     assert run(work.limited(seconds=1), clock=TestClock()) == Err(
         TimedOut(seconds=1)
     )
@@ -646,8 +646,8 @@ def test_bounded_each_replays_short_iterators() -> None:
         return iter(range(count))
 
     plan = each(halved, at_once=3)
-    singleton = 1 >> step(rows) >> plan
-    assert run(0 >> step(rows) >> plan) == Ok(FrozenList())
+    singleton = 1 >> Pipeline(rows) >> plan
+    assert run(0 >> Pipeline(rows) >> plan) == Ok(FrozenList())
     assert run(singleton) == run(singleton) == Ok(FrozenList((0,)))
 
 

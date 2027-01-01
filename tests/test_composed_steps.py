@@ -9,10 +9,10 @@ from std.effect import Effect, Environment, Steps, Unset, do, variable
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import run
-from std.stream import Pipeline, Step, Stream, step
+from std.stream import Pipeline, Stream
 
 
-@step
+@Pipeline
 @do
 def price_items(value: int) -> Steps[int, ValueError]:
     if value < 0:
@@ -20,7 +20,7 @@ def price_items(value: int) -> Steps[int, ValueError]:
     return value * 10
 
 
-@step
+@Pipeline
 @do
 def apply_discounts(price: int) -> Steps[float, OverflowError]:
     if price > 50:
@@ -50,7 +50,7 @@ def test_effect_steps_compose_and_remain_reusable() -> None:
 def test_composed_steps_are_lazy_and_extendable() -> None:
     seen = Queue[int]()
 
-    @step
+    @Pipeline
     def first(value: int) -> int:
         seen.put_nowait(value)
         return value * 2
@@ -69,7 +69,7 @@ def test_composed_steps_are_lazy_and_extendable() -> None:
     assert seen.empty()
 
 
-@step
+@Pipeline
 def increment(number: int) -> int:
     return number + 1
 
@@ -93,7 +93,7 @@ class Quantity:
     units: int
 
 
-@step
+@Pipeline
 def count(quantity: Quantity) -> int:
     return quantity.units
 
@@ -112,7 +112,7 @@ def parse(text: str) -> Result[int, ValueError]:
 
 
 def test_composed_step_retains_requirements_and_result_errors() -> None:
-    parsed = step(variable) >> parse >> price_items
+    parsed = Pipeline(variable) >> parse >> price_items
     work = "QUANTITY" >> parsed
     _ = assert_type(work, Effect[int, Unset | ValueError, Environment])
     supplied = Environment.provides({"QUANTITY": "3"})
@@ -125,10 +125,10 @@ def test_composed_step_retains_requirements_and_result_errors() -> None:
 
 
 def test_single_steps_share_the_type_and_syntax_of_compositions() -> None:
-    checked = step(parse)
-    _ = assert_type(increment, Step[int, [], int])
-    _ = assert_type(checked, Step[str, [], int, ValueError])
-    _ = assert_type(price_items, Step[int, [], int, ValueError])
+    checked = Pipeline(parse)
+    _ = assert_type(increment, Pipeline[int, int])
+    _ = assert_type(checked, Pipeline[str, int, ValueError])
+    _ = assert_type(price_items, Pipeline[int, int, ValueError])
     assert all(
         isinstance(single, Pipeline)
         for single in (increment, checked, price_items)
@@ -141,7 +141,7 @@ def test_explicit_input_carries_a_function_as_data() -> None:
     ) -> Result[int, ValueError]:
         return parser("4")
 
-    work = Ok(parse) >> (step(check) >> price_items)
+    work = Ok(parse) >> (Pipeline(check) >> price_items)
     _ = assert_type(work, Effect[int, ValueError])
     assert (work > run) == Ok(40)
 
@@ -163,8 +163,8 @@ def test_each_function_shape_defers_work_and_flattens_its_return() -> None:
 
     cached = Ok(" 3 ")
     inline = cached >> clean >> checked >> price
-    left = cached >> ((step(clean) >> step(checked)) >> step(price))
-    right = cached >> (step(clean) >> (checked >> step(price)))
+    left = cached >> ((Pipeline(clean) >> Pipeline(checked)) >> Pipeline(price))
+    right = cached >> (Pipeline(clean) >> (checked >> Pipeline(price)))
     _ = assert_type(inline, Effect[int, ValueError])
     _ = assert_type(left, Effect[int, ValueError])
     _ = assert_type(right, Effect[int, ValueError])

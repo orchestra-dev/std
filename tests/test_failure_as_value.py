@@ -8,10 +8,10 @@ from std.files import optional, read, unlinked
 from std.result import Err, Ok, Result
 from std.runtime import run
 from std.schema import Malformed
-from std.stream import Pipeline, Stream, otherwise, step
+from std.stream import Pipeline, Stream, otherwise
 
 
-@step
+@Pipeline
 def whole(text: str) -> Result[int, ValueError | KeyError]:
     if text == "missing":
         return Err(KeyError(text))
