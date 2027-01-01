@@ -2,7 +2,6 @@ from functools import partial
 from typing import Concatenate, Final, Never, final, overload
 lazy from collections.abc import Awaitable, Callable, Sequence
 
-
 from std import stream
 from std._shapes import takes_one_input
 from std._steps import Configures, Fuses, Ready

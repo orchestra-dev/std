@@ -73,7 +73,7 @@ from std._steps import (
     require_callable,
     require_step,
 )
-from std._trips import Observing, observes
+from std._trips import Observing
 from std.collections import FrozenList, OrderedCollection
 from std.effect import (
     Attribute,
@@ -265,18 +265,13 @@ class Stream[T, E = Never, R = Never]:
             partial(_filtered, self._subscription, transform=transform)
         )
 
-    def _stopping(
-        self,
-        transform: Callable[
-            [AsyncIterator[Result[T, E]]], AsyncGenerator[Result[T, E]]
-        ],
-        /,
-    ) -> Stream[T, E, R]:
-        some = partial(_subscription.wanting, self._subscription, every=False)
-        return Stream(partial(_filtered, some, transform=transform))
+    def _partly(self) -> Stream[T, E, R]:
+        return Stream(
+            partial(_subscription.wanting, self._subscription, every=False)
+        )
 
     def taken(self, count: int, /) -> Stream[T, E, R]:
-        return self._stopping(partial(_up_to, count=count))
+        return self._partly()._filtered(partial(_up_to, count=count))
 
     def kept(self, keeps: Callable[[T], bool], /) -> Stream[T, E, R]:
         return self._filtered(partial(_kept, keeps=keeps))
@@ -285,7 +280,7 @@ class Stream[T, E = Never, R = Never]:
         return self._filtered(partial(_chunked, size=size))
 
     def until(self, stops: Callable[[T], bool], /) -> Stream[T, E, R]:
-        return self._stopping(partial(_until, stops=stops))
+        return self._partly()._filtered(partial(_until, stops=stops))
 
 
 @final
@@ -471,6 +466,12 @@ def _carrying[T, E](
     return isinstance(source, _Carrying)
 
 
+def _observes[T, U, F, S](
+    step: Callable[[T], _Operand[U, F, S] | U], /
+) -> TypeGuard[Observing[T, U, F]]:
+    return isinstance(step, Observing)
+
+
 def _carried[T, E, U, F](
     source: Subscription[T, E], step: Observing[T, U, F], /
 ) -> Subscription[U, E | F] | None:
@@ -486,7 +487,7 @@ def _mapped[T, E, U, F, S](
     step: Callable[[T], _Operand[U, F, S] | U],
     /,
 ) -> Subscription[U, E | F]:
-    if observes(step) and (carried := _carried(source, step)) is not None:
+    if _observes(step) and (carried := _carried(source, step)):
         return carried
     if _mapped_source(source):
         if source.fused is not None and _fuses(step):
@@ -943,6 +944,12 @@ class _Recovering[A, B, Rest, R, X, U, F, S]:
         return (settled(Ok(value)) >> self.apply).on(self.kind) | self.handle
 
 
+def _observing[A, B, E, R](
+    apply: Callable[[A], Effect[B, E, R] | Result[B, E] | B], /
+) -> TypeGuard[Observing[A, B, E]]:
+    return isinstance(apply, Observing)
+
+
 @final
 class _StepOn[A, B, E, R, X]:
     __slots__: Sequence[str] = ("_apply", "_kind")
@@ -991,8 +998,8 @@ class _StepOn[A, B, E, R, X]:
         | Effect[U, F, S]
         | Result[U, F],
     ) -> Pipeline[A, B | U, F | Rest, R | S]:
-        if observes(self._apply) and isinstance(handle, Ok | Err):
-            return Pipeline(self._apply.recovered(self._kind, handle))
+        if _observing(self._apply) and isinstance(handle, Ok | Err):
+            return Pipeline(self._apply.recovered(self._kind, handle=handle))
         return Pipeline(
             _Recovering(apply=self._apply, kind=self._kind, handle=handle)
         )

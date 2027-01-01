@@ -1,7 +1,8 @@
-from collections import deque
 from functools import partial
+from itertools import islice
+from operator import length_hint
 from time import perf_counter
-from typing import Final, Never, TypeGuard, TypeIs, final
+from typing import Final, Never, TypeGuard, cast, final
 lazy from collections.abc import (
     AsyncGenerator,
     Awaitable,
@@ -92,40 +93,26 @@ class _Recovered[A, T, E, X, U, F]:
     handle: Result[U, F]
 
     def __call__(self, value: A, /) -> Result[T | U, E | F]:
-        match self.ran(value):
-            case Err(error) if isinstance(error, self.kind):
-                return self.handle
-            case Err(error):
-                return Err(error)
-            case found:
-                return found
+        found = self.ran(value)
+        if isinstance(found, Err) and isinstance(found.error, self.kind):
+            return self.handle
+        return cast("Result[T | U, E | F]", found)
 
 
-@final
-@stateful
-class _Carried[T, E]:
-    results: FrozenList[Result[T, E]]
-    raised: Exception | None
-
-
-def _carried[A, T, E](
-    ran: Callable[[A], Result[T, E]], waiting: deque[A], *, most: int
-) -> _Carried[T, E]:
-    results = list[Result[T, E]]()
+def _carry[A, T, E](
+    ran: Callable[[A], Result[T, E]],
+    waiting: Iterator[A],
+    *,
+    note: Callable[[Result[T, E]], object],
+    most: int,
+) -> Result[None, Never]:
     until = perf_counter() + _TRIP_SECONDS
-    while waiting and len(results) < most:
-        try:
-            found = ran(waiting.popleft())
-        except Exception as raised:
-            return _Carried(results=FrozenList(results), raised=raised)
-        results.append(found)
+    for value in islice(waiting, most):
+        found = ran(value)
+        _ = note(found)
         if isinstance(found, Err) or perf_counter() >= until:
             break
-    return _Carried(results=FrozenList(results), raised=None)
-
-
-def _most[A](waiting: deque[A], *, total: int, whole: bool) -> int:
-    return total if whole else total - len(waiting) + 1
+    return Ok(None)
 
 
 @Fuses.register
@@ -150,8 +137,9 @@ class Observing[A, T, E]:
     def recovered[X, Rest, U, F](
         self: Observing[A, T, X | Rest],
         kind: type[X],
-        handle: Result[U, F],
         /,
+        *,
+        handle: Result[U, F],
     ) -> Observing[A, T | U, Rest | F]:
         return Observing(
             ran=_Recovered[A, T, Rest, X, U, F](
@@ -162,28 +150,25 @@ class Observing[A, T, E]:
     async def over(
         self, values: Collection[A], /, *, whole: bool
     ) -> AsyncGenerator[Result[T, E]]:
-        waiting = deque(values)
-        most = partial(_most, waiting, total=len(waiting), whole=whole)
-        while waiting:
-            carried = result.value(
-                await run(
-                    partial(_carried, self.ran, waiting, most=most()),
-                    catching=(),
-                )
+        items = FrozenList(values)
+        waiting = iter(items)
+        while left := length_hint(waiting):
+            carried = list[Result[T, E]]()
+            most = len(items) if whole else len(items) - left + 1
+            trip = partial(
+                _carry, self.ran, waiting, note=carried.append, most=most
             )
-            for found in carried.results:
+            try:
+                _ = await run(trip, catching=())
+            except Exception:
+                for found in carried:
+                    yield found
+                raise
+            for found in carried:
                 yield found
-            if carried.raised is not None:
-                raise carried.raised
 
 
 def observing[A, T, X: Exception, E = Never](
     work: Callable[[A], Result[T, E] | T], /, *, catching: Catch[X]
 ) -> Observing[A, T, E | X]:
     return Observing(ran=guarded(catching)(work))
-
-
-def observes[A, U, F](
-    step: Callable[[A], object], /
-) -> TypeIs[Observing[A, U, F]]:
-    return isinstance(step, Observing)

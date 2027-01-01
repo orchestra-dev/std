@@ -1,11 +1,14 @@
 from contextvars import ContextVar
+from functools import partial
+from operator import eq
 from pathlib import Path
-from typing import Final
+from typing import Final, final
 
 from std._trips import observing
 from std.collections import FrozenList
 from std.consumers import NoMatch, collect, drain, find_where
 from std.files import optional, read, unlinked
+from std.record import error
 from std.result import Err, Ok
 from std.runtime import run
 from std.stream import Pipeline, streamed
@@ -28,12 +31,15 @@ def _logged(path: Path, /) -> Path:
     return path
 
 
-class _BrokenError(Exception): ...
+@final
+@error
+class _BrokenError(Exception):
+    number: int
 
 
 def _breaking(number: int, /) -> int:
     if number == 2:
-        raise _BrokenError
+        raise _BrokenError(number=number)
     return number
 
 
@@ -50,8 +56,8 @@ def _files(folder: Path, count: int) -> FrozenList[Path]:
     return paths
 
 
-def _log(folder: Path) -> list[str]:
-    return (folder / "log").read_text().splitlines()
+def _log(folder: Path) -> FrozenList[str]:
+    return FrozenList((folder / "log").read_text().splitlines())
 
 
 def test_collected_items_share_worker_trips_in_input_order() -> None:
@@ -71,14 +77,14 @@ def test_taking_one_item_reads_one_item(tmp_path: Path) -> None:
     paths = _files(tmp_path, 50)
     first = (paths >> logged >> read(str)).taken(1) ^ collect() > run
     assert first == Ok(FrozenList(("0",)))
-    assert _log(tmp_path) == ["0.txt"]
+    assert _log(tmp_path) == FrozenList(("0.txt",))
 
 
 def test_a_search_reads_at_most_twice_what_it_used(tmp_path: Path) -> None:
     paths = _files(tmp_path, 50)
-    found = paths >> logged >> read(str) ^ find_where("2".__eq__) > run
+    found = paths >> logged >> read(str) ^ find_where(partial(eq, "2")) > run
     assert found == Ok("2")
-    assert _log(tmp_path)[:3] == ["0.txt", "1.txt", "2.txt"]
+    assert _log(tmp_path)[:3] == FrozenList(("0.txt", "1.txt", "2.txt"))
     assert len(_log(tmp_path)) <= 6
 
 
@@ -86,7 +92,9 @@ def test_a_stream_that_stops_on_a_value_reads_at_most_twice_what_it_used(
     tmp_path: Path,
 ) -> None:
     paths = _files(tmp_path, 50)
-    kept = (paths >> logged >> read(str)).until("3".__eq__) ^ collect() > run
+    kept = (paths >> logged >> read(str)).until(
+        partial(eq, "3")
+    ) ^ collect() > run
     assert kept == Ok(FrozenList(("0", "1", "2", "3")))
     assert len(_log(tmp_path)) <= 8
 
@@ -97,7 +105,7 @@ def test_a_missing_file_stops_the_trip_where_it_fails(tmp_path: Path) -> None:
     failed = paths >> logged >> read(str) ^ collect() > run
     assert isinstance(failed, Err)
     assert isinstance(failed.error, FileNotFoundError)
-    assert _log(tmp_path) == ["0.txt", "1.txt", "2.txt"]
+    assert _log(tmp_path) == FrozenList(("0.txt", "1.txt", "2.txt"))
 
 
 def test_an_optional_read_travels_with_the_steps_around_it(
@@ -134,5 +142,7 @@ def test_deleting_never_runs_ahead_of_a_failure(tmp_path: Path) -> None:
 
 
 def test_an_empty_collection_makes_no_trip() -> None:
-    nothing = FrozenList[Path]() >> read(str) ^ find_where("x".__eq__) > run
+    nothing = (
+        FrozenList[Path]() >> read(str) ^ find_where(partial(eq, "x")) > run
+    )
     assert nothing == Err(NoMatch())
