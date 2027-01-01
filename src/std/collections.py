@@ -231,10 +231,11 @@ class FrozenList[T](tuple[T, ...], OrderedSequence[T]):
 
 @final
 class FrozenOrderedSet[T](OrderedSet[T]):
-    __slots__: Sequence[str] = ("_items",)
+    __slots__: Sequence[str] = ("_hashed", "_items")
 
     def __init__(self, items: Iterable[T] = ()) -> None:
         self._items: Final[KeysView[T]] = frozendict.fromkeys(items).keys()
+        self._hashed: int | None = None
 
     @override
     def __contains__(self, item: object) -> bool:
@@ -290,7 +291,16 @@ class FrozenOrderedSet[T](OrderedSet[T]):
 
     @override
     def __hash__(self) -> int:
-        return hash(frozenset(self._items))
+        kept = self._hashed
+        return (
+            kept
+            if kept is not None
+            else self._kept(hash(frozenset(self._items)))
+        )
+
+    def _kept(self, found: int) -> int:
+        self._hashed = found
+        return found
 
     @override
     def __repr__(self) -> str:
