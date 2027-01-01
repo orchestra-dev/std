@@ -324,7 +324,7 @@ def _batch(
     text = yield from Json.render({"resourceMetrics": [batch]})
     directory = yield from _directory(service, root=root)
     path = directory / f"metrics-{getpid()}.jsonl"
-    yield from (text + "\n") >> write(str, mode="append") >> path
+    _ = yield from (text + "\n") >> write(str, to=path, mode="append")
 
 
 @final

@@ -7,7 +7,7 @@ from std.effect import Effect, Scope, Steps, do
 from std.files import FileKind, file_kind, renamed, temp_directory
 from std.result import Err
 
-type Install[E] = Callable[[Path], Effect[None, E]]
+type Install[E] = Callable[[Path], Effect[object, E]]
 
 
 def publish(folder: Path, target: Path) -> Effect[None, OSError]:

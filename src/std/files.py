@@ -40,9 +40,7 @@ from std.schedule import Spaced
 from std.schema import Malformed
 from std.stream import (
     Pipeline,
-    PipelineWriter,
     Stream,
-    pipe,
     stream,
     streamed,
 )
@@ -358,7 +356,7 @@ def _write_bytes(
 class _ExpectedPathError(TypeError):
     @override
     def __str__(self) -> str:
-        return "write requires a Path after >>."
+        return "write requires a Path as to=."
 
 
 def _destination(path: object) -> Path:
@@ -367,11 +365,14 @@ def _destination(path: object) -> Path:
     raise _ExpectedPathError
 
 
-def _binary_writer(*, mode: WriteMode) -> PipelineWriter[bytes, Path, OSError]:
-    def bind(target: Path) -> Pipeline[bytes, None, OSError]:
-        return Pipeline(partial(_write_bytes, _destination(target), mode=mode))
+def _written(
+    data: bytes, /, *, to: Path, mode: WriteMode
+) -> Effect[Path, OSError]:
+    return _write_bytes(to, data, mode=mode) >> partial(_placed, to=to)
 
-    return PipelineWriter(bind)
+
+def _placed(_: None, /, *, to: Path) -> Ok[Path]:
+    return Ok(to)
 
 
 def _bytes(target: object) -> TypeIs[type[bytes]]:
@@ -537,57 +538,58 @@ def optional[A, B, E, R](
 
 
 def _writer[T](
-    convert: Callable[[T], Result[bytes, Malformed]], *, mode: WriteMode
-) -> PipelineWriter[T, Path, OSError | Malformed]:
-    def bind(path: Path) -> Pipeline[T, None, OSError | Malformed]:
-        target = _destination(path)
-        return Pipeline(
-            partial(_converted, path=target, convert=convert)
-        ) >> partial(_write_bytes, target, mode=mode)
-
-    return PipelineWriter(bind)
-
-
-@overload
-def write(
-    target: type[bytes], /, *, mode: WriteMode = "truncate"
-) -> PipelineWriter[bytes, Path, OSError]: ...
+    convert: Callable[[T], Result[bytes, Malformed]],
+    *,
+    to: Path,
+    mode: WriteMode,
+) -> Pipeline[T, Path, OSError | Malformed]:
+    return Pipeline(partial(_converted, path=to, convert=convert)) >> partial(
+        _written, to=to, mode=mode
+    )
 
 
 @overload
 def write(
-    target: type[str], /, *, mode: WriteMode = "truncate"
-) -> PipelineWriter[str, Path, OSError | Malformed]: ...
+    content: type[bytes], /, *, to: Path, mode: WriteMode = "truncate"
+) -> Pipeline[bytes, Path, OSError]: ...
+
+
+@overload
+def write(
+    content: type[str], /, *, to: Path, mode: WriteMode = "truncate"
+) -> Pipeline[str, Path, OSError | Malformed]: ...
 
 
 @overload
 def write[T](
-    target: Codec[str, T], /, *, mode: WriteMode = "truncate"
-) -> PipelineWriter[T, Path, OSError | Malformed]: ...
+    content: Codec[str, T], /, *, to: Path, mode: WriteMode = "truncate"
+) -> Pipeline[T, Path, OSError | Malformed]: ...
 
 
 def write[T](
-    target: type[bytes | str] | Codec[str, T],
+    content: type[bytes | str] | Codec[str, T],
     /,
     *,
+    to: Path,
     mode: WriteMode = "truncate",
 ) -> (
-    PipelineWriter[bytes, Path, OSError]
-    | PipelineWriter[str, Path, OSError | Malformed]
-    | PipelineWriter[T, Path, OSError | Malformed]
+    Pipeline[bytes, Path, OSError]
+    | Pipeline[str, Path, OSError | Malformed]
+    | Pipeline[T, Path, OSError | Malformed]
 ):
-    if _bytes(target):
-        return _binary_writer(mode=mode)
-    if _text(target):
-        return _writer(Utf8.render, mode=mode)
-    return _writer(_file_codec(target).render, mode=mode)
+    target = _destination(to)
+    if _bytes(content):
+        return Pipeline(partial(_written, to=target, mode=mode))
+    if _text(content):
+        return _writer(Utf8.render, to=target, mode=mode)
+    return _writer(_file_codec(content).render, to=target, mode=mode)
 
 
 @NeedsBody.register
 @final
 @stateful
 class _Publication[A, E, R]:
-    writer: PipelineWriter[A, Path, E, Scope | R]
+    writer: Pipeline[A, Path, E, Scope | R]
 
     @overload
     def __call__[B, F = Never](
@@ -595,7 +597,7 @@ class _Publication[A, E, R]:
         body: Callable[[Path], Effect[B, F, Scope]]
         | Pipeline[Path, B, F, Scope],
         /,
-    ) -> PipelineWriter[A, Path, E | F, R, B]: ...
+    ) -> Pipeline[A, B, E | F, R]: ...
 
     @overload
     def __call__[B, F = Never, S = Never](
@@ -603,47 +605,37 @@ class _Publication[A, E, R]:
         body: Callable[[Path], Effect[B, F, Scope | S]]
         | Pipeline[Path, B, F, Scope | S],
         /,
-    ) -> PipelineWriter[A, Path, E | F, R | S, B]: ...
+    ) -> Pipeline[A, B, E | F, R | S]: ...
 
     @overload
     def __call__[B, F = Never](
         self, body: Callable[[Path], Result[B, F] | B], /
-    ) -> PipelineWriter[A, Path, E | F, R, B]: ...
+    ) -> Pipeline[A, B, E | F, R]: ...
 
     def __call__[B, F = Never, S = Never](
         self,
         body: Callable[[Path], Effect[B, F, Scope | S] | Result[B, F] | B]
         | Pipeline[Path, B, F, Scope | S],
         /,
-    ) -> PipelineWriter[A, Path, E | F, R | S, B]:
+    ) -> Pipeline[A, B, E | F, R | S]:
         require_step(body, Pipeline)
+        checked = self.writer >> body
 
-        def bind(target: Path) -> Pipeline[A, B, E | F, R | S]:
-            publish = self.writer >> target
-            check = target >> pipe >> body
+        def within(source: A) -> Effect[B, E | F, R | S]:
+            return _subscription.effect_scope(Ok(source) >> checked)
 
-            @do
-            def checked(source: A) -> Steps[B, E | F, Scope | R | S]:
-                yield from (Ok(source) >> publish)
-                return (yield from check)
-
-            def within(source: A) -> Effect[B, E | F, R | S]:
-                return _subscription.effect_scope(checked(source))
-
-            return Pipeline(within)
-
-        return PipelineWriter(bind)
+        return Pipeline(within)
 
 
 @final
 class _ExpectedWriterError(TypeError):
     @override
     def __str__(self) -> str:
-        return "Supply a writer with an open destination."
+        return "Supply a pipeline that ends in write(..., to=path)."
 
 
 def _require_writer(writer: object) -> None:
-    if not isinstance(writer, PipelineWriter):
+    if not isinstance(writer, Pipeline):
         raise _ExpectedWriterError
 
 
@@ -651,16 +643,16 @@ def _require_writer(writer: object) -> None:
 class _Published:
     @overload
     def __getitem__[A, E](
-        self, writer: PipelineWriter[A, Path, E, Scope], /
+        self, writer: Pipeline[A, Path, E, Scope], /
     ) -> _Publication[A, E, Never]: ...
 
     @overload
     def __getitem__[A, E, R](
-        self, writer: PipelineWriter[A, Path, E, Scope | R], /
+        self, writer: Pipeline[A, Path, E, Scope | R], /
     ) -> _Publication[A, E, R]: ...
 
     def __getitem__[A, E, R](
-        self, writer: PipelineWriter[A, Path, E, Scope | R], /
+        self, writer: Pipeline[A, Path, E, Scope | R], /
     ) -> _Publication[A, E, R]:
         _require_writer(writer)
         return _Publication(writer=writer)

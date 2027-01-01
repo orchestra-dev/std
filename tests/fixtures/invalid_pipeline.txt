@@ -88,8 +88,8 @@ def invalid_bindings() -> None:
 def invalid_step() -> None:
     _ = (1, 2) >> pipe >> parse
     _ = FrozenList((1, 2)) >> parse
-    copy = read(bytes) >> write(bytes, mode="replace")
-    _ = "source" >> copy >> Path("target")
+    copy = read(bytes) >> write(bytes, to=Path("target"), mode="replace")
+    _ = "source" >> copy
 
 
 def invalid_stream_input(source: Path) -> None:
@@ -97,30 +97,28 @@ def invalid_stream_input(source: Path) -> None:
     _ = source >> numbers
     _ = Ok(source) >> numbers
     _ = source >> pipe >> numbers
-    _ = source >> (step(file_lines) >> write(str)) >> Path("target")
+    _ = source >> (step(file_lines) >> write(str, to=Path("target")))
 
 
 def invalid_conversions() -> None:
     _ = read(bytes) >> decode(Json(int))
     _ = read(str) >> decode(Utf8)
-    _ = read(Toml(int)) >> write(Json(str))
-    _ = read(Json(int)) >> write(bytes)
+    _ = read(Toml(int)) >> write(Json(str), to=Path("target"))
+    _ = read(Json(int)) >> write(bytes, to=Path("target"))
     _ = Ok(3) >> encode(Json(str))
-    _ = read(Json(str)) >> write(str) >> "target"
+    _ = read(Json(str)) >> write(str, to="target")
+    _ = read(Json(str)) >> write(str)
     _ = encode(int)
 
 
 def invalid_publication(choice: Result[Path, str], target: Path) -> None:
-    copy = read(bytes) >> write(bytes)
-    save = copy >> target
-    checked = published[copy](file_size)
-    _ = save >> file_size
-    _ = choice >> save >> read(bytes)
-    _ = choice >> checked >> target >> read(bytes)
-    _ = published[copy](decode(Utf8))
+    save = read(bytes) >> write(bytes, to=target)
+    checked = published[save](file_size)
+    _ = choice >> checked >> read(bytes)
+    _ = published[save](decode(Utf8))
     _ = published[checked](read(bytes))
     _ = Ok("source") >> save
-    _ = Ok((1, 2)) >> each(checked >> target)
+    _ = Ok((1, 2)) >> each(checked)
     _ = Ok((target,)) >> each(target >> read(bytes))
 
 
@@ -130,9 +128,9 @@ if __name__ == "__main__":
     with pytest.raises(TypeError, match="Select bytes, str or a text codec"):
         _ = read("JSON")
     with pytest.raises(TypeError, match="Select bytes, str or a text codec"):
-        _ = write(Utf8)
+        _ = write(Utf8, to=Path("output"))
     with pytest.raises(TypeError, match="write requires a Path"):
-        _ = write(str) >> "output"
+        _ = write(str, to="output")
     argv = ("git", "rev-parse", "HEAD")
     log = Path(__file__).with_suffix(".log")
     with pytest.raises(TypeError, match="argument vector of strings"):
@@ -163,7 +161,7 @@ if __name__ == "__main__":
     with pytest.raises(TypeError, match="one-shot iterator"):
         _ = cursor >> parse_step
     with pytest.raises(TypeError, match="one-shot iterator"):
-        _ = cursor >> write(str)
+        _ = cursor >> write(str, to=log)
     assert tuple(cursor) == rows
     with pytest.raises(TypeError, match="one-shot iterator"):
         _ = streamed(row for row in rows)
@@ -191,7 +189,7 @@ if __name__ == "__main__":
     with pytest.raises(TypeError, match="Supply the body"):
         _ = retry[Times(count=1)] >> parse_step
     with pytest.raises(TypeError, match="Supply the body"):
-        _ = retry[Times(count=1)] >> write(str)
+        _ = retry[Times(count=1)] >> write(str, to=log)
     with pytest.raises(TypeError, match="Supply the body"):
         _ = retail[locked[exclusive()]]
     with pytest.raises(TypeError, match="Supply the body"):
@@ -206,8 +204,7 @@ if __name__ == "__main__":
         _ = log >> locked[with_suffix(".lock")](read(bytes)) > run
     with pytest.raises(TypeError, match="locked requires"):
         _ = locked[Path(__file__) >> read(bytes)](log >> read(bytes)) > run
-    copy = read(bytes) >> write(bytes, mode="replace")
-    publish = copy >> log
+    copy = read(bytes) >> write(bytes, to=log, mode="replace")
     independent = log >> read(bytes)
     wrong = Ok(4) >> len
     with pytest.raises(TypeError, match="len"):
@@ -223,7 +220,7 @@ if __name__ == "__main__":
     with pytest.raises(TypeError, match="not callable"):
         _ = encode(Utf8)("text")
     with pytest.raises(TypeError, match="not callable"):
-        _ = publish(log)
+        _ = copy(log)
     with pytest.raises(TypeError, match="not callable"):
         _ = (read(bytes) >> len)(log)
     with pytest.raises(TypeError, match="not callable"):
@@ -235,9 +232,7 @@ if __name__ == "__main__":
     with pytest.raises(TypeError, match="Pipe a schedule"):
         _ = take(1) >> Linear(seconds=1)
     with pytest.raises(TypeError, match="unsupported operand"):
-        _ = publish >> independent
-    with pytest.raises(TypeError, match="unsupported operand"):
-        _ = log >> copy >> log >> independent
+        _ = copy >> independent
     with pytest.raises(TypeError, match="unsupported operand"):
         _ = independent >> Ok(log)
     with pytest.raises(TypeError, match="unsupported operand"):
@@ -256,19 +251,13 @@ if __name__ == "__main__":
         _ = published[copy](independent)
     with pytest.raises(TypeError, match="Expected a step that accepts an input"):
         _ = each(independent)
-    with pytest.raises(TypeError, match="open destination"):
-        _ = published[publish](read(bytes))
-    with pytest.raises(TypeError, match="requires an Effect"):
-        _ = log >> published[copy](file_size) > run
+    with pytest.raises(TypeError, match="ends in write"):
+        _ = published[independent](read(bytes))
     assert not log.exists()
     with pytest.raises(TypeError, match="write requires a Path"):
-        _ = log >> copy >> "target"
-    with pytest.raises(TypeError, match="write requires a Path"):
-        _ = b"data" >> write(bytes) >> "target"
-    with pytest.raises(TypeError, match="write requires a Path"):
-        _ = write(bytes, mode="replace") >> str.encode
-    with pytest.raises(TypeError, match="requires an Effect"):
-        _ = b"data" >> write(bytes) > run
+        _ = b"data" >> write(bytes, to="target")
+    with pytest.raises(TypeError, match="required keyword-only argument"):
+        _ = b"data" >> write(bytes)
     with pytest.raises(TypeError, match="unsupported operand"):
         _ = log >> pipe >> log
     with pytest.raises(TypeError):

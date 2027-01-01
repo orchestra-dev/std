@@ -860,18 +860,6 @@ def _can_follow[A, U, F, S](
     return callable(following) or isinstance(following, Pipeline)
 
 
-@final
-@stateful
-class _Supplied[A, F, S]:
-    work: _Plan[A, F, S]
-
-
-def _supplied[X, V, F, S](
-    source: _Input[X, F, S] | _Producing[V, X, F, S] | _Supplied[X, F, S],
-) -> TypeIs[_Supplied[X, F, S]]:
-    return isinstance(source, _Supplied)
-
-
 class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
     __slots__: Sequence[str] = ("_apply",)
 
@@ -970,18 +958,11 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
         self: Pipeline[X, B, E, R, Needs], source: _Producing[V, X, F, S], /
     ) -> Pipeline[V, B, E | F, R | S, _RequiresRows]: ...
 
-    @overload
-    def __rrshift__[X, F, S](
-        self: Pipeline[X, B, E, R, Needs], source: _Supplied[X, F, S], /
-    ) -> _Plan[B, E | F, R | S]: ...
-
     def __rrshift__[X, V, F, S, Y, M: _RequiresRows](
         self: Pipeline[X, Y, E, R, M],
-        source: _Input[X, F, S] | _Producing[V, X, F, S] | _Supplied[X, F, S],
+        source: _Input[X, F, S] | _Producing[V, X, F, S],
         /,
     ) -> object:
-        if _supplied(source):
-            return self._applied(source.work)
         if _action(source):
             return Pipeline(
                 _Composed[V, X, Y, E | F, R | S](
@@ -1215,24 +1196,6 @@ def _before[X, Y, G, U, F, S](
     return _lazy(work) >> following
 
 
-def _writer[Y, U, F, S](
-    following: _Immediate[Y, U, F]
-    | _Following[Y, U, F, S, _RequiresRows]
-    | PipelineWriter[Y, object, F, S, U, _RequiresRows]
-    | ReflectedShift,
-    /,
-) -> TypeIs[PipelineWriter[Y, object, F, S, U, _RequiresRows]]:
-    return isinstance(following, PipelineWriter)
-
-
-def _before_writer[X, Y, G, D, U, F, S](
-    work: Callable[[X], Result[Y, G] | Y],
-    following: PipelineWriter[Y, D, F, S, U, _RequiresRows],
-    /,
-) -> PipelineWriter[X, D, G | F, S, U, _RequiresRows]:
-    return _lazy(work) >> following
-
-
 def _pure[A, B, E](
     following: _Immediate[A, B, E] | object, /
 ) -> TypeIs[_Immediate[A, B, E]]:
@@ -1319,34 +1282,15 @@ class Pure[A, B, E = Never]:
         self: Pure[X, Y, G], following: _Following[Y, U, F, S, M], /
     ) -> Pipeline[X, U, G | F, S, M]: ...
 
-    @overload
-    def __rshift__[
-        X,
-        Y,
-        G,
-        D,
-        U,
-        F = Never,
-        S = Never,
-        M: _RequiresRows = Never,
-    ](
-        self: Pure[X, Y, G],
-        following: PipelineWriter[Y, D, F, S, U, M],
-        /,
-    ) -> PipelineWriter[X, D, G | F, S, U, M]: ...
-
     def __rshift__[X, Y, G, U, F, S](
         self: Pure[X, Y, G],
         following: _Immediate[Y, U, F]
         | _Following[Y, U, F, S, _RequiresRows]
-        | PipelineWriter[Y, object, F, S, U, _RequiresRows]
         | ReflectedShift,
         /,
     ) -> object:
         if _pure(following):
             return Pure(_Then(previous=self.work, following=following.work))
-        if _writer(following):
-            return _before_writer(self.work, following)
         if _can_follow(following):
             return _before(self.work, following)
         return NotImplemented
@@ -1428,34 +1372,15 @@ class PureStep[A, **P, B, E = Never]:
         self: PureStep[X, P, Y, G], following: _Following[Y, U, F, S, M], /
     ) -> Pipeline[X, U, G | F, S, M]: ...
 
-    @overload
-    def __rshift__[
-        X,
-        Y,
-        G,
-        D,
-        U,
-        F = Never,
-        S = Never,
-        M: _RequiresRows = Never,
-    ](
-        self: PureStep[X, P, Y, G],
-        following: PipelineWriter[Y, D, F, S, U, M],
-        /,
-    ) -> PipelineWriter[X, D, G | F, S, U, M]: ...
-
     def __rshift__[X, Y, G, U, F, S](
         self: PureStep[X, P, Y, G],
         following: _Immediate[Y, U, F]
         | _Following[Y, U, F, S, _RequiresRows]
-        | PipelineWriter[Y, object, F, S, U, _RequiresRows]
         | ReflectedShift,
         /,
     ) -> object:
         if _pure(following):
             return Pure(_Then(previous=self.work, following=following.work))
-        if _writer(following):
-            return _before_writer(self.work, following)
         if _can_follow(following):
             return _before(self.work, following)
         return NotImplemented
@@ -1635,117 +1560,6 @@ def _action[V, X, F, S](
 ) -> TypeIs[_Producing[V, X, F, S]]:
     require_body(source)
     return callable(source) and not _single_input(source)
-
-
-type _Producer[V, X, F, S] = (
-    Pipeline[V, Stream[X, F, S]]
-    | _Producing[V, X, F, S]
-    | Pipeline[V, X, F, S, _RequiresRows]
-    | Pipeline[V, Stream[X, F, S], F, S, _RequiresRows]
-)
-
-
-def _producer[V, X, F, S](
-    source: _Input[X, F, S] | _Producer[V, X, F, S], /
-) -> TypeIs[_Producer[V, X, F, S]]:
-    return isinstance(source, Pipeline) or _action(source)
-
-
-@final
-@stateful
-class _Destination[D, T]:
-    finish: Callable[[D], T]
-
-    def __rshift__(self, target: D, /) -> T:
-        return self.finish(target)
-
-
-@final
-class PipelineWriter[
-    A,
-    D,
-    E = Never,
-    R = Never,
-    B = None,
-    Needs: _RequiresRows = Never,
-]:
-    __slots__: Sequence[str] = ("_bind",)
-
-    def __init__(
-        self, bind: Callable[[D], Pipeline[A, B, E, R, Needs]]
-    ) -> None:
-        self._bind: Final = bind
-
-    def __rshift__(self, target: D, /) -> Pipeline[A, B, E, R, Needs]:
-        return self._bind(target)
-
-    @overload
-    def __rrshift__[Services](
-        self: PipelineWriter[int, D, E, Services, B, Needs], source: range, /
-    ) -> _Destination[D, Stream[B, E, Services]]: ...
-
-    @overload
-    def __rrshift__[X, Services, F = Never, S = Never](
-        self: PipelineWriter[X, D, E, Services, B, Needs],
-        source: _Items[X] | Stream[X, F, S],
-        /,
-    ) -> _Destination[D, Stream[B, E | F, Services | S]]: ...
-
-    @overload
-    def __rrshift__[X: _Scalar, Services](
-        self: PipelineWriter[X, D, E, Services, B], source: X, /
-    ) -> _Destination[D, Effect[B, E, Services]]: ...
-
-    @overload
-    def __rrshift__[X, Services, F = Never, S = Never](
-        self: PipelineWriter[X, D, E, Services, B],
-        source: Result[X, F] | Effect[X, F, S],
-        /,
-    ) -> _Destination[D, Effect[B, E | F, Services | S]]: ...
-
-    @overload
-    def __rrshift__[X, V, F, S](
-        self: PipelineWriter[X, D, E, R, B, Needs],
-        source: Callable[[V], Stream[X, F, S]] | Pipeline[V, Stream[X, F, S]],
-        /,
-    ) -> PipelineWriter[V, D, E | F, R | S, B, _RequiresRows]: ...
-
-    @overload
-    def __rrshift__[X, V, F = Never, S = Never, H = Never, Q = Never](
-        self: PipelineWriter[X, D, E, R, B, Needs],
-        source: Pipeline[V, Stream[X, F, S], H, Q, _RequiresRows],
-        /,
-    ) -> PipelineWriter[V, D, E | F | H, R | S | Q, B, _RequiresRows]: ...
-
-    @overload
-    def __rrshift__[X, V, F = Never, S = Never, M: _RequiresRows = Never](
-        self: PipelineWriter[X, D, E, R, B, Needs],
-        source: _Following[V, X, F, S, M],
-        /,
-    ) -> PipelineWriter[V, D, E | F, R | S, B, Needs | M]: ...
-
-    def __rrshift__[X, V, F, S, M: _RequiresRows](
-        self: PipelineWriter[X, D, E, R, B, M],
-        source: _Input[X, F, S] | _Producer[V, X, F, S],
-        /,
-    ) -> object:
-        if _producer(source):
-
-            def bind(
-                target: D,
-            ) -> Pipeline[V, B, E | F, R | S, _RequiresRows]:
-                return source >> self._bind(target)
-
-            return PipelineWriter(bind)
-
-        started = _started(source)
-
-        def finish(
-            target: D,
-        ) -> Effect[B, E | F, R | S] | Stream[B, E | F, R | S]:
-            return _Supplied(work=started) >> self._bind(target)
-
-        return _Destination(finish=finish)
 
 
 def stream[**P, T, E](

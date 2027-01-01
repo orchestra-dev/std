@@ -157,9 +157,9 @@ def test_an_empty_collection_makes_no_trip() -> None:
 
 def _passed_on(
     text: str, /, *, folder: Path
-) -> Effect[None, OSError | Malformed]:
+) -> Effect[Path, OSError | Malformed]:
     total = int(text) + 1
-    return str(total) >> write(str) >> folder / f"{total}.txt"
+    return str(total) >> write(str, to=folder / f"{total}.txt")
 
 
 def _zeros(folder: Path, count: int) -> FrozenList[Path]:
@@ -178,7 +178,7 @@ def test_a_step_that_writes_is_seen_by_the_next_read(tmp_path: Path) -> None:
 
 def _late(
     text: str, /, *, folder: Path
-) -> Effect[None, OSError | Malformed] | None:
+) -> Effect[Path, OSError | Malformed] | None:
     return _passed_on(text, folder=folder) if int(text) >= 3 else None
 
 
