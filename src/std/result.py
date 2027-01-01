@@ -253,8 +253,11 @@ def _error(found: Err[object, object]) -> object:
 type Result[T, E] = Ok[T, E] | Err[E, T]
 
 
+_results: Final = (Ok, Err)
+
+
 def _settled(found: object) -> TypeIs[Result[object, object]]:
-    return isinstance(found, Ok | Err)
+    return isinstance(found, _results)
 
 
 @overload
