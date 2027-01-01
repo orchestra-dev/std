@@ -10,7 +10,7 @@ from typing import Final, Never, assert_type
 from hypothesis import given, strategies
 from nodejs_wheel.executable import call_node
 
-from std.collections import FrozenList, tally
+from std.collections import FrozenList, FrozenOrderedSet, Relation, tally
 from std.consumers import (
     Empty,
     NoMatch,
@@ -19,6 +19,7 @@ from std.consumers import (
     find_where,
     fold,
     maximum,
+    related,
 )
 from std.effect import Clock, Effect, Random, TimedOut, effect, settled
 from std.result import Err, Ok, Result
@@ -344,5 +345,23 @@ def test_invalid_consumers_are_rejected(tmp_path: Path) -> None:
         text=True,
     )
     assert isinstance(checked.stdout, str)
-    assert checked.stdout.count('Operator "^" not supported') == 4
+    assert checked.stdout.count('error: Operator "^" not supported') == 4
     assert 'in function "value"' in checked.stdout
+
+
+def keyed(value: int) -> tuple[int, int]:
+    return (value % 3, value)
+
+
+@given(strategies.lists(strategies.integers()))
+def test_pairs_reduce_to_a_relation_at_once_or_when_run(
+    values: Sequence[int],
+) -> None:
+    pairs = FrozenList(keyed(value) for value in values)
+    expected = Relation(pairs)
+    assert (
+        pairs ^ related(),
+        FrozenOrderedSet(pairs) ^ related(),
+        iter(pairs) ^ related(),
+        run(streamed(values) >> keyed ^ related()),
+    ) == (expected, expected, expected, Ok(expected))

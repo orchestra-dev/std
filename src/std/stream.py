@@ -408,7 +408,7 @@ class _Mapped[A, T, E]:
 
 
 def _mapped_source[T, E](
-    source: Subscription[T, E],
+    source: Subscription[T, E] | _Mapped[object, T, E],
 ) -> TypeIs[_Mapped[object, T, E]]:
     return isinstance(source, _Mapped)
 
@@ -1041,8 +1041,8 @@ class _Then[A, T, B, E, F]:
 
 def _chained[A, B, E](
     work: Callable[[A], Result[B, E] | B], /
-) -> TypeIs[_Then[A, object, B, E, E]]:
-    return isinstance(work, _Then)
+) -> TypeGuard[_Then[A, object, B, E, E]]:
+    return isinstance(cast("object", work), _Then)
 
 
 @Declared.register

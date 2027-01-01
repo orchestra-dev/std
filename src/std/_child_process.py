@@ -7,7 +7,7 @@ from select import PIPE_BUF
 from signal import SIGKILL
 from sys import platform
 from typing import IO, Final
-lazy from collections.abc import AsyncGenerator
+lazy from collections.abc import AsyncGenerator, Callable
 lazy from os import pidfd_open
 lazy from subprocess import Popen
 
@@ -84,12 +84,19 @@ async def waited(child: Popen[bytes]) -> int:
     return raised(await _wait_for_exit(Effect(partial(_polled, child))))
 
 
-async def ended(child: Popen[bytes], *, group: bool) -> None:
+def killed(child: Popen[bytes]) -> None:
+    child.kill()
+
+
+def group_killed(child: Popen[bytes]) -> None:
+    killpg(child.pid, SIGKILL)
+
+
+async def ended(
+    child: Popen[bytes], *, kill: Callable[[Popen[bytes]], None]
+) -> None:
     if child.returncode is not None:
         return
     with suppress(ProcessLookupError):
-        if group:
-            killpg(child.pid, SIGKILL)
-        else:
-            child.kill()
+        kill(child)
     await finalized(waited(child))

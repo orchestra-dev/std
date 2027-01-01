@@ -11,6 +11,7 @@ from std.capabilities import retry
 from std.command import (
     MERGED,
     Argv,
+    Stops,
     ToFile,
     checked,
     command,
@@ -70,7 +71,7 @@ def check_log(args: Argv, *, folder: Path, append: bool) -> None:
     _ = log.write_bytes(b"prior\n")
     output = ToFile(path=log, mode="append" if append else "truncate")
     routed = executed(
-        args, cwd=folder, group=True, stdout=output, stderr=MERGED
+        args, cwd=folder, stops=Stops.GROUP, stdout=output, stderr=MERGED
     )
     work = routed >> checked if append else routed
     assert run(interrupted(work, folder=folder)) == Ok(None)
@@ -82,18 +83,18 @@ def exercised(folder: Path, *, mode: str) -> None:
     args = (executable, "-c", PROGRAM, mode)
     match mode:
         case "lines":
-            lines = command_lines(args, cwd=folder, group=True).taken(1)
+            lines = command_lines(args, cwd=folder, stops=Stops.GROUP).taken(1)
             assert run(lines ^ collect()) == Ok(("ready",))
         case "logged" | "redirected":
             check_log(args, folder=folder, append=mode == "logged")
         case "status":
-            status = command_status(args, cwd=folder, group=True, env={})
+            status = command_status(args, cwd=folder, stops=Stops.GROUP, env={})
             assert run(interrupted(status, folder=folder)) == Ok(None)
         case "direct":
             direct = command(args, cwd=folder)
             assert run(interrupted(direct, folder=folder)) == Ok(None)
         case _:
-            captured = executed(args, cwd=folder, group=True)
+            captured = executed(args, cwd=folder, stops=Stops.GROUP)
             assert run(captured.limited(seconds=1)) == Err(TimedOut(seconds=1))
 
 

@@ -1,10 +1,10 @@
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterable
 from types import NoneType
 from typing import Protocol, Self, final, overload
 
 from std import _subscription
 from std._consume import Collect, FindWhere
-from std.collections import FrozenOrderedDict
+from std.collections import FrozenOrderedDict, Relation
 from std.effect import Effect
 from std.record import record, stateful
 from std.result import Err, Ok, Result, outcome
@@ -129,3 +129,33 @@ class Drain:
 
 def drain() -> Drain:
     return Drain()
+
+
+@final
+class Related:
+    @overload
+    def __rxor__[K, V, E, R](
+        self,
+        source: Stream[tuple[K, V], E, R] | Effect[tuple[K, V], E, R],
+        /,
+    ) -> Effect[Relation[K, V], E, R]: ...
+
+    @overload
+    def __rxor__[K, V](
+        self, source: Iterable[tuple[K, V]], /
+    ) -> Relation[K, V]: ...
+
+    def __rxor__[K, V, E, R](
+        self,
+        source: Stream[tuple[K, V], E, R]
+        | Effect[tuple[K, V], E, R]
+        | Iterable[tuple[K, V]],
+        /,
+    ) -> Effect[Relation[K, V], E, R] | Relation[K, V]:
+        if isinstance(source, Stream | Effect):
+            return (streamed(source) ^ collect()) >> Relation[K, V]
+        return Relation(source)
+
+
+def related() -> Related:
+    return Related()
