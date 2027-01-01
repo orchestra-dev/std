@@ -7,8 +7,6 @@ from typing import Final, Protocol, cast
 from std.collections import FrozenList
 
 type _Factory = Callable[[Iterable[tuple[str, object]]], object]
-type _Rebuilt = Callable[[Iterable[object]], object]
-type _Defaulted = Callable[[object, Iterable[object]], object]
 _ATOMIC: Final = frozenset((
     bool,
     bytes,
@@ -26,16 +24,16 @@ class _Spread(Protocol):
     def __call__(self, *items: object) -> object: ...
 
 
+def _spread(kind: _Spread, items: Sequence[object], /) -> object:
+    return kind(*items)
+
+
 def _sequence(value: Sequence[object], factory: _Factory, /) -> object:
     kind = cast("object", type(value))
     items = [_plain(item, factory) for item in value]
-    if kind is tuple:
-        return tuple(items)
-    if kind is list:
-        return items
     if hasattr(value, "_fields"):
-        return cast("_Spread", kind)(*items)
-    return cast("_Rebuilt", kind)(iter(items))
+        return _spread(cast("_Spread", kind), items)
+    return cast("Callable[[Iterable[object]], object]", kind)(iter(items))
 
 
 def _mapping(value: Mapping[object, object], factory: _Factory, /) -> object:
@@ -44,8 +42,10 @@ def _mapping(value: Mapping[object, object], factory: _Factory, /) -> object:
         for key, item in value.items()
     ]
     if isinstance(value, defaultdict):
-        return cast("_Defaulted", type(value))(value.default_factory, pairs)
-    return cast("_Rebuilt", type(value))(pairs)
+        return cast(
+            "Callable[[object, Iterable[object]], object]", type(value)
+        )(value.default_factory, pairs)
+    return cast("Callable[[Iterable[object]], object]", type(value))(pairs)
 
 
 def _plain(value: object, factory: _Factory, /) -> object:
