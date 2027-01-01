@@ -544,7 +544,8 @@ def test_ordered_set_mapping_and_views_start_from_their_items() -> None:
     assert (counts >> len ^ collect() > run) == Ok(FrozenList((3, 1)))
     assert (counts.keys() >> len ^ collect() > run) == Ok(FrozenList((3, 1)))
     assert (counts.values() >> abs ^ collect() > run) == Ok(FrozenList((8, 4)))
-    assert (counts.items() >> len ^ collect() > run) == Ok(FrozenList((2, 2)))
+    pairs = FrozenList(counts.items())
+    assert (pairs >> len ^ collect() > run) == Ok(FrozenList((2, 2)))
 
 
 def test_collection_effect_steps_run_lazily(tmp_path: Path) -> None:
