@@ -2033,10 +2033,6 @@ def keyed[K, V, F = Never, S = Never](
 type _Arrange = Callable[[Iterable[object]], Iterable[object]]
 
 
-def _as_they_came(items: Iterable[object], /) -> Iterable[object]:
-    return items
-
-
 @final
 @stateful
 class _Arranged:
@@ -2061,7 +2057,7 @@ class _Closed[Out]:
 @stateful
 class Gathering[T, E = Never, R = Never]:
     source: Stream[T, E, R]
-    arrange: _Arrange = _as_they_came
+    arrange: _Arrange = iter
     rearranged: bool = False
 
     def _then[U](
@@ -2120,18 +2116,21 @@ class Gathering[T, E = Never, R = Never]:
         match part:
             case Ordered():
                 return self._then(part.arranged)
-            case Taken() if self.rearranged:
-                return self._then(part.arranged)
-            case Taken():
-                return replace(self, source=self.source.taken(part.count))
-            case Until() if self.rearranged:
-                return self._then(part.arranged)
-            case Until():
-                return replace(self, source=self.source.until(part.stops))
+            case Taken() | Until():
+                return self._limited(part)
             case Reduction():
                 return self._closed(part.reduced)
             case _:
                 return self._closed(_closing(part))
+
+    def _limited(self, part: Taken | Until[T], /) -> Gathering[T, E, R]:
+        if self.rearranged:
+            return self._then(part.arranged)
+        match part:
+            case Taken():
+                return replace(self, source=self.source.taken(part.count))
+            case Until():
+                return replace(self, source=self.source.until(part.stops))
 
 
 @final

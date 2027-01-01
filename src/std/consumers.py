@@ -7,12 +7,13 @@ from collections.abc import (
 )
 from itertools import islice
 from types import NoneType
-from typing import final, overload
+from typing import Protocol, Self, final, overload
+
+lazy from _typeshed import SupportsRichComparison
 
 from std import _subscription
 from std._consume import (
     Collect,
-    Comparable,
     FindWhere,
     Ordered,
     Sharing,
@@ -30,6 +31,10 @@ from std.stream import Stream, streamed
 @final
 @record
 class NoMatch: ...
+
+
+class Comparable(Protocol):
+    def __lt__(self, other: Self, /) -> bool: ...
 
 
 @final
@@ -258,7 +263,7 @@ def duplicated(*, at_most: int | None = None) -> Duplicated:
     return Duplicated(at_most=at_most)
 
 
-def ordered[T](*, by: Callable[[T], Comparable]) -> Ordered[T]:
+def ordered[T](*, by: Callable[[T], SupportsRichComparison]) -> Ordered[T]:
     require_callable(by)
     return Ordered(by=by)
 

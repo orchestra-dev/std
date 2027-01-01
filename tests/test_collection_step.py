@@ -19,15 +19,17 @@ def python(path: Path) -> bool:
 
 
 def size(pair: tuple[Path, str]) -> int:
-    return -len(pair[1])
+    _, text = pair
+    return -len(text)
 
 
 def name(pair: tuple[Path, str]) -> str:
-    return pair[0].name
+    path, _ = pair
+    return path.name
 
 
-def negative(number: int) -> int:
-    return -number
+def distance(number: int) -> int:
+    return abs(number - 3)
 
 
 def big(number: int) -> bool:
@@ -73,10 +75,10 @@ def test_the_two_largest_files_of_a_folder(tmp_path: Path) -> None:
 
 def test_parts_apply_in_the_order_written() -> None:
     numbers = streamed(FrozenList((5, 1, 4, 2, 3)))
-    assert (numbers ^ ordered(by=negative) ^ taken(2) ^ FrozenList > run) == Ok(
-        FrozenList((5, 4))
+    assert (numbers ^ ordered(by=distance) ^ taken(2) ^ FrozenList > run) == Ok(
+        FrozenList((3, 4))
     )
-    assert (numbers ^ taken(2) ^ ordered(by=negative) ^ FrozenList > run) == Ok(
+    assert (numbers ^ taken(2) ^ ordered(by=distance) ^ FrozenList > run) == Ok(
         FrozenList((5, 1))
     )
     assert (numbers ^ ordered(by=int) ^ until(big) ^ FrozenList > run) == Ok(

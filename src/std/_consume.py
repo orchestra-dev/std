@@ -1,7 +1,7 @@
 from contextlib import AbstractAsyncContextManager
 from contextvars import ContextVar
 from itertools import islice
-from typing import Final, Never, Protocol, Self, final, runtime_checkable
+from typing import Final, Never, Protocol, final, runtime_checkable
 lazy from collections.abc import (
     AsyncIterator,
     Awaitable,
@@ -10,6 +10,8 @@ lazy from collections.abc import (
     Iterator,
     Sequence,
 )
+
+lazy from _typeshed import SupportsRichComparison
 
 from std.collections import FrozenList
 from std.record import stateful
@@ -84,14 +86,10 @@ class FindWhere[T, F]:
         return Err(self._missing())
 
 
-class Comparable(Protocol):
-    def __lt__(self, other: Self, /) -> bool: ...
-
-
 @final
 @stateful
 class Ordered[T]:
-    by: Callable[[T], Comparable]
+    by: Callable[[T], SupportsRichComparison]
 
     def arranged(self, items: Iterable[T], /) -> Iterable[object]:
         return FrozenList(sorted(items, key=self.by))
