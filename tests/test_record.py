@@ -409,7 +409,7 @@ def test_asdict_keeps_each_collection_s_own_type() -> None:
         "{'stops': FrozenList({'across': 1, 'down': 2}), "
         "'items': ({'across': 1, 'down': 2},), "
         "'named': {'start': {'across': 1, 'down': 2}}, "
-        "'kept': FrozenOrderedDict({'start': Point(across=1, down=2)})}"
+        "'kept': FrozenOrderedDict.of({'start': Point(across=1, down=2)})}"
     )
 
 
