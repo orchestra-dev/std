@@ -6,7 +6,7 @@ from itertools import count
 from operator import add
 from pathlib import Path
 from sys import executable
-from typing import Final, TypedDict, assert_type, final, override
+from typing import Final, Never, TypedDict, assert_type, final, override
 
 import pytest
 from hypothesis import given, strategies
@@ -579,3 +579,11 @@ def test_pydantic_reads_a_relation_as_keys_with_their_values() -> None:
         Relation(("b", 2), ("b", 1), ("a", 2)),
         b'{"b":[2,1],"a":[2]}',
     )
+
+
+def test_an_empty_collection_fits_any_item_type() -> None:
+    _ = assert_type(FrozenOrderedSet(), FrozenOrderedSet[Never])
+    _ = assert_type(FrozenOrderedDict(), FrozenOrderedDict[Never, Never])
+    _ = assert_type(Relation(), Relation[Never, Never])
+    names: FrozenOrderedSet[str] = FrozenOrderedSet()
+    assert not names

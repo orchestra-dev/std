@@ -270,9 +270,9 @@ class FrozenList[T](tuple[T, ...], OrderedSequence[T]):
 class FrozenOrderedSet[T](OrderedSet[T]):
     __slots__: Sequence[str] = ("_hashed", "_items")
 
-    def __init__(self, *items: T, source: Iterable[T] | None = None) -> None:
+    def __init__(self, *items: T, source: Iterable[T] = ()) -> None:
         self._items: Final[KeysView[T]] = frozendict.fromkeys(
-            source if source is not None else items
+            items or source
         ).keys()
         self._hashed: int | None = None
 
@@ -379,11 +379,9 @@ class FrozenOrderedDict[K, V](OrderedMapping[K, V]):
     def __init__(
         self,
         *items: tuple[K, V],
-        source: Mapping[K, V] | Iterable[tuple[K, V]] | None = None,
+        source: Mapping[K, V] | Iterable[tuple[K, V]] = (),
     ) -> None:
-        self._items: Final[Mapping[K, V]] = frozendict() | dict(
-            source if source is not None else items
-        )
+        self._items: Final[Mapping[K, V]] = frozendict() | dict(items or source)
 
     @staticmethod
     def of[L, W](mapping: Mapping[L, W], /) -> FrozenOrderedDict[L, W]:
@@ -479,10 +477,10 @@ class Relation[K, V](OrderedMapping[K, FrozenOrderedSet[V]]):
     __slots__: Sequence[str] = ("_items",)
 
     def __init__(
-        self, *pairs: tuple[K, V], source: Iterable[tuple[K, V]] | None = None
+        self, *pairs: tuple[K, V], source: Iterable[tuple[K, V]] = ()
     ) -> None:
         groups = dict[K, list[V]]()
-        for key, value in source if source is not None else pairs:
+        for key, value in pairs or source:
             groups.setdefault(key, []).append(value)
         self._items: Final[Mapping[K, FrozenOrderedSet[V]]] = frozendict() | {
             key: FrozenOrderedSet.of(members) for key, members in groups.items()
