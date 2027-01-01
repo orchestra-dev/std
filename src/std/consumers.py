@@ -2,7 +2,6 @@ from collections import Counter
 from collections.abc import (
     AsyncIterator,
     Callable,
-    Collection,
     Iterable,
     Iterator,
 )
@@ -121,35 +120,18 @@ def drain() -> Drain:
 
 @final
 class Related:
-    @overload
-    def __rxor__[K, V, E, R](
-        self,
-        source: Stream[tuple[K, V], E, R] | Effect[tuple[K, V], E, R],
-        /,
-    ) -> Effect[Relation[K, V], E, R]: ...
-
-    @overload
     def __rxor__[K, V](
         self, source: Iterable[tuple[K, V]], /
-    ) -> Relation[K, V]: ...
-
-    def __rxor__[K, V, E, R](
-        self,
-        source: Stream[tuple[K, V], E, R]
-        | Effect[tuple[K, V], E, R]
-        | Iterable[tuple[K, V]],
-        /,
-    ) -> Effect[Relation[K, V], E, R] | Relation[K, V]:
-        if isinstance(source, Stream | Effect):
-            return (streamed(source) ^ collect()) >> Relation[K, V]
+    ) -> Relation[K, V]:
         return Relation(source)
+
+    @staticmethod
+    def reduced[K, V](items: Iterable[tuple[K, V]], /) -> Relation[K, V]:
+        return Relation(items)
 
 
 def related() -> Related:
     return Related()
-
-
-type _Items[T] = Collection[T] | Iterator[T]
 
 
 def _tally[T](items: Iterable[T], /) -> FrozenOrderedDict[T, int]:
@@ -158,22 +140,12 @@ def _tally[T](items: Iterable[T], /) -> FrozenOrderedDict[T, int]:
 
 @final
 class Tallied:
-    @overload
-    def __rxor__[T, E, R](
-        self, source: Stream[T, E, R] | Effect[T, E, R], /
-    ) -> Effect[FrozenOrderedDict[T, int], E, R]: ...
+    def __rxor__[T](self, source: Iterable[T], /) -> FrozenOrderedDict[T, int]:
+        return _tally(source)
 
-    @overload
-    def __rxor__[T](
-        self, source: _Items[T], /
-    ) -> FrozenOrderedDict[T, int]: ...
-
-    def __rxor__[T, E, R](
-        self, source: Stream[T, E, R] | Effect[T, E, R] | _Items[T], /
-    ) -> Effect[FrozenOrderedDict[T, int], E, R] | FrozenOrderedDict[T, int]:
-        if isinstance(source, Collection | Iterator):
-            return _tally(source)
-        return (streamed(source) ^ collect()) >> _tally
+    @staticmethod
+    def reduced[T](items: Iterable[T], /) -> FrozenOrderedDict[T, int]:
+        return _tally(items)
 
 
 def tallied() -> Tallied:
@@ -185,29 +157,12 @@ def tallied() -> Tallied:
 class Grouped[T, K]:
     by: Callable[[T], K]
 
-    @overload
-    def __rxor__[S, E, R](
-        self: Grouped[S, K], source: Stream[S, E, R] | Effect[S, E, R], /
-    ) -> Effect[FrozenOrderedDict[K, FrozenList[S]], E, R]: ...
-
-    @overload
     def __rxor__[S](
-        self: Grouped[S, K], source: _Items[S], /
-    ) -> FrozenOrderedDict[K, FrozenList[S]]: ...
+        self: Grouped[S, K], source: Iterable[S], /
+    ) -> FrozenOrderedDict[K, FrozenList[S]]:
+        return self.reduced(source)
 
-    def __rxor__[S, E, R](
-        self: Grouped[S, K],
-        source: Stream[S, E, R] | Effect[S, E, R] | _Items[S],
-        /,
-    ) -> (
-        Effect[FrozenOrderedDict[K, FrozenList[S]], E, R]
-        | FrozenOrderedDict[K, FrozenList[S]]
-    ):
-        if isinstance(source, Collection | Iterator):
-            return self._of(source)
-        return (streamed(source) ^ collect()) >> self._of
-
-    def _of[S](
+    def reduced[S](
         self: Grouped[S, K], items: Iterable[S], /
     ) -> FrozenOrderedDict[K, FrozenList[S]]:
         groups = dict[K, list[S]]()
@@ -228,26 +183,12 @@ class Totalled[T, K, N: (int, float)]:
     by: Callable[[T], K]
     of: Callable[[T], N]
 
-    @overload
-    def __rxor__[S, E, R](
-        self: Totalled[S, K, N], source: Stream[S, E, R] | Effect[S, E, R], /
-    ) -> Effect[FrozenOrderedDict[K, N], E, R]: ...
-
-    @overload
     def __rxor__[S](
-        self: Totalled[S, K, N], source: _Items[S], /
-    ) -> FrozenOrderedDict[K, N]: ...
+        self: Totalled[S, K, N], source: Iterable[S], /
+    ) -> FrozenOrderedDict[K, N]:
+        return self.reduced(source)
 
-    def __rxor__[S, E, R](
-        self: Totalled[S, K, N],
-        source: Stream[S, E, R] | Effect[S, E, R] | _Items[S],
-        /,
-    ) -> Effect[FrozenOrderedDict[K, N], E, R] | FrozenOrderedDict[K, N]:
-        if isinstance(source, Collection | Iterator):
-            return self._of(source)
-        return (streamed(source) ^ collect()) >> self._of
-
-    def _of[S](
+    def reduced[S](
         self: Totalled[S, K, N], items: Iterable[S], /
     ) -> FrozenOrderedDict[K, N]:
         sums = dict[K, N]()
@@ -279,22 +220,10 @@ def _repeats[T](items: Iterable[T], /) -> Iterator[T]:
 class Duplicated:
     at_most: int | None
 
-    @overload
-    def __rxor__[T, E, R](
-        self, source: Stream[T, E, R] | Effect[T, E, R], /
-    ) -> Effect[FrozenList[T], E, R]: ...
+    def __rxor__[T](self, source: Iterable[T], /) -> FrozenList[T]:
+        return self.reduced(source)
 
-    @overload
-    def __rxor__[T](self, source: _Items[T], /) -> FrozenList[T]: ...
-
-    def __rxor__[T, E, R](
-        self, source: Stream[T, E, R] | Effect[T, E, R] | _Items[T], /
-    ) -> Effect[FrozenList[T], E, R] | FrozenList[T]:
-        if isinstance(source, Collection | Iterator):
-            return self._of(source)
-        return (streamed(source) ^ collect()) >> self._of
-
-    def _of[T](self, items: Iterable[T], /) -> FrozenList[T]:
+    def reduced[T](self, items: Iterable[T], /) -> FrozenList[T]:
         return FrozenList(islice(_repeats(items), self.at_most))
 
 
