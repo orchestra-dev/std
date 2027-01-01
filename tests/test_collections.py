@@ -1,5 +1,6 @@
 import collections.abc
 from collections.abc import Mapping, Sequence
+from copy import deepcopy
 from importlib.resources import files
 from operator import add
 from pathlib import Path
@@ -444,3 +445,17 @@ def test_scanned_gives_every_running_value_from_the_start() -> None:
         scanned([1, 2, 3], start=0, step=add),
         scanned([], start=0, step=add),
     ) == (FrozenList((0, 1, 3, 6)), FrozenList((0,)))
+
+
+def test_a_set_of_names_is_read_as_a_set_of_names_and_numbers() -> None:
+    names = FrozenOrderedSet(("b", "a"))
+    wider: FrozenOrderedSet[str | int] = names
+    assert wider is names
+
+
+@given(strategies.lists(strategies.integers()))
+def test_a_copied_set_keeps_its_items_in_order(
+    items: Sequence[int],
+) -> None:
+    found = FrozenOrderedSet(items)
+    assert tuple(deepcopy(found)) == tuple(found)

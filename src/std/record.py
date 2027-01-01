@@ -3,11 +3,12 @@ from collections.abc import Callable, Hashable, Sequence
 from copyreg import pickle
 from dataclasses import dataclass, is_dataclass
 from functools import partial, update_wrapper
-from operator import attrgetter, methodcaller
+from operator import methodcaller
 from types import GenericAlias, new_class
 from typing import (
     Final,
     Literal,
+    Protocol,
     cast,
     dataclass_transform,
     final,
@@ -26,8 +27,11 @@ is_record: Final = is_dataclass
 MISSING: Final = dataclasses.MISSING
 type Field[T] = dataclasses.Field[T]
 
-_HASH: Final = "_std_hash"
-_kept_hash: Final[Callable[[object], int]] = attrgetter(_HASH)
+_HASH: Final = "std_record_hash"
+
+
+class _KeepsHash(Protocol):
+    std_record_hash: int
 
 
 @final
@@ -35,9 +39,9 @@ class _HashedOnce:
     __slots__: Sequence[str] = ()
 
     @override
-    def __hash__(self) -> int:
+    def __hash__(self: _KeepsHash) -> int:
         try:
-            return _kept_hash(self)
+            return self.std_record_hash
         except AttributeError:
             found = super().__hash__()
             object.__setattr__(self, _HASH, found)

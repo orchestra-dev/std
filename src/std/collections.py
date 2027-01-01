@@ -13,13 +13,16 @@ from collections.abc import (
     Sequence,
     ValuesView,
 )
-from itertools import accumulate, islice
+from functools import partial
+from itertools import accumulate, chain, filterfalse, islice
+from operator import contains
 from types import GenericAlias
 from typing import (
     Final,
     Never,
     Protocol,
     SupportsIndex,
+    TypeIs,
     final,
     get_args,
     overload,
@@ -100,35 +103,34 @@ class OrderedSet[T](
 ):
     __slots__: Sequence[str] = ()
 
-    def unordered_hash(self) -> int:
-        return self._hash()
-
     @override
     def __and__(
         self, other: collections.abc.Set[object]
     ) -> FrozenOrderedSet[T]:
-        return FrozenOrderedSet(item for item in self if item in other)
+        return FrozenOrderedSet(filter(partial(contains, other), self))
 
     @override
     def __or__[S](
         self, other: collections.abc.Set[S]
     ) -> FrozenOrderedSet[T | S]:
-        return FrozenOrderedSet((*self, *other))
+        return FrozenOrderedSet(chain(self, other))
 
     @override
     def __sub__(
         self, other: collections.abc.Set[object]
     ) -> FrozenOrderedSet[T]:
-        return FrozenOrderedSet(item for item in self if item not in other)
+        return FrozenOrderedSet(filterfalse(partial(contains, other), self))
 
     @override
     def __xor__[S](
         self, other: collections.abc.Set[S]
     ) -> FrozenOrderedSet[T | S]:
-        return FrozenOrderedSet((
-            *(item for item in self if item not in other),
-            *(item for item in other if item not in self),
-        ))
+        return FrozenOrderedSet(
+            chain(
+                filterfalse(partial(contains, other), self),
+                filterfalse(partial(contains, self), other),
+            )
+        )
 
 
 class OrderedMapping[K, V](
@@ -156,12 +158,34 @@ class OrderedKeysView[K](OrderedSet[K], KeysView[K]):
 
 
 class OrderedValuesView[V](OrderedCollection[V], ValuesView[V]):
+    def __init__[K](self, mapping: Mapping[K, V], /) -> None:
+        super().__init__(mapping)
+        self._native: Final[Iterable[V] | None] = (
+            mapping.values() if isinstance(mapping, frozendict) else None
+        )
+
+    @override
+    def __iter__(self) -> Iterator[V]:
+        native = self._native
+        return iter(native) if native is not None else super().__iter__()
+
     @override
     def __reversed__(self) -> Iterator[V]:
         return reversed(FrozenList(self))
 
 
 class OrderedItemsView[K, V](OrderedSet[tuple[K, V]], ItemsView[K, V]):
+    def __init__(self, mapping: Mapping[K, V], /) -> None:
+        super().__init__(mapping)
+        self._native: Final[Iterable[tuple[K, V]] | None] = (
+            mapping.items() if isinstance(mapping, frozendict) else None
+        )
+
+    @override
+    def __iter__(self) -> Iterator[tuple[K, V]]:
+        native = self._native
+        return iter(native) if native is not None else super().__iter__()
+
     @override
     def __reversed__(self) -> Iterator[tuple[K, V]]:
         return reversed(FrozenList(self))
@@ -205,7 +229,7 @@ class FrozenOrderedSet[T](OrderedSet[T]):
     __slots__: Sequence[str] = ("_items",)
 
     def __init__(self, items: Iterable[T] = ()) -> None:
-        self._items: Final[frozendict[T, None]] = frozendict.fromkeys(items)
+        self._items: Final[KeysView[T]] = frozendict.fromkeys(items).keys()
 
     @override
     def __contains__(self, item: object) -> bool:
@@ -217,21 +241,61 @@ class FrozenOrderedSet[T](OrderedSet[T]):
 
     @override
     def __reversed__(self) -> Iterator[T]:
-        return reversed(self._items)
+        return reversed(FrozenList(self._items))
 
     @override
     def __len__(self) -> int:
         return len(self._items)
 
     @override
+    def __eq__(self, other: object) -> bool:
+        if _is_frozen_set(other):
+            return self._items == other._items
+        return super().__eq__(other)
+
+    @override
+    def __le__(self, other: collections.abc.Set[object]) -> bool:
+        if isinstance(other, FrozenOrderedSet):
+            return self._items <= other._items
+        return super().__le__(other)
+
+    @override
+    def isdisjoint(self, other: Iterable[object]) -> bool:
+        return self._items.isdisjoint(other)
+
+    @override
+    def __reduce__(self) -> tuple[type[FrozenOrderedSet[T]], tuple[object]]:
+        return FrozenOrderedSet, (FrozenList(self._items),)
+
+    @override
+    def __and__(
+        self, other: collections.abc.Set[object]
+    ) -> FrozenOrderedSet[T]:
+        held = other._items if isinstance(other, FrozenOrderedSet) else other
+        return FrozenOrderedSet(filter(partial(contains, held), self._items))
+
+    @override
+    def __sub__(
+        self, other: collections.abc.Set[object]
+    ) -> FrozenOrderedSet[T]:
+        held = other._items if isinstance(other, FrozenOrderedSet) else other
+        return FrozenOrderedSet(
+            filterfalse(partial(contains, held), self._items)
+        )
+
+    @override
     def __hash__(self) -> int:
-        return self._hash()
+        return hash(frozenset(self._items))
 
     @override
     def __repr__(self) -> str:
         return f"FrozenOrderedSet({list(self._items)!r})"
 
     __get_pydantic_core_schema__: Final = staticmethod(_set_schema)
+
+
+def _is_frozen_set(value: object, /) -> TypeIs[FrozenOrderedSet[object]]:
+    return type(value) is FrozenOrderedSet
 
 
 @final
@@ -243,11 +307,39 @@ class FrozenOrderedDict[K, V](OrderedMapping[K, V]):
 
     @staticmethod
     def of[L, W](mapping: Mapping[L, W], /) -> FrozenOrderedDict[L, W]:
+        if _is_frozen(mapping):
+            return mapping
         return FrozenOrderedDict(mapping.items())
 
     @override
     def __getitem__(self, key: K) -> V:
         return self._items[key]
+
+    @overload
+    def get(self, key: K, /) -> V | None: ...
+    @overload
+    def get(self, key: K, default: V, /) -> V: ...
+    @overload
+    def get[D](self, key: K, default: D, /) -> V | D: ...
+    @override
+    def get(self, key: K, default: object = None, /) -> object:
+        return self._items.get(key, default)
+
+    @override
+    def __contains__(self, key: object) -> bool:
+        return key in self._items
+
+    @override
+    def keys(self) -> OrderedKeysView[K]:
+        return OrderedKeysView(self._items)
+
+    @override
+    def values(self) -> OrderedValuesView[V]:
+        return OrderedValuesView(self._items)
+
+    @override
+    def items(self) -> OrderedItemsView[K, V]:
+        return OrderedItemsView(self._items)
 
     @override
     def __iter__(self) -> Iterator[K]:
@@ -262,19 +354,38 @@ class FrozenOrderedDict[K, V](OrderedMapping[K, V]):
         return len(self._items)
 
     @override
+    def __eq__(self, other: object) -> bool:
+        if _is_frozen_dict(other):
+            return self._items == other._items
+        return super().__eq__(other)
+
+    @override
     def __hash__(self) -> int:
-        return self.items().unordered_hash()
+        return hash(self._items)
 
     def __or__[L, W](
         self, other: Mapping[L, W]
     ) -> FrozenOrderedDict[K | L, V | W]:
-        return FrozenOrderedDict.of({**self._items, **other})
+        added = other._items if isinstance(other, FrozenOrderedDict) else other
+        return FrozenOrderedDict.of({**self._items, **added})
 
     @override
     def __repr__(self) -> str:
         return f"FrozenOrderedDict({dict(self._items)!r})"
 
     __get_pydantic_core_schema__: Final = staticmethod(_dict_schema)
+
+
+def _is_frozen[K, V](
+    mapping: Mapping[K, V], /
+) -> TypeIs[FrozenOrderedDict[K, V]]:
+    return type(mapping) is FrozenOrderedDict
+
+
+def _is_frozen_dict(
+    value: object, /
+) -> TypeIs[FrozenOrderedDict[object, object]]:
+    return isinstance(value, FrozenOrderedDict)
 
 
 def tally[T](items: Iterable[T], /) -> FrozenOrderedDict[T, int]:
