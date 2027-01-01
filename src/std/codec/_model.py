@@ -160,9 +160,8 @@ def _write_embedded[V](
     syntax: Syntax[V],
 ) -> str:
     context = cast("_WriteMode", info.context)
-    match found := _document(
-        value, target=target, syntax=syntax, preserve_type=not context.is_plain
-    ):
+    mode = _plain(syntax) if context.is_plain else _tagged(syntax)
+    match found := _document(value, target=target, syntax=syntax, mode=mode):
         case Ok(wire):
             return wire
         case _:
@@ -1208,10 +1207,12 @@ def _serialized(
     )
 
 
-def _mode(*, toml: bool, preserve_type: bool) -> _WriteMode:
-    if toml:
-        return _WriteMode.TOML if preserve_type else _WriteMode.TOML_PLAIN
-    return _WriteMode.TAGGED if preserve_type else _WriteMode.PLAIN
+def _tagged[V](syntax: Syntax[V], /) -> _WriteMode:
+    return _WriteMode.TOML if syntax.name == "TOML" else _WriteMode.TAGGED
+
+
+def _plain[V](syntax: Syntax[V], /) -> _WriteMode:
+    return _WriteMode.TOML_PLAIN if syntax.name == "TOML" else _WriteMode.PLAIN
 
 
 def _document[V](
@@ -1219,9 +1220,8 @@ def _document[V](
     *,
     target: TypeForm[object],
     syntax: Syntax[V],
-    preserve_type: bool,
+    mode: _WriteMode,
 ) -> Result[str, Malformed]:
-    mode = _mode(toml=syntax.name == "TOML", preserve_type=preserve_type)
     data = _serialized(value, target=target, mode=mode)
     if syntax.accepts(data):
         return syntax.accepted(data)
@@ -1232,19 +1232,29 @@ def _document[V](
     )
 
 
-def rendered[V](
+def _rendered[V](
     value: object,
     /,
     *,
     target: TypeForm[object],
     syntax: Syntax[V],
-    preserve_type: bool,
+    mode: _WriteMode,
 ) -> Result[str, Malformed]:
     try:
-        return _document(
-            value, target=target, syntax=syntax, preserve_type=preserve_type
-        )
+        return _document(value, target=target, syntax=syntax, mode=mode)
     except PydanticSerializationError:
         return Err(Malformed(message=f"Invalid data for {schema_name(target)}"))
     except (SchemaError, ValueError, TypeError, RecursionError) as error:
         return Err(Malformed(message=str(error)))
+
+
+def rendered[V](
+    value: object, /, *, target: TypeForm[object], syntax: Syntax[V]
+) -> Result[str, Malformed]:
+    return _rendered(value, target=target, syntax=syntax, mode=_tagged(syntax))
+
+
+def rendered_plain[V](
+    value: object, /, *, target: TypeForm[object], syntax: Syntax[V]
+) -> Result[str, Malformed]:
+    return _rendered(value, target=target, syntax=syntax, mode=_plain(syntax))

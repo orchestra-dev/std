@@ -23,6 +23,7 @@ from std.command import (
     Exited,
     Finished,
     LineTooLong,
+    Stops,
     ToFile,
     checked,
     command,
@@ -689,7 +690,7 @@ def test_a_grouped_command_handles_full_pipes_in_both_directions() -> None:
     )
     args = (executable, "-c", script)
     data = b"\xff" * 1048576
-    work = executed(args, stdin=data, env={}, group=True)
+    work = executed(args, stdin=data, env={}, stops=Stops.GROUP)
     _ = assert_type(work, Effect[Exited, OSError])
     assert run(work.limited(seconds=10)) == Ok(
         Exited(
@@ -699,5 +700,5 @@ def test_a_grouped_command_handles_full_pipes_in_both_directions() -> None:
 
 
 def test_grouped_commands_preserve_launch_errors(tmp_path: Path) -> None:
-    missing = command((str(tmp_path / "missing"),), group=True)
+    missing = command((str(tmp_path / "missing"),), stops=Stops.GROUP)
     assert run(missing).failing_as(type) == Err(FileNotFoundError)

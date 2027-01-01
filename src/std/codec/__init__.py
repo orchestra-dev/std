@@ -1,3 +1,4 @@
+from enum import Enum, auto
 from typing import (
     Final,
     Protocol,
@@ -16,13 +17,18 @@ from std.result import Err, Ok, Result
 from std.schema import Malformed
 lazy from std import _decode
 lazy from std._formats import yaml
-lazy from std.codec._model import rendered, typed_value
+lazy from std.codec._model import rendered, rendered_plain, typed_value
 lazy from std.stream import Pipeline
 
 type Recoverable[T] = _decode.Recoverable[T]
 type JsonValue = _values.JsonValue
 type TomlValue = _values.TomlValue
 type TomlTable = _values.TomlTable
+
+
+class Tags(Enum):
+    WRITTEN = auto()
+    OMITTED = auto()
 
 
 @runtime_checkable
@@ -79,7 +85,7 @@ class _Yaml:
 class Document[T, V]:
     syntax: Syntax[V]
     schema: TypeForm[T]
-    preserve_type: bool
+    tags: Tags
 
     def parse(self, text: str, /) -> Result[T, Malformed]:
         return _decoded(
@@ -87,12 +93,9 @@ class Document[T, V]:
         )
 
     def render(self, value: T, /) -> Result[str, Malformed]:
-        return rendered(
-            value,
-            target=self.schema,
-            syntax=self.syntax,
-            preserve_type=self.preserve_type,
-        )
+        if self.tags is Tags.OMITTED:
+            return rendered_plain(value, target=self.schema, syntax=self.syntax)
+        return rendered(value, target=self.schema, syntax=self.syntax)
 
 
 @final
@@ -107,11 +110,9 @@ class _Format[V]:
         return self.syntax.render(value)
 
     def __call__[T](
-        self, schema: TypeForm[T], /, *, preserve_type: bool = True
+        self, schema: TypeForm[T], /, *, tags: Tags = Tags.WRITTEN
     ) -> Document[T, V]:
-        return Document(
-            syntax=self.syntax, schema=schema, preserve_type=preserve_type
-        )
+        return Document(syntax=self.syntax, schema=schema, tags=tags)
 
 
 @final
