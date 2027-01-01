@@ -75,6 +75,7 @@ from std._scope import (
 from std._shapes import declared_result, takes_one_input
 from std._steps import (
     Configures,
+    Declared,
     Fuses,
     NeedsSettings,
     Ready,
@@ -460,7 +461,7 @@ def _stepped(
 
 def _only_reads(advance: _Advance, /) -> bool:
     return _stepped(advance) and isinstance(
-        advance.step, BuiltinFunctionType | MethodDescriptorType
+        advance.step, BuiltinFunctionType | MethodDescriptorType | Declared
     )
 
 
@@ -1179,12 +1180,22 @@ def _chained[A, B, E](
     return isinstance(cast("object", work), _Then)
 
 
+@Declared.register
+@final
+@stateful
+class _Declared[A, B, E]:
+    work: Callable[[A], Result[B, E] | B]
+
+    def __call__(self, value: A, /) -> Result[B, E] | B:
+        return self.work(value)
+
+
 def _lazy[A, B, E](
     work: Callable[[A], Result[B, E] | B], /
 ) -> Pipeline[A, B, E]:
     if _chained(work):
         return work.lazy()
-    return Pipeline(work)
+    return Pipeline(_Declared(work=work))
 
 
 class _Immediate[A, B, E](Protocol):
@@ -1940,3 +1951,23 @@ async def _union[T, E](
                     yield items
                 finally:
                     group.cancel()
+
+
+def _beside[K, V](key: K, value: V, /) -> tuple[K, V]:
+    return key, value
+
+
+def keyed[K, V, F = Never, S = Never](
+    step: Callable[[K], Effect[V, F, S] | Result[V, F] | V]
+    | Pipeline[K, V, F, S]
+    | _Immediate[K, V, F],
+    /,
+) -> Pipeline[K, tuple[K, V], F, S]:
+    if _pure(step):
+        return keyed(_lazy(step.work))
+    require_step(step, Pipeline)
+
+    def paired(key: K) -> Effect[tuple[K, V], F, S]:
+        return (Ok(key) >> step) >> partial(_beside, key)
+
+    return Pipeline(paired)

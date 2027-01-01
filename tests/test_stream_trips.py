@@ -14,7 +14,7 @@ from std.record import error
 from std.result import Err, Ok
 from std.runtime import run
 from std.schema import Malformed
-from std.stream import Pipeline, streamed
+from std.stream import Pipeline, step, streamed
 
 _carried: Final[ContextVar[int]] = ContextVar("carried", default=0)
 
@@ -204,3 +204,21 @@ def _doubled(number: int, /) -> int:
 def test_a_callers_step_after_a_read_keeps_one_trip_for_each_item() -> None:
     rows = streamed(range(50)) >> counted >> position >> _doubled
     assert (rows ^ collect() > run) == Ok(FrozenList((2,) * 50))
+
+
+@step
+def doubled(number: int) -> int:
+    return number * 2
+
+
+def test_a_declared_pure_step_after_a_read_keeps_the_shared_trips() -> None:
+    rows = streamed(range(200)) >> counted >> position >> doubled
+    found = rows ^ collect() > run
+    assert isinstance(found, Ok)
+    assert max(found.value) > 2
+
+
+def test_a_keyed_observing_step_pairs_each_input_with_its_result() -> None:
+    sized = Pipeline(observing(len, catching=()).keyed())
+    pairs = ("a", "bcd") >> sized ^ collect() > run
+    assert pairs == Ok(FrozenList((("a", 1), ("bcd", 3))))

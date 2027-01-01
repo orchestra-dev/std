@@ -100,6 +100,19 @@ class _Recovered[A, T, E, X, U, F]:
         return cast("Result[T | U, E | F]", found)
 
 
+@final
+@stateful
+class _Keyed[A, T, E]:
+    ran: Callable[[A], Result[T, E]]
+
+    def __call__(self, key: A, /) -> Result[tuple[A, T], E]:
+        match self.ran(key):
+            case Ok(value):
+                return Ok((key, value))
+            case failure:
+                return Err(failure.error)
+
+
 def _carry[A, T, E](
     ran: Callable[[A], Result[T, E]],
     waiting: Iterator[A],
@@ -140,6 +153,9 @@ class Observing[A, T, E]:
         self, later: Observing[T, U, F], /
     ) -> Observing[A, U, E | F]:
         return Observing(ran=Both(first=self.ran, second=later.ran))
+
+    def keyed(self) -> Observing[A, tuple[A, T], E]:
+        return Observing(ran=_Keyed(ran=self.ran))
 
     def recovered[X, Rest, U, F](
         self: Observing[A, T, X | Rest],
