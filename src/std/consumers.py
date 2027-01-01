@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable
 from types import NoneType
 from typing import Protocol, Self, final, overload
 
@@ -30,11 +30,7 @@ class CollectMapping:
     def __rxor__[K, V, E, R](
         self, source: Stream[tuple[K, V], E, R], /
     ) -> Effect[FrozenOrderedDict[K, V], E, R]:
-        return (source ^ Collect()) >> _mapping
-
-
-def _mapping[K, V](pairs: Sequence[tuple[K, V]], /) -> FrozenOrderedDict[K, V]:
-    return FrozenOrderedDict(pairs)
+        return (source ^ Collect()) >> FrozenOrderedDict[K, V]
 
 
 @overload
