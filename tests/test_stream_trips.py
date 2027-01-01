@@ -225,7 +225,11 @@ def test_a_keyed_read_shares_trips_and_pairs_each_path_with_its_text(
     (tmp_path / "1.txt").unlink()
     texts = paths >> keyed(optional(read(str))) ^ collect(FrozenOrderedDict)
     assert (texts > run) == Ok(
-        FrozenOrderedDict.of(dict(zip(paths, ("0", None, "2"), strict=True)))
+        FrozenOrderedDict.of({
+            tmp_path / "0.txt": "0",
+            tmp_path / "1.txt": None,
+            tmp_path / "2.txt": "2",
+        })
     )
     places = streamed(range(200)) >> counted >> keyed(position) ^ collect()
     found = places > run

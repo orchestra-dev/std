@@ -1004,8 +1004,8 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
             )
         return self._applied(_started(source))
 
-    def _beside[K, V, F, S](
-        self: Pipeline[K, V, F, S],
+    def _beside[K, V, F, S, M: _RequiresRows](
+        self: Pipeline[K, V, F, S, M],
     ) -> Pipeline[K, tuple[K, V], F, S]:
         if _observing(self._apply):
             return Pipeline(self._apply.keyed())
