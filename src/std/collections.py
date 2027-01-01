@@ -23,6 +23,7 @@ from typing import (
     Protocol,
     SupportsIndex,
     TypeIs,
+    TypeVar,
     final,
     get_args,
     overload,
@@ -174,20 +175,24 @@ class OrderedValuesView[V](OrderedCollection[V], ValuesView[V]):
         return reversed(FrozenList(self))
 
 
-class OrderedItemsView[K, V](OrderedSet[tuple[K, V]], ItemsView[K, V]):
-    def __init__(self, mapping: Mapping[K, V], /) -> None:
+_K = TypeVar("_K")
+_V_co = TypeVar("_V_co", covariant=True)
+
+
+class OrderedItemsView(OrderedSet[tuple[_K, _V_co]], ItemsView[_K, _V_co]):
+    def __init__(self, mapping: Mapping[_K, _V_co], /) -> None:
         super().__init__(mapping)
-        self._native: Final[Iterable[tuple[K, V]] | None] = (
+        self._native: Final[Iterable[tuple[_K, _V_co]] | None] = (
             mapping.items() if isinstance(mapping, frozendict) else None
         )
 
     @override
-    def __iter__(self) -> Iterator[tuple[K, V]]:
+    def __iter__(self) -> Iterator[tuple[_K, _V_co]]:
         native = self._native
         return iter(native) if native is not None else super().__iter__()
 
     @override
-    def __reversed__(self) -> Iterator[tuple[K, V]]:
+    def __reversed__(self) -> Iterator[tuple[_K, _V_co]]:
         return reversed(FrozenList(self))
 
 
@@ -303,7 +308,7 @@ class FrozenOrderedDict[K, V](OrderedMapping[K, V]):
     __slots__: Sequence[str] = ("_items",)
 
     def __init__(self, items: Iterable[tuple[K, V]] = ()) -> None:
-        self._items: Final[frozendict[K, V]] = frozendict() | dict(items)
+        self._items: Final[Mapping[K, V]] = frozendict() | dict(items)
 
     @staticmethod
     def of[L, W](mapping: Mapping[L, W], /) -> FrozenOrderedDict[L, W]:
@@ -347,7 +352,7 @@ class FrozenOrderedDict[K, V](OrderedMapping[K, V]):
 
     @override
     def __reversed__(self) -> Iterator[K]:
-        return reversed(self._items)
+        return reversed(FrozenList(self._items))
 
     @override
     def __len__(self) -> int:
