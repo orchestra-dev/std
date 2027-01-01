@@ -1583,9 +1583,7 @@ def step[A, **P, B, E, R](
     )
     if ready:
         return PureStep(cast("Ready[A, P, Result[B, E] | B]", kept))
-    return PureSettings(
-        work=cast("Callable[Concatenate[A, P], Result[B, E] | B]", kept)
-    )
+    return PureSettings(work=kept)
 
 
 async def _in_order[T, E](

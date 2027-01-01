@@ -3,7 +3,7 @@ from functools import partial
 from itertools import count, islice
 from typing import Final
 
-from std._memo import WARMUP, Memo
+from std._memo import PROBATION, WARMUP, Memo
 from std._placement import may_move, step_key
 from std.result import Ok
 from std.stream import step
@@ -109,13 +109,60 @@ def test_kept_answers_compute_an_unhashable_input() -> None:
     assert next(calls) == 10
 
 
-def test_an_input_hashed_by_identity_ends_the_sampling() -> None:
+def test_an_input_hashed_by_identity_is_remembered_by_identity() -> None:
     calls = count()
     memo = sampling(calls, seconds=100)
     held = object()
     assert memo(held) == (held, 1)
     assert memo(held) == (held, 1)
-    assert next(calls) == 2
+    assert next(calls) == 1
+
+
+def distinct(
+    calls: Iterator[int], *, seconds: int
+) -> Memo[object, ..., Paired]:
+    memo = sampling(calls, seconds=seconds)
+    for index in range(WARMUP):
+        _ = memo(index)
+    return memo
+
+
+def test_costly_work_is_kept_before_any_input_repeats() -> None:
+    calls = count()
+    memo = distinct(calls, seconds=100)
+    assert memo("late") == ("late", 1)
+    assert memo("late") == ("late", 1)
+    assert next(calls) == WARMUP + 1
+
+
+def test_cheap_work_with_no_repeats_is_called_every_time() -> None:
+    calls = count()
+    memo = distinct(calls, seconds=0)
+    assert memo("late") == ("late", 1)
+    assert memo("late") == ("late", 1)
+    assert next(calls) == WARMUP + 2
+
+
+def test_kept_answers_that_are_never_asked_again_are_given_up() -> None:
+    calls = count()
+    memo = distinct(calls, seconds=100)
+    for index in range(PROBATION):
+        _ = memo(-1 - index)
+    assert memo("late") == ("late", 1)
+    assert memo("late") == ("late", 1)
+    assert next(calls) == WARMUP + PROBATION + 2
+
+
+def test_kept_answers_that_were_asked_again_stay() -> None:
+    calls = count()
+    memo = distinct(calls, seconds=100)
+    assert memo("early") == ("early", 1)
+    assert memo("early") == ("early", 1)
+    for index in range(PROBATION):
+        _ = memo(-1 - index)
+    assert memo("late") == ("late", 1)
+    assert memo("late") == ("late", 1)
+    assert next(calls) == WARMUP + PROBATION + 2
 
 
 CALLS: Final = count()
