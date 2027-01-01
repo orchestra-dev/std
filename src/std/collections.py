@@ -22,7 +22,6 @@ from typing import (
     Protocol,
     SupportsIndex,
     TypeIs,
-    TypeVar,
     final,
     get_args,
     overload,
@@ -178,7 +177,7 @@ class OrderedMapping[K, V](
         return OrderedValuesView(self)
 
     @override
-    def items(self) -> OrderedItemsView[K, V]:
+    def items(self) -> ItemsView[K, V]:
         return OrderedItemsView(self)
 
 
@@ -205,24 +204,20 @@ class OrderedValuesView[V](OrderedCollection[V], ValuesView[V]):
         return reversed(FrozenList.of(self))
 
 
-_K = TypeVar("_K")
-_V_co = TypeVar("_V_co", covariant=True)
-
-
-class OrderedItemsView(OrderedSet[tuple[_K, _V_co]], ItemsView[_K, _V_co]):
-    def __init__(self, mapping: Mapping[_K, _V_co], /) -> None:
+class OrderedItemsView[K, V](OrderedSet[tuple[K, V]], ItemsView[K, V]):
+    def __init__(self, mapping: Mapping[K, V], /) -> None:
         super().__init__(mapping)
-        self._native: Final[Iterable[tuple[_K, _V_co]] | None] = (
+        self._native: Final[Iterable[tuple[K, V]] | None] = (
             mapping.items() if isinstance(mapping, frozendict) else None
         )
 
     @override
-    def __iter__(self) -> Iterator[tuple[_K, _V_co]]:
+    def __iter__(self) -> Iterator[tuple[K, V]]:
         native = self._native
         return iter(native) if native is not None else super().__iter__()
 
     @override
-    def __reversed__(self) -> Iterator[tuple[_K, _V_co]]:
+    def __reversed__(self) -> Iterator[tuple[K, V]]:
         return reversed(FrozenList.of(self))
 
 
@@ -429,7 +424,7 @@ class FrozenOrderedDict[K, V](OrderedMapping[K, V]):
         return OrderedValuesView(self._items)
 
     @override
-    def items(self) -> OrderedItemsView[K, V]:
+    def items(self) -> ItemsView[K, V]:
         return OrderedItemsView(self._items)
 
     @override
@@ -516,7 +511,7 @@ class Relation[K, V](OrderedMapping[K, FrozenOrderedSet[V]]):
         return OrderedValuesView(self._items)
 
     @override
-    def items(self) -> OrderedItemsView[K, FrozenOrderedSet[V]]:
+    def items(self) -> ItemsView[K, FrozenOrderedSet[V]]:
         return OrderedItemsView(self._items)
 
     @override

@@ -63,15 +63,19 @@ placing: Final[ContextVar[Placing | None]] = ContextVar("placing", default=None)
 in_worker: Final[ContextVar[bool]] = ContextVar("in_worker", default=False)
 
 
-def placed_call[A, T](
-    given: A, /, *, step: Callable[[A], T]
+def placed_as[A, T](
+    given: A, /, *, step: Callable[[A], T], key: object
 ) -> Awaitable[T] | None:
     found = placing.get()
     return (
-        found.placed(given, step=step, key=step_key(step))
-        if found is not None
-        else None
+        found.placed(given, step=step, key=key) if found is not None else None
     )
+
+
+def placed_call[A, T](
+    given: A, /, *, step: Callable[[A], T]
+) -> Awaitable[T] | None:
+    return placed_as(given, step=step, key=step_key(step))
 
 
 def unwrap_partial(step: object) -> object:

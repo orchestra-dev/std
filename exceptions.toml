@@ -5,11 +5,6 @@ reason = "third-party-shape: typeshed types ABC.__slots__ as tuple[()], so based
 
 [[exception]]
 path = "src/std/collections.py"
-rule = "TID251"
-reason = "third-party-shape: A type parameter list cannot declare variance, and typeshed types the reflected | and ^ of ItemsView as returning set, which makes the inferred variance of a subclass invariant. OrderedItemsView declares its value type covariant with TypeVar, as typeshed does for ItemsView, so a frozen mapping of a narrower value type is read as one of a wider type."
-
-[[exception]]
-path = "src/std/collections.py"
 rule = "the-core-touches-nothing"
 names = ["FrozenOrderedSet.__hash__", "FrozenOrderedDict.__hash__", "Relation.__hash__"]
 reason = "interpreter-only: A collection's own hash has to equal the hash of an equal frozenset or frozendict, so __hash__ asks the interpreter for that hash."
@@ -87,19 +82,24 @@ rule = "IMM007"
 reason = "interpreter-only: key[acquire], stage[beside], locked[acquire], published[writer] and retry[schedule] select the resource or policy for a body. The pinned checker treats these scopes in files.py, _cores.py, _child_process.py and the tests and examples as collection indexing."
 
 [[exception]]
-path = "**/[st][te][rs][et]*.py"
+path = "src/std/stream.py"
 rule = "structural-inheritance"
-names = ["Step", "Ranking"]
-reason = "third-party-shape: A step is piped bare and also called with settings. basedpyright treats a ParamSpec as invariant, so Pipeline can't carry the settings' signature without rejecting a configurable step wherever a plain Pipeline is expected. Step derives from Pipeline, adds only the settings call and holds no state of its own. In test_record.py, Ranking extends the record Named to show that a record extending a record keeps the base's fields first."
+names = ["Step"]
+reason = "third-party-shape: A step is piped bare and also called with settings. basedpyright treats a ParamSpec as invariant, so Pipeline can't carry the settings' signature without rejecting a configurable step wherever a plain Pipeline is expected. Step derives from Pipeline, adds only the settings call and holds no state of its own."
 
 [[exception]]
-path = "**/[st][te][rs][et]*.py"
+path = "src/std/stream.py"
 rule = "declarations-are-final"
-names = ["Pipeline", "Named"]
-reason = "third-party-shape: Step derives from Pipeline to add the settings call, as the structural-inheritance exception for Step explains. Step is final and is the only subclass. In test_record.py, Named stays open so the test can show a record that extends it."
+names = ["Pipeline"]
+reason = "third-party-shape: Step derives from Pipeline to add the settings call, as the structural-inheritance exception for Step explains. Step is final and is the only subclass."
 
 [[exception]]
 path = "**/[_t]*record*.py"
 rule = "no-monkeypatch"
 names = ["_fill", "test_a_record_refuses_assignment_to_any_name", "test_a_record_refuses_deletion_of_any_name"]
 reason = "interpreter-only: On first use _fill puts the methods dataclass generated onto the record class it completes, in place of the descriptors that stood in for them. The two tests assign to and delete from a record to show that it refuses both."
+
+[[exception]]
+path = ".github/workflows/standards.yml"
+rule = "workflows/verify-only"
+reason = "external-caller: GitHub's merge queue builds the merged tree and is the only caller that has it before main does. The pinned Standards only reads passes there, and the sessions that write std's changes cannot push passes, so the queue runs the checks on that tree and then verifies them. Remove this when std pins a Standards that runs missing checks in the queue itself."

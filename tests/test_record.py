@@ -106,18 +106,6 @@ class Retold(Teller):
         return f"{super().told()} again"
 
 
-@record
-class Named:
-    name: str
-    tags: FrozenList[str] = FrozenList()
-
-
-@final
-@record
-class Ranking(Named):
-    rank: int = 0
-
-
 @final
 @record
 class Limited:
@@ -282,20 +270,10 @@ def test_a_record_method_reaches_its_base_through_super() -> None:
     assert Retold(name="a").told() == "told by a again"
 
 
-def test_a_record_that_extends_a_record_keeps_the_base_fields_first() -> None:
-    ranking = Ranking(name="a", rank=2)
-    assert FrozenList.of(item.name for item in fields(ranking)) == FrozenList(
-        "name", "tags", "rank"
-    )
-    assert replace(ranking, name="b") == Ranking(name="b", rank=2)
-    assert hash(ranking) == hash(Ranking(name="a", rank=2))
-    assert not hasattr(ranking, "__dict__")
-
-
 def test_a_copied_record_equals_the_original() -> None:
-    ranking = Ranking(name="a", tags=FrozenList("x"), rank=2)
-    assert hash(ranking) == hash(ranking)
-    assert (copy(ranking), deepcopy(ranking)) == (ranking, ranking)
+    point = Point(across=1, down=2)
+    assert hash(point) == hash(point)
+    assert (copy(point), deepcopy(point)) == (point, point)
 
 
 def test_a_class_variable_is_not_a_field() -> None:

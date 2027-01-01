@@ -66,7 +66,7 @@ def test_survivor_pipeline_appends_only_complete_batches(
     tmp_path: Path,
 ) -> None:
     counts = FrozenOrderedDict.of({"decode": 3, "render": 0})
-    work = counts.items() >> survivor ^ write_metrics(
+    work = FrozenList.of(counts.items()) >> survivor ^ write_metrics(
         "standards", root=tmp_path
     )
     assert run(work, environment={}, clock=TestClock()) == Ok(None)

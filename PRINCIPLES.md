@@ -8,7 +8,7 @@ Use `>>` for data flow. Let callers supply the source and destination. Grouping 
 
 Make a scope visible when it changes which work can run again or how long a resource lives. Parentheses configure the operation, brackets select its policy or resource, and the final call supplies the body. Omit the configuration call when there is nothing to configure.
 
-std’s values cannot change, so a collection, result, effect or record of a narrower type is accepted wherever one of a wider type is expected. A mapping’s key type is the exception, because a lookup takes a key. When the type checker cannot infer this from `class Name[T]`, declare the parameter covariant and record the rule exception.
+std’s values cannot change, so a collection, result, effect or record of a narrower type is accepted wherever one of a wider type is expected. A mapping’s key type is the exception, because a lookup takes a key. Write the class as `class Name[T]` and shape its methods so that the type checker infers this. Do not declare a type variable to force it.
 
 Replace a superseded API in place. Remove the old spelling and update std’s own callers and examples together. Adopters move to the endorsed API when they upgrade. We maintain no compatibility aliases or backport branches.
 
