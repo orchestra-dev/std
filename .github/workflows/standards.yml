@@ -46,6 +46,9 @@ jobs:
           go install github.com/boyter/scc/v4@v4.1.0
           echo "$RUNNER_TEMP/standards-tools" >> "$GITHUB_PATH"
 
+      - name: Keep the passes this run makes on the runner
+        run: git remote set-url --push origin no-push
+
       - name: Run the checks that have no pass yet
         env:
           GH_TOKEN: ${{ github.token }}
