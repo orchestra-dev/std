@@ -482,6 +482,12 @@ def check_invalid_operators(report: str) -> None:
     assert report.count('No overloads for "streamed"') == 3
 
 
+def check_invalid_settings(report: str) -> None:
+    assert report.count("Expected 0 positional arguments") == 4
+    assert 'No parameter named "widht"' in report
+    assert 'cannot be assigned to parameter "suffix"' in report
+
+
 def test_type_checker_rejects_invalid_pipelines(tmp_path: Path) -> None:
     fixture = TESTS / "fixtures" / "invalid_pipeline.txt"
     module = tmp_path / "invalid_pipeline.py"
@@ -504,9 +510,7 @@ def test_type_checker_rejects_invalid_pipelines(tmp_path: Path) -> None:
     assert checked.stdout.count("is not callable") == 8
     check_invalid_schedules(checked.stdout)
     check_invalid_operators(checked.stdout)
-    assert checked.stdout.count("Expected 0 positional arguments") == 4
-    assert 'No parameter named "widht"' in checked.stdout
-    assert 'cannot be assigned to parameter "suffix"' in checked.stdout
+    check_invalid_settings(checked.stdout)
     assert 'No parameter named "found"' in checked.stdout
     assert checked.stdout.count('cannot be assigned to parameter "writer"') == 2
     assert checked.stdout.count('No overloads for "__call__"') == 4

@@ -1,5 +1,4 @@
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
 from typing import Never, Protocol, final, overload, override
 
 
@@ -24,14 +23,13 @@ class Ready[A, **P, T](Protocol):
 
 
 class TakesSettings(ABC):
-    __slots__: Sequence[str] = ()
-
     @abstractmethod
     def __call__(self, *args: Never, **kwargs: Never) -> object: ...
 
 
-class NeedsSettings(TakesSettings, ABC):
-    __slots__: Sequence[str] = ()
+class NeedsSettings(ABC):
+    @abstractmethod
+    def __call__(self, *args: Never, **kwargs: Never) -> object: ...
 
 
 @final
@@ -42,10 +40,13 @@ class _MissingSettingsError(TypeError):
 
 
 def require_body(candidate: object) -> None:
-    if isinstance(candidate, NeedsBody):
-        raise _MissingBodyError
-    if isinstance(candidate, NeedsSettings):
-        raise _MissingSettingsError
+    match candidate:
+        case NeedsBody():
+            raise _MissingBodyError
+        case NeedsSettings():
+            raise _MissingSettingsError
+        case _:
+            return
 
 
 @final

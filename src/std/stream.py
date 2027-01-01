@@ -750,57 +750,35 @@ class _KeywordSettingsError(TypeError):
         return "Pass a step's settings by keyword."
 
 
-def _with_settings[A, B, E, R](
-    work: Callable[..., Effect[B, E, R] | Result[B, E] | B],
-    /,
-    *args: object,
-    **kwargs: object,
-) -> Pipeline[A, B, E, R]:
-    if args:
-        raise _KeywordSettingsError
-    return Pipeline(partial(work, **kwargs))
-
-
+@TakesSettings.register
+@NeedsSettings.register
 @final
-class Step[A, **P, B, E = Never, R = Never](
-    Pipeline[A, B, E, R], TakesSettings
-):
-    __slots__: Sequence[str] = ("_work",)
+@stateful
+class Settings[A, **P, B, E = Never, R = Never]:
+    work: Callable[Concatenate[A, P], Effect[B, E, R] | Result[B, E] | B]
 
-    def __init__(
-        self,
-        work: Callable[..., Effect[B, E, R] | Result[B, E] | B],
-        /,
-    ) -> None:
-        super().__init__(work)
-        self._work: Final = work
-
-    @override
     def __call__(
         self, *args: P.args, **kwargs: P.kwargs
     ) -> Pipeline[A, B, E, R]:
-        return _with_settings(self._work, *args, **kwargs)
+        if args:
+            raise _KeywordSettingsError
+        return Pipeline(partial(self.work, **kwargs))
 
 
+@TakesSettings.register
 @final
-class Settings[A, **P, B, E = Never, R = Never](NeedsSettings):
-    __slots__: Sequence[str] = ("_work",)
+class Step[A, **P, B, E = Never, R = Never](Pipeline[A, B, E, R]):
+    __slots__: Sequence[str] = ()
 
-    def __init__(
-        self,
-        work: Callable[..., Effect[B, E, R] | Result[B, E] | B],
-        /,
-    ) -> None:
-        self._work: Final = work
-
-    @override
     def __call__(
         self, *args: P.args, **kwargs: P.kwargs
     ) -> Pipeline[A, B, E, R]:
-        return _with_settings(self._work, *args, **kwargs)
+        if args:
+            raise _KeywordSettingsError
+        return Pipeline(partial(self._apply, **kwargs))
 
 
-def _takes_one_input(work: Callable[..., object], /) -> bool:
+def _takes_one_input[**P](work: Callable[P, object], /) -> bool:
     match catching(ValueError)(signature)(work):
         case Ok(found):
             return isinstance(catching(TypeError)(found.bind)(None), Ok)
@@ -820,11 +798,13 @@ def step[A, **P, B, E = Never, R = Never](
 ) -> Settings[A, P, B, E, R]: ...
 
 
-def step[A, B, E, R](
-    work: Callable[..., Effect[B, E, R] | Result[B, E] | B], /
-) -> Step[A, ..., B, E, R] | Settings[A, ..., B, E, R]:
+def step[A, **P, B, E, R](
+    work: Ready[A, P, Effect[B, E, R] | Result[B, E] | B]
+    | Callable[Concatenate[A, P], Effect[B, E, R] | Result[B, E] | B],
+    /,
+) -> Step[A, P, B, E, R] | Settings[A, P, B, E, R]:
     require_callable(work)
-    return Step(work) if _takes_one_input(work) else Settings(work)
+    return Step(work) if _takes_one_input(work) else Settings(work=work)
 
 
 async def _in_order[T, E](

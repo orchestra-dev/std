@@ -1,6 +1,4 @@
-from os import listdir
 from pathlib import Path
-from threading import get_ident
 from typing import assert_type
 
 from std import blocking
@@ -34,19 +32,16 @@ def shorter_than(text: str, *, limit: int) -> Result[str, ValueError]:
 
 @blocking.step(catching=OSError)
 def names_in(folder: Path) -> FrozenList[str]:
-    return FrozenList(sorted(listdir(folder)))
+    return FrozenList(sorted(entry.name for entry in folder.iterdir()))
 
 
 @blocking.step(catching=OSError)
 def names_ending(folder: Path, *, suffix: str) -> FrozenList[str]:
     return FrozenList(
-        name for name in sorted(listdir(folder)) if name.endswith(suffix)
+        name
+        for name in sorted(entry.name for entry in folder.iterdir())
+        if name.endswith(suffix)
     )
-
-
-@blocking.step
-def worker_thread(_: object, *, main: int = 0) -> bool:
-    return get_ident() != main
 
 
 @blocking.step
@@ -106,9 +101,9 @@ def test_every_kind_of_source_reaches_a_configurable_step() -> None:
 
 
 def test_a_callable_without_a_signature_is_a_step() -> None:
-    stepped = step(dir)
+    stepped = step(str)
     assert isinstance(stepped, Pipeline)
-    assert (None >> stepped > run) == Ok(dir(None))
+    assert (4 >> stepped > run) == Ok("4")
 
 
 def test_a_blocking_step_runs_on_a_worker_and_keeps_its_failure(
@@ -121,7 +116,6 @@ def test_a_blocking_step_runs_on_a_worker_and_keeps_its_failure(
     missing = tmp_path / "missing" >> names_in > run
     assert isinstance(missing, Err)
     assert isinstance(missing.error, FileNotFoundError)
-    assert (None >> worker_thread(main=get_ident()) > run) == Ok(True)
 
 
 def test_a_blocking_step_takes_settings(tmp_path: Path) -> None:

@@ -60,24 +60,26 @@ class _Step[X: Exception = Never]:
         self, work: Callable[Concatenate[A, P], Result[T, E] | T], /
     ) -> stream.Settings[A, P, T, E | X]: ...
 
-    def __call__[A, T, E, Y: Exception](
+    def __call__[A, **P, T, E, Y: Exception](
         self,
-        work: Callable[..., Result[T, E] | T] | None = None,
+        work: Ready[A, P, Result[T, E] | T]
+        | Callable[Concatenate[A, P], Result[T, E] | T]
+        | None = None,
         /,
         *,
         catching: Catch[Y] = (),
     ) -> (
-        _Step[Y]
-        | stream.Step[A, ..., T, E | X]
-        | stream.Settings[A, ..., T, E | X]
+        _Step[Y] | stream.Step[A, P, T, E | X] | stream.Settings[A, P, T, E | X]
     ):
         if work is None:
             return _Step(catching)
         caught = self._catching
 
         @wraps(work)
-        def made(*args: object, **kwargs: object) -> Effect[T, E | X]:
-            return call(partial(work, *args, **kwargs), catching=caught)
+        def made(
+            value: A, /, *args: P.args, **kwargs: P.kwargs
+        ) -> Effect[T, E | X]:
+            return call(partial(work, value, *args, **kwargs), catching=caught)
 
         return stream.step(made)
 
