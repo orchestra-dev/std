@@ -1,6 +1,7 @@
+import dataclasses
 from collections.abc import Callable, Hashable, Sequence
 from copyreg import pickle
-from dataclasses import dataclass, field
+from dataclasses import dataclass, is_dataclass
 from functools import partial, update_wrapper
 from operator import attrgetter, methodcaller
 from types import GenericAlias, new_class
@@ -16,6 +17,14 @@ from typing import (
 
 from std._error_parts import by_parts
 from std._pydantic import configured
+
+field: Final = dataclasses.field
+fields: Final = dataclasses.fields
+replace: Final = dataclasses.replace
+asdict: Final = dataclasses.asdict
+is_record: Final = is_dataclass
+MISSING: Final = dataclasses.MISSING
+type Field[T] = dataclasses.Field[T]
 
 _HASH: Final = "_std_hash"
 _kept_hash: Final[Callable[[object], int]] = attrgetter(_HASH)
