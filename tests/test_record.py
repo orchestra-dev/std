@@ -15,6 +15,8 @@ from nodejs_wheel.executable import call_node
 from std.codec import validated
 from std.collections import FrozenList, FrozenOrderedSet
 from std.record import (
+    change,
+    changed,
     error,
     field,
     fields,
@@ -22,8 +24,10 @@ from std.record import (
     record,
     replace,
     stateful,
+    to,
 )
 from std.result import Err, Ok
+from std.runtime import run
 
 TESTS: Final = Path(__file__).parent
 
@@ -361,3 +365,23 @@ def test_a_record_built_by_position_fails_the_type_check(
     )
     assert isinstance(checked.stdout, str)
     assert checked.stdout.count("Expected 0 positional arguments") == 2
+
+
+def test_a_change_gives_a_new_record_and_keeps_the_old_one() -> None:
+    start = Point(across=1, down=2)
+    assert change(start, to(Point, down=3)) == Point(across=1, down=3)
+    assert start == Point(across=1, down=2)
+
+
+def test_a_change_is_a_step_in_a_pipeline() -> None:
+    moved = Ok(Point(across=1, down=2)) >> changed(by=to(Point, across=5))
+    assert (moved > run) == Ok(Point(across=5, down=2))
+
+
+def test_a_change_keeps_a_generic_record_s_type() -> None:
+    assert change(Boxed[int](item=1), to(Boxed[int], item=2)) == Boxed(item=2)
+
+
+def test_a_change_refuses_a_value_that_is_not_a_record() -> None:
+    with pytest.raises(TypeError, match="change takes a record"):
+        _ = change(3, to(int))

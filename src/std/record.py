@@ -21,6 +21,21 @@ asdict: Final = dataclasses.asdict
 is_record: Final = is_dataclass
 MISSING: Final = dataclasses.MISSING
 type Field[T] = dataclasses.Field[T]
+to: Final = partial
+
+
+def change[R](old: R, new: partial[R], /) -> R:
+    if new.args or not is_dataclass(old) or isinstance(old, type):
+        message = "change takes a record and to(Record, field=value)"
+        raise TypeError(message)
+    return replace(old, **new.keywords)
+
+
+def changed[R](*, by: partial[R]) -> Callable[[R], R]:
+    def step(old: R, /) -> R:
+        return change(old, by)
+
+    return step
 
 
 def _recorded[T](
