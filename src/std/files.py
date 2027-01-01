@@ -32,6 +32,7 @@ from std import _file_publication, _scope, _subscription, blocking
 from std._steps import NeedsBody, require_step
 from std.capabilities import Capability, Derived, Provider, capability, retry
 from std.codec import Codec, Utf8
+from std.collections import FrozenList
 from std.effect import Effect, Ending, Environment, Scope, Steps, do, entered
 from std.record import record, stateful
 from std.result import Err, Ok, Result
@@ -494,6 +495,48 @@ def file_lines(
     size = block_size if block_size > 0 else _block_size
     lines = streamed(file) >> partial(_lines, path=path, block_size=size)
     return Stream(_subscription.in_scope(lines.subscribed))
+
+
+@final
+@record
+class _Listing:
+    files: FrozenList[Path]
+    folders: FrozenList[Path]
+
+
+def _is_folder(entry: os.DirEntry[str], /) -> bool:
+    return entry.is_dir(follow_symlinks=False)
+
+
+def _listing(folder: Path, /) -> _Listing:
+    with os.scandir(folder) as entries:
+        found = FrozenList(sorted(entries, key=_entry_name))
+    return _Listing(
+        files=FrozenList(
+            Path(entry.path) for entry in found if not _is_folder(entry)
+        ),
+        folders=FrozenList(
+            Path(entry.path) for entry in found if _is_folder(entry)
+        ),
+    )
+
+
+def _entry_name(entry: os.DirEntry[str], /) -> str:
+    return entry.name
+
+
+@stream
+async def files_under(root: Path, /) -> AsyncGenerator[Result[Path, OSError]]:
+    listed = await blocking.call(partial(_listing, root), catching=OSError)
+    if isinstance(listed, Err):
+        yield Err(listed.error)
+        return
+    for file in listed.value.files:
+        yield Ok(file)
+    for folder in listed.value.folders:
+        async with files_under(folder).subscribed() as below:
+            async for item in below:
+                yield item
 
 
 def _reader[T](
