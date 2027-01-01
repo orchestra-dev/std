@@ -5,7 +5,7 @@ lazy from pydantic_core import PydanticKnownError
 
 def configured[T](cls: type[T], /, *, config: Mapping[str, object]) -> type[T]:
     existing: Mapping[str, object] = getattr(cls, "__pydantic_config__", {})
-    setattr(cls, "__pydantic_config__", {**existing, **config})
+    cls.__pydantic_config__ = {**existing, **config}
     return cls
 
 

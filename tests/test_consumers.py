@@ -10,7 +10,12 @@ from typing import Final, Never, assert_type
 from hypothesis import given, strategies
 from nodejs_wheel.executable import call_node
 
-from std.collections import FrozenList, FrozenOrderedSet, Relation
+from std.collections import (
+    FrozenList,
+    FrozenOrderedSet,
+    OrderedMapping,
+    Relation,
+)
 from std.consumers import (
     Empty,
     NoMatch,
@@ -391,3 +396,15 @@ def test_a_stream_reduces_to_what_its_items_reduce_to(
         Ok(values ^ totalled(by=size, of=abs)),
         Ok(values ^ duplicated()),
     )
+
+
+def tally_of(values: Iterable[int]) -> OrderedMapping[int, int]:
+    return values ^ tallied()
+
+
+def test_any_iterable_reduces_at_once() -> None:
+    assert tally_of(value for value in (1, 1, 2)) == {1: 2, 2: 1}
+
+
+def test_an_effect_reduces_the_value_it_gives() -> None:
+    assert run(settled(Ok(3)) ^ grouped(by=size)) == Ok({0: FrozenList((3,))})
