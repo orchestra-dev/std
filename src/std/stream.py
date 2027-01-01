@@ -2129,7 +2129,7 @@ class Gathering[T, E = Never, R = Never]:
         match part:
             case Taken():
                 return replace(self, source=self.source.taken(part.count))
-            case Until():
+            case _:
                 return replace(self, source=self.source.until(part.stops))
 
 
