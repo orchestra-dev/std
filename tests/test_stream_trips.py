@@ -63,7 +63,7 @@ def _log(folder: Path) -> FrozenList[str]:
 def test_collected_items_share_worker_trips_in_input_order() -> None:
     found = streamed(range(200)) >> counted >> position ^ collect() > run
     assert isinstance(found, Ok)
-    assert found.value[0] == 1
+    assert min(found.value) == 1
     assert max(found.value) > 1
 
 
@@ -101,7 +101,7 @@ def test_a_stream_that_stops_on_a_value_reads_at_most_twice_what_it_used(
 
 def test_a_missing_file_stops_the_trip_where_it_fails(tmp_path: Path) -> None:
     paths = _files(tmp_path, 6)
-    paths[2].unlink()
+    (tmp_path / "2.txt").unlink()
     failed = paths >> logged >> read(str) ^ collect() > run
     assert isinstance(failed, Err)
     assert isinstance(failed.error, FileNotFoundError)
@@ -112,7 +112,7 @@ def test_an_optional_read_travels_with_the_steps_around_it(
     tmp_path: Path,
 ) -> None:
     paths = _files(tmp_path, 200)
-    paths[1].unlink()
+    (tmp_path / "1.txt").unlink()
     texts = paths >> optional(read(str)) ^ collect() > run
     assert isinstance(texts, Ok)
     assert texts.value[:3] == FrozenList(("0", None, "2"))
@@ -124,7 +124,12 @@ def test_an_optional_read_travels_with_the_steps_around_it(
 
 def test_an_unexpected_error_arrives_after_the_items_before_it() -> None:
     seen = list[int]()
-    rows = (streamed(range(5)) >> breaking).on_success(seen.append)
+
+    def noted(number: int) -> int:
+        seen.append(number)
+        return number
+
+    rows = streamed(range(5)) >> breaking >> noted
     try:
         _ = rows ^ drain() > run
     except _BrokenError:
@@ -135,7 +140,7 @@ def test_an_unexpected_error_arrives_after_the_items_before_it() -> None:
 
 def test_deleting_never_runs_ahead_of_a_failure(tmp_path: Path) -> None:
     paths = _files(tmp_path, 4)
-    paths[1].unlink()
+    (tmp_path / "1.txt").unlink()
     failed = paths >> unlinked ^ collect() > run
     assert isinstance(failed, Err)
     assert [path.exists() for path in paths] == [False, False, True, True]

@@ -7,7 +7,7 @@ lazy from collections.abc import (
     AsyncGenerator,
     Awaitable,
     Callable,
-    Collection,
+    Iterable,
     Iterator,
 )
 
@@ -148,7 +148,7 @@ class Observing[A, T, E]:
         )
 
     async def over(
-        self, values: Collection[A], /, *, whole: bool
+        self, values: Iterable[A], /, *, whole: bool
     ) -> AsyncGenerator[Result[T, E]]:
         items = FrozenList(values)
         waiting = iter(items)
@@ -158,14 +158,11 @@ class Observing[A, T, E]:
             trip = partial(
                 _carry, self.ran, waiting, note=carried.append, most=most
             )
-            try:
-                _ = await run(trip, catching=())
-            except Exception:
-                for found in carried:
-                    yield found
-                raise
+            ended = await run(trip, catching=Exception)
             for found in carried:
                 yield found
+            if isinstance(ended, Err):
+                raise ended.error
 
 
 def observing[A, T, X: Exception, E = Never](

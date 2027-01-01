@@ -265,13 +265,17 @@ class Stream[T, E = Never, R = Never]:
             partial(_filtered, self._subscription, transform=transform)
         )
 
-    def _partly(self) -> Stream[T, E, R]:
-        return Stream(
-            partial(_subscription.wanting, self._subscription, every=False)
-        )
+    def _partly(self) -> Subscription[T, E]:
+        return partial(_subscription.wanting, self._subscription, every=False)
 
     def taken(self, count: int, /) -> Stream[T, E, R]:
-        return self._partly()._filtered(partial(_up_to, count=count))
+        return Stream(
+            partial(
+                _filtered,
+                self._partly(),
+                transform=partial(_up_to, count=count),
+            )
+        )
 
     def kept(self, keeps: Callable[[T], bool], /) -> Stream[T, E, R]:
         return self._filtered(partial(_kept, keeps=keeps))
@@ -280,7 +284,13 @@ class Stream[T, E = Never, R = Never]:
         return self._filtered(partial(_chunked, size=size))
 
     def until(self, stops: Callable[[T], bool], /) -> Stream[T, E, R]:
-        return self._partly()._filtered(partial(_until, stops=stops))
+        return Stream(
+            partial(
+                _filtered,
+                self._partly(),
+                transform=partial(_until, stops=stops),
+            )
+        )
 
 
 @final
@@ -434,7 +444,7 @@ def _fused[A, T, E](steps: Pipeline[A, T, E, object], /) -> _Advance:
 @final
 @stateful
 class _Given[T]:
-    values: Collection[T]
+    values: Iterable[T]
 
     def __call__(
         self,
@@ -445,7 +455,7 @@ class _Given[T]:
 @final
 @stateful
 class _Carrying[A, T, E]:
-    values: Collection[A]
+    values: Iterable[A]
     stage: Observing[A, T, E]
 
     def __call__(
