@@ -10,7 +10,7 @@ from std import _subscription
 from std.capabilities import retry
 from std.codec import Json, encode
 from std.collections import FrozenList, FrozenOrderedDict
-from std.consumers import NoMatch, collect, find_where
+from std.consumers import NoMatch, find_where
 from std.effect import (
     Effect,
     Exit,
@@ -119,7 +119,7 @@ def flows(main: int) -> FrozenOrderedDict[str, Effect[object, object]]:
         ),
         (
             "stream mapping",
-            (streamed(FrozenList((main, main))) >> where ^ collect()),
+            (streamed(FrozenList((main, main))) >> where ^ FrozenList),
         ),
     ))
 

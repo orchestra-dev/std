@@ -19,7 +19,6 @@ from std.collections import (
 from std.consumers import (
     Empty,
     NoMatch,
-    collect,
     drain,
     duplicated,
     find_where,
@@ -75,7 +74,7 @@ def check_consumer_types(
 
     _ = assert_type(one >> parse ^ maximum(), OnePeak)
     _ = assert_type(many >> parse ^ maximum(), ManyPeak)
-    _ = assert_type(many >> parse >> lookup ^ collect(), FullHistory)
+    _ = assert_type(many >> parse >> lookup ^ FrozenList, FullHistory)
     first_positive = find_where(positive)
     _ = assert_type(many >> parse ^ first_positive, First)
     _ = assert_type(one >> parse ^ first_positive, First)
@@ -88,12 +87,12 @@ def check_consumer_types(
     ) -> int | Effect[int, LookupError, Random]:
         return report(values) if values else 0
 
-    _ = assert_type((many ^ collect()) >> optional_report, Counted)
-    _ = assert_type((one ^ collect()) >> optional_report, Counted)
-    _ = assert_type((many ^ collect()) >> report, Counted)
-    _ = assert_type((one ^ collect()) >> report, Counted)
-    _ = assert_type((many ^ collect()) >> nonempty_count, Validated)
-    _ = assert_type((one ^ collect()) >> nonempty_count, Validated)
+    _ = assert_type((many ^ FrozenList) >> optional_report, Counted)
+    _ = assert_type((one ^ FrozenList) >> optional_report, Counted)
+    _ = assert_type((many ^ FrozenList) >> report, Counted)
+    _ = assert_type((one ^ FrozenList) >> report, Counted)
+    _ = assert_type((many ^ FrozenList) >> nonempty_count, Validated)
+    _ = assert_type((one ^ FrozenList) >> nonempty_count, Validated)
 
 
 def nonempty_count(values: Sequence[str]) -> Result[int, Empty]:
@@ -132,19 +131,19 @@ def test_callers() -> None:
     check_consumer_types(settled(Ok("1")), streamed(("1",)))
     values = streamed((3, -1, 2))
     assert run(values >> doubled ^ maximum()) == Ok(6)
-    assert run(values >> doubled ^ collect()) == Ok(FrozenList((6, -2, 4)))
+    assert run(values >> doubled ^ FrozenList) == Ok(FrozenList((6, -2, 4)))
     assert run(settled(Ok(3)) >> doubled ^ maximum()) == Ok(6)
-    assert run(settled(Ok(3)) ^ collect()) == Ok(FrozenList((3,)))
+    assert run(settled(Ok(3)) ^ FrozenList) == Ok(FrozenList((3,)))
     empty: Stream[int] = streamed(())
     assert run(empty ^ maximum()) == Err(Empty())
-    assert run(empty ^ collect()) == Ok(FrozenList(()))
+    assert run(empty ^ FrozenList) == Ok(FrozenList(()))
     assert run(values ^ find_where(positive)).merged().value in range(2, 4)
     assert run(streamed((-1,)) ^ find_where(positive)) == Err(NoMatch())
     problem = OSError("offline")
     failed: Stream[int, OSError] = streamed(Err(problem))
     assert run(failed ^ maximum()) == Err(problem)
     assert run(failed ^ find_where(positive)) == Err(problem)
-    assert run(failed ^ collect()) == Err(problem)
+    assert run(failed ^ FrozenList) == Err(problem)
 
 
 def test_early_stop_and_reuse() -> None:
@@ -178,7 +177,7 @@ def test_singleton_consumers_close_before_continuing() -> None:
         for reduced in (
             item ^ maximum(),
             item ^ find_where(bool),
-            item ^ collect(),
+            item ^ FrozenList,
             item ^ fold(str, step=add),
             item ^ drain(),
         ):
@@ -216,7 +215,7 @@ def test_failed_and_cancelled_consumers_close_before_recovery() -> None:
 @given(strategies.lists(strategies.integers()))
 def test_reducers_against_python(values: Sequence[int]) -> None:
     source = streamed(tuple(values))
-    assert (run(source ^ collect()).value ^ tallied()) == (values ^ tallied())
+    assert (run(source ^ FrozenList).value ^ tallied()) == (values ^ tallied())
     assert run(source ^ maximum()) == (
         Ok(max(values)) if values else Err(Empty())
     )
@@ -308,7 +307,7 @@ def test_union_can_manifest_an_explicit_order(
     left: Sequence[int], right: Sequence[int]
 ) -> None:
     selected = (
-        streamed(tuple(left)) + streamed(tuple(right)) >> doubled ^ collect()
+        streamed(tuple(left)) + streamed(tuple(right)) >> doubled ^ FrozenList
     ) >> sorted_values
     assert run(selected) == Ok(
         FrozenList(sorted(map(doubled, (*left, *right))))
@@ -316,7 +315,7 @@ def test_union_can_manifest_an_explicit_order(
 
 
 def test_effect_manifests_one_value() -> None:
-    assert run((settled(Ok(4)) ^ collect()) >> sorted_values) == Ok(
+    assert run((settled(Ok(4)) ^ FrozenList) >> sorted_values) == Ok(
         FrozenList((4,))
     )
 
@@ -325,7 +324,7 @@ def test_empty_collection_is_delivered_and_its_failure_can_be_recovered() -> (
     None
 ):
     source: Stream[str] = streamed(())
-    recovered = (source ^ collect()) >> nonempty_count | Ok(-1)
+    recovered = (source ^ FrozenList) >> nonempty_count | Ok(-1)
     _ = assert_type(recovered, Number)
     assert run(recovered) == Ok(-1)
 
@@ -334,7 +333,7 @@ def test_failed_source_skips_processing_the_collection() -> None:
     def unexpected(_: Sequence[str]) -> int:
         raise AssertionError
 
-    assert run((streamed(Err("stopped")) ^ collect()) >> unexpected) == Err(
+    assert run((streamed(Err("stopped")) ^ FrozenList) >> unexpected) == Err(
         "stopped"
     )
 

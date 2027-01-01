@@ -8,6 +8,7 @@ from sys import argv, executable
 from typing import Final
 
 from std.capabilities import retry
+from std.collections import FrozenList
 from std.command import (
     MERGED,
     Argv,
@@ -19,7 +20,7 @@ from std.command import (
     command_status,
     executed,
 )
-from std.consumers import collect
+from std.consumers import taken
 from std.effect import Effect, Environment, Scope, Steps, TimedOut, do
 from std.files import read
 from std.result import Err, Ok
@@ -83,8 +84,8 @@ def exercised(folder: Path, *, mode: str) -> None:
     args = (executable, "-c", PROGRAM, mode)
     match mode:
         case "lines":
-            lines = command_lines(args, cwd=folder, stops=Stops.GROUP).taken(1)
-            assert run(lines ^ collect()) == Ok(("ready",))
+            lines = command_lines(args, cwd=folder, stops=Stops.GROUP)
+            assert run(lines ^ taken(1) ^ FrozenList) == Ok(("ready",))
         case "logged" | "redirected":
             check_log(args, folder=folder, append=mode == "logged")
         case "status":

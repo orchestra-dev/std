@@ -4,7 +4,6 @@ from typing import Final, assert_type
 
 from std import blocking
 from std.collections import FrozenList
-from std.consumers import collect
 from std.effect import Effect, Steps, do, settled
 from std.files import read, write
 from std.result import Err, Ok, Result, catching
@@ -62,7 +61,7 @@ def test_pure_steps_join_a_lazy_pipeline() -> None:
     _ = assert_type(reading, Pipeline[Path, str, OSError | Malformed])
     work = streamed((TEXT, "# Three\n")) >> titles >> listing
     _ = assert_type(work, Stream[str])
-    assert (work ^ collect() > run) == Ok(
+    assert (work ^ FrozenList > run) == Ok(
         FrozenList(("- One\n- Two\n", "- Three\n"))
     )
 
@@ -84,7 +83,7 @@ def test_a_failed_result_skips_the_pure_steps() -> None:
 
 
 def test_each_takes_a_pure_step() -> None:
-    texts = (TEXT, "# Three\n") >> pipe ^ collect()
+    texts = (TEXT, "# Three\n") >> pipe ^ FrozenList
     work = texts >> each(titles >> listing)
     assert (work > run) == Ok(FrozenList(("- One\n- Two\n", "- Three\n")))
 
@@ -176,5 +175,5 @@ def test_a_return_type_mixing_both_kinds_is_refused() -> None:
 
 
 def test_a_pure_step_stays_marked_inside_a_lazy_pipeline() -> None:
-    joined = streamed((TEXT,)) >> titles >> at_least(count=2) ^ collect()
+    joined = streamed((TEXT,)) >> titles >> at_least(count=2) ^ FrozenList
     assert (joined > run) == Ok((("One", "Two"),))

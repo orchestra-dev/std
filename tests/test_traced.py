@@ -9,7 +9,6 @@ import pytest
 
 from std import _subscription
 from std.collections import FrozenList, FrozenOrderedDict
-from std.consumers import collect
 from std.effect import (
     Cancelled,
     Effect,
@@ -227,7 +226,7 @@ def test_direct_composite_export_reports_failures_and_finishes() -> None:
 def test_exporter_failure_preserves_a_stream_result() -> None:
     failures: ExportFailures = Queue()
     work = Tracer.provides(failed_export).provide(
-        (streamed((4,)) >> halved).traced("numbers") ^ collect()
+        (streamed((4,)) >> halved).traced("numbers") ^ FrozenList
     )
     assert run(observing_exports(work, failures)) == Ok(FrozenList((2,)))
     span, exception = failures.get_nowait()
@@ -242,7 +241,7 @@ def test_exporter_failure_preserves_a_stream_result() -> None:
 def test_exporter_failure_preserves_a_stream_typed_error() -> None:
     failures: ExportFailures = Queue()
     work = Tracer.provides(failed_export).provide(
-        (streamed((3,)) >> halved).traced("numbers") ^ collect()
+        (streamed((3,)) >> halved).traced("numbers") ^ FrozenList
     )
     assert run(observing_exports(work, failures)) == Err("3 is odd")
     span, exception = failures.get_nowait()
@@ -276,7 +275,7 @@ def test_exporter_failure_preserves_host_cancellation() -> None:
     spans: Spans = Queue()
     ports = exported_to(failed_export, partial(queued, spans=spans))
     work = Tracer.provides(ports).provide(
-        streamed(stalled()).traced("stall") ^ collect()
+        streamed(stalled()).traced("stall") ^ FrozenList
     )
     limited = observing_exports(work, failures).limited(seconds=1)
     assert run(limited, clock=TestClock()) == Err(TimedOut(seconds=1))
