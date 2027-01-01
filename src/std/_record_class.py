@@ -25,7 +25,6 @@ _DROPPED: Final = frozenset(("__dict__", "__weakref__"))
 _COMPLETING: Final = RLock()
 _SPENT: Final = ContextVar("std_record_completing_seconds", default=0.0)
 _STORE: Final = object.__setattr__
-_ABSENT: Final = object()
 
 
 def completing_seconds() -> float:
@@ -83,11 +82,11 @@ def _fill(plan: _Plan, /) -> None:
         message = f"{engine.__qualname__} declares a field std cannot plan"
         raise TypeError(message)
     for name in plan.pending:
-        found = made.get("__hash__" if name == _FIELDS_HASH else name, _ABSENT)
-        if found is _ABSENT:
-            delattr(plan.built, name)
+        source = "__hash__" if name == _FIELDS_HASH else name
+        if source in made:
+            setattr(plan.built, name, made.get(source))
         else:
-            setattr(plan.built, name, found)
+            delattr(plan.built, name)
     plan.complete = True
 
 

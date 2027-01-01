@@ -29,7 +29,7 @@ reason = "interpreter-only: A record's generated methods are made on first use, 
 [[exception]]
 path = "src/std/_[er][re][rc]o*.py"
 rule = "no-reflection"
-names = ["rebuilt", "_fill", "_forms", "_own_names", "_inherited_names", "_keeps_hash", "_functions", "_rebind", "record_class"]
+names = ["rebuilt", "_forms", "_own_names", "_inherited_names", "_keeps_hash", "_functions", "_rebind", "record_class"]
 reason = "interpreter-only: The record builder reads the interpreter's own attributes of the declared class: its annotate function, bases, slots, closures and docstring. third-party-shape: An @error constructor takes keyword arguments. Pickle supplies positional args, so rebuilt calls the exception class's __new__ without running __init__ again."
 
 [[exception]]
@@ -94,7 +94,7 @@ names = ["Named"]
 reason = "interpreter-only: Named stays open so the test can show a record that extends it."
 
 [[exception]]
-path = "**/[_t]*_record*.py"
+path = "**/[_t]*record*.py"
 rule = "no-monkeypatch"
 names = ["_fill", "test_a_record_refuses_assignment_to_any_name", "test_a_record_refuses_deletion_of_any_name"]
 reason = "interpreter-only: On first use _fill puts the methods dataclass generated onto the record class it completes, in place of the descriptors that stood in for them. The two tests assign to and delete from a record to show that it refuses both."
