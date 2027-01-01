@@ -28,7 +28,7 @@ from std.files import (
 )
 from std.result import Err, Ok
 from std.runtime import run
-from std.stream import Pipeline
+from std.stream import Pipeline, step
 
 
 def test_stat_observes_a_dangling_entry_at_execution(tmp_path: Path) -> None:
@@ -185,7 +185,7 @@ def test_unlink_removes_a_live_or_dangling_link_only(tmp_path: Path) -> None:
     assert target.read_bytes() == b"kept"
 
 
-@Pipeline
+@step
 @do
 def clear_report(report: Path) -> Steps[Path, OSError]:
     yield from ((report >> unlinked).on(FileNotFoundError) | Ok(None))

@@ -1,14 +1,13 @@
+from collections.abc import Sequence
 from pathlib import Path
-from collections.abc import Callable, Sequence
-from typing import Final, assert_type, cast
+from typing import Final, assert_type
 
-import pytest
-
+from std import blocking
 from std.collections import FrozenList
 from std.consumers import collect
-from std.effect import Effect, settled
+from std.effect import Effect, Steps, do, settled
 from std.files import read, write
-from std.result import Err, Ok, Result
+from std.result import Err, Ok, Result, catching
 from std.runtime import run
 from std.schema import Malformed
 from std.stream import Pipeline, Pure, Stream, each, pipe, step, streamed
@@ -90,10 +89,87 @@ def test_each_takes_a_pure_step() -> None:
     assert (work > run) == Ok(FrozenList(("- One\n- Two\n", "- Three\n")))
 
 
-def test_a_function_declared_to_return_an_effect_is_not_a_pure_step() -> None:
-    def later(text: str) -> Effect[str]:
-        return settled(Ok(text))
+@step
+@do
+def kept(
+    found: Sequence[str], *, minimum: int = 1
+) -> Steps[FrozenList[str], ValueError]:
+    checked = yield from settled(Ok(found) >> at_least(count=minimum))
+    return checked
 
-    with pytest.raises(TypeError, match="A @step function is pure"):
-        _ = step(cast("Callable[[str], str]", later))
-    assert (TEXT >> Pipeline(later) > run) == Ok(TEXT)
+
+@blocking.step(catching=OSError)
+def text_of(path: Path, *, encoding: str = "utf-8") -> str:
+    return path.read_text(encoding=encoding)
+
+
+@step
+def paired[T](value: T) -> tuple[T, T]:
+    return value, value
+
+
+@step
+def later[T](value: T) -> Effect[T]:
+    return settled(Ok(value))
+
+
+def contents(
+    source: Path, *, minimum: int
+) -> Effect[str, OSError | ValueError]:
+    return (
+        source
+        >> text_of(encoding="utf-8")
+        >> titles
+        >> kept(minimum=minimum)
+        >> listing
+    )
+
+
+def test_one_decorator_serves_pure_blocking_and_effect_steps(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "doc.md"
+    _ = source.write_text(TEXT)
+    assert (contents(source, minimum=2) > run) == Ok("- One\n- Two\n")
+    short = contents(source, minimum=3) > run
+    assert isinstance(short, Err)
+    assert isinstance(short.error, ValueError)
+    missing = contents(tmp_path / "absent.md", minimum=1) > run
+    assert isinstance(missing, Err)
+    assert isinstance(missing.error, FileNotFoundError)
+
+
+def test_an_effect_step_is_lazy_from_a_value_and_takes_settings() -> None:
+    found = FrozenList(("One",))
+    work = Ok(found) >> kept
+    _ = assert_type(work, Effect[FrozenList[str], ValueError])
+    assert (work > run) == Ok(found)
+    strict = Ok(found) >> kept(minimum=2)
+    _ = assert_type(strict, Effect[FrozenList[str], ValueError])
+    assert isinstance(strict > run, Err)
+    assert ("a" >> paired) == Ok(("a", "a"))
+    generic = "a" >> later
+    assert (generic > run) == Ok("a")
+
+
+type Loaded = Effect[str]
+
+
+@step
+def loaded(text: str) -> Loaded:
+    return settled(Ok(text))
+
+
+def test_an_alias_for_an_effect_makes_a_lazy_step() -> None:
+    work = TEXT >> loaded
+    _ = assert_type(work, Effect[str])
+    assert (work > run) == Ok(TEXT)
+
+
+def test_a_return_type_mixing_both_kinds_is_refused() -> None:
+    def either(text: str) -> Effect[str] | Result[str, KeyError]:
+        return Ok(text)
+
+    refused = catching(TypeError)(step)(either)
+    assert isinstance(refused, Err)
+    assert "mixes the two" in str(refused.error)

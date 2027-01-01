@@ -24,7 +24,7 @@ from std.record import record, stateful
 from std.result import Err, Ok, Result
 from std.runtime import TestClock, run
 from std.schedule import Exponential, Linear, Spaced, Times, jitter, take
-from std.stream import Pipeline
+from std.stream import step
 from tests.test_composed_steps import apply_discounts, price_items
 from tests.test_effect import Registry, ran, replayed, sized, tools
 from tests.test_traced import read, recorded
@@ -261,12 +261,12 @@ def test_retry_keeps_the_price_and_starts_a_new_budget_for_each_item() -> None:
     attempts = Queue[int]()
     busy = iter((True, False, True, False))
 
-    @Pipeline
+    @step
     def price(quantity: int) -> Effect[int, ValueError]:
         priced.put_nowait(quantity)
         return quantity >> price_items
 
-    @Pipeline
+    @step
     def discount(cents: int) -> Effect[float, BlockingIOError | OverflowError]:
         attempts.put_nowait(cents)
         if next(busy):

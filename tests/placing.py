@@ -26,7 +26,7 @@ from std.effect import (
 from std.result import Err, Ok, Result
 from std.runtime import TestClock, reserved_cores, run
 from std.schedule import Spaced, take
-from std.stream import Pipeline, each, pipe, streamed
+from std.stream import each, pipe, step, streamed
 from tests.lost_steps import Call, held, journal_entries, killed_until_ended
 from tests.moved_steps import (
     WORK,
@@ -64,12 +64,12 @@ def in_worker(pid: int) -> bool:
     return pid != getpid()
 
 
-@Pipeline
+@step
 def worker_placement(main: int) -> Effect[Place, NoMatch]:
     return wait_for_worker(main >> pipe >> where ^ find_where(moved))
 
 
-@Pipeline
+@step
 def worker_process(main: int) -> Effect[int, NoMatch]:
     return wait_for_worker(main >> pipe >> worker_pid ^ find_where(in_worker))
 

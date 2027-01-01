@@ -9,7 +9,6 @@ from contextlib import (
 )
 from dataclasses import is_dataclass
 from functools import partial, wraps
-from warnings import deprecated
 from types import NotImplementedType, UnionType
 from typing import (
     get_args,
@@ -20,6 +19,7 @@ from typing import (
     Never,
     Protocol,
     TypeGuard,
+    TypeAliasType,
     TypeIs,
     cast,
     final,
@@ -1005,7 +1005,7 @@ class Step[A, **P, B, E = Never, R = Never](Pipeline[A, B, E, R]):
         return Pipeline(_configured(self._apply, *args, **kwargs))
 
 
-_PURE_ONLY: Final = "A @step function is pure. Wrap a function that returns an effect or a stream in Pipeline(...)."
+_PURE_ONLY: Final = "This @step function returned an effect or a stream. Declare that as its return type."
 
 
 @final
@@ -1367,19 +1367,38 @@ class PureSettings[A, **P, B, E = Never]:
         return Pure(partial(self.work, **kwargs))
 
 
+_ONE_KIND: Final = (
+    "A @step function returns an effect or a stream, or it returns a plain "
+    "value or a Result. Its declared return type mixes the two."
+)
+
+
 def _lazy_kind(declared: object, /) -> bool:
+    match declared:
+        case TypeAliasType(__value__=object() as named):
+            return _lazy_kind(named)
+        case _:
+            pass
     origin: object = get_origin(declared) or declared
     if origin is UnionType:
         members = cast("tuple[object, ...]", get_args(declared))
-        return any(_lazy_kind(member) for member in members)
+        lazy = sum(_lazy_kind(member) for member in members)
+        if 0 < lazy < len(members):
+            raise TypeError(_ONE_KIND)
+        return bool(lazy)
     return origin is Effect or origin is Stream or origin is Steps
 
 
 @overload
-@deprecated(_PURE_ONLY)
-def step[A, **P, B, E, R](
-    work: Callable[Concatenate[A, P], Effect[B, E, R] | Stream[B, E, R]], /
-) -> Never: ...
+def step[A, **P, B, E = Never, R = Never](
+    work: Callable[Concatenate[A, P], Effect[B, E, R]], /
+) -> Step[A, P, B, E, R]: ...
+
+
+@overload
+def step[A, **P, T, H = Never, Q = Never](
+    work: Callable[Concatenate[A, P], Stream[T, H, Q]], /
+) -> Step[A, P, Stream[T, H, Q]]: ...
 
 
 @overload
@@ -1394,14 +1413,21 @@ def step[A, **P, B, E = Never](
 ) -> PureSettings[A, P, B, E]: ...
 
 
-def step[A, **P, B, E](
-    work: Ready[A, P, Result[B, E] | B] | Callable[Concatenate[A, P], object],
+def step[A, **P, B, E, R](
+    work: Ready[A, P, Effect[B, E, R] | Result[B, E] | B]
+    | Callable[Concatenate[A, P], Effect[B, E, R] | Result[B, E] | B],
     /,
-) -> PureStep[A, P, B, E] | PureSettings[A, P, B, E]:
+) -> (
+    Step[A, P, B, E, R]
+    | Settings[A, P, B, E, R]
+    | PureStep[A, P, B, E]
+    | PureSettings[A, P, B, E]
+):
     require_callable(work)
+    ready = takes_one_input(work)
     if _lazy_kind(declared_result(work)):
-        raise _LazyStepError
-    if takes_one_input(work):
+        return Step(work) if ready else Settings(work=work)
+    if ready:
         return PureStep(cast("Ready[A, P, Result[B, E] | B]", work))
     return PureSettings(
         work=cast("Callable[Concatenate[A, P], Result[B, E] | B]", work)
