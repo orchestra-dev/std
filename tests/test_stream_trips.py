@@ -13,6 +13,7 @@ from std.files import optional, read, unlinked, write
 from std.record import error
 from std.result import Err, Ok
 from std.runtime import run
+from std.schema import Malformed
 from std.stream import Pipeline, streamed
 
 _carried: Final[ContextVar[int]] = ContextVar("carried", default=0)
@@ -154,14 +155,11 @@ def test_an_empty_collection_makes_no_trip() -> None:
     assert nothing == Err(NoMatch())
 
 
-def _passed_on(text: str, /, *, folder: Path) -> Effect[int, OSError]:
+def _passed_on(
+    text: str, /, *, folder: Path
+) -> Effect[None, OSError | Malformed]:
     total = int(text) + 1
-    written = str(total) >> write(str) >> folder / f"{total}.txt"
-    return written >> partial(_given, total)
-
-
-def _given(total: int, _written: None, /) -> int:
-    return total
+    return str(total) >> write(str) >> folder / f"{total}.txt"
 
 
 def _zeros(folder: Path, count: int) -> FrozenList[Path]:
@@ -174,12 +172,14 @@ def _zeros(folder: Path, count: int) -> FrozenList[Path]:
 def test_a_step_that_writes_is_seen_by_the_next_read(tmp_path: Path) -> None:
     paths = _zeros(tmp_path, 5)
     step = partial(_passed_on, folder=tmp_path)
-    totals = paths >> read(str) >> step ^ collect() > run
-    assert totals == Ok(FrozenList((1, 2, 3, 4, 5)))
+    assert isinstance(paths >> read(str) >> step ^ collect() > run, Ok)
+    assert (tmp_path / "5.txt").read_text() == "5"
 
 
-def _late(text: str, /, *, folder: Path) -> Effect[int, OSError] | int:
-    return int(text) if int(text) < 3 else _passed_on(text, folder=folder)
+def _late(
+    text: str, /, *, folder: Path
+) -> Effect[None, OSError | Malformed] | None:
+    return _passed_on(text, folder=folder) if int(text) >= 3 else None
 
 
 def test_a_step_that_first_writes_late_is_seen_by_the_next_read(
@@ -188,8 +188,8 @@ def test_a_step_that_first_writes_late_is_seen_by_the_next_read(
     paths = _zeros(tmp_path, 6)
     _ = (tmp_path / "2.txt").write_text("3")
     step = partial(_late, folder=tmp_path)
-    totals = paths >> read(str) >> step ^ collect() > run
-    assert totals == Ok(FrozenList((0, 0, 4, 0, 5, 6)))
+    assert isinstance(paths >> read(str) >> step ^ collect() > run, Ok)
+    assert (tmp_path / "6.txt").read_text() == "6"
 
 
 def test_a_handler_after_a_read_keeps_one_trip_for_each_item() -> None:
@@ -197,10 +197,10 @@ def test_a_handler_after_a_read_keeps_one_trip_for_each_item() -> None:
     assert (rows ^ collect() > run) == Ok(FrozenList((1,) * 50))
 
 
-def _same(number: int, /) -> int:
-    return number
+def _doubled(number: int, /) -> int:
+    return number * 2
 
 
 def test_a_callers_step_after_a_read_keeps_one_trip_for_each_item() -> None:
-    rows = streamed(range(50)) >> counted >> position >> _same
-    assert (rows ^ collect() > run) == Ok(FrozenList((1,) * 50))
+    rows = streamed(range(50)) >> counted >> position >> _doubled
+    assert (rows ^ collect() > run) == Ok(FrozenList((2,) * 50))

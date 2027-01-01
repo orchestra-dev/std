@@ -430,8 +430,14 @@ class _Mapped[A, T, E]:
         return cast("Result[_Joining[T, E] | T, E]", ended.result())
 
 
+def _stepped(
+    advance: _Advance, /
+) -> TypeGuard[_Stepping[object, object, object]]:
+    return isinstance(advance, _Stepping)
+
+
 def _only_reads(advance: _Advance, /) -> bool:
-    return isinstance(advance, _Stepping) and isinstance(
+    return _stepped(advance) and isinstance(
         advance.step, BuiltinFunctionType | MethodDescriptorType
     )
 
@@ -610,7 +616,7 @@ async def _some[T, E](
     subscription: Subscription[T, E],
 ) -> AsyncGenerator[AsyncIterator[Result[T, E]]]:
     granted = shared.get()
-    sharing = None if granted is None else replace(granted, every=False)
+    sharing = replace(granted, every=False) if granted is not None else None
     async with _subscription.wanting(subscription, sharing=sharing) as items:
         yield items
 
