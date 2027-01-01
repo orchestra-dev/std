@@ -127,12 +127,12 @@ def test_callers() -> None:
     check_consumer_types(settled(Ok("1")), streamed(("1",)))
     values = streamed((3, -1, 2))
     assert run(values >> doubled ^ maximum()) == Ok(6)
-    assert run(values >> doubled ^ collect()) == Ok(FrozenList((6, -2, 4)))
+    assert run(values >> doubled ^ collect()) == Ok(FrozenList(6, -2, 4))
     assert run(settled(Ok(3)) >> doubled ^ maximum()) == Ok(6)
-    assert run(settled(Ok(3)) ^ collect()) == Ok(FrozenList((3,)))
+    assert run(settled(Ok(3)) ^ collect()) == Ok(FrozenList(3))
     empty: Stream[int] = streamed(())
     assert run(empty ^ maximum()) == Err(Empty())
-    assert run(empty ^ collect()) == Ok(FrozenList(()))
+    assert run(empty ^ collect()) == Ok(FrozenList())
     assert run(values ^ find_where(positive)).merged().value in range(2, 4)
     assert run(streamed((-1,)) ^ find_where(positive)) == Err(NoMatch())
     problem = OSError("offline")
@@ -292,7 +292,7 @@ def test_custom_consumer_forwards_typed_failure() -> None:
 
 
 def sorted_values(values: Iterable[int]) -> FrozenList[int]:
-    return FrozenList(sorted(values))
+    return FrozenList.of(sorted(values))
 
 
 @given(
@@ -306,13 +306,13 @@ def test_union_can_manifest_an_explicit_order(
         streamed(tuple(left)) + streamed(tuple(right)) >> doubled ^ collect()
     ) >> sorted_values
     assert run(selected) == Ok(
-        FrozenList(sorted(map(doubled, (*left, *right))))
+        FrozenList.of(sorted(map(doubled, (*left, *right))))
     )
 
 
 def test_effect_manifests_one_value() -> None:
     assert run((settled(Ok(4)) ^ collect()) >> sorted_values) == Ok(
-        FrozenList((4,))
+        FrozenList(4)
     )
 
 
@@ -361,11 +361,11 @@ def keyed(value: int) -> tuple[int, int]:
 def test_pairs_reduce_to_a_relation_at_once_or_when_run(
     values: Sequence[int],
 ) -> None:
-    pairs = FrozenList(keyed(value) for value in values)
-    expected = Relation(pairs)
+    pairs = FrozenList.of(keyed(value) for value in values)
+    expected = Relation.of(pairs)
     assert (
         pairs ^ related(),
-        FrozenOrderedSet(pairs) ^ related(),
+        FrozenOrderedSet.of(pairs) ^ related(),
         iter(pairs) ^ related(),
         run(streamed(values) >> keyed ^ related()),
     ) == (expected, expected, expected, Ok(expected))

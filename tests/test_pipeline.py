@@ -137,13 +137,13 @@ def test_each_stream_item_appends_one_payload(tmp_path: Path) -> None:
     log = streamed((b"one", b"two")) >> append >> target
     _ = assert_type(log, Stream[None, OSError])
     assert not target.exists()
-    assert (log ^ collect() > run) == Ok(FrozenList((None, None)))
+    assert (log ^ collect() > run) == Ok(FrozenList(None, None))
     assert target.read_bytes() == b"onetwo"
     more = (b"three", b"four") >> append >> target
     _ = assert_type(more, Stream[None, OSError])
-    assert (more ^ collect() > run) == Ok(FrozenList((None, None)))
-    assert (FrozenList((b"five",)) >> append >> target ^ collect() > run) == Ok(
-        FrozenList((None,))
+    assert (more ^ collect() > run) == Ok(FrozenList(None, None))
+    assert (FrozenList(b"five") >> append >> target ^ collect() > run) == Ok(
+        FrozenList(None)
     )
     assert target.read_bytes() == b"onetwothreefourfive"
 
@@ -162,10 +162,10 @@ def test_a_named_writer_streams_tuple_rows_in_either_binding_order(
     rows = (("one", 1), ("two", 2))
     first = rows >> report >> target
     _ = assert_type(first, Stream[None, OSError])
-    assert (first ^ collect() > run) == Ok(FrozenList((None, None)))
-    second = FrozenList(rows) >> (report >> target)
+    assert (first ^ collect() > run) == Ok(FrozenList(None, None))
+    second = FrozenList.of(rows) >> (report >> target)
     _ = assert_type(second, Stream[None, OSError])
-    assert (second ^ collect() > run) == Ok(FrozenList((None, None)))
+    assert (second ^ collect() > run) == Ok(FrozenList(None, None))
     assert target.read_bytes() == b"one=1\ntwo=2\none=1\ntwo=2\n"
 
 
@@ -178,7 +178,7 @@ def test_a_named_writer_takes_a_range_as_a_stream(tmp_path: Path) -> None:
     digits = step(encoded_digit) >> write(bytes, mode="append")
     log = range(3) >> digits >> target
     _ = assert_type(log, Stream[None, OSError])
-    assert (log ^ collect() > run) == Ok(FrozenList((None, None, None)))
+    assert (log ^ collect() > run) == Ok(FrozenList(None, None, None))
     assert target.read_bytes() == b"012"
 
 
@@ -313,7 +313,7 @@ def summarize(report: Report) -> str:
 
 
 def test_a_collection_record_enters_the_pipeline_as_one_value() -> None:
-    report = Report(name="checks", rows=FrozenList(("4", "7")))
+    report = Report(name="checks", rows=FrozenList("4", "7"))
     summary = report >> summarize
     source = report >> pipe
     _ = assert_type(summary, Effect[str])
@@ -324,7 +324,7 @@ def test_a_collection_record_enters_the_pipeline_as_one_value() -> None:
     assert (
         (items ^ collect() > run)
         == (report.rows >> parse_step ^ collect() > run)
-        == Ok(FrozenList((4, 7)))
+        == Ok(FrozenList(4, 7))
     )
 
 
@@ -352,7 +352,7 @@ def test_a_step_can_create_a_fresh_iterator_on_every_run() -> None:
     work = "4\n\n7" >> numbers
     invalid = "4\nbad\n7" >> numbers
     for _ in range(2):
-        assert (work > run) == Ok(FrozenList((4, 7)))
+        assert (work > run) == Ok(FrozenList(4, 7))
         failure = invalid > run
         assert isinstance(failure, Err)
         assert isinstance(failure.error, ValueError)
@@ -369,7 +369,7 @@ def test_named_file_pipeline_parses_each_line_and_retains_errors(
     tmp_path: Path,
 ) -> None:
     first, second = tmp_path / "a", tmp_path / "b"
-    paths = FrozenList((first, second))
+    paths = FrozenList(first, second)
     numbers = file_lines >> parse_step
     inline = paths >> file_lines >> parse
     grouped = paths >> numbers
@@ -380,7 +380,7 @@ def test_named_file_pipeline_parses_each_line_and_retains_errors(
     _ = first.write_text("4\n7\n")
     _ = second.write_text("2\n")
     for work in (inline, grouped, wrapped):
-        assert (work ^ collect() > run) == Ok(FrozenList((4, 7, 2)))
+        assert (work ^ collect() > run) == Ok(FrozenList(4, 7, 2))
     _ = second.write_text("bad\n")
     invalid = grouped ^ collect() > run
     assert isinstance(invalid, Err)
@@ -413,7 +413,7 @@ def test_grouped_file_writer_binds_each_line_in_either_order(
         assert not output.exists()
         assert run(
             work ^ collect(), environment={"FIRST": "a", "SECOND": "b"}
-        ) == Ok(FrozenList((None, None)))
+        ) == Ok(FrozenList(None, None))
         assert output.read_text() == "ab"
         output.unlink()
 
@@ -521,7 +521,7 @@ def test_type_checker_rejects_invalid_pipelines(tmp_path: Path) -> None:
 
 
 def test_frozen_collection_starts() -> None:
-    rows = FrozenList(("4", "7"))
+    rows = FrozenList("4", "7")
     parsed = rows >> parse
     _ = assert_type(parsed, Stream[int, ValueError])
     assert (
@@ -532,35 +532,35 @@ def test_frozen_collection_starts() -> None:
     assert (rows >> parse_step ^ maximum() > run) == Ok(7)
     empty = FrozenList[str]()
     assert (empty >> parse ^ maximum() > run) == Err(Empty())
-    failed = FrozenList(("bad",)) >> parse ^ collect() > run
+    failed = FrozenList("bad") >> parse ^ collect() > run
     assert isinstance(failed, Err)
     assert isinstance(failed.error, ValueError)
 
 
 def test_ordered_set_mapping_and_views_start_from_their_items() -> None:
-    labels = FrozenOrderedSet(("abc", "d"))
-    assert (labels >> len ^ collect() > run) == Ok(FrozenList((3, 1)))
+    labels = FrozenOrderedSet("abc", "d")
+    assert (labels >> len ^ collect() > run) == Ok(FrozenList(3, 1))
     counts = FrozenOrderedDict.of({"abc": -8, "d": -4})
-    assert (counts >> len ^ collect() > run) == Ok(FrozenList((3, 1)))
-    assert (counts.keys() >> len ^ collect() > run) == Ok(FrozenList((3, 1)))
-    assert (counts.values() >> abs ^ collect() > run) == Ok(FrozenList((8, 4)))
-    assert (counts.items() >> len ^ collect() > run) == Ok(FrozenList((2, 2)))
+    assert (counts >> len ^ collect() > run) == Ok(FrozenList(3, 1))
+    assert (counts.keys() >> len ^ collect() > run) == Ok(FrozenList(3, 1))
+    assert (counts.values() >> abs ^ collect() > run) == Ok(FrozenList(8, 4))
+    assert (counts.items() >> len ^ collect() > run) == Ok(FrozenList(2, 2))
 
 
 def test_collection_effect_steps_run_lazily(tmp_path: Path) -> None:
     path = tmp_path / "input"
-    plan = FrozenList((path,)) >> read(bytes) ^ collect()
+    plan = FrozenList(path) >> read(bytes) ^ collect()
     _ = assert_type(plan, Effect[FrozenList[bytes], OSError])
     _ = path.write_bytes(b"ready")
-    assert (plan > run) == Ok(FrozenList((b"ready",)))
+    assert (plan > run) == Ok(FrozenList(b"ready"))
 
 
 def test_collection_step_keeps_required_services() -> None:
-    keys = FrozenList(("DATA_PATH",))
+    keys = FrozenList("DATA_PATH")
     config = keys >> variable ^ collect()
     _ = assert_type(config, Effect[FrozenList[str], Unset, Environment])
     assert run(config, environment={"DATA_PATH": "root"}) == Ok(
-        FrozenList(("root",))
+        FrozenList("root")
     )
 
 

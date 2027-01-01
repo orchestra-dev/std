@@ -141,8 +141,8 @@ class Related:
         /,
     ) -> Effect[Relation[K, V], E, R] | Relation[K, V]:
         if isinstance(source, Stream | Effect):
-            return (streamed(source) ^ collect()) >> Relation[K, V]
-        return Relation(source)
+            return (streamed(source) ^ collect()) >> Relation[K, V].of
+        return Relation.of(source)
 
 
 def related() -> Related:
@@ -213,8 +213,8 @@ class Grouped[T, K]:
         groups = dict[K, list[S]]()
         for item in items:
             groups.setdefault(self.by(item), []).append(item)
-        return FrozenOrderedDict(
-            (key, FrozenList(members)) for key, members in groups.items()
+        return FrozenOrderedDict.of_pairs(
+            (key, FrozenList.of(members)) for key, members in groups.items()
         )
 
 
@@ -295,7 +295,7 @@ class Duplicated:
         return (streamed(source) ^ collect()) >> self._of
 
     def _of[T](self, items: Iterable[T], /) -> FrozenList[T]:
-        return FrozenList(islice(_repeats(items), self.at_most))
+        return FrozenList.of(islice(_repeats(items), self.at_most))
 
 
 def duplicated(*, at_most: int | None = None) -> Duplicated:

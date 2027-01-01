@@ -191,7 +191,7 @@ def test_a_stream_returns_each_published_config_in_order(
     batch = (first, second) >> checked_export >> target
     _ = assert_type(batch, Stream[Config, Failure])
     assert (batch ^ collect() > run) == Ok(
-        FrozenList((Config(name="one"), Config(name="two")))
+        FrozenList(Config(name="one"), Config(name="two"))
     )
     assert (target >> read(Json(Config)) > run) == Ok(Config(name="two"))
 
@@ -201,11 +201,11 @@ def test_one_document_and_a_stream_of_documents(tmp_path: Path) -> None:
     document = Json(FrozenList[Config])
     checked = published[write(document, mode="replace")](read(document))
     publish = checked >> target
-    rows = FrozenList((Config(name="sol"), Config(name="måne")))
+    rows = FrozenList(Config(name="sol"), Config(name="måne"))
     one = Ok(rows) >> publish
     _ = assert_type(one, Effect[FrozenList[Config], OSError | Malformed])
     assert (one > run) == (Ok(rows) >> checked >> target > run) == Ok(rows)
-    documents = FrozenList((rows, FrozenList[Config]()))
+    documents = FrozenList(rows, FrozenList[Config]())
     many = documents >> checked >> target
     _ = assert_type(many, Stream[FrozenList[Config], OSError | Malformed])
     assert (many ^ collect() > run) == Ok(documents)
@@ -326,7 +326,7 @@ def test_varied_export_draws_only_for_retries_before_publication(
     sample = read_backoff ^ collect()
     _ = assert_type(sample, Effect[FrozenList[float], Never, Random])
     assert run(sample, clock=clock, random=scripted(0.0, 1.0)) == Ok(
-        FrozenList((0.0016, 0.004))
+        FrozenList(0.0016, 0.004)
     )
     assert clock.now() == start
     draws = scripted(0.0, 1.0)
@@ -372,9 +372,9 @@ def test_body_resource_released_before_next_step(tmp_path: Path) -> None:
 def test_one_scope_per_append(tmp_path: Path) -> None:
     target = tmp_path / "log"
     sizes = published[write(str, mode="append")](file_size)
-    rows = FrozenList(("å", "b", "cd")) >> sizes >> target
+    rows = FrozenList("å", "b", "cd") >> sizes >> target
     _ = assert_type(rows, Stream[int, OSError | Malformed])
-    assert (rows ^ collect() > run) == Ok(FrozenList((2, 3, 5)))
+    assert (rows ^ collect() > run) == Ok(FrozenList(2, 3, 5))
     assert (target >> read(str) > run) == Ok("åbcd")
 
 
@@ -384,7 +384,7 @@ def test_each_accepts_a_checked_pipeline(tmp_path: Path) -> None:
     sized = Ok((b"one", b"two")) >> each(publish)
     _ = assert_type(sized, Effect[FrozenList[int], OSError])
     assert not target.exists()
-    assert (sized > run) == Ok(FrozenList((3, 6)))
+    assert (sized > run) == Ok(FrozenList(3, 6))
     assert target.read_bytes() == b"onetwo"
 
 
@@ -489,12 +489,12 @@ def test_grouped_codecs_keep_failures_and_document_boundaries() -> None:
     failure = invalid >> rendered > run
     assert isinstance(failure, Err)
     assert (invalid >> as_toml >> normalized > run) == failure
-    documents = FrozenList(('{"name":"sol"}', '{"name":"måne"}'))
+    documents = FrozenList('{"name":"sol"}', '{"name":"måne"}')
     batch = documents >> rendered
     _ = assert_type(batch, Stream[str, Malformed])
     converted = Ok(documents) >> each(rendered)
     _ = assert_type(converted, Effect[FrozenList[str], Malformed])
-    expected = Ok(FrozenList(('name = "sol"', 'name = "måne"')))
+    expected = Ok(FrozenList('name = "sol"', 'name = "måne"'))
     assert (batch ^ collect() > run) == (converted > run) == expected
     assert (documents >> as_toml >> normalized ^ collect() > run) == expected
 
@@ -508,17 +508,17 @@ def test_each_converts_one_batch_before_replacing_a_document(
     tmp_path: Path,
 ) -> None:
     target = tmp_path / "configs.json"
-    documents = FrozenList(('name = "måne"', 'name = "sol"'))
+    documents = FrozenList('name = "måne"', 'name = "sol"')
     publish = export_configs >> target
     plan = Ok(documents) >> publish
     _ = assert_type(plan, Effect[None, OSError | Malformed])
     assert not target.exists()
     assert (plan > run) == Ok(None)
     current = target >> read(Json(FrozenList[Config]))
-    expected = Ok(FrozenList((Config(name="måne"), Config(name="sol"))))
+    expected = Ok(FrozenList(Config(name="måne"), Config(name="sol")))
     assert (current > run) == expected
     before = target.read_bytes()
-    invalid = FrozenList(('name = "first"', "name = 7"))
+    invalid = FrozenList('name = "first"', "name = 7")
     failure = Ok(invalid) >> export_configs >> target > run
     assert isinstance(failure, Err)
     assert isinstance(failure.error, Malformed)

@@ -66,7 +66,7 @@ def test_slots_come_back_after_failure_and_cancellation(tmp_path: Path) -> None:
 def test_with_every_slot_held_the_program_still_completes(
     tmp_path: Path,
 ) -> None:
-    squares = FrozenList((0, 1, 4, 9))
+    squares = FrozenList(0, 1, 4, 9)
     expected = Ok(AllHeld(held=16, left=0, squares=squares))
     assert reported("all-held", temporary=tmp_path) == repr(expected)
 

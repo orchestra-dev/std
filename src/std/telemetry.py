@@ -65,7 +65,7 @@ def _value(value: Attribute) -> JsonValue:
 
 
 def _attributes(attributes: Mapping[str, Attribute]) -> JsonValue:
-    return FrozenList(
+    return FrozenList.of(
         {"key": key, "value": _value(value)}
         for key, value in attributes.items()
     )
@@ -209,7 +209,7 @@ async def _fanned(
 
 
 def exported_to(*ports: TracerPort) -> TracerPort:
-    return partial(_fanned, ports=FrozenList(ports))
+    return partial(_fanned, ports=FrozenList.of(ports))
 
 
 @final
@@ -288,7 +288,7 @@ def _metric(
         )
     if not all(map(_valid, readings)):
         return Err(Malformed(message=f"Invalid numeric value for {first.name}"))
-    points = FrozenList(_point(reading, at=at) for reading in readings)
+    points = FrozenList.of(_point(reading, at=at) for reading in readings)
     if first.kind == "gauge":
         return Ok({"name": first.name, "gauge": {"dataPoints": points}})
     return Ok({

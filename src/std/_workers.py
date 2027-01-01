@@ -122,18 +122,16 @@ def _native_fields(raised: object) -> FrozenOrderedDict[str, object] | None:
             filename=(str() | bytes() | None) as name,
             filename2=(str() | bytes() | None) as other,
         ):
-            return FrozenOrderedDict((
+            return FrozenOrderedDict(
                 ("errno", number),
                 ("strerror", detail),
                 ("filename", name),
                 ("filename2", other),
-            ))
+            )
         case ModuleNotFoundError(msg=message, name=name, path=path):
-            return FrozenOrderedDict((
-                ("msg", message),
-                ("name", name),
-                ("path", path),
-            ))
+            return FrozenOrderedDict(
+                ("msg", message), ("name", name), ("path", path)
+            )
         case _:
             return None
 

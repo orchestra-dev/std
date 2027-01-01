@@ -154,7 +154,7 @@ class Provides[R, E = Never, S = Never]:
 
 
 def _singleton[T](value: T) -> FrozenList[T]:
-    return FrozenList((value,))
+    return FrozenList(value)
 
 
 class _Fusing[T, U, F](Protocol):
@@ -979,7 +979,7 @@ def collected[T, E, R = Never](
     return Effect(
         partial(
             _batch.collected,
-            FrozenList(found),
+            FrozenList.of(found),
             at_once=_batch.bounded(at_once),
             spaced=spaced,
         )
@@ -996,7 +996,7 @@ def partitioned[T, E, R = Never](
     return Effect(
         partial(
             _batch.partitioned,
-            FrozenList(found),
+            FrozenList.of(found),
             at_once=_batch.bounded(at_once),
             spaced=spaced,
         )

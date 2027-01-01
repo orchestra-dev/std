@@ -47,7 +47,7 @@ class BrokenError(Exception):
 
 
 def read(spans: Spans) -> FrozenList[Span]:
-    return FrozenList(spans.get_nowait() for _ in range(spans.qsize()))
+    return FrozenList.of(spans.get_nowait() for _ in range(spans.qsize()))
 
 
 def recorded[T, E](
@@ -229,7 +229,7 @@ def test_exporter_failure_preserves_a_stream_result() -> None:
     work = Tracer.provides(failed_export).provide(
         (streamed((4,)) >> halved).traced("numbers") ^ collect()
     )
-    assert run(observing_exports(work, failures)) == Ok(FrozenList((2,)))
+    assert run(observing_exports(work, failures)) == Ok(FrozenList(2))
     span, exception = failures.get_nowait()
     assert isinstance(span, Span)
     assert (span.name, span.ending, exception) == (
@@ -345,10 +345,9 @@ def test_gathered_spans_nest_under_the_enclosing_span() -> None:
     together = collected(halved(number).traced("halve") for number in (2, 4))
     _, spans = recorded(together.traced("all"))
     *children, outer = read(spans)
-    assert FrozenList(child.parent_id for child in children) == FrozenList((
-        outer.span_id,
-        outer.span_id,
-    ))
+    assert FrozenList.of(child.parent_id for child in children) == FrozenList(
+        outer.span_id, outer.span_id
+    )
 
 
 @do

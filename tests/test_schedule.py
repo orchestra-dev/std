@@ -39,58 +39,47 @@ def first(schedule: Schedule, count: int) -> FrozenList[float]:
 
 
 def test_spaced_waits_the_same_seconds_every_time() -> None:
-    assert first(Spaced(seconds=5), 3) == FrozenList((5, 5, 5))
+    assert first(Spaced(seconds=5), 3) == FrozenList(5, 5, 5)
 
 
 def test_linear_backoff_uses_the_retry_number_then_respects_the_cap() -> None:
     backoff = Linear(seconds=0.5) >> cap(seconds=1.75) >> take(5)
-    assert first(backoff, 6) == FrozenList((0.5, 1, 1.5, 1.75, 1.75))
+    assert first(backoff, 6) == FrozenList(0.5, 1, 1.5, 1.75, 1.75)
 
 
 def test_exponential_multiplies_its_delay_by_its_factor() -> None:
     assert (
         first(Exponential(seconds=1), 4),
         first(Exponential(seconds=1, factor=3), 3),
-    ) == (FrozenList((1, 2, 4, 8)), FrozenList((1, 3, 9)))
+    ) == (FrozenList(1, 2, 4, 8), FrozenList(1, 3, 9))
 
 
 def test_times_runs_out_after_its_count_without_waiting() -> None:
-    assert first(Times(count=2), 5) == FrozenList((0, 0))
+    assert first(Times(count=2), 5) == FrozenList(0, 0)
 
 
 def test_both_continue_while_both_do_with_the_longer_delay() -> None:
-    assert first(Exponential(seconds=1) & Times(count=3), 5) == FrozenList((
-        1,
-        2,
-        4,
-    ))
+    assert first(Exponential(seconds=1) & Times(count=3), 5) == FrozenList(
+        1, 2, 4
+    )
 
 
 def test_either_continues_while_either_does_with_the_shorter_delay() -> None:
-    assert first(Spaced(seconds=5) | Times(count=2), 4) == FrozenList((
-        0,
-        0,
-        5,
-        5,
-    ))
+    assert first(Spaced(seconds=5) | Times(count=2), 4) == FrozenList(
+        0, 0, 5, 5
+    )
 
 
 def test_then_follows_the_first_schedule_with_the_other() -> None:
-    assert first(Times(count=2) >> then(Spaced(seconds=3)), 4) == FrozenList((
-        0,
-        0,
-        3,
-        3,
-    ))
+    assert first(Times(count=2) >> then(Spaced(seconds=3)), 4) == FrozenList(
+        0, 0, 3, 3
+    )
 
 
 def test_capped_waits_no_longer_than_its_seconds() -> None:
-    assert first(Exponential(seconds=1) >> cap(seconds=3), 4) == FrozenList((
-        1,
-        2,
-        3,
-        3,
-    ))
+    assert first(Exponential(seconds=1) >> cap(seconds=3), 4) == FrozenList(
+        1, 2, 3, 3
+    )
 
 
 def test_jittered_scales_each_delay_by_eighty_to_a_hundred_twenty_percent() -> (
@@ -110,7 +99,7 @@ def test_grouping_schedule_steps_keeps_the_delays_and_services() -> None:
     limited = base >> bounds
     varied = jitter >> bounds
     _ = assert_type(limited, Schedule[Never])
-    assert first(limited, 4) == FrozenList((1, 1.5, 1.5))
+    assert first(limited, 4) == FrozenList(1, 1.5, 1.5)
     assert not callable(jitter)
     assert not callable(bounds)
     assert not callable(varied)
@@ -122,7 +111,7 @@ def test_grouping_schedule_steps_keeps_the_delays_and_services() -> None:
     _ = assert_type(right, Schedule[Random])
     assert inline == left == right
     assert run(right ^ collect(), random=FixedRandom(drawn=0)) == Ok(
-        FrozenList((0.8, 1.5, 1.5))
+        FrozenList(0.8, 1.5, 1.5)
     )
 
 
@@ -148,7 +137,7 @@ def test_nested_jitter_draws_in_operand_order_before_outer_steps() -> None:
     bounded = (left & right) >> cap(seconds=21) >> jitter >> take(1)
     sample = bounded ^ collect()
     draws = scripted(0.0, 1.0, 0.5)
-    assert run(sample, random=draws) == Ok(FrozenList((21.0,)))
+    assert run(sample, random=draws) == Ok(FrozenList(21.0))
     assert draws.samples.empty()
 
 
@@ -161,7 +150,7 @@ def test_only_the_delays_requested_by_the_consumer_draw() -> None:
     start = clock.now()
     assert run(sample, clock=clock, random=draws) == Ok(2.0)
     assert run(varied >> take(1) ^ collect(), clock=clock, random=draws) == Ok(
-        FrozenList((1.0,))
+        FrozenList(1.0)
     )
     assert draws.samples.empty()
     assert clock.now() == start
@@ -199,7 +188,7 @@ def test_the_jitter_requirement_survives_either_operand_order() -> None:
     samples = joined ^ collect()
     _ = assert_type(samples, Effect[FrozenList[float], Never, Random])
     assert run(samples, random=FixedRandom(drawn=0.5)) == Ok(
-        FrozenList((0.0, 10.0, 9.0, 10.0, 12.0))
+        FrozenList(0.0, 10.0, 9.0, 10.0, 12.0)
     )
 
 

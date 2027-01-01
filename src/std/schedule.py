@@ -233,25 +233,25 @@ def take(count: int, /) -> _Transform[Never]:
     def bounded[R = Never](schedule: Schedule[R], /) -> Both[R]:
         return Both[R](left=Times(count=count), right=schedule)
 
-    return _Transform[Never](changes=FrozenList((bounded,)))
+    return _Transform[Never](changes=FrozenList(bounded))
 
 
 def cap(*, seconds: float) -> _Transform[Never]:
     def capped[R = Never](schedule: Schedule[R], /) -> Capped[R]:
         return Capped(schedule=schedule, seconds=seconds)
 
-    return _Transform[Never](changes=FrozenList((capped,)))
+    return _Transform[Never](changes=FrozenList(capped))
 
 
 def _varied[R](schedule: Schedule[R], /) -> Jittered[R]:
     return Jittered(schedule=schedule)
 
 
-jitter: Final = _Transform[Random](changes=FrozenList((_varied,)))
+jitter: Final = _Transform[Random](changes=FrozenList(_varied))
 
 
 def then[R = Never](following: Schedule[R], /) -> _Transform[R]:
     def combined[S = Never](schedule: Schedule[S], /) -> Then[S | R]:
         return Then[S | R](first=schedule, then=following)
 
-    return _Transform[R](changes=FrozenList((combined,)))
+    return _Transform[R](changes=FrozenList(combined))

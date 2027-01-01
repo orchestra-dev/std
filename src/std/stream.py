@@ -1200,7 +1200,7 @@ async def _up_to[T, E](
 def _grouped[T, E](
     chunk: Sequence[Result[T, E]],
 ) -> Iterator[Result[FrozenList[T], E]]:
-    if values := FrozenList(
+    if values := FrozenList.of(
         item.value for item in chunk if isinstance(item, Ok)
     ):
         yield Ok(values)

@@ -21,7 +21,7 @@ def test_detached_distinguishes_a_missing_worker_from_a_bad_log(
     tmp_path: Path,
 ) -> None:
     log = tmp_path / "log"
-    args = FrozenList((str(tmp_path / "missing"),))
+    args = FrozenList(str(tmp_path / "missing"))
     launch = detached(args, log=log)
     assert not log.exists()
     result = launch > run

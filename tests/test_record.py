@@ -167,11 +167,11 @@ class CountedError(Exception):
     count: int = field(init=False, default=0)
 
 
-ERRORS: Final = FrozenList((
+ERRORS: Final = FrozenList(
     RefusedError(reason="closed"),
     LimitedError(reason="slow down"),
     CountedError(reason="counted"),
-))
+)
 
 
 @pytest.fixture(scope="module")
@@ -197,14 +197,14 @@ def test_a_generic_error_crosses_to_a_worker_process_unchanged(
 
 
 def test_a_record_takes_its_fields_by_keyword_only() -> None:
-    assert FrozenList(
+    assert FrozenList.of(
         parameter.kind for parameter in signature(Point).parameters.values()
-    ) == FrozenList((Parameter.KEYWORD_ONLY, Parameter.KEYWORD_ONLY))
+    ) == FrozenList(Parameter.KEYWORD_ONLY, Parameter.KEYWORD_ONLY)
 
 
 def test_equal_records_hash_alike() -> None:
-    found = FrozenOrderedSet((Point(across=1, down=2), Point(across=1, down=2)))
-    assert FrozenList(found) == FrozenList((Point(across=1, down=2),))
+    found = FrozenOrderedSet(Point(across=1, down=2), Point(across=1, down=2))
+    assert FrozenList.of(found) == FrozenList(Point(across=1, down=2))
 
 
 def test_a_record_hashes_its_fields_once() -> None:
@@ -218,14 +218,14 @@ def test_a_record_that_declares_its_hash_computes_it_once() -> None:
 
 
 def is_closed(refused: Refused) -> bool:
-    return refused in FrozenOrderedSet((Refused(message="closed", status=1),))
+    return refused in FrozenOrderedSet(Refused(message="closed", status=1))
 
 
 def test_a_hashed_record_is_found_by_its_fields_in_a_worker_process(
     worker: ProcessPoolExecutor,
 ) -> None:
     sent = Refused(message="closed", status=1)
-    assert sent in FrozenOrderedSet((sent,))
+    assert sent in FrozenOrderedSet(sent)
     assert worker.submit(is_closed, sent).result()
 
 
@@ -273,9 +273,9 @@ def test_a_mutable_default_fails_where_the_record_is_declared() -> None:
 
 def test_a_record_lists_its_fields_before_it_is_first_built() -> None:
     assert is_record(Unbuilt)
-    assert FrozenList(item.name for item in fields(Unbuilt)) == FrozenList((
-        "size",
-    ))
+    assert FrozenList.of(item.name for item in fields(Unbuilt)) == FrozenList(
+        "size"
+    )
 
 
 def test_a_record_method_reaches_its_base_through_super() -> None:
@@ -284,36 +284,34 @@ def test_a_record_method_reaches_its_base_through_super() -> None:
 
 def test_a_record_that_extends_a_record_keeps_the_base_fields_first() -> None:
     ranking = Ranking(name="a", rank=2)
-    assert FrozenList(item.name for item in fields(ranking)) == FrozenList((
-        "name",
-        "tags",
-        "rank",
-    ))
+    assert FrozenList.of(item.name for item in fields(ranking)) == FrozenList(
+        "name", "tags", "rank"
+    )
     assert replace(ranking, name="b") == Ranking(name="b", rank=2)
     assert hash(ranking) == hash(Ranking(name="a", rank=2))
     assert not hasattr(ranking, "__dict__")
 
 
 def test_a_copied_record_equals_the_original() -> None:
-    ranking = Ranking(name="a", tags=FrozenList(("x",)), rank=2)
+    ranking = Ranking(name="a", tags=FrozenList("x"), rank=2)
     assert hash(ranking) == hash(ranking)
     assert (copy(ranking), deepcopy(ranking)) == (ranking, ranking)
 
 
 def test_a_class_variable_is_not_a_field() -> None:
     assert (Limited(size=1), Limited.LIMIT) == (Limited(size=1), 3)
-    assert FrozenList(item.name for item in fields(Limited)) == FrozenList((
-        "size",
-    ))
+    assert FrozenList.of(item.name for item in fields(Limited)) == FrozenList(
+        "size"
+    )
 
 
 def test_a_stateful_class_takes_its_fields_by_keyword_and_keeps_no_dictionary() -> (
     None
 ):
     inbox = Inbox(owner="a", pending=Queue[int]())
-    assert FrozenList(
+    assert FrozenList.of(
         parameter.kind for parameter in signature(Inbox).parameters.values()
-    ) == FrozenList((Parameter.KEYWORD_ONLY, Parameter.KEYWORD_ONLY))
+    ) == FrozenList(Parameter.KEYWORD_ONLY, Parameter.KEYWORD_ONLY)
     assert not hasattr(inbox, "__dict__")
 
 
@@ -325,10 +323,10 @@ def test_stateful_instances_over_the_same_queue_are_not_equal() -> None:
 
 
 def test_an_error_takes_its_fields_by_keyword_only() -> None:
-    assert FrozenList(
+    assert FrozenList.of(
         parameter.kind
         for parameter in signature(RefusedError).parameters.values()
-    ) == FrozenList((Parameter.KEYWORD_ONLY,))
+    ) == FrozenList(Parameter.KEYWORD_ONLY)
 
 
 def test_an_error_raises_with_its_fields() -> None:

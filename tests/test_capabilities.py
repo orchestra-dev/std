@@ -181,20 +181,15 @@ def test_derived_resource_releases_before_the_next_step() -> None:
     _ = assert_type(work, Effect[int, ValueError | str])
     assert events.empty()
     assert (work > run) == Ok(495)
-    assert FrozenList(events.get_nowait() for _ in range(4)) == FrozenList((
-        "acquire",
-        "body",
-        "release",
-        "next",
-    ))
+    assert FrozenList.of(events.get_nowait() for _ in range(4)) == FrozenList(
+        "acquire", "body", "release", "next"
+    )
     assert events.empty()
 
     assert (0 >> bound >> after > run) == Err("quantity must be positive")
-    assert FrozenList(events.get_nowait() for _ in range(3)) == FrozenList((
-        "acquire",
-        "body",
-        "release",
-    ))
+    assert FrozenList.of(events.get_nowait() for _ in range(3)) == FrozenList(
+        "acquire", "body", "release"
+    )
     assert events.empty()
 
 
@@ -309,7 +304,7 @@ def test_managed_provider_wraps_a_stream_subscription() -> None:
     found: Stream[Price] = managed(5)(source)
     assert opened.empty()
     assert (found.taken(2) ^ collect() > run) == Ok(
-        FrozenList((Price(cents=95), Price(cents=195)))
+        FrozenList(Price(cents=95), Price(cents=195))
     )
     assert opened.get_nowait() == released.get_nowait() == Discount(cents=5)
     assert opened.empty()
@@ -322,13 +317,13 @@ def test_grouped_steps_leave_a_nested_stream_binding_in_its_body() -> None:
             streamed((quantity, quantity + 1)) >> price_items
         )
 
-    quantities = FrozenList((1, 2))
+    quantities = FrozenList(1, 2)
     inline = quantities >> quoted >> apply_discounts
     grouped = quantities >> (quoted >> apply_discounts)
     _ = assert_type(inline, Stream[int, Never, Discounts])
     _ = assert_type(grouped, Stream[int, Never, Discounts])
     outer = discounts[Discount(cents=20)]
-    expected = Ok(FrozenList((75, 175, 175, 275)))
+    expected = Ok(FrozenList(75, 175, 175, 275))
     for prices in (inline, grouped):
         assert (outer(prices) ^ collect() > run) == expected
 

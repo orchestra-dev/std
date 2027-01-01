@@ -65,4 +65,4 @@ def test_a_failure_in_a_shared_trip_skips_the_steps_after_it() -> None:
 
 def test_each_stream_item_shares_one_trip_for_its_blocking_steps() -> None:
     rows = ("a", "b") >> marking >> with_mark
-    assert (rows ^ collect() > run) == Ok(FrozenList(("a:marked", "b:marked")))
+    assert (rows ^ collect() > run) == Ok(FrozenList("a:marked", "b:marked"))

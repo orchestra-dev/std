@@ -135,7 +135,7 @@ def test_retrying_the_second_lock_keeps_the_first_increment_once(
     _ = assert_type(updates, Effect[FrozenList[int], Held | OSError])
     assert run(owner & updates, clock=clock, core_limit=1) == Ok((
         None,
-        FrozenList((2, 2)),
+        FrozenList(2, 2),
     ))
     assert clock.now() - start == timedelta(milliseconds=13)
     assert first.read_bytes() == second.read_bytes() == b"2"
@@ -844,7 +844,7 @@ def test_a_failed_conversion_preserves_the_destination_and_names_it(
     _ = assert_type(
         save, PipelineWriter[FrozenList[int], Path, OSError | Malformed]
     )
-    assert (Ok(FrozenList((1,))) >> save >> target > run) == Err(
+    assert (Ok(FrozenList(1)) >> save >> target > run) == Err(
         Malformed(message=f"{target}: Invalid TOML value in FrozenList")
     )
     assert target.read_bytes() == b"previous"
@@ -857,7 +857,7 @@ def test_text_steps_compose_with_a_stream_of_paths(tmp_path: Path) -> None:
     append = read(str) >> write(str, mode="append")
     writes = (source, source) >> append >> target
     _ = assert_type(writes, Stream[None, OSError | Malformed])
-    assert (writes ^ collect() > run) == Ok(FrozenList((None, None)))
+    assert (writes ^ collect() > run) == Ok(FrozenList(None, None))
     assert target.read_text() == "å\nå\n"
 
 
@@ -968,7 +968,7 @@ def test_file_sizes_deliver_each_size_and_report_a_missing_path(
     _ = short.write_bytes(b"x")
     sizes = (long, short) >> file_size
     _ = assert_type(sizes, Stream[int, OSError])
-    assert (sizes ^ collect() > run) == Ok(FrozenList((4, 1)))
+    assert (sizes ^ collect() > run) == Ok(FrozenList(4, 1))
     missing = tmp_path / "missing"
     result = streamed((short, missing)) >> file_size ^ collect() > run
     assert isinstance(result, Err)

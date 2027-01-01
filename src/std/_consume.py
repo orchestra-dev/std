@@ -26,7 +26,7 @@ async def materialized[T, E](
         if isinstance(item, Err):
             return Err(item.error)
         values.append(item.value)
-    return Ok(FrozenList(values))
+    return Ok(FrozenList.of(values))
 
 
 @final

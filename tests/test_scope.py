@@ -71,14 +71,14 @@ class Answer:
 
 
 def slots_of(cases: Sequence[Acquisition]) -> FrozenList[Slot]:
-    return FrozenList(
+    return FrozenList.of(
         Slot(index=index, case=case, opened=Event())
         for index, case in enumerate(cases)
     )
 
 
 def drained(journal: Queue[int]) -> FrozenList[int]:
-    return FrozenList(journal.get_nowait() for _ in range(journal.qsize()))
+    return FrozenList.of(journal.get_nowait() for _ in range(journal.qsize()))
 
 
 @effect
@@ -206,7 +206,7 @@ def test_a_scope_releases_every_acquisition_once_in_reverse_completion(
     history = History(owned=Queue(), released=Queue())
     closed = run(histories(history, slots, order=order)).value
     owned = drained(history.owned)
-    failing = FrozenOrderedSet(
+    failing = FrozenOrderedSet.of(
         slot.index for slot in slots if slot.case.release_fails
     )
     failures = tuple(
@@ -223,7 +223,7 @@ def test_a_scope_releases_every_acquisition_once_in_reverse_completion(
     permitted = {slot.index for slot in slots if not slot.case.fails}
     assert required <= set(owned) <= permitted
     assert len(owned) == len(set(owned))
-    assert drained(history.released) == FrozenList(reversed(owned))
+    assert drained(history.released) == FrozenList.of(reversed(owned))
 
 
 def test_a_cancelled_acquisition_ends_with_its_caller() -> None:
