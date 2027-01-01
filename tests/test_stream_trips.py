@@ -2,12 +2,14 @@ from contextvars import ContextVar
 from functools import partial
 from operator import eq
 from pathlib import Path
+from types import NoneType
 from typing import Final, final
 
 from std._trips import observing
 from std.collections import FrozenList
-from std.consumers import NoMatch, collect, drain, find_where
-from std.files import optional, read, unlinked
+from std.consumers import NoMatch, collect, find_where, fold
+from std.effect import Effect
+from std.files import optional, read, unlinked, write
 from std.record import error
 from std.result import Err, Ok
 from std.runtime import run
@@ -61,7 +63,7 @@ def _log(folder: Path) -> FrozenList[str]:
 
 
 def test_collected_items_share_worker_trips_in_input_order() -> None:
-    found = streamed(range(200)) >> counted >> position ^ collect() > run
+    found = streamed(range(200)) >> counted >> position >> abs ^ collect() > run
     assert isinstance(found, Ok)
     assert min(found.value) == 1
     assert max(found.value) > 1
@@ -125,13 +127,12 @@ def test_an_optional_read_travels_with_the_steps_around_it(
 def test_an_unexpected_error_arrives_after_the_items_before_it() -> None:
     seen = list[int]()
 
-    def noted(number: int) -> int:
+    def noted(_held: None, number: int) -> None:
         seen.append(number)
-        return number
 
-    rows = streamed(range(5)) >> breaking >> noted
+    rows = streamed(range(5)) >> breaking ^ fold(NoneType, step=noted)
     try:
-        _ = rows ^ drain() > run
+        _ = rows > run
     except _BrokenError:
         assert seen == [0, 1]
     else:
@@ -151,3 +152,55 @@ def test_an_empty_collection_makes_no_trip() -> None:
         FrozenList[Path]() >> read(str) ^ find_where(partial(eq, "x")) > run
     )
     assert nothing == Err(NoMatch())
+
+
+def _passed_on(text: str, /, *, folder: Path) -> Effect[int, OSError]:
+    total = int(text) + 1
+    written = str(total) >> write(str) >> folder / f"{total}.txt"
+    return written >> partial(_given, total)
+
+
+def _given(total: int, _written: None, /) -> int:
+    return total
+
+
+def _zeros(folder: Path, count: int) -> FrozenList[Path]:
+    paths = FrozenList(folder / f"{number}.txt" for number in range(count))
+    for path in paths:
+        _ = path.write_text("0")
+    return paths
+
+
+def test_a_step_that_writes_is_seen_by_the_next_read(tmp_path: Path) -> None:
+    paths = _zeros(tmp_path, 5)
+    step = partial(_passed_on, folder=tmp_path)
+    totals = paths >> read(str) >> step ^ collect() > run
+    assert totals == Ok(FrozenList((1, 2, 3, 4, 5)))
+
+
+def _late(text: str, /, *, folder: Path) -> Effect[int, OSError] | int:
+    return int(text) if int(text) < 3 else _passed_on(text, folder=folder)
+
+
+def test_a_step_that_first_writes_late_is_seen_by_the_next_read(
+    tmp_path: Path,
+) -> None:
+    paths = _zeros(tmp_path, 6)
+    _ = (tmp_path / "2.txt").write_text("3")
+    step = partial(_late, folder=tmp_path)
+    totals = paths >> read(str) >> step ^ collect() > run
+    assert totals == Ok(FrozenList((0, 0, 4, 0, 5, 6)))
+
+
+def test_a_handler_after_a_read_keeps_one_trip_for_each_item() -> None:
+    rows = (streamed(range(50)) >> counted >> position).on_success(Ok)
+    assert (rows ^ collect() > run) == Ok(FrozenList((1,) * 50))
+
+
+def _same(number: int, /) -> int:
+    return number
+
+
+def test_a_callers_step_after_a_read_keeps_one_trip_for_each_item() -> None:
+    rows = streamed(range(50)) >> counted >> position >> _same
+    assert (rows ^ collect() > run) == Ok(FrozenList((1,) * 50))

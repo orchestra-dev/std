@@ -15,7 +15,7 @@ lazy from anyio.streams.memory import (
     MemoryObjectSendStream,
 )
 
-from std._consume import Subscription, every_item
+from std._consume import Sharing, Subscription, shared
 from std._scope import memory_channel, scope_work, task_group
 from std.effect import Effect, Scope
 from std.result import Err, Ok, Result
@@ -32,14 +32,14 @@ def effect_scope[T, E, Rest = Never](
 
 @asynccontextmanager
 async def wanting[T, E](
-    subscription: Subscription[T, E], *, every: bool
+    subscription: Subscription[T, E], *, sharing: Sharing | None
 ) -> AsyncGenerator[AsyncIterator[Result[T, E]]]:
     async with AsyncExitStack() as opened:
-        wanted = every_item.set(every)
+        wanted = shared.set(sharing)
         try:
             items = await opened.enter_async_context(subscription())
         finally:
-            every_item.reset(wanted)
+            shared.reset(wanted)
         yield items
 
 
@@ -47,10 +47,10 @@ def consumed[T, E, U, F](
     subscription: Subscription[T, E],
     *,
     by: Callable[[AsyncIterator[Result[T, E]]], Awaitable[Result[U, F]]],
-    every: bool = False,
+    sharing: Sharing | None = None,
 ) -> Effect[U, F]:
     async def reduced() -> Result[U, F]:
-        async with wanting(subscription, every=every) as items:
+        async with wanting(subscription, sharing=sharing) as items:
             return await by(items)
 
     return effect_scope(Effect(reduced))

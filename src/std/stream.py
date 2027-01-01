@@ -9,7 +9,7 @@ from contextlib import (
 )
 from dataclasses import is_dataclass
 from functools import partial, wraps
-from types import NotImplementedType
+from types import BuiltinFunctionType, MethodDescriptorType, NotImplementedType
 from typing import (
     Concatenate,
     Final,
@@ -48,9 +48,10 @@ from std._consume import (
     Collect,
     FindWhere,
     Reflected,
+    Sharing,
     Subscription,
-    every_item,
     materialized,
+    shared,
 )
 from std._placement import placed_as, step_key
 from std._scope import (
@@ -82,7 +83,7 @@ from std.effect import (
     Tracer,
     settled,
 )
-from std.record import record, stateful
+from std.record import record, replace, stateful
 from std.result import Err, Ok, ReflectedShift, Result, outcome
 
 type _Plan[T, E, R] = Stream[T, E, R] | Effect[T, E, R]
@@ -131,11 +132,15 @@ class Stream[T, E = Never, R = Never]:
         match finish:
             case Collect():
                 return _subscription.consumed(
-                    self._subscription, by=materialized, every=True
+                    self._subscription,
+                    by=materialized,
+                    sharing=Sharing(every=True),
                 )
             case FindWhere():
                 return _subscription.consumed(
-                    self._subscription, by=finish.matching
+                    self._subscription,
+                    by=finish.matching,
+                    sharing=Sharing(every=False),
                 )
             case _:
                 return NotImplemented
@@ -187,7 +192,9 @@ class Stream[T, E = Never, R = Never]:
     ) -> Stream[T | U, E | F, R | S]:
         return Stream(
             partial(
-                _union, self._subscription, other=streamed(other)._subscription
+                _union,
+                _alone(self._subscription),
+                other=_alone(streamed(other)._subscription),
             )
         )
 
@@ -266,7 +273,7 @@ class Stream[T, E = Never, R = Never]:
         )
 
     def _partly(self) -> Subscription[T, E]:
-        return partial(_subscription.wanting, self._subscription, every=False)
+        return partial(_some, self._subscription)
 
     def taken(self, count: int, /) -> Stream[T, E, R]:
         return Stream(
@@ -405,7 +412,11 @@ class _Mapped[A, T, E]:
     def __call__(
         self,
     ) -> AbstractAsyncContextManager[AsyncIterator[Result[T, E]]]:
-        return _bound(self.source, each=self._on_item)
+        sharing = shared.get() if all(map(_only_reads, self.advances)) else None
+        return _bound(
+            partial(_subscription.wanting, self.source, sharing=sharing),
+            each=self._on_item,
+        )
 
     async def _on_item(
         self, item: Result[A, E]
@@ -417,6 +428,12 @@ class _Mapped[A, T, E]:
         while (pending := await pending) is not None:
             ...
         return cast("Result[_Joining[T, E] | T, E]", ended.result())
+
+
+def _only_reads(advance: _Advance, /) -> bool:
+    return isinstance(advance, _Stepping) and isinstance(
+        advance.step, BuiltinFunctionType | MethodDescriptorType
+    )
 
 
 def _mapped_source[T, E](
@@ -462,7 +479,7 @@ class _Carrying[A, T, E]:
         self,
     ) -> AbstractAsyncContextManager[AsyncIterator[Result[T, E]]]:
         return _source(
-            partial(self.stage.over, self.values, whole=every_item.get())
+            partial(self.stage.over, self.values, sharing=shared.get())
         )
 
 
@@ -549,7 +566,9 @@ def _settled_each[A, X, U, F](
 def _each[A, X, U, F](
     subscription: Subscription[A, X], each: _EachEffect[A, X, U, F], /
 ) -> Subscription[U, F]:
-    return partial(_bound, subscription, each=partial(_settled_each, each))
+    return partial(
+        _bound, _alone(subscription), each=partial(_settled_each, each)
+    )
 
 
 def _reading[T, E](reads: _Reads[T, E, object]) -> Subscription[T, E]:
@@ -580,6 +599,20 @@ def _joined[U, F](
             return Ok(_joining(value))
         case failure:
             return Err(failure.error)
+
+
+def _alone[T, E](subscription: Subscription[T, E], /) -> Subscription[T, E]:
+    return partial(_subscription.wanting, subscription, sharing=None)
+
+
+@asynccontextmanager
+async def _some[T, E](
+    subscription: Subscription[T, E],
+) -> AsyncGenerator[AsyncIterator[Result[T, E]]]:
+    granted = shared.get()
+    sharing = None if granted is None else replace(granted, every=False)
+    async with _subscription.wanting(subscription, sharing=sharing) as items:
+        yield items
 
 
 def _handling[X, U, F, S](

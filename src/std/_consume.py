@@ -4,6 +4,7 @@ from typing import Final, Never, Protocol, final
 lazy from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 
 from std.collections import FrozenList
+from std.record import stateful
 from std.result import Err, Ok, Result
 
 type Subscription[T, E] = Callable[
@@ -11,7 +12,15 @@ type Subscription[T, E] = Callable[
 ]
 
 
-every_item: Final = ContextVar("std_every_item_wanted", default=False)
+@final
+@stateful
+class Sharing:
+    every: bool
+
+
+shared: Final[ContextVar[Sharing | None]] = ContextVar(
+    "std_shared_trips", default=None
+)
 
 
 class Reflected[Source = Never, Output = object](Protocol):

@@ -14,6 +14,7 @@ lazy from collections.abc import (
 from anyio.to_thread import run_sync
 
 from std import result
+from std._consume import Sharing
 from std._scope import real_work
 from std._steps import Fuses
 from std.collections import FrozenList
@@ -115,6 +116,12 @@ def _carry[A, T, E](
     return Ok(None)
 
 
+def _most(sharing: Sharing | None, /, *, total: int, left: int) -> int:
+    if sharing is None:
+        return 1
+    return total if sharing.every else total - left + 1
+
+
 @Fuses.register
 @final
 @stateful
@@ -148,13 +155,13 @@ class Observing[A, T, E]:
         )
 
     async def over(
-        self, values: Iterable[A], /, *, whole: bool
+        self, values: Iterable[A], /, *, sharing: Sharing | None
     ) -> AsyncGenerator[Result[T, E]]:
         items = FrozenList(values)
         waiting = iter(items)
         while left := length_hint(waiting):
             carried = list[Result[T, E]]()
-            most = len(items) if whole else len(items) - left + 1
+            most = _most(sharing, total=len(items), left=left)
             trip = partial(
                 _carry, self.ran, waiting, note=carried.append, most=most
             )
