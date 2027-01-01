@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator, Callable, Iterable
+from collections.abc import AsyncIterator, Callable, Sequence
 from types import NoneType
 from typing import Protocol, Self, final, overload
 
@@ -33,9 +33,7 @@ class CollectMapping:
         return (source ^ Collect()) >> _mapping
 
 
-def _mapping[K, V](
-    pairs: FrozenList[tuple[K, V]], /
-) -> FrozenOrderedDict[K, V]:
+def _mapping[K, V](pairs: Sequence[tuple[K, V]], /) -> FrozenOrderedDict[K, V]:
     return FrozenOrderedDict(pairs)
 
 
