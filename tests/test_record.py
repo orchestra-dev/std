@@ -360,7 +360,7 @@ def test_a_record_built_by_position_fails_the_type_check(
         text=True,
     )
     assert isinstance(checked.stdout, str)
-    assert checked.stdout.count("Expected 0 positional arguments") == 2
+    assert checked.stdout.count("error: Expected 0 positional arguments") == 2
 
 
 def test_a_record_of_a_narrower_type_is_read_as_a_wider_one() -> None:

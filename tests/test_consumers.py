@@ -344,5 +344,5 @@ def test_invalid_consumers_are_rejected(tmp_path: Path) -> None:
         text=True,
     )
     assert isinstance(checked.stdout, str)
-    assert checked.stdout.count('Operator "^" not supported') == 4
+    assert checked.stdout.count('error: Operator "^" not supported') == 4
     assert 'in function "value"' in checked.stdout
