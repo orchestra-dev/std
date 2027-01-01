@@ -1,5 +1,6 @@
 from asyncio import Queue
-from collections.abc import Iterator, Sequence
+from collections import OrderedDict
+from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from copy import copy, deepcopy
 from importlib.resources import files
@@ -13,8 +14,9 @@ import pytest
 from nodejs_wheel.executable import call_node
 
 from std.codec import validated
-from std.collections import FrozenList, FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import (
+    asdict,
     error,
     field,
     fields,
@@ -361,3 +363,47 @@ def test_a_record_built_by_position_fails_the_type_check(
     )
     assert isinstance(checked.stdout, str)
     assert checked.stdout.count("Expected 0 positional arguments") == 2
+
+
+@final
+@record
+class Route:
+    stops: FrozenList[Point]
+    legs: tuple[Point, ...]
+    named: Mapping[str, Point]
+    kept: FrozenOrderedDict[str, Point]
+
+
+def _route() -> Route:
+    here = Point(across=1, down=2)
+    return Route(
+        stops=FrozenList((here,)),
+        legs=(here,),
+        named={"start": here},
+        kept=FrozenOrderedDict({"start": here}),
+    )
+
+
+def test_asdict_turns_nested_records_into_dictionaries() -> None:
+    plain = {"across": 1, "down": 2}
+    assert asdict(_route()) == {
+        "stops": FrozenList((plain,)),
+        "legs": (plain,),
+        "named": {"start": plain},
+        "kept": FrozenOrderedDict({"start": Point(across=1, down=2)}),
+    }
+
+
+def test_asdict_keeps_each_collection_s_own_type() -> None:
+    assert repr(asdict(_route())) == (
+        "{'stops': FrozenList(({'across': 1, 'down': 2},)), "
+        "'legs': ({'across': 1, 'down': 2},), "
+        "'named': {'start': {'across': 1, 'down': 2}}, "
+        "'kept': FrozenOrderedDict({'start': Point(across=1, down=2)})}"
+    )
+
+
+def test_asdict_builds_with_the_given_dictionary_type() -> None:
+    made = asdict(Point(across=1, down=2), dict_factory=OrderedDict)
+    assert made == OrderedDict(across=1, down=2)
+    assert type(made) is OrderedDict

@@ -6,21 +6,29 @@ from functools import partial
 from typing import (
     Final,
     Literal,
+    cast,
     dataclass_transform,
     overload,
 )
 
 from std._error_parts import by_parts
+from std._plain import plain
 from std._pydantic import configured
 from std._record_class import record_class
 
 field: Final = dataclasses.field
 fields: Final = dataclasses.fields
 replace: Final = dataclasses.replace
-asdict: Final = dataclasses.asdict
 is_record: Final = is_dataclass
 MISSING: Final = dataclasses.MISSING
 type Field[T] = dataclasses.Field[T]
+
+
+def _shaped[F](_model: F, made: object, /) -> F:
+    return cast("F", made)
+
+
+asdict: Final = _shaped(dataclasses.asdict, plain)
 
 
 def _recorded[T](
