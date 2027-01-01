@@ -1,7 +1,7 @@
 from annotationlib import Format
 from collections.abc import Iterator, Mapping, Sequence
 from contextvars import ContextVar
-from dataclasses import FrozenInstanceError, dataclass
+from dataclasses import FrozenInstanceError, dataclass, replace
 from itertools import chain
 from threading import RLock
 from time import thread_time
@@ -308,3 +308,6 @@ def record_class[T](cls: type[T], /, *, eq: bool) -> type[T]:
     plan.built = built
     _rebind(cls, built)
     return built
+
+
+rebuilt: Final = replace
