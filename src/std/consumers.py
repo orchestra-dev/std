@@ -1,10 +1,17 @@
-from collections.abc import AsyncIterator, Callable, Iterable
+from collections import Counter
+from collections.abc import (
+    AsyncIterator,
+    Callable,
+    Iterable,
+    Iterator,
+)
+from itertools import islice
 from types import NoneType
 from typing import Protocol, Self, final, overload
 
 from std import _subscription
 from std._consume import Collect, FindWhere
-from std.collections import Relation
+from std.collections import FrozenList, FrozenOrderedDict, Relation
 from std.effect import Effect
 from std.record import record, stateful
 from std.result import Err, Ok, Result, outcome
@@ -113,29 +120,112 @@ def drain() -> Drain:
 
 @final
 class Related:
-    @overload
-    def __rxor__[K, V, E, R](
-        self,
-        source: Stream[tuple[K, V], E, R] | Effect[tuple[K, V], E, R],
-        /,
-    ) -> Effect[Relation[K, V], E, R]: ...
-
-    @overload
     def __rxor__[K, V](
         self, source: Iterable[tuple[K, V]], /
-    ) -> Relation[K, V]: ...
-
-    def __rxor__[K, V, E, R](
-        self,
-        source: Stream[tuple[K, V], E, R]
-        | Effect[tuple[K, V], E, R]
-        | Iterable[tuple[K, V]],
-        /,
-    ) -> Effect[Relation[K, V], E, R] | Relation[K, V]:
-        if isinstance(source, Stream | Effect):
-            return (streamed(source) ^ collect()) >> Relation[K, V]
+    ) -> Relation[K, V]:
         return Relation(source)
+
+    @staticmethod
+    def reduced[K, V](items: Iterable[tuple[K, V]], /) -> Relation[K, V]:
+        return Relation(items)
 
 
 def related() -> Related:
     return Related()
+
+
+def _tally[T](items: Iterable[T], /) -> FrozenOrderedDict[T, int]:
+    return FrozenOrderedDict.of(Counter(items))
+
+
+@final
+class Tallied:
+    def __rxor__[T](self, source: Iterable[T], /) -> FrozenOrderedDict[T, int]:
+        return _tally(source)
+
+    @staticmethod
+    def reduced[T](items: Iterable[T], /) -> FrozenOrderedDict[T, int]:
+        return _tally(items)
+
+
+def tallied() -> Tallied:
+    return Tallied()
+
+
+@final
+@stateful
+class Grouped[T, K]:
+    by: Callable[[T], K]
+
+    def __rxor__[S](
+        self: Grouped[S, K], source: Iterable[S], /
+    ) -> FrozenOrderedDict[K, FrozenList[S]]:
+        return self.reduced(source)
+
+    def reduced[S](
+        self: Grouped[S, K], items: Iterable[S], /
+    ) -> FrozenOrderedDict[K, FrozenList[S]]:
+        groups = dict[K, list[S]]()
+        for item in items:
+            groups.setdefault(self.by(item), []).append(item)
+        return FrozenOrderedDict(
+            (key, FrozenList(members)) for key, members in groups.items()
+        )
+
+
+def grouped[T, K](*, by: Callable[[T], K]) -> Grouped[T, K]:
+    return Grouped(by=by)
+
+
+@final
+@stateful
+class Totalled[T, K, N: (int, float)]:
+    by: Callable[[T], K]
+    of: Callable[[T], N]
+
+    def __rxor__[S](
+        self: Totalled[S, K, N], source: Iterable[S], /
+    ) -> FrozenOrderedDict[K, N]:
+        return self.reduced(source)
+
+    def reduced[S](
+        self: Totalled[S, K, N], items: Iterable[S], /
+    ) -> FrozenOrderedDict[K, N]:
+        sums = dict[K, N]()
+        for item in items:
+            key = self.by(item)
+            sums.update(((key, sums.get(key, 0) + self.of(item)),))
+        return FrozenOrderedDict.of(sums)
+
+
+def totalled[T, K, N: (int, float)](
+    *, by: Callable[[T], K], of: Callable[[T], N]
+) -> Totalled[T, K, N]:
+    return Totalled(by=by, of=of)
+
+
+def _repeats[T](items: Iterable[T], /) -> Iterator[T]:
+    seen = set[T]()
+    reported = set[T]()
+    for item in items:
+        if item not in seen:
+            seen.add(item)
+        elif item not in reported:
+            reported.add(item)
+            yield item
+
+
+@final
+@stateful
+class Duplicated:
+    at_most: int | None
+
+    def __rxor__[T](self, source: Iterable[T], /) -> FrozenList[T]:
+        return self.reduced(source)
+
+    def reduced[T](self, items: Iterable[T], /) -> FrozenList[T]:
+        return FrozenList(islice(_repeats(items), self.at_most))
+
+
+def duplicated(*, at_most: int | None = None) -> Duplicated:
+    return Duplicated(at_most=at_most)

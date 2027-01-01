@@ -10,16 +10,25 @@ from typing import Final, Never, assert_type
 from hypothesis import given, strategies
 from nodejs_wheel.executable import call_node
 
-from std.collections import FrozenList, FrozenOrderedSet, Relation, tally
+from std.collections import (
+    FrozenList,
+    FrozenOrderedSet,
+    OrderedMapping,
+    Relation,
+)
 from std.consumers import (
     Empty,
     NoMatch,
     collect,
     drain,
+    duplicated,
     find_where,
     fold,
+    grouped,
     maximum,
     related,
+    tallied,
+    totalled,
 )
 from std.effect import Clock, Effect, Random, TimedOut, effect, settled
 from std.result import Err, Ok, Result
@@ -207,7 +216,7 @@ def test_failed_and_cancelled_consumers_close_before_recovery() -> None:
 @given(strategies.lists(strategies.integers()))
 def test_reducers_against_python(values: Sequence[int]) -> None:
     source = streamed(tuple(values))
-    assert tally(run(source ^ collect()).value) == tally(values)
+    assert (run(source ^ collect()).value ^ tallied()) == (values ^ tallied())
     assert run(source ^ maximum()) == (
         Ok(max(values)) if values else Err(Empty())
     )
@@ -365,3 +374,37 @@ def test_pairs_reduce_to_a_relation_at_once_or_when_run(
         iter(pairs) ^ related(),
         run(streamed(values) >> keyed ^ related()),
     ) == (expected, expected, expected, Ok(expected))
+
+
+def size(value: int) -> int:
+    return abs(value) % 3
+
+
+@given(strategies.lists(strategies.integers()))
+def test_a_stream_reduces_to_what_its_items_reduce_to(
+    values: Sequence[int],
+) -> None:
+    source = streamed(values)
+    assert (
+        run(source ^ tallied()),
+        run(source ^ grouped(by=size)),
+        run(source ^ totalled(by=size, of=abs)),
+        run(source ^ duplicated()),
+    ) == (
+        Ok(values ^ tallied()),
+        Ok(values ^ grouped(by=size)),
+        Ok(values ^ totalled(by=size, of=abs)),
+        Ok(values ^ duplicated()),
+    )
+
+
+def tally_of(values: Iterable[int]) -> OrderedMapping[int, int]:
+    return values ^ tallied()
+
+
+def test_any_iterable_reduces_at_once() -> None:
+    assert tally_of(value for value in (1, 1, 2)) == {1: 2, 2: 1}
+
+
+def test_an_effect_reduces_the_value_it_gives() -> None:
+    assert run(settled(Ok(3)) ^ grouped(by=size)) == Ok({0: FrozenList((3,))})

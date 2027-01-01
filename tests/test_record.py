@@ -16,6 +16,8 @@ from nodejs_wheel.executable import call_node
 from std.codec import validated
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import (
+    amend,
+    amended,
     asdict,
     error,
     field,
@@ -24,8 +26,10 @@ from std.record import (
     record,
     replace,
     stateful,
+    to,
 )
 from std.result import Err, Ok
+from std.runtime import run
 
 TESTS: Final = Path(__file__).parent
 
@@ -413,3 +417,23 @@ def test_asdict_builds_with_the_given_dictionary_type() -> None:
     made = asdict(Point(across=1, down=2), dict_factory=OrderedDict)
     assert made == OrderedDict(across=1, down=2)
     assert type(made) is OrderedDict
+
+
+def test_a_change_gives_a_new_record_and_keeps_the_old_one() -> None:
+    start = Point(across=1, down=2)
+    assert amend(start, to(Point, down=3)) == Point(across=1, down=3)
+    assert start == Point(across=1, down=2)
+
+
+def test_a_change_is_a_step_in_a_pipeline() -> None:
+    moved = Ok(Point(across=1, down=2)) >> amended(by=to(Point, across=5))
+    assert (moved > run) == Ok(Point(across=5, down=2))
+
+
+def test_a_change_keeps_a_generic_record_s_type() -> None:
+    assert amend(Boxed[int](item=1), to(Boxed[int], item=2)) == Boxed(item=2)
+
+
+def test_a_change_refuses_a_value_that_is_not_a_record() -> None:
+    with pytest.raises(TypeError, match="amend takes a record"):
+        _ = amend(3, to(int))
