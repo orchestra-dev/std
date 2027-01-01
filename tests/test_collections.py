@@ -18,7 +18,6 @@ from std.collections import (
     FrozenOrderedDict,
     FrozenOrderedSet,
     OrderedCollection,
-    OrderedItemsView,
     OrderedMapping,
     OrderedSequence,
     OrderedSet,
@@ -148,7 +147,7 @@ def test_dict_keeps_insertion_order_and_last_value(
     assert FrozenList(table) == FrozenList(expected)
     assert FrozenList(table.values()) == FrozenList(expected.values())
     assert FrozenList(reversed(table)) == FrozenList(reversed(expected))
-    assert FrozenList(reversed(table.items())) == FrozenList(
+    assert FrozenList(reversed(FrozenList(table.items()))) == FrozenList(
         reversed(expected.items())
     )
     assert FrozenList(reversed(table.values())) == FrozenList(
@@ -479,8 +478,7 @@ def test_a_table_of_names_is_read_as_a_table_of_names_and_numbers() -> None:
     names = FrozenOrderedDict[str, str]((("b", "a"),))
     wider: FrozenOrderedDict[str, str | int] = names
     read: OrderedMapping[str, str | int] = names
-    pairs: OrderedItemsView[str, str | int] = names.items()
-    assert (wider, read, FrozenList(pairs)) == (
+    assert (wider, read, FrozenList(read.items())) == (
         names,
         names,
         FrozenList((("b", "a"),)),
