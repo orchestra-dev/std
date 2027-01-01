@@ -9,7 +9,12 @@ from contextlib import (
 )
 from dataclasses import is_dataclass
 from functools import partial, wraps
-from types import NotImplementedType, UnionType
+from types import (
+    BuiltinFunctionType,
+    MethodDescriptorType,
+    NotImplementedType,
+    UnionType,
+)
 from typing import (
     Concatenate,
     Final,
@@ -52,8 +57,10 @@ from std._consume import (
     FindWhere,
     Reduction,
     Reflected,
+    Sharing,
     Subscription,
     materialized,
+    shared,
 )
 from std._memo import remembered
 from std._placement import placed_as, step_key
@@ -78,6 +85,7 @@ from std._steps import (
     require_callable,
     require_step,
 )
+from std._trips import Observing
 from std.collections import FrozenList, OrderedCollection
 from std.effect import (
     Attribute,
@@ -87,7 +95,7 @@ from std.effect import (
     Tracer,
     settled,
 )
-from std.record import record, stateful
+from std.record import record, replace, stateful
 from std.result import Err, Ok, ReflectedShift, Result, outcome
 
 type _Plan[T, E, R] = Stream[T, E, R] | Effect[T, E, R]
@@ -141,16 +149,22 @@ class Stream[T, E = Never, R = Never]:
         match finish:
             case Reduction():
                 collected: Effect[FrozenList[T], E, R] = _subscription.consumed(
-                    self._subscription, by=materialized
+                    self._subscription,
+                    by=materialized,
+                    sharing=Sharing(every=True),
                 )
                 return collected >> finish.reduced
             case Collect():
                 return _subscription.consumed(
-                    self._subscription, by=materialized
+                    self._subscription,
+                    by=materialized,
+                    sharing=Sharing(every=True),
                 )
             case FindWhere():
                 return _subscription.consumed(
-                    self._subscription, by=finish.matching
+                    self._subscription,
+                    by=finish.matching,
+                    sharing=Sharing(every=False),
                 )
             case _:
                 return NotImplemented
@@ -202,7 +216,9 @@ class Stream[T, E = Never, R = Never]:
     ) -> Stream[T | U, E | F, R | S]:
         return Stream(
             partial(
-                _union, self._subscription, other=streamed(other)._subscription
+                _union,
+                _alone(self._subscription),
+                other=_alone(streamed(other)._subscription),
             )
         )
 
@@ -280,8 +296,17 @@ class Stream[T, E = Never, R = Never]:
             partial(_filtered, self._subscription, transform=transform)
         )
 
+    def _partly(self) -> Subscription[T, E]:
+        return partial(_some, self._subscription)
+
     def taken(self, count: int, /) -> Stream[T, E, R]:
-        return self._filtered(partial(_up_to, count=count))
+        return Stream(
+            partial(
+                _filtered,
+                self._partly(),
+                transform=partial(_up_to, count=count),
+            )
+        )
 
     def kept(self, keeps: Callable[[T], bool], /) -> Stream[T, E, R]:
         return self._filtered(partial(_kept, keeps=keeps))
@@ -290,7 +315,13 @@ class Stream[T, E = Never, R = Never]:
         return self._filtered(partial(_chunked, size=size))
 
     def until(self, stops: Callable[[T], bool], /) -> Stream[T, E, R]:
-        return self._filtered(partial(_until, stops=stops))
+        return Stream(
+            partial(
+                _filtered,
+                self._partly(),
+                transform=partial(_until, stops=stops),
+            )
+        )
 
 
 @final
@@ -405,7 +436,11 @@ class _Mapped[A, T, E]:
     def __call__(
         self,
     ) -> AbstractAsyncContextManager[AsyncIterator[Result[T, E]]]:
-        return _bound(self.source, each=self._on_item)
+        sharing = shared.get() if all(map(_only_reads, self.advances)) else None
+        return _bound(
+            partial(_subscription.wanting, self.source, sharing=sharing),
+            each=self._on_item,
+        )
 
     async def _on_item(
         self, item: Result[A, E]
@@ -417,6 +452,18 @@ class _Mapped[A, T, E]:
         while (pending := await pending) is not None:
             ...
         return cast("Result[_Joining[T, E] | T, E]", ended.result())
+
+
+def _stepped(
+    advance: _Advance | _Stepping[object, object, object], /
+) -> TypeGuard[_Stepping[object, object, object]]:
+    return isinstance(advance, _Stepping)
+
+
+def _only_reads(advance: _Advance, /) -> bool:
+    return _stepped(advance) and isinstance(
+        advance.step, BuiltinFunctionType | MethodDescriptorType | Declared
+    )
 
 
 def _mapped_source[T, E](
@@ -441,11 +488,66 @@ def _fused[A, T, E](steps: Pipeline[A, T, E, object], /) -> _Advance:
     return cast("_Advance", _Fused(steps=steps))
 
 
+@final
+@stateful
+class _Given[T]:
+    values: Iterable[T]
+
+    def __call__(
+        self,
+    ) -> AbstractAsyncContextManager[AsyncIterator[Result[T, Never]]]:
+        return _source(partial(_read_from, partial(_ok_inputs, self.values)))
+
+
+@final
+@stateful
+class _Carrying[A, T, E]:
+    values: Iterable[A]
+    stage: Observing[A, T, E]
+
+    def __call__(
+        self,
+    ) -> AbstractAsyncContextManager[AsyncIterator[Result[T, E]]]:
+        return _source(
+            partial(self.stage.over, self.values, sharing=shared.get())
+        )
+
+
+def _given[T, E](
+    source: Subscription[T, E] | _Given[T], /
+) -> TypeIs[_Given[T]]:
+    return isinstance(source, _Given)
+
+
+def _carrying[T, E](
+    source: Subscription[T, E] | _Carrying[object, T, E], /
+) -> TypeIs[_Carrying[object, T, E]]:
+    return isinstance(source, _Carrying)
+
+
+def _observes[T, U, F, S](
+    step: Callable[[T], _Operand[U, F, S] | U] | Observing[T, U, F], /
+) -> TypeGuard[Observing[T, U, F]]:
+    return isinstance(step, Observing)
+
+
+def _carried[T, E, U, F](
+    source: Subscription[T, E], step: Observing[T, U, F], /
+) -> Subscription[U, E | F] | None:
+    if _given(source):
+        return _Carrying(values=source.values, stage=step)
+    if _carrying(source):
+        return _Carrying(values=source.values, stage=source.stage.then(step))
+    return None
+
+
 def _mapped[T, E, U, F, S](
     source: Subscription[T, E],
     step: Callable[[T], _Operand[U, F, S] | U],
     /,
 ) -> Subscription[U, E | F]:
+    if _observes(step) and (carried := _carried(source, step)):
+        return carried
     if _mapped_source(source):
         if source.fused is not None and _fuses(step):
             fused: Pipeline[object, U, E | F, object] = source.fused >> step
@@ -496,7 +598,9 @@ def _settled_each[A, X, U, F](
 def _each[A, X, U, F](
     subscription: Subscription[A, X], each: _EachEffect[A, X, U, F], /
 ) -> Subscription[U, F]:
-    return partial(_bound, subscription, each=partial(_settled_each, each))
+    return partial(
+        _bound, _alone(subscription), each=partial(_settled_each, each)
+    )
 
 
 def _reading[T, E](reads: _Reads[T, E, object]) -> Subscription[T, E]:
@@ -527,6 +631,20 @@ def _joined[U, F](
             return Ok(_joining(value))
         case failure:
             return Err(failure.error)
+
+
+def _alone[T, E](subscription: Subscription[T, E], /) -> Subscription[T, E]:
+    return partial(_subscription.wanting, subscription, sharing=None)
+
+
+@asynccontextmanager
+async def _some[T, E](
+    subscription: Subscription[T, E],
+) -> AsyncGenerator[AsyncIterator[Result[T, E]]]:
+    granted = shared.get()
+    sharing = replace(granted, every=False) if granted is not None else None
+    async with _subscription.wanting(subscription, sharing=sharing) as items:
+        yield items
 
 
 def _handling[X, U, F, S](
@@ -572,7 +690,7 @@ def streamed[T, E, R](
             return Stream(_reading(partial(iter, (settled(found),))))
         case _:
             _require_reusable(found)
-            return Stream(_reading(partial(_ok_inputs, found)))
+            return Stream(_Given(values=found))
 
 
 type _Items[T] = (
@@ -901,6 +1019,14 @@ class _Recovering[A, B, Rest, R, X, U, F, S]:
         return (settled(Ok(value)) >> self.apply).on(self.kind) | self.handle
 
 
+def _observing[A, B, E, R](
+    apply: Callable[[A], Effect[B, E, R] | Result[B, E] | B]
+    | Observing[A, B, E],
+    /,
+) -> TypeGuard[Observing[A, B, E]]:
+    return isinstance(apply, Observing)
+
+
 @final
 class _StepOn[A, B, E, R, X]:
     __slots__: Sequence[str] = ("_apply", "_kind")
@@ -949,6 +1075,8 @@ class _StepOn[A, B, E, R, X]:
         | Effect[U, F, S]
         | Result[U, F],
     ) -> Pipeline[A, B | U, F | Rest, R | S]:
+        if _observing(self._apply) and isinstance(handle, Ok | Err):
+            return Pipeline(self._apply.recovered(self._kind, handle=handle))
         return Pipeline(
             _Recovering(apply=self._apply, kind=self._kind, handle=handle)
         )
