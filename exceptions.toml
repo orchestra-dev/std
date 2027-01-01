@@ -6,7 +6,7 @@ reason = "third-party-shape: typeshed types ABC.__slots__ as tuple[()], so based
 [[exception]]
 path = "src/std/collections.py"
 rule = "the-core-touches-nothing"
-names = ["FrozenOrderedSet.__hash__", "FrozenOrderedDict.__hash__"]
+names = ["FrozenOrderedSet.__hash__", "FrozenOrderedDict.__hash__", "Relation.__hash__"]
 reason = "interpreter-only: A collection's own hash has to equal the hash of an equal frozenset or frozendict, so __hash__ asks the interpreter for that hash."
 
 [[exception]]
