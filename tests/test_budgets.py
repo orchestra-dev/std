@@ -1,12 +1,13 @@
 from collections.abc import Callable, Iterator
 from functools import partial
 from itertools import count
+from operator import contains
 from sys import setprofile
 from types import FrameType
 from typing import Final, Literal, final
 
 from std.codec import Json, validated
-from std.collections import FrozenList
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 from std.result import Ok, Result
 from std.schema import Malformed
@@ -118,3 +119,62 @@ def test_rendering_a_document_stays_within_its_calls() -> None:
 def test_a_record_that_was_hashed_hashes_again_within_its_calls() -> None:
     assert hash(READING) == hash(READING)
     assert calls(partial(hash, READING)) <= HASH_CALLS
+
+
+def names(size: int) -> FrozenOrderedSet[str]:
+    return FrozenOrderedSet(f"name{index}" for index in range(size))
+
+
+def lengths(size: int) -> FrozenOrderedDict[str, int]:
+    return FrozenOrderedDict((name, len(name)) for name in names(size))
+
+
+def set_calls(size: int) -> int:
+    left, right = names(size), names(size)
+
+    def work() -> None:
+        assert left == right
+        assert left <= right
+        assert left & right
+        assert left | right
+        assert not left - right
+        assert not left.isdisjoint(right)
+        assert hash(left) == hash(right)
+
+    return calls(work)
+
+
+def mapping_calls(size: int) -> int:
+    left, right = lengths(size), lengths(size)
+
+    def work() -> None:
+        assert left == right
+        assert left | right
+        assert FrozenList(left.items())
+        assert FrozenList(left.values())
+        assert hash(left) == hash(right)
+
+    return calls(work)
+
+
+def test_a_set_operation_makes_no_call_for_each_item() -> None:
+    assert set_calls(4) == set_calls(40)
+
+
+def test_a_mapping_operation_makes_no_call_for_each_entry() -> None:
+    assert mapping_calls(4) == mapping_calls(40)
+
+
+def test_a_missing_key_costs_no_more_calls_than_a_present_one() -> None:
+    found = lengths(4)
+    assert calls(partial(found.get, "absent")) == calls(
+        partial(found.get, "name1")
+    )
+    assert calls(partial(contains, found, "absent")) == calls(
+        partial(contains, found, "name1")
+    )
+
+
+def test_freezing_a_frozen_mapping_returns_it() -> None:
+    found = lengths(4)
+    assert FrozenOrderedDict.of(found) is found
