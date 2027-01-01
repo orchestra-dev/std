@@ -12,8 +12,8 @@ lazy from typing import TextIO
 
 from std._scope import no_attributes
 from std.codec import Json, JsonValue
-from std.collections import FrozenList, FrozenOrderedDict, grouped
-from std.consumers import collect
+from std.collections import FrozenList, FrozenOrderedDict
+from std.consumers import collect, grouped
 from std.effect import (
     Attribute,
     Cancelled,
@@ -313,7 +313,7 @@ def _batch(
         return
     clock = yield from Clock.need()
     at = str(((clock.now() - _EPOCH) // _MICROSECOND) * 1000)
-    groups = grouped(readings, by=_name)
+    groups = readings ^ grouped(by=_name)
     metrics = yield from collected(
         _metric(group, at=at) for group in groups.values()
     )
