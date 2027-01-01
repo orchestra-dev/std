@@ -6,7 +6,13 @@ from typing import (
     get_args,
     get_origin,
 )
-lazy from collections.abc import Callable, Iterator, Mapping, Sequence
+lazy from collections.abc import (
+    Callable,
+    Collection,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 
 import typing_extensions
 from pydantic import (
@@ -106,8 +112,39 @@ def _kind(kind: str, *, message: str) -> str:
     return _KINDS.get(kind, described)
 
 
+TAG_REFUSAL: Final = "record_tag_field"
+
+
+def _record_location(detail: ErrorDetails, /) -> Sequence[int | str]:
+    location = detail.get("loc")
+    return location[:-1] if detail.get("type") == TAG_REFUSAL else location
+
+
+def _is_reported(
+    detail: ErrorDetails, /, *, refused: Collection[Sequence[int | str]]
+) -> bool:
+    location = _record_location(detail)
+    enclosing = len(location) - (detail.get("type") == TAG_REFUSAL)
+    return not any(
+        location[:depth] in refused for depth in range(enclosing + 1)
+    )
+
+
+def _reported(details: Sequence[ErrorDetails], /) -> Sequence[ErrorDetails]:
+    refused = frozenset(
+        _record_location(detail)
+        for detail in details
+        if detail.get("type") == TAG_REFUSAL
+    )
+    if not refused:
+        return details
+    return tuple(
+        detail for detail in details if _is_reported(detail, refused=refused)
+    )
+
+
 def _refusal(detail: ErrorDetails) -> str:
-    path = _path(detail.get("loc"))
+    path = _path(_record_location(detail))
     described = _kind(detail.get("type"), message=detail.get("msg"))
     return f"{path}: {described}" if path else described
 
@@ -118,8 +155,10 @@ _LISTED: Final = 10
 def validation_message(
     origin: str, *, schema: object, error: ValidationError
 ) -> str:
-    details = error.errors(
-        include_context=False, include_input=False, include_url=False
+    details = _reported(
+        error.errors(
+            include_context=False, include_input=False, include_url=False
+        )
     )
     listed = "; ".join(map(_refusal, details[:_LISTED]))
     rest = len(details) - _LISTED
@@ -139,11 +178,17 @@ def _exact(value: object, *, expected: Sequence[object]) -> object:
     return _UNEQUAL if numeric and unmatched else value
 
 
+def _matches_numbers(expected: object) -> TypeIs[Sequence[object]]:
+    return _is_sequence(expected) and not all(
+        type(member) is str for member in expected
+    )
+
+
 def exact_literals(value: object) -> object:
     if is_mapping(value):
         rebuilt = dict(schema_items(value, exact_literals))
         expected = value.get("expected")
-        if value.get("type") == "literal" and _is_sequence(expected):
+        if value.get("type") == "literal" and _matches_numbers(expected):
             definition = {"ref": rebuilt.pop("ref")} if "ref" in rebuilt else {}
             return {
                 **definition,

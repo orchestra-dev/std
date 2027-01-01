@@ -602,3 +602,32 @@ def test_toml_nan_survives_a_round_trip() -> None:
             assert isnan(number)
         case _:
             raise AssertionError(restored)
+
+
+def test_a_record_refuses_another_tag_before_it_reads_its_fields() -> None:
+    assert Json(Created).parse('{"$type":"Created","id":3}') == Ok(
+        Created(id=3)
+    )
+    assert Json(Created).parse('{"$type":"Deleted","id":"x"}') == Err(
+        Malformed(
+            message="Invalid JSON for Created: expected record tag Created"
+        )
+    )
+
+
+def test_a_refused_tag_hides_only_the_refusals_inside_its_record() -> None:
+    found = validated(
+        {
+            "held": [
+                {"$type": "Created", "id": 1},
+                {"$type": "Deleted", "id": "x", "more": 1},
+                {"id": "y"},
+            ]
+        },
+        dict[str, FrozenList[Created]],
+    )
+    assert found == Err(
+        Malformed(
+            message="Invalid data for dict: held[1]: expected record tag Created; held[2].id: expected a valid integer"
+        )
+    )

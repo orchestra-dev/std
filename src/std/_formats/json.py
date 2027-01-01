@@ -36,12 +36,8 @@ def _invalid_constant(_: str, /) -> Never:
     raise ValueError(message)
 
 
-def encode(value: Value, /) -> Result[str, Malformed]:
+def accepted(value: Value, /) -> Result[str, Malformed]:
     try:
-        if not is_json_value(cast("object", value)):
-            return Err(
-                Malformed(message="Expected a JSON value with finite numbers")
-            )
         return Ok(
             dumps(
                 value,
@@ -53,6 +49,17 @@ def encode(value: Value, /) -> Result[str, Malformed]:
         )
     except (TypeError, ValueError, RecursionError) as error:
         return Err(Malformed(message=str(error)))
+
+
+def encode(value: Value, /) -> Result[str, Malformed]:
+    try:
+        if not is_json_value(cast("object", value)):
+            return Err(
+                Malformed(message="Expected a JSON value with finite numbers")
+            )
+    except (TypeError, ValueError, RecursionError) as error:
+        return Err(Malformed(message=str(error)))
+    return accepted(value)
 
 
 def decode(text: str, /) -> Result[Value, Malformed]:
