@@ -454,7 +454,7 @@ class _Mapped[A, T, E]:
 
 
 def _stepped(
-    advance: _Advance, /
+    advance: _Advance | _Stepping[object, object, object], /
 ) -> TypeGuard[_Stepping[object, object, object]]:
     return isinstance(advance, _Stepping)
 
@@ -512,18 +512,20 @@ class _Carrying[A, T, E]:
         )
 
 
-def _given[T, E](source: Subscription[T, E], /) -> TypeIs[_Given[T]]:
+def _given[T, E](
+    source: Subscription[T, E] | _Given[T], /
+) -> TypeIs[_Given[T]]:
     return isinstance(source, _Given)
 
 
 def _carrying[T, E](
-    source: Subscription[T, E], /
+    source: Subscription[T, E] | _Carrying[object, T, E], /
 ) -> TypeIs[_Carrying[object, T, E]]:
     return isinstance(source, _Carrying)
 
 
 def _observes[T, U, F, S](
-    step: Callable[[T], _Operand[U, F, S] | U], /
+    step: Callable[[T], _Operand[U, F, S] | U] | Observing[T, U, F], /
 ) -> TypeGuard[Observing[T, U, F]]:
     return isinstance(step, Observing)
 
@@ -1017,7 +1019,9 @@ class _Recovering[A, B, Rest, R, X, U, F, S]:
 
 
 def _observing[A, B, E, R](
-    apply: Callable[[A], Effect[B, E, R] | Result[B, E] | B], /
+    apply: Callable[[A], Effect[B, E, R] | Result[B, E] | B]
+    | Observing[A, B, E],
+    /,
 ) -> TypeGuard[Observing[A, B, E]]:
     return isinstance(apply, Observing)
 
