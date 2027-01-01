@@ -7,10 +7,19 @@ from collections.abc import (
 )
 from itertools import islice
 from types import NoneType
-from typing import Protocol, Self, final, overload
+from typing import final, overload
 
 from std import _subscription
-from std._consume import Collect, FindWhere, Sharing
+from std._consume import (
+    Collect,
+    Comparable,
+    FindWhere,
+    Ordered,
+    Sharing,
+    Taken,
+    Until,
+)
+from std._steps import require_callable
 from std.collections import FrozenList, FrozenOrderedDict, Relation
 from std.effect import Effect
 from std.record import record, stateful
@@ -21,10 +30,6 @@ from std.stream import Stream, streamed
 @final
 @record
 class NoMatch: ...
-
-
-class Comparable(Protocol):
-    def __lt__(self, other: Self, /) -> bool: ...
 
 
 @final
@@ -251,3 +256,17 @@ class Duplicated:
 
 def duplicated(*, at_most: int | None = None) -> Duplicated:
     return Duplicated(at_most=at_most)
+
+
+def ordered[T](*, by: Callable[[T], Comparable]) -> Ordered[T]:
+    require_callable(by)
+    return Ordered(by=by)
+
+
+def taken(count: int, /) -> Taken:
+    return Taken(count=max(count, 0))
+
+
+def until[T](stops: Callable[[T], bool], /) -> Until[T]:
+    require_callable(stops)
+    return Until(stops=stops)

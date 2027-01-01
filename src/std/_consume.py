@@ -1,11 +1,13 @@
 from contextlib import AbstractAsyncContextManager
 from contextvars import ContextVar
-from typing import Final, Never, Protocol, final, runtime_checkable
+from itertools import islice
+from typing import Final, Never, Protocol, Self, final, runtime_checkable
 lazy from collections.abc import (
     AsyncIterator,
     Awaitable,
     Callable,
     Iterable,
+    Iterator,
     Sequence,
 )
 
@@ -80,3 +82,37 @@ class FindWhere[T, F]:
             if self._accepts(item.value):
                 return Ok(item.value)
         return Err(self._missing())
+
+
+class Comparable(Protocol):
+    def __lt__(self, other: Self, /) -> bool: ...
+
+
+@final
+@stateful
+class Ordered[T]:
+    by: Callable[[T], Comparable]
+
+    def arranged(self, items: Iterable[T], /) -> Iterable[object]:
+        return FrozenList(sorted(items, key=self.by))
+
+
+@final
+@stateful
+class Taken:
+    count: int
+
+    def arranged[T](self, items: Iterable[T], /) -> Iterable[T]:
+        return islice(items, self.count)
+
+
+@final
+@stateful
+class Until[T]:
+    stops: Callable[[T], bool]
+
+    def arranged(self, items: Iterable[T], /) -> Iterator[object]:
+        for item in items:
+            yield item
+            if self.stops(item):
+                return
