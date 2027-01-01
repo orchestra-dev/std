@@ -24,6 +24,7 @@ from std.codec import (
     Json,
     JsonValue,
     Recoverable,
+    Tags,
     Toml,
     TomlTable,
     TomlValue,
@@ -752,7 +753,7 @@ def test_a_report_reads_only_its_declared_fields() -> None:
     assert (read.main_finding.rule_id, read.owner) == ("a", Owner(name="b"))
     assert not hasattr(read, "version")
     assert not hasattr(read.main_finding, "line")
-    assert (read >> encode(Json(Report, preserve_type=False)) > run) == Ok(
+    assert (read >> encode(Json(Report, tags=Tags.OMITTED)) > run) == Ok(
         '{"main-finding":{"ruleId":"a"},"owner":{"name":"b"}}'
     )
     missing = '{"main-finding": {"line": 3}, "owner": {"name": "b"}}'

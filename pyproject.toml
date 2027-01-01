@@ -64,3 +64,7 @@ source = ["src"]
 role = "runtime"
 pure = ["std.record", "std._pydantic", "std._representations"]
 interfaces = ["std.capabilities", "std.testing", "std.consumers", "std.result", "std.record", "std.collections", "std.schema", "std.codec", "std.codec.json", "std.codec.protobuf", "std.codec.toml", "std.effect", "std.blocking", "std.runtime", "std.schedule", "std.telemetry", "std.stream", "std.files", "std.command"]
+
+[tool.basedpyright]
+typeCheckingMode = "all"
+enableBasedFeatures = true
