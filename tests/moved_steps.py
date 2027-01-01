@@ -131,13 +131,3 @@ def closure(size: int) -> Callable[[int], Place]:
         return where_quickly(main)
 
     return inner
-
-
-@final
-@record
-class Working:
-    size: int
-
-    def __len__(self) -> int:
-        _ = worked(self.size)
-        return getpid()
