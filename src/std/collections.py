@@ -1,6 +1,5 @@
 import collections.abc
 from abc import ABCMeta
-from collections import Counter
 from collections.abc import (
     Callable,
     Collection,
@@ -14,7 +13,7 @@ from collections.abc import (
     ValuesView,
 )
 from functools import partial
-from itertools import accumulate, chain, filterfalse, islice
+from itertools import accumulate, chain, filterfalse
 from operator import contains
 from types import GenericAlias
 from typing import (
@@ -526,48 +525,6 @@ def _is_frozen_dict(
     value: object, /
 ) -> TypeIs[FrozenOrderedDict[object, object]]:
     return isinstance(value, FrozenOrderedDict)
-
-
-def tally[T](items: Iterable[T], /) -> FrozenOrderedDict[T, int]:
-    return FrozenOrderedDict.of(Counter(items))
-
-
-def grouped[T, K](
-    items: Iterable[T], /, *, by: Callable[[T], K]
-) -> FrozenOrderedDict[K, FrozenList[T]]:
-    groups = dict[K, list[T]]()
-    for item in items:
-        groups.setdefault(by(item), []).append(item)
-    return FrozenOrderedDict(
-        (key, FrozenList(members)) for key, members in groups.items()
-    )
-
-
-def totals[T, K, N: (int, float)](
-    items: Iterable[T], /, *, by: Callable[[T], K], of: Callable[[T], N]
-) -> FrozenOrderedDict[K, N]:
-    sums = dict[K, N]()
-    for item in items:
-        key = by(item)
-        sums.update(((key, sums.get(key, 0) + of(item)),))
-    return FrozenOrderedDict.of(sums)
-
-
-def _duplicates[T](items: Iterable[T], /) -> Iterator[T]:
-    seen = set[T]()
-    reported = set[T]()
-    for item in items:
-        if item not in seen:
-            seen.add(item)
-        elif item not in reported:
-            reported.add(item)
-            yield item
-
-
-def duplicates[T](
-    items: Iterable[T], /, *, at_most: int | None = None
-) -> FrozenList[T]:
-    return FrozenList(islice(_duplicates(items), at_most))
 
 
 def scanned[T, A](
