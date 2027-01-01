@@ -1380,13 +1380,11 @@ def _routes(
     )
 
 
-def _single_kinds() -> tuple[type[object], ...]:
-    return (str, bytes, PathLike)
-
-
 def _single_kind(kind: type[object], /) -> bool:
-    return issubclass(kind, _single_kinds()) or (
-        not issubclass(kind, type) and is_dataclass(kind)
+    return (
+        issubclass(kind, (str, bytes))
+        or issubclass(kind, cast("type[object]", PathLike))
+        or (not issubclass(kind, type) and is_dataclass(kind))
     )
 
 
