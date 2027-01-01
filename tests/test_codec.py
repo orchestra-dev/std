@@ -9,6 +9,7 @@ from std.codec import (
     Document,
     Json,
     JsonValue,
+    Tags,
     Toml,
     TomlTable,
     TomlValue,
@@ -116,7 +117,7 @@ def test_the_codec_composes_with_byte_and_text_inputs() -> None:
 
 
 def test_a_record_with_embedded_text_round_trips() -> None:
-    encoded = ENTRY >> encode(Json(Entry, preserve_type=False)) > run
+    encoded = ENTRY >> encode(Json(Entry, tags=Tags.OMITTED)) > run
     assert encoded == Ok(
         '{"edit":"{\\"source\\":\\"billing.py::total\\",\\"target\\":null}"}'
     )
@@ -228,7 +229,7 @@ def test_external_tag_leaves_nested_record_tags_intact() -> None:
 
 
 def test_explicit_external_tags_survive_plain_document_encoding() -> None:
-    wire = Json(json.External[Ready | Waiting], preserve_type=False)
+    wire = Json(json.External[Ready | Waiting], tags=Tags.OMITTED)
     ready = Ready(id=1, kind="ready")
     encoded = wire.render(ready)
     assert encoded == Ok('{"Ready":{"id":1,"kind":"ready"}}')
@@ -285,7 +286,7 @@ def test_external_schema_requires_a_union_of_records_without_type_fields() -> (
 
 
 def test_untagged_records_follow_the_declared_union_order() -> None:
-    encoded = Deleted(id=1) >> encode(Json(Deleted, preserve_type=False)) > run
+    encoded = Deleted(id=1) >> encode(Json(Deleted, tags=Tags.OMITTED)) > run
     assert encoded == Ok('{"id":1}')
     value = encoded >> decode(Json) > run
     assert (value >> decode(Deleted) > run) == Ok(Deleted(id=1))
