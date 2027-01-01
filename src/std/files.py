@@ -361,8 +361,11 @@ class _ExpectedPathError(TypeError):
 
 
 def _require_place(place: object) -> None:
-    if not isinstance(place, (Path, Sink)):
-        raise _ExpectedPathError
+    match place:
+        case Path() | Sink():
+            return
+        case _:
+            raise _ExpectedPathError
 
 
 def _written[P: Path | Sink](
@@ -557,9 +560,7 @@ def read[T](
         case None:
             return _content(source)
         case Source():
-            return at.take() >> partial(
-                _converted, origin=at.name, convert=_parser(source)
-            )
+            return _taken(source, at=at)
         case _:
             return _origin(at) >> _content(source)
 
@@ -572,15 +573,19 @@ def _content[T](
     return _reader(_parser(source))
 
 
-def _whole(data: bytes, /) -> Ok[bytes]:
-    return Ok(data)
+def _taken[T](
+    source: type[bytes | str] | Codec[str, T], /, *, at: Source
+) -> Effect[bytes | str | T, OSError | Malformed]:
+    if _bytes(source):
+        return at.take()
+    return at.take() >> partial(
+        _converted, origin=at.name, convert=_parser(source)
+    )
 
 
 def _parser[T](
-    source: type[bytes | str] | Codec[str, T], /
-) -> Callable[[bytes], Result[bytes | str | T, Malformed]]:
-    if _bytes(source):
-        return _whole
+    source: type[str] | Codec[str, T], /
+) -> Callable[[bytes], Result[str | T, Malformed]]:
     if _text(source):
         return Utf8.parse
     return _file_codec(source).parse

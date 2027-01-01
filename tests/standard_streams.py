@@ -2,9 +2,11 @@ from sys import argv
 from typing import Final
 
 from std.codec import Json
+from std.effect import Effect
 from std.files import read, write
-from std.places import STDERR, STDIN, STDOUT
+from std.places import STDERR, STDIN, STDOUT, Sink
 from std.runtime import exit_status, run
+from std.schema import Malformed
 from std.stream import step
 
 
@@ -23,8 +25,18 @@ double: Final = (
     read(Json(int), at=STDIN) >> doubled >> write(Json(int), to=STDOUT)
 )
 warn: Final = read(bytes, at=STDIN) >> write(bytes, to=STDERR)
-programs: Final = {"shout": shout, "double": double, "warn": warn}
+
+
+def program(name: str, /) -> Effect[Sink, OSError | Malformed]:
+    match name:
+        case "shout":
+            return shout
+        case "double":
+            return double
+        case _:
+            return warn
 
 
 if __name__ == "__main__":
-    raise SystemExit(exit_status(programs[argv[1]] > run))
+    _, chosen = argv
+    raise SystemExit(exit_status(program(chosen) > run))
