@@ -247,7 +247,7 @@ place: Final = Pipeline(observing(_place, catching=()))
 
 
 def test_each_over_a_collection_shares_trips_for_a_read_step() -> None:
-    found = Ok(FrozenList(range(200))) >> each(place) > run
+    found = Ok(FrozenList.of(range(200))) >> each(place) > run
     assert isinstance(found, Ok)
     assert max(found.value) > 1
 
@@ -258,14 +258,14 @@ def test_each_read_stops_at_the_first_missing_file(tmp_path: Path) -> None:
     failed = Ok(paths) >> each(logged >> read(str)) > run
     assert isinstance(failed, Err)
     assert isinstance(failed.error, FileNotFoundError)
-    assert _log(tmp_path) == FrozenList(("0.txt", "1.txt", "2.txt"))
-    texts = Ok(FrozenList((tmp_path / "0.txt", tmp_path / "1.txt")))
-    assert (texts >> each(read(str)) > run) == Ok(FrozenList(("0", "1")))
+    assert _log(tmp_path) == FrozenList("0.txt", "1.txt", "2.txt")
+    texts = Ok(FrozenList(tmp_path / "0.txt", tmp_path / "1.txt"))
+    assert (texts >> each(read(str)) > run) == Ok(FrozenList("0", "1"))
 
 
 def test_a_failure_handler_leaves_successful_items_as_they_are() -> None:
     rows = (streamed(("1", "x", "3")) >> whole).on(ValueError) | Ok(0)
-    assert (rows ^ collect() > run) == Ok(FrozenList((1, 0)))
+    assert (rows ^ collect() > run) == Ok(FrozenList(1, 0))
 
 
 @blocking.step(catching=ValueError)
