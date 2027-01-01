@@ -23,13 +23,10 @@ from std.collections import (
     OrderedSequence,
     OrderedSet,
     Relation,
-    duplicates,
-    grouped,
     inverted,
     scanned,
-    tally,
-    totals,
 )
+from std.consumers import duplicated, grouped, tallied, totalled
 from std.record import record
 
 words: Final = strategies.lists(strategies.text(max_size=2), max_size=8)
@@ -243,7 +240,7 @@ def test_tuple_keys_and_pairs_infer_their_types() -> None:
 def test_tally_counts_each_item_in_first_seen_order(
     values: Sequence[str],
 ) -> None:
-    counts = tally(iter(values))
+    counts = iter(values) ^ tallied()
     assert FrozenList(counts.items()) == FrozenList(
         (value, values.count(value)) for value in unique(values)
     )
@@ -253,7 +250,7 @@ def test_tally_counts_each_item_in_first_seen_order(
 def test_grouped_keeps_first_seen_keys_and_input_order(
     values: Sequence[str],
 ) -> None:
-    groups = grouped(iter(values), by=len)
+    groups = iter(values) ^ grouped(by=len)
     assert FrozenList(groups.items()) == FrozenList(
         (size, FrozenList(value for value in values if len(value) == size))
         for size in FrozenOrderedSet(map(len, values))
@@ -268,8 +265,8 @@ def test_tally_and_grouped_scale_to_a_million_items() -> None:
     items = range(SCALE_ITEMS)
     keys = range(SCALE_DISTINCT)
     repeats = SCALE_ITEMS // SCALE_DISTINCT
-    counts = tally(item % SCALE_DISTINCT for item in items)
-    groups = grouped(items, by=scale_key)
+    counts = (item % SCALE_DISTINCT for item in items) ^ tallied()
+    groups = items ^ grouped(by=scale_key)
     assert FrozenList(counts.items()) == FrozenList(
         (key, repeats) for key in keys
     )
@@ -279,10 +276,14 @@ def test_tally_and_grouped_scale_to_a_million_items() -> None:
     )
 
 
+def length(word: str) -> int:
+    return len(word)
+
+
 @given(words)
 def test_tally_and_grouped_infer_their_types(values: Sequence[str]) -> None:
-    _ = assert_type(tally(values), Tallied)
-    _ = assert_type(grouped(values, by=len), GroupedByLength)
+    _ = assert_type(values ^ tallied(), Tallied)
+    _ = assert_type(values ^ grouped(by=length), GroupedByLength)
 
 
 def first(pair: tuple[str, int]) -> str:
@@ -296,7 +297,7 @@ def second(pair: tuple[str, int]) -> int:
 
 
 def test_totals_sums_each_key_in_first_seen_order() -> None:
-    sums = totals(iter((("a", 1), ("b", 2), ("a", 3))), by=first, of=second)
+    sums = iter((("a", 1), ("b", 2), ("a", 3))) ^ totalled(by=first, of=second)
     assert FrozenList(sums.items()) == FrozenList((("a", 4), ("b", 2)))
 
 
@@ -310,14 +311,14 @@ def half(_: str) -> float:
 
 @given(words)
 def test_totals_of_ones_is_tally(values: Sequence[str]) -> None:
-    sums = totals(iter(values), by=str, of=one)
-    assert FrozenList(sums.items()) == FrozenList(tally(values).items())
+    sums = iter(values) ^ totalled(by=str, of=one)
+    assert FrozenList(sums.items()) == FrozenList((values ^ tallied()).items())
 
 
 @given(words)
 def test_totals_infers_int_or_float_totals(values: Sequence[str]) -> None:
-    _ = assert_type(totals(values, by=str, of=len), Summed)
-    _ = assert_type(totals(values, by=str, of=half), Measured)
+    _ = assert_type(values ^ totalled(by=str, of=len), Summed)
+    _ = assert_type(values ^ totalled(by=str, of=half), Measured)
 
 
 @pytest.mark.parametrize(
@@ -327,7 +328,7 @@ def test_totals_infers_int_or_float_totals(values: Sequence[str]) -> None:
 def test_duplicates_reports_each_repeat_once_at_its_second_sight(
     items: str, repeated: Sequence[str]
 ) -> None:
-    assert duplicates(iter(items)) == FrozenList(repeated)
+    assert (iter(items) ^ duplicated()) == FrozenList(repeated)
 
 
 @pytest.mark.parametrize(
@@ -344,21 +345,21 @@ def test_duplicates_stops_at_the_requested_number_of_distinct_repeats(
     limit: int | None, repeated: str, tail: str
 ) -> None:
     items = iter("ABBBACA")
-    found = duplicates(items, at_most=limit)
+    found = items ^ duplicated(at_most=limit)
     _ = assert_type(found, FrozenList[str])
     assert found == FrozenList(repeated)
     assert FrozenList(items) == FrozenList(tail)
 
 
 def test_a_repeated_none_is_distinct_from_no_duplicate() -> None:
-    assert duplicates((None, "a", None), at_most=1) == FrozenList((None,))
-    assert duplicates((None, "a"), at_most=1) == FrozenList()
+    assert ((None, "a", None) ^ duplicated(at_most=1)) == FrozenList((None,))
+    assert ((None, "a") ^ duplicated(at_most=1)) == FrozenList()
 
 
 def test_duplicates_rejects_a_negative_limit_before_reading() -> None:
     items = iter("abba")
     with pytest.raises(ValueError, match="islice"):
-        _ = duplicates(items, at_most=-1)
+        _ = items ^ duplicated(at_most=-1)
     assert next(items) == "a"
 
 
@@ -366,8 +367,8 @@ def test_duplicates_rejects_a_negative_limit_before_reading() -> None:
 def test_duplicates_are_the_items_tallied_more_than_once(
     values: Sequence[str],
 ) -> None:
-    assert set(duplicates(values)) == {
-        value for value, count in tally(values).items() if count > 1
+    assert set(values ^ duplicated()) == {
+        value for value, count in (values ^ tallied()).items() if count > 1
     }
 
 
@@ -513,7 +514,7 @@ def test_a_relation_keeps_first_seen_keys_and_each_value_once(
     relation = Relation(iter(found))
     assert FrozenList(relation.pairs()) == FrozenList(
         (key, value)
-        for key, members in grouped(found, by=source).items()
+        for key, members in (found ^ grouped(by=source)).items()
         for value in FrozenOrderedSet(value for _, value in members)
     )
 
