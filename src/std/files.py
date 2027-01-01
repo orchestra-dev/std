@@ -672,8 +672,11 @@ class _ExpectedWriterError(TypeError):
 
 
 def _require_writer(writer: object) -> None:
-    if not isinstance(writer, Pipeline):
-        raise _ExpectedWriterError
+    match writer:
+        case Pipeline():
+            return
+        case _:
+            raise _ExpectedWriterError
 
 
 @final
