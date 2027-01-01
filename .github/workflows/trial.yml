@@ -1,0 +1,48 @@
+name: Trial
+
+on:
+  pull_request:
+
+permissions: {}
+
+jobs:
+  trial:
+    name: trial / run on GitHub
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      GIT_TERMINAL_PROMPT: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: orchestra-dev/standards
+          ref: 00887f16658bcd494c22bc512d45a58eec71a1b2
+          path: .standards
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version-file: .standards/pyproject.toml
+
+      - working-directory: .standards
+        run: uv python install
+
+      - run: uv sync --frozen
+
+      - name: Run every check on this runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --frozen -q --all-packages --project .standards/checks python -I -m checks run
+
+      - name: Verify from the run's evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --frozen -q --all-packages --project .standards/checks python -I -m checks verify
