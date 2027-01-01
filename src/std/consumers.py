@@ -1,9 +1,10 @@
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterable
 from types import NoneType
 from typing import Protocol, Self, final, overload
 
 from std import _subscription
 from std._consume import Collect, FindWhere
+from std.collections import FrozenOrderedDict
 from std.effect import Effect
 from std.record import record, stateful
 from std.result import Err, Ok, Result, outcome
@@ -24,8 +25,34 @@ class Comparable(Protocol):
 class Empty: ...
 
 
-def collect() -> Collect:
-    return Collect()
+@final
+class CollectMapping:
+    def __rxor__[K, V, E, R](
+        self, source: Stream[tuple[K, V], E, R], /
+    ) -> Effect[FrozenOrderedDict[K, V], E, R]:
+        return (source ^ Collect()) >> _mapping
+
+
+def _mapping[K, V](
+    pairs: FrozenList[tuple[K, V]], /
+) -> FrozenOrderedDict[K, V]:
+    return FrozenOrderedDict(pairs)
+
+
+@overload
+def collect() -> Collect: ...
+
+
+@overload
+def collect(
+    into: type[FrozenOrderedDict[object, object]], /
+) -> CollectMapping: ...
+
+
+def collect(
+    into: type[FrozenOrderedDict[object, object]] | None = None, /
+) -> Collect | CollectMapping:
+    return CollectMapping() if into is not None else Collect()
 
 
 @final

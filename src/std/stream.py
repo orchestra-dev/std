@@ -1806,3 +1806,23 @@ async def _union[T, E](
                     yield items
                 finally:
                     group.cancel()
+
+
+def _beside[K, V](key: K, value: V, /) -> tuple[K, V]:
+    return key, value
+
+
+def keyed[K, V, F = Never, S = Never](
+    step: Callable[[K], Effect[V, F, S] | Result[V, F] | V]
+    | Pipeline[K, V, F, S]
+    | _Immediate[K, V, F],
+    /,
+) -> Pipeline[K, tuple[K, V], F, S]:
+    if _pure(step):
+        return keyed(_lazy(step.work))
+    require_step(step, Pipeline)
+
+    def paired(key: K) -> Effect[tuple[K, V], F, S]:
+        return (Ok(key) >> step) >> partial(_beside, key)
+
+    return Pipeline(paired)
