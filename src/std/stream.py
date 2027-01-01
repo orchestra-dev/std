@@ -327,10 +327,14 @@ class _Mapped[A, T, E]:
         return item >> self.steps
 
 
+def _is_mapped(source: object, /) -> bool:
+    return isinstance(source, _Mapped)
+
+
 def _mapped_source[T, E](
     source: Subscription[T, E],
 ) -> TypeIs[_Mapped[object, T, E]]:
-    return isinstance(source, _Mapped)
+    return _is_mapped(source)
 
 
 def _fuses[T, U, F, S](
