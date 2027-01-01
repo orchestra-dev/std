@@ -1,18 +1,61 @@
-from collections.abc import Callable
+from collections.abc import Callable, Hashable, Sequence
 from copyreg import pickle
 from dataclasses import dataclass, field
-from functools import partial
-from typing import Literal, dataclass_transform, overload
+from functools import partial, update_wrapper
+from operator import attrgetter, methodcaller
+from types import GenericAlias, new_class
+from typing import (
+    Final,
+    Literal,
+    cast,
+    dataclass_transform,
+    final,
+    overload,
+    override,
+)
 
 from std._error_parts import by_parts
 from std._pydantic import configured
+
+_HASH: Final = "_std_hash"
+_kept_hash: Final[Callable[[object], int]] = attrgetter(_HASH)
+
+
+@final
+class _HashedOnce:
+    __slots__: Sequence[str] = ()
+
+    @override
+    def __hash__(self) -> int:
+        try:
+            return _kept_hash(self)
+        except AttributeError:
+            found = super().__hash__()
+            object.__setattr__(self, _HASH, found)
+            return found
+
+
+def _keeping_hash[T](built: type[T], /) -> type[T]:
+    parameters: tuple[object, ...] = getattr(built, "__parameters__", ())
+    kept = new_class(
+        "record",
+        (
+            _HashedOnce,
+            GenericAlias(built, parameters) if parameters else built,
+        ),
+        exec_body=methodcaller("update", {"__slots__": (_HASH,)}),
+    )
+    return cast("type[T]", update_wrapper(kept, built, updated=()))
 
 
 def _recorded[T](
     cls: type[T], /, *, unknown: Literal["forbid", "ignore"]
 ) -> type[T]:
     built = dataclass(frozen=True, slots=True, kw_only=True)(cls)
-    return configured(built, config={"extra": unknown})
+    hashed = issubclass(built, Hashable) and not issubclass(built, _HashedOnce)
+    return configured(
+        _keeping_hash(built) if hashed else built, config={"extra": unknown}
+    )
 
 
 @overload

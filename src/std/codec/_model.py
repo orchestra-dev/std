@@ -244,7 +244,9 @@ def _record_fields(
 ) -> object:
     if owns_tag or not is_mapping(value):
         return value
-    if _TAG not in value or value.get(_TAG) == identity:
+    if _TAG not in value:
+        return value if isinstance(value, dict) else dict(value)
+    if value.get(_TAG) == identity:
         return _untagged(value)
     message = "expected record tag {tag}"
     raise _invalid(message, kind="record_tag", context={"tag": identity})
@@ -964,7 +966,7 @@ def _validated(
     value: object, target: TypeForm[object], /, *, origin: str = "data"
 ) -> object:
     validator = _codec(target).validator
-    if origin != "TOML" and _json_shaped(value):
+    if origin == "JSON" or (origin != "TOML" and _json_shaped(value)):
         return cast(
             "object", validator.validate_json(_json_bytes(value), strict=True)
         )
