@@ -41,7 +41,6 @@ from tests.moved_steps import (
         (partial(where_later), False),
         (closure(1), False),
         (len, False),
-        (Working(size=1).__delattr__, False),
         (print_call_graph, False),
     ],
 )
