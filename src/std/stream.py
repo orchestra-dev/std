@@ -872,6 +872,10 @@ def _supplied[X, V, F, S](
     return isinstance(source, _Supplied)
 
 
+@final
+class _Pairing: ...
+
+
 class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
     __slots__: Sequence[str] = ("_apply",)
 
@@ -918,6 +922,11 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
                 previous=self._apply, following=action
             )
         )
+
+    @overload
+    def __rrshift__[K, V, F, S](
+        self: Pipeline[K, V, F, S], source: _Pairing, /
+    ) -> Pipeline[K, tuple[K, V], F, S]: ...
 
     @overload
     def __rrshift__[X, F = Never, S = Never](
@@ -977,9 +986,14 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
 
     def __rrshift__[X, V, F, S, Y, M: _RequiresRows](
         self: Pipeline[X, Y, E, R, M],
-        source: _Input[X, F, S] | _Producing[V, X, F, S] | _Supplied[X, F, S],
+        source: _Input[X, F, S]
+        | _Producing[V, X, F, S]
+        | _Supplied[X, F, S]
+        | _Pairing,
         /,
     ) -> object:
+        if isinstance(source, _Pairing):
+            return self._beside()
         if _supplied(source):
             return self._applied(source.work)
         if _action(source):
@@ -989,6 +1003,13 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
                 )
             )
         return self._applied(_started(source))
+
+    def _beside[K, V, F, S](
+        self: Pipeline[K, V, F, S],
+    ) -> Pipeline[K, tuple[K, V], F, S]:
+        if _observing(self._apply):
+            return Pipeline(self._apply.keyed())
+        return Pipeline(partial(_paired, step=self))
 
     def on[V, U, F, S, X](
         self: Pipeline[V, U, F, S], kind: type[X], /
@@ -1961,6 +1982,16 @@ def _beside[K, V](key: K, value: V, /) -> tuple[K, V]:
     return key, value
 
 
+def _paired[K, V, F, S](
+    key: K,
+    /,
+    *,
+    step: Callable[[K], Effect[V, F, S] | Result[V, F] | V]
+    | Pipeline[K, V, F, S],
+) -> Effect[tuple[K, V], F, S]:
+    return (Ok(key) >> step) >> partial(_beside, key)
+
+
 def keyed[K, V, F = Never, S = Never](
     step: Callable[[K], Effect[V, F, S] | Result[V, F] | V]
     | Pipeline[K, V, F, S]
@@ -1969,9 +2000,7 @@ def keyed[K, V, F = Never, S = Never](
 ) -> Pipeline[K, tuple[K, V], F, S]:
     if _pure(step):
         return keyed(_lazy(step.work))
+    if isinstance(step, Pipeline):
+        return _Pairing() >> step
     require_step(step, Pipeline)
-
-    def paired(key: K) -> Effect[tuple[K, V], F, S]:
-        return (Ok(key) >> step) >> partial(_beside, key)
-
-    return Pipeline(paired)
+    return Pipeline(partial(_paired, step=step))
