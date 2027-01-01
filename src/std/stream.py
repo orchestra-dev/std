@@ -62,6 +62,7 @@ from std._consume import (
     materialized,
     shared,
 )
+from std._memo import remembered
 from std._placement import placed_as, step_key
 from std._scope import (
     StartGate,
@@ -1598,11 +1599,13 @@ def step[A, **P, B, E, R](
     ready = takes_one_input(work)
     if _lazy_kind(declared_result(work)):
         return Step(work) if ready else Settings(work=work)
-    if ready:
-        return PureStep(cast("Ready[A, P, Result[B, E] | B]", work))
-    return PureSettings(
-        work=cast("Callable[Concatenate[A, P], Result[B, E] | B]", work)
+    kept = remembered(
+        cast("Callable[Concatenate[A, P], Result[B, E] | B]", work),
+        returns=declared_result(work),
     )
+    if ready:
+        return PureStep(cast("Ready[A, P, Result[B, E] | B]", kept))
+    return PureSettings(work=kept)
 
 
 async def _in_order[T, E](
