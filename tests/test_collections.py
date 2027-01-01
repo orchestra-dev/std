@@ -17,6 +17,7 @@ from std.collections import (
     FrozenOrderedDict,
     FrozenOrderedSet,
     OrderedCollection,
+    OrderedItemsView,
     OrderedMapping,
     OrderedSequence,
     OrderedSet,
@@ -451,6 +452,18 @@ def test_a_set_of_names_is_read_as_a_set_of_names_and_numbers() -> None:
     names = FrozenOrderedSet(("b", "a"))
     wider: FrozenOrderedSet[str | int] = names
     assert wider is names
+
+
+def test_a_table_of_names_is_read_as_a_table_of_names_and_numbers() -> None:
+    names = FrozenOrderedDict[str, str]((("b", "a"),))
+    wider: FrozenOrderedDict[str, str | int] = names
+    read: OrderedMapping[str, str | int] = names
+    pairs: OrderedItemsView[str, str | int] = names.items()
+    assert (wider, read, FrozenList(pairs)) == (
+        names,
+        names,
+        FrozenList((("b", "a"),)),
+    )
 
 
 @given(strategies.lists(strategies.integers()))
