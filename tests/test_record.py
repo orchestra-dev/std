@@ -369,7 +369,7 @@ def test_a_record_built_by_position_fails_the_type_check(
 @record
 class Route:
     stops: FrozenList[Point]
-    legs: tuple[Point, ...]
+    items: tuple[Point, ...]
     named: Mapping[str, Point]
     kept: FrozenOrderedDict[str, Point]
 
@@ -378,9 +378,9 @@ def _route() -> Route:
     here = Point(across=1, down=2)
     return Route(
         stops=FrozenList((here,)),
-        legs=(here,),
+        items=(here,),
         named={"start": here},
-        kept=FrozenOrderedDict({"start": here}),
+        kept=FrozenOrderedDict.of({"start": here}),
     )
 
 
@@ -388,16 +388,16 @@ def test_asdict_turns_nested_records_into_dictionaries() -> None:
     plain = {"across": 1, "down": 2}
     assert asdict(_route()) == {
         "stops": FrozenList((plain,)),
-        "legs": (plain,),
+        "items": (plain,),
         "named": {"start": plain},
-        "kept": FrozenOrderedDict({"start": Point(across=1, down=2)}),
+        "kept": FrozenOrderedDict.of({"start": Point(across=1, down=2)}),
     }
 
 
 def test_asdict_keeps_each_collection_s_own_type() -> None:
     assert repr(asdict(_route())) == (
         "{'stops': FrozenList(({'across': 1, 'down': 2},)), "
-        "'legs': ({'across': 1, 'down': 2},), "
+        "'items': ({'across': 1, 'down': 2},), "
         "'named': {'start': {'across': 1, 'down': 2}}, "
         "'kept': FrozenOrderedDict({'start': Point(across=1, down=2)})}"
     )
