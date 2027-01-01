@@ -173,3 +173,8 @@ def test_a_return_type_mixing_both_kinds_is_refused() -> None:
     refused = catching(TypeError)(step)(either)
     assert isinstance(refused, Err)
     assert "mixes the two" in str(refused.error)
+
+
+def test_a_pure_step_stays_marked_inside_a_lazy_pipeline() -> None:
+    joined = streamed((TEXT,)) >> titles >> at_least(count=2) ^ collect()
+    assert (joined > run) == Ok((("One", "Two"),))
