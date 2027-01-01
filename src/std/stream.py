@@ -49,6 +49,7 @@ from std._consume import (
     FindWhere,
     Reflected,
     Subscription,
+    every_item,
     materialized,
 )
 from std._placement import placed_as, step_key
@@ -72,6 +73,7 @@ from std._steps import (
     require_callable,
     require_step,
 )
+from std._trips import Observing, observes
 from std.collections import FrozenList, OrderedCollection
 from std.effect import (
     Attribute,
@@ -129,7 +131,7 @@ class Stream[T, E = Never, R = Never]:
         match finish:
             case Collect():
                 return _subscription.consumed(
-                    self._subscription, by=materialized
+                    self._subscription, by=materialized, every=True
                 )
             case FindWhere():
                 return _subscription.consumed(
@@ -263,8 +265,18 @@ class Stream[T, E = Never, R = Never]:
             partial(_filtered, self._subscription, transform=transform)
         )
 
+    def _stopping(
+        self,
+        transform: Callable[
+            [AsyncIterator[Result[T, E]]], AsyncGenerator[Result[T, E]]
+        ],
+        /,
+    ) -> Stream[T, E, R]:
+        some = partial(_subscription.wanting, self._subscription, every=False)
+        return Stream(partial(_filtered, some, transform=transform))
+
     def taken(self, count: int, /) -> Stream[T, E, R]:
-        return self._filtered(partial(_up_to, count=count))
+        return self._stopping(partial(_up_to, count=count))
 
     def kept(self, keeps: Callable[[T], bool], /) -> Stream[T, E, R]:
         return self._filtered(partial(_kept, keeps=keeps))
@@ -273,7 +285,7 @@ class Stream[T, E = Never, R = Never]:
         return self._filtered(partial(_chunked, size=size))
 
     def until(self, stops: Callable[[T], bool], /) -> Stream[T, E, R]:
-        return self._filtered(partial(_until, stops=stops))
+        return self._stopping(partial(_until, stops=stops))
 
 
 @final
@@ -424,11 +436,58 @@ def _fused[A, T, E](steps: Pipeline[A, T, E, object], /) -> _Advance:
     return cast("_Advance", _Fused(steps=steps))
 
 
+@final
+@stateful
+class _Given[T]:
+    values: Collection[T]
+
+    def __call__(
+        self,
+    ) -> AbstractAsyncContextManager[AsyncIterator[Result[T, Never]]]:
+        return _source(partial(_read_from, partial(_ok_inputs, self.values)))
+
+
+@final
+@stateful
+class _Carrying[A, T, E]:
+    values: Collection[A]
+    stage: Observing[A, T, E]
+
+    def __call__(
+        self,
+    ) -> AbstractAsyncContextManager[AsyncIterator[Result[T, E]]]:
+        return _source(
+            partial(self.stage.over, self.values, whole=every_item.get())
+        )
+
+
+def _given[T, E](source: Subscription[T, E], /) -> TypeIs[_Given[T]]:
+    return isinstance(source, _Given)
+
+
+def _carrying[T, E](
+    source: Subscription[T, E], /
+) -> TypeIs[_Carrying[object, T, E]]:
+    return isinstance(source, _Carrying)
+
+
+def _carried[T, E, U, F](
+    source: Subscription[T, E], step: Observing[T, U, F], /
+) -> Subscription[U, E | F] | None:
+    if _given(source):
+        return _Carrying(values=source.values, stage=step)
+    if _carrying(source):
+        return _Carrying(values=source.values, stage=source.stage.then(step))
+    return None
+
+
 def _mapped[T, E, U, F, S](
     source: Subscription[T, E],
     step: Callable[[T], _Operand[U, F, S] | U],
     /,
 ) -> Subscription[U, E | F]:
+    if observes(step) and (carried := _carried(source, step)) is not None:
+        return carried
     if _mapped_source(source):
         if source.fused is not None and _fuses(step):
             fused: Pipeline[object, U, E | F, object] = source.fused >> step
@@ -555,7 +614,7 @@ def streamed[T, E, R](
             return Stream(_reading(partial(iter, (settled(found),))))
         case _:
             _require_reusable(found)
-            return Stream(_reading(partial(_ok_inputs, found)))
+            return Stream(_Given(values=found))
 
 
 type _Items[T] = (
@@ -932,6 +991,8 @@ class _StepOn[A, B, E, R, X]:
         | Effect[U, F, S]
         | Result[U, F],
     ) -> Pipeline[A, B | U, F | Rest, R | S]:
+        if observes(self._apply) and isinstance(handle, Ok | Err):
+            return Pipeline(self._apply.recovered(self._kind, handle))
         return Pipeline(
             _Recovering(apply=self._apply, kind=self._kind, handle=handle)
         )

@@ -75,7 +75,7 @@ class Fold[A, T]:
         self, source: Stream[T, E, R] | Effect[T, E, R], /
     ) -> Effect[A, E, R]:
         return _subscription.consumed(
-            streamed(source).subscribed, by=self._reduce
+            streamed(source).subscribed, by=self._reduce, every=True
         )
 
     async def _reduce[E](

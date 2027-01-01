@@ -30,6 +30,7 @@ lazy from io import BufferedReader
 
 from std import _file_publication, _scope, _subscription, blocking
 from std._steps import NeedsBody, require_step
+from std._trips import observing
 from std.capabilities import Capability, Derived, Provider, capability, retry
 from std.codec import Codec, Utf8
 from std.effect import Effect, Ending, Environment, Scope, Steps, do, entered
@@ -267,9 +268,7 @@ def _resolved_path(path: Path, /) -> Path:
     return Path(realpath(path, strict=ALLOW_MISSING))
 
 
-resolved_path: Final = Pipeline(
-    blocking.stage(_resolved_path, catching=OSError)
-)
+resolved_path: Final = Pipeline(observing(_resolved_path, catching=OSError))
 
 
 class FileKind(Enum):
@@ -284,7 +283,7 @@ def _file_stat(path: Path, /, *, follow_symlinks: bool) -> stat_result:
 
 def file_stat(*, follow_symlinks: bool) -> Pipeline[Path, stat_result, OSError]:
     observe = partial(_file_stat, follow_symlinks=follow_symlinks)
-    return Pipeline(blocking.stage(observe, catching=OSError))
+    return Pipeline(observing(observe, catching=OSError))
 
 
 def _kind(info: stat_result) -> FileKind:
@@ -497,7 +496,7 @@ def _reader[T](
     convert: Callable[[bytes], Result[T, Malformed]],
 ) -> Pipeline[Path, T, OSError | Malformed]:
     at = partial(_read_converted, convert=convert)
-    return Pipeline(blocking.stage(at, catching=OSError))
+    return Pipeline(observing(at, catching=OSError))
 
 
 @overload
@@ -522,7 +521,7 @@ def read[T](
     | Pipeline[Path, T, OSError | Malformed]
 ):
     if _bytes(source):
-        return Pipeline(blocking.stage(_read_bytes, catching=OSError))
+        return Pipeline(observing(_read_bytes, catching=OSError))
     if _text(source):
         return _reader(Utf8.parse)
     return _reader(_file_codec(source).parse)

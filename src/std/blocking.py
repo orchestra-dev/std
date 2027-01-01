@@ -1,27 +1,15 @@
 from functools import partial
-from typing import Concatenate, Final, Never, TypeGuard, final, overload
+from typing import Concatenate, Final, Never, final, overload
 lazy from collections.abc import Awaitable, Callable, Sequence
 
-from anyio.to_thread import run_sync
 
-from std import result, stream
-from std._scope import real_work
+from std import stream
 from std._shapes import takes_one_input
 from std._steps import Configures, Fuses, Ready
+from std._trips import following, guarded, run
 from std.effect import Catch, Effect
 from std.record import stateful
-from std.result import Err, Ok, Result, outcome
-
-
-async def _run[T, E, X: Exception](
-    work: Callable[[], Result[T, E] | T], *, catching: Catch[X]
-) -> Result[T, E | X]:
-    with real_work():
-        try:
-            value = await run_sync(work)
-        except catching as error:
-            return Err(error)
-        return outcome(value)
+from std.result import Result
 
 
 @overload
@@ -39,47 +27,7 @@ def call[T, X: Exception, E = Never](
 def call[T, E, X: Exception](
     work: Callable[[], Result[T, E] | T], *, catching: Catch[X] = ()
 ) -> Effect[T, E | X]:
-    return Effect(partial(_run, work, catching=catching))
-
-
-@final
-@stateful
-class _Both[A, M, T, F, G]:
-    first: Callable[[A], Result[M, F]]
-    second: Callable[[M], Result[T, G]]
-
-    def __call__(self, value: A, /) -> Result[T, F | G]:
-        match self.first(value):
-            case Ok(found):
-                return self.second(found)
-            case failure:
-                return Err(failure.error)
-
-
-@final
-@stateful
-class _Trip[A, E, T, F]:
-    source: Callable[[], Awaitable[Result[A, E]]]
-    run: Callable[[A], Result[T, F]]
-
-    async def __call__(self) -> Result[T, E | F]:
-        match await self.source():
-            case Ok(value):
-                return await _run(partial(self.run, value), catching=())
-            case failure:
-                return Err(failure.error)
-
-
-def _tripped[A, F](
-    work: Callable[[], Awaitable[Result[A, F]]], /
-) -> TypeGuard[_Trip[object, F, A, F]]:
-    return isinstance(work, _Trip)
-
-
-def _guarded[X: Exception](caught: Catch[X], /) -> result.Catching[X]:
-    if isinstance(caught, tuple):
-        return result.catching(*caught)
-    return result.catching(caught)
+    return Effect(partial(run, work, catching=catching))
 
 
 @Fuses.register
@@ -93,16 +41,12 @@ class _Stage[A, T, E, X: Exception]:
         return call(partial(self.work, value), catching=self.catching)
 
     def ran(self, value: A, /) -> Result[T, E | X]:
-        return _guarded(self.catching)(self.work)(value)
+        return guarded(self.catching)(self.work)(value)
 
     def after[F](
         self, work: Callable[[], Awaitable[Result[A, F]]], /
     ) -> Callable[[], Awaitable[Result[T, E | X | F]]]:
-        if _tripped(work):
-            return _Trip(
-                source=work.source, run=_Both(first=work.run, second=self.ran)
-            )
-        return _Trip(source=work, run=self.ran)
+        return following(work, self.ran)
 
 
 @Fuses.register

@@ -1,4 +1,5 @@
 from contextlib import AbstractAsyncContextManager
+from contextvars import ContextVar
 from typing import Final, Never, Protocol, final
 lazy from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 
@@ -8,6 +9,9 @@ from std.result import Err, Ok, Result
 type Subscription[T, E] = Callable[
     [], AbstractAsyncContextManager[AsyncIterator[Result[T, E]]]
 ]
+
+
+every_item: Final = ContextVar("std_every_item_wanted", default=False)
 
 
 class Reflected[Source = Never, Output = object](Protocol):
