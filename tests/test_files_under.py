@@ -5,7 +5,7 @@ from std.consumers import collect
 from std.files import files_under, read
 from std.result import Err, Ok
 from std.runtime import run
-from std.stream import keyed, kept
+from std.stream import kept, keyed
 
 
 def python(path: Path) -> bool:

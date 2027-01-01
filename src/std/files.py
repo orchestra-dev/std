@@ -2,7 +2,15 @@ import os
 from enum import Enum, auto
 from errno import EIO
 from functools import partial
-from os import O_CREAT, O_RDWR, close, rename, stat_result
+from os import (
+    O_CREAT,
+    O_RDWR,
+    DirEntry,
+    close,
+    rename,
+    scandir,
+    stat_result,
+)
 from os.path import ALLOW_MISSING, realpath
 from pathlib import Path
 from shutil import rmtree
@@ -504,12 +512,12 @@ class _Listing:
     folders: FrozenList[Path]
 
 
-def _is_folder(entry: os.DirEntry[str], /) -> bool:
+def _is_folder(entry: DirEntry[str], /) -> bool:
     return entry.is_dir(follow_symlinks=False)
 
 
 def _listing(folder: Path, /) -> _Listing:
-    with os.scandir(folder) as entries:
+    with scandir(folder) as entries:
         found = FrozenList(sorted(entries, key=_entry_name))
     return _Listing(
         files=FrozenList(
@@ -521,22 +529,25 @@ def _listing(folder: Path, /) -> _Listing:
     )
 
 
-def _entry_name(entry: os.DirEntry[str], /) -> str:
+def _entry_name(entry: DirEntry[str], /) -> str:
     return entry.name
 
 
-@stream
-async def files_under(root: Path, /) -> AsyncGenerator[Result[Path, OSError]]:
-    listed = await blocking.call(partial(_listing, root), catching=OSError)
+async def _walked(folder: Path, /) -> AsyncGenerator[Result[Path, OSError]]:
+    listed = await blocking.call(partial(_listing, folder), catching=OSError)
     if isinstance(listed, Err):
         yield Err(listed.error)
         return
     for file in listed.value.files:
         yield Ok(file)
-    for folder in listed.value.folders:
-        async with files_under(folder).subscribed() as below:
-            async for item in below:
-                yield item
+    for below in listed.value.folders:
+        async for item in _walked(below):
+            yield item
+            if isinstance(item, Err):
+                return
+
+
+files_under: Final = stream(_walked)
 
 
 def _reader[T](
