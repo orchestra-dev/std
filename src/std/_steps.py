@@ -32,6 +32,11 @@ class NeedsSettings(ABC):
     def __call__(self, *args: Never, **kwargs: Never) -> object: ...
 
 
+class Declared(ABC):
+    @abstractmethod
+    def __call__(self, value: Never, /) -> object: ...
+
+
 class Fuses(ABC):
     @abstractmethod
     def after(self, work: Never, /) -> object: ...

@@ -67,6 +67,7 @@ from std._scope import (
 from std._shapes import declared_result, takes_one_input
 from std._steps import (
     Configures,
+    Declared,
     Fuses,
     NeedsSettings,
     Ready,
@@ -1044,12 +1045,22 @@ def _chained[A, B, E](
     return isinstance(work, _Then)
 
 
+@Declared.register
+@final
+@stateful
+class _Declared[A, B, E]:
+    work: Callable[[A], Result[B, E] | B]
+
+    def __call__(self, value: A, /) -> Result[B, E] | B:
+        return self.work(value)
+
+
 def _lazy[A, B, E](
     work: Callable[[A], Result[B, E] | B], /
 ) -> Pipeline[A, B, E]:
     if _chained(work):
         return work.lazy()
-    return Pipeline(work)
+    return Pipeline(_Declared(work=work))
 
 
 class _Immediate[A, B, E](Protocol):
