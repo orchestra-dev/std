@@ -103,3 +103,8 @@ path = "**/[_t]*record*.py"
 rule = "no-monkeypatch"
 names = ["_fill", "test_a_record_refuses_assignment_to_any_name", "test_a_record_refuses_deletion_of_any_name"]
 reason = "interpreter-only: On first use _fill puts the methods dataclass generated onto the record class it completes, in place of the descriptors that stood in for them. The two tests assign to and delete from a record to show that it refuses both."
+
+[[exception]]
+path = ".github/workflows/standards.yml"
+rule = "workflows/verify-only"
+reason = "external-caller: GitHub's merge queue builds the merged tree and is the only caller that has it before main does. The pinned Standards only reads passes there, and the sessions that write std's changes cannot push passes, so the queue runs the checks on that tree and then verifies them. Remove this when std pins a Standards that runs missing checks in the queue itself."
