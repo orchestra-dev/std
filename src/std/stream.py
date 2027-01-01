@@ -50,6 +50,7 @@ from std import _batch, _subscription
 from std._consume import (
     Collect,
     FindWhere,
+    Reduction,
     Reflected,
     Subscription,
     materialized,
@@ -126,12 +127,22 @@ class Stream[T, E = Never, R = Never]:
     @overload
     def __xor__[F](self, finish: FindWhere[T, F], /) -> Effect[T, E | F, R]: ...
 
+    @overload
+    def __xor__[Out](
+        self, finish: Reduction[T, Out], /
+    ) -> Effect[Out, E, R]: ...
+
     def __xor__[F](
         self,
-        finish: Collect | FindWhere[T, F] | Reflected,
+        finish: Collect | FindWhere[T, F] | Reduction[T, object] | Reflected,
         /,
     ) -> NotImplementedType | Effect[object, object, object]:
         match finish:
+            case Reduction():
+                collected: Effect[FrozenList[T], E, R] = _subscription.consumed(
+                    self._subscription, by=materialized
+                )
+                return collected >> finish.reduced
             case Collect():
                 return _subscription.consumed(
                     self._subscription, by=materialized
