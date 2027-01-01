@@ -1,6 +1,12 @@
 from contextlib import AbstractAsyncContextManager
-from typing import Final, Never, Protocol, final
-lazy from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from typing import Final, Never, Protocol, final, runtime_checkable
+lazy from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Iterable,
+    Sequence,
+)
 
 from std.collections import FrozenList
 from std.result import Err, Ok, Result
@@ -12,6 +18,11 @@ type Subscription[T, E] = Callable[
 
 class Reflected[Source = Never, Output = object](Protocol):
     def __rxor__(self, source: Source, /) -> Output: ...
+
+
+@runtime_checkable
+class Reduction[T, Out](Protocol):
+    def reduced(self, items: Iterable[T], /) -> Out: ...
 
 
 @final

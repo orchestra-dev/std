@@ -18,7 +18,7 @@ import pytest
 from std import _subscription
 from std._file_publication import publish_bytes
 from std.capabilities import capability, retry
-from std.codec import Json, Toml, decode, encode
+from std.codec import Json, Tags, Toml, decode, encode
 from std.collections import FrozenList
 from std.consumers import collect, find_where
 from std.effect import (
@@ -823,7 +823,7 @@ def test_a_table_and_a_document_can_stop_at_different_steps(
     convert = (
         read(Toml)
         >> decode(Config)
-        >> write(Json(Config, preserve_type=False), mode="replace")
+        >> write(Json(Config, tags=Tags.OMITTED), mode="replace")
     )
     _ = assert_type(convert, PipelineWriter[Path, Path, Malformed | OSError])
     assert (source >> convert >> target > run) == Ok(None)

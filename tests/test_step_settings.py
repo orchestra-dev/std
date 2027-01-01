@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import assert_type
+from typing import Never, assert_type
 
 from std import blocking
 from std.collections import FrozenList
@@ -7,7 +7,16 @@ from std.consumers import collect
 from std.effect import Effect, settled
 from std.result import Err, Ok, Result
 from std.runtime import run
-from std.stream import Pipeline, Settings, Step, Stream, step
+from std.stream import (
+    Pipeline,
+    Pure,
+    PureSettings,
+    PureStep,
+    Settings,
+    Step,
+    Stream,
+    step,
+)
 
 
 @step
@@ -50,51 +59,51 @@ def halved(number: int, *, odd: str = "odd") -> Result[int, str]:
 
 
 def test_a_step_without_settings_is_piped_bare() -> None:
-    _ = assert_type(length, Step[str, [], int])
-    assert isinstance(length, Pipeline)
-    assert ("four" >> length > run) == Ok(4)
+    _ = assert_type(length, PureStep[str, [], int])
+    assert not isinstance(length, Pipeline)
+    assert ("four" >> length) == Ok(4)
 
 
 def test_default_settings_apply_when_the_step_is_piped_bare() -> None:
-    work = "ab" >> padded
-    _ = assert_type(work, Effect[str])
-    assert (work > run) == Ok("ab.")
+    found = "ab" >> padded
+    _ = assert_type(found, Result[str, Never])
+    assert found == Ok("ab.")
 
 
 def test_the_call_supplies_settings_and_the_pipe_supplies_the_input() -> None:
     wide = padded(width=5)
-    _ = assert_type(wide, Pipeline[str, str])
+    _ = assert_type(wide, Pure[str, str])
     assert not callable(wide)
-    assert ("ab" >> wide > run) == Ok("ab...")
-    assert ("ab" >> padded(width=4, fill="-") > run) == Ok("ab--")
-    assert ("ab" >> padded() > run) == Ok("ab.")
-    assert ("ab" >> padded > run) == Ok("ab.")
+    assert ("ab" >> wide) == Ok("ab...")
+    assert ("ab" >> padded(width=4, fill="-")) == Ok("ab--")
+    assert ("ab" >> padded()) == Ok("ab.")
+    assert ("ab" >> padded) == Ok("ab.")
 
 
 def test_a_step_with_required_settings_is_configured_before_piping() -> None:
-    assert isinstance(suffixed, Settings)
-    _ = assert_type(suffixed(suffix="!"), Pipeline[str, str])
-    work = "ab" >> suffixed(suffix="!") >> length
-    _ = assert_type(work, Effect[int])
-    assert (work > run) == Ok(3)
+    assert isinstance(suffixed, PureSettings)
+    _ = assert_type(suffixed(suffix="!"), Pure[str, str])
+    found = "ab" >> suffixed(suffix="!") >> length
+    _ = assert_type(found, Result[int, Never])
+    assert found == Ok(3)
 
 
 def test_configured_steps_keep_their_failures_and_compose() -> None:
     short = shorter_than(limit=3) >> padded(width=4) >> suffixed(suffix="!")
-    _ = assert_type(short, Pipeline[str, str, ValueError])
-    assert ("ab" >> short > run) == Ok("ab..!")
-    failed = "abc" >> short > run
+    _ = assert_type(short, Pure[str, str, ValueError])
+    assert ("ab" >> short) == Ok("ab..!")
+    failed = "abc" >> short
     assert isinstance(failed, Err)
     assert failed.error.args == ("abc",)
 
 
 def test_every_kind_of_source_reaches_a_configurable_step() -> None:
-    assert (Ok("ab") >> padded > run) == Ok("ab.")
+    assert (Ok("ab") >> padded) == Ok("ab.")
     assert (settled(Ok("ab")) >> padded > run) == Ok("ab.")
     rows = ("a", "ab") >> padded
     _ = assert_type(rows, Stream[str])
     assert (rows ^ collect() > run) == Ok(FrozenList("a..", "ab."))
-    after = "abcd" >> (length >> str) >> padded
+    after = settled(Ok("abcd")) >> (length >> str) >> padded
     assert (after > run) == Ok("4..")
     streamed_after = (("a", "ab") >> length >> str) >> padded(width=2)
     assert (streamed_after ^ collect() > run) == Ok(FrozenList("1.", "2."))
@@ -102,8 +111,7 @@ def test_every_kind_of_source_reaches_a_configurable_step() -> None:
 
 def test_a_callable_without_a_signature_is_a_step() -> None:
     stepped = step(str)
-    assert isinstance(stepped, Pipeline)
-    assert (4 >> stepped > run) == Ok("4")
+    assert (4 >> stepped) == Ok("4")
 
 
 def test_a_blocking_step_runs_on_a_worker_and_keeps_its_failure(

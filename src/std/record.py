@@ -6,21 +6,44 @@ from functools import partial
 from typing import (
     Final,
     Literal,
+    cast,
     dataclass_transform,
     overload,
 )
 
 from std._error_parts import by_parts
+from std._plain import plain
 from std._pydantic import configured
 from std._record_class import record_class
 
 field: Final = dataclasses.field
 fields: Final = dataclasses.fields
 replace: Final = dataclasses.replace
-asdict: Final = dataclasses.asdict
 is_record: Final = is_dataclass
 MISSING: Final = dataclasses.MISSING
 type Field[T] = dataclasses.Field[T]
+to: Final = partial
+
+
+def amend[R](old: R, new: partial[R], /) -> R:
+    if new.args or not is_dataclass(old) or isinstance(old, type):
+        message = "amend takes a record and to(Record, field=value)"
+        raise TypeError(message)
+    return replace(old, **new.keywords)
+
+
+def amended[R](*, by: partial[R]) -> Callable[[R], R]:
+    def step(old: R, /) -> R:
+        return amend(old, by)
+
+    return step
+
+
+def _shaped[F](_model: F, made: object, /) -> F:
+    return cast("F", made)
+
+
+asdict: Final = _shaped(dataclasses.asdict, plain)
 
 
 def _recorded[T](
@@ -40,7 +63,10 @@ def record[T](
 
 
 @dataclass_transform(
-    frozen_default=True, kw_only_default=True, field_specifiers=(field,)
+    frozen_default=True,
+    kw_only_default=True,
+    field_specifiers=(field,),
+    skip_replace=True,
 )
 def record[T](
     cls: type[T] | None = None,
@@ -57,6 +83,7 @@ def record[T](
     kw_only_default=True,
     eq_default=False,
     field_specifiers=(field,),
+    skip_replace=True,
 )
 def stateful[T](cls: type[T]) -> type[T]:
     return record_class(cls, eq=False)

@@ -6,7 +6,7 @@ from sys import setprofile
 from types import FrameType
 from typing import Final, Literal, final
 
-from std.codec import Json, validated
+from std.codec import Json, Tags, validated
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 from std.result import Ok, Result
@@ -105,7 +105,7 @@ def test_decoding_a_document_stays_within_its_calls() -> None:
 
 
 def test_validating_a_parsed_value_stays_within_its_calls() -> None:
-    plain = text(Json(Reading, preserve_type=False).render(READING))
+    plain = text(Json(Reading, tags=Tags.OMITTED).render(READING))
     parsed = Json.parse(plain)
     assert isinstance(parsed, Ok)
     assert validated(parsed.value, Reading) == Ok(READING)
