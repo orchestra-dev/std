@@ -1847,3 +1847,71 @@ def keyed[K, V, F = Never, S = Never](
         return (Ok(key) >> step) >> partial(_beside, key)
 
     return Pipeline(paired)
+
+
+@final
+class Kept[T]:
+    __slots__: Sequence[str] = ("_keeps",)
+
+    def __init__(self, keeps: Callable[[T], bool], /) -> None:
+        self._keeps: Final = keeps
+
+    def __rrshift__[U, E, R](
+        self: Kept[U], source: Stream[U, E, R], /
+    ) -> Stream[U, E, R]:
+        return source.kept(self._keeps)
+
+
+@final
+class Until[T]:
+    __slots__: Sequence[str] = ("_stops",)
+
+    def __init__(self, stops: Callable[[T], bool], /) -> None:
+        self._stops: Final = stops
+
+    def __rrshift__[U, E, R](
+        self: Until[U], source: Stream[U, E, R], /
+    ) -> Stream[U, E, R]:
+        return source.until(self._stops)
+
+
+@final
+class Taken:
+    __slots__: Sequence[str] = ("_count",)
+
+    def __init__(self, count: int, /) -> None:
+        self._count: Final = count
+
+    def __rrshift__[T, E, R](
+        self, source: Stream[T, E, R], /
+    ) -> Stream[T, E, R]:
+        return source.taken(self._count)
+
+
+@final
+class Chunked:
+    __slots__: Sequence[str] = ("_size",)
+
+    def __init__(self, size: int, /) -> None:
+        self._size: Final = size
+
+    def __rrshift__[T, E, R](
+        self, source: Stream[T, E, R], /
+    ) -> Stream[FrozenList[T], E, R]:
+        return source.chunked(self._size)
+
+
+def kept[T](keeps: Callable[[T], bool], /) -> Kept[T]:
+    return Kept(keeps)
+
+
+def until[T](stops: Callable[[T], bool], /) -> Until[T]:
+    return Until(stops)
+
+
+def taken(count: int, /) -> Taken:
+    return Taken(count)
+
+
+def chunked(size: int, /) -> Chunked:
+    return Chunked(size)
