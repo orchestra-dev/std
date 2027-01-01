@@ -1,12 +1,12 @@
 from asyncio import Event, Queue, sleep
 from collections.abc import AsyncGenerator, Callable, Sequence
-from functools import partial
+from functools import partial, reduce
 from operator import add
 from pathlib import Path
 from typing import Never, assert_type, final
 
 import pytest
-from anyio import EndOfStream, move_on_after
+from anyio import CancelScope, EndOfStream, move_on_after
 
 from std import _subscription, blocking
 from std.collections import FrozenList
@@ -1128,3 +1128,46 @@ def counted(_: Stream[int]) -> int:
 
 def first_of(found: Stream[int]) -> Stream[int]:
     return found.taken(1)
+
+
+def incremented(number: int) -> int:
+    return number + 1
+
+
+def with_increment(numbers: Stream[int], _: int) -> Stream[int]:
+    return numbers >> incremented
+
+
+def test_a_stream_of_five_thousand_steps_runs() -> None:
+    chain = reduce(with_increment, range(5_000), streamed((0, 1)))
+    assert run(chain ^ collect()) == Ok(FrozenList((5_000, 5_001)))
+
+
+def stopped_at(journal: Journal, limit: CancelScope, item: str) -> str:
+    journal.put_nowait(f"stopped at {item}")
+    limit.cancel()
+    return item
+
+
+@effect
+async def stopped_between_steps(journal: Journal) -> Ok[None]:
+    with move_on_after(1) as limit:
+        stopped = streamed(("a", "b")) >> partial(stopped_at, journal, limit)
+        _ = await (stopped >> partial(noted_item, journal) ^ drain())
+    assert limit.cancel_called
+    return Ok(None)
+
+
+def test_an_interrupted_item_skips_its_remaining_steps() -> None:
+    journal: Journal = Queue()
+    assert run(stopped_between_steps(journal), core_limit=1) == Ok(None)
+    assert read(journal) == FrozenList(("stopped at a",))
+
+
+def test_the_steps_of_one_item_run_before_another_stream_continues() -> None:
+    journal: Journal = Queue()
+    noted = partial(noted_item, journal)
+    letters = streamed(("a", "b")) >> noted >> str.upper >> noted ^ drain()
+    digits = streamed(("1", "2")) >> noted ^ drain()
+    _ = run(collected((letters, digits)), core_limit=1)
+    assert read(journal) == FrozenList(("a", "A", "1", "b", "B", "2"))
