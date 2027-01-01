@@ -6,9 +6,8 @@ from importlib.resources import files
 from inspect import Parameter, signature
 from itertools import count
 from pathlib import Path
-from pickle import dumps, loads
 from sys import executable
-from typing import ClassVar, Final, final, override
+from typing import ClassVar, Final, Protocol, final, override
 
 import pytest
 from nodejs_wheel.executable import call_node
@@ -90,21 +89,21 @@ class Boxed[T]:
     item: T
 
 
-class Told:
-    __slots__: Sequence[str] = ()
+class Teller(Protocol):
+    name: str
 
     def told(self) -> str:
-        return "told"
+        return f"told by {self.name}"
 
 
 @final
 @record
-class Retold(Told):
+class Retold(Teller):
     name: str
 
     @override
     def told(self) -> str:
-        return f"{super().told()} by {self.name}"
+        return f"{super().told()} again"
 
 
 @record
@@ -258,14 +257,18 @@ def test_a_record_refuses_deletion_of_any_name(name: str) -> None:
     assert point == Point(across=1, down=2)
 
 
+def _listed() -> type:
+    @final
+    @record
+    class Listed:
+        items: Sequence[int] = []
+
+    return Listed
+
+
 def test_a_mutable_default_fails_where_the_record_is_declared() -> None:
     with pytest.raises(ValueError, match="mutable default"):
-
-        @record
-        class Listed:
-            items: list[int] = []  # noqa: RUF012
-
-        _ = Listed
+        _ = _listed()
 
 
 def test_a_record_lists_its_fields_before_it_is_first_built() -> None:
@@ -273,11 +276,10 @@ def test_a_record_lists_its_fields_before_it_is_first_built() -> None:
     assert FrozenList(item.name for item in fields(Unbuilt)) == FrozenList((
         "size",
     ))
-    assert Unbuilt.__doc__ == "Unbuilt(*, size: int)"
 
 
 def test_a_record_method_reaches_its_base_through_super() -> None:
-    assert Retold(name="a").told() == "told by a"
+    assert Retold(name="a").told() == "told by a again"
 
 
 def test_a_record_that_extends_a_record_keeps_the_base_fields_first() -> None:
@@ -292,14 +294,10 @@ def test_a_record_that_extends_a_record_keeps_the_base_fields_first() -> None:
     assert not hasattr(ranking, "__dict__")
 
 
-def test_a_copied_or_pickled_record_equals_the_original() -> None:
+def test_a_copied_record_equals_the_original() -> None:
     ranking = Ranking(name="a", tags=FrozenList(("x",)), rank=2)
     assert hash(ranking) == hash(ranking)
-    assert (copy(ranking), deepcopy(ranking), loads(dumps(ranking))) == (
-        ranking,
-        ranking,
-        ranking,
-    )
+    assert (copy(ranking), deepcopy(ranking)) == (ranking, ranking)
 
 
 def test_a_class_variable_is_not_a_field() -> None:

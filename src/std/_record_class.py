@@ -57,11 +57,10 @@ class _Pending:
 
     def __get__(self, instance: object, owner: type | None = None) -> object:
         _complete(self.plan)
-        found = cast(
+        return cast(
             "object",
             getattr(instance if instance is not None else owner, self.name),
         )
-        return found
 
 
 def _complete(plan: _Plan, /) -> None:
@@ -261,18 +260,22 @@ def _functions(member: object, /) -> Iterator[FunctionType]:
 def _holds(cell: CellType, source: type, /) -> bool:
     try:
         held = cast("object", cell.cell_contents)
-        return held is source
     except ValueError:
         return False
+    return held is source
 
 
 def _rebind(source: type, built: type, /) -> None:
     body = cast("Mapping[str, object]", vars(source))
-    for member in body.values():
-        for function in _functions(member):
-            for cell in function.__closure__ or ():
-                if _holds(cell, source):
-                    cell.cell_contents = built
+    cells = (
+        cell
+        for member in body.values()
+        for function in _functions(member)
+        for cell in function.__closure__ or ()
+    )
+    for cell in cells:
+        if _holds(cell, source):
+            cell.cell_contents = built
 
 
 def record_class[T](cls: type[T], /, *, eq: bool) -> type[T]:
@@ -283,10 +286,9 @@ def record_class[T](cls: type[T], /, *, eq: bool) -> type[T]:
     frozen = cast("Mapping[str, object]", vars(_Frozen))
     hashed = eq and not _keeps_hash(cls)
     wanted = (*_GENERATED, *(_COMPARED if eq else ()))
+    described = () if cls.__doc__ else ("__doc__",)
     plan.pending = tuple(
-        name
-        for name in (*wanted, *(("__doc__",) if cls.__doc__ is None else ()))
-        if body.get(name) is None
+        name for name in (*wanted, *described) if body.get(name) is None
     )
     namespace = {
         **{name: _Pending(plan, name) for name in plan.pending},

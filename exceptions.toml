@@ -15,16 +15,37 @@ rule = "B010"
 reason = "third-party-shape: pydantic reads a class's config only from its __pydantic_config__ attribute, so configured, which record and keyed share, must set it on the decorated class; B010's suggested assignment fails no-reflection and basedpyright"
 
 [[exception]]
-path = "src/std/record.py"
+path = "src/std/_record_class.py"
 rule = "classes-are-named"
-names = ["_keeping_hash"]
-reason = "interpreter-only: dataclass builds the slotted record class and has no hook for one more slot. record derives a class that adds the slot for the hash and gives it the record's own name."
+names = ["record_class"]
+reason = "interpreter-only: A record is one slotted class built from the declared fields. record_class builds it with the declared class's own metaclass and name, so dataclass never has to build a second class for the slots."
 
 [[exception]]
-path = "src/std/record.py"
-rule = "attributes-are-declared"
-names = ["_HashedOnce.__hash__"]
-reason = "interpreter-only: A frozen record refuses assignment. The first hash is stored in the record's hash slot through object.__setattr__, as dataclass stores the fields."
+path = "src/std/_record_class.py"
+rule = "declared-class-hooks"
+names = ["_Pending.__get__", "_Frozen.__setattr__", "_Frozen.__delattr__"]
+reason = "interpreter-only: A record's generated methods are made on first use, so a descriptor stands in for each until then. A record refuses assignment and deletion of every name through the two attribute hooks."
+
+[[exception]]
+path = "src/std/_record_class.py"
+rule = "no-monkeypatch"
+names = ["_fill"]
+reason = "interpreter-only: On first use _fill puts the methods dataclass generated onto the record class it completes, in place of the descriptors that stood in for them."
+
+[[exception]]
+path = "src/std/_record_class.py"
+rule = "namespaces-are-declared"
+reason = "interpreter-only: The builder reads the declared class body to copy its members into the record class, and a stand-in scope answers for any name so the field names can be read without evaluating the annotations."
+
+[[exception]]
+path = "src/std/_record_class.py"
+rule = "no-reflection"
+reason = "interpreter-only: The builder reads the interpreter's own class attributes: the annotate function, bases, slots, closures and docstring of the declared class."
+
+[[exception]]
+path = "src/std/_record_class.py"
+rule = "IMM007"
+reason = "interpreter-only: Generated methods and frozen hooks are looked up by their dunder names in the class namespaces the interpreter gives."
 
 [[exception]]
 path = "src/std/_error_parts.py"
@@ -53,8 +74,8 @@ reason = "shell-effect: functools.reduce cannot pull an async iterator. Fold sto
 [[exception]]
 path = "src/std/_*.py"
 rule = "unused"
-names = ["Reflected.__rxor__", "_shift_items"]
-reason = "interpreter-only: Python dispatches ^ to the consumer's reflected operator. Singledispatch invokes _shift_items for ordered collections and results."
+names = ["Reflected.__rxor__", "_shift_items", "__delattr__", "__setstate__", "__or__", "__ror__", "__getattr__"]
+reason = "interpreter-only: Python dispatches ^ to the consumer's reflected operator. Singledispatch invokes _shift_items for ordered collections and results. The interpreter calls the record hooks for deletion and copying, and the operators and attribute hook of the stand-in annotation values."
 
 [[exception]]
 path = "src/std/[_t][se][cs][ot]*.py"
@@ -80,3 +101,21 @@ reason = "interpreter-only: The codec initializer defines the pipeline steps and
 path = "**/[_fpt]*[_abci][bcfghlo][eir][elnos]*.py"
 rule = "IMM007"
 reason = "interpreter-only: key[acquire], stage[beside], locked[acquire], published[writer] and retry[schedule] select the resource or policy for a body. The pinned checker treats these scopes in files.py, _cores.py, _child_process.py and the tests and examples as collection indexing."
+
+[[exception]]
+path = "tests/test_record.py"
+rule = "no-monkeypatch"
+names = ["test_a_record_refuses_assignment_to_any_name", "test_a_record_refuses_deletion_of_any_name"]
+reason = "interpreter-only: The tests assign to and delete from a record to show that it refuses both."
+
+[[exception]]
+path = "tests/test_record.py"
+rule = "structural-inheritance"
+names = ["Ranking"]
+reason = "interpreter-only: The test shows that a record extending a record keeps the base's fields first."
+
+[[exception]]
+path = "tests/test_record.py"
+rule = "declarations-are-final"
+names = ["Named"]
+reason = "interpreter-only: Named stays open so the test can show a record that extends it."
