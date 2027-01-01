@@ -5,11 +5,6 @@ reason = "third-party-shape: typeshed types ABC.__slots__ as tuple[()], so based
 
 [[exception]]
 path = "src/std/collections.py"
-rule = "TID251"
-reason = "third-party-shape: A type parameter list cannot declare variance, and typeshed types the reflected | and ^ of ItemsView as returning set, which makes the inferred variance of a subclass invariant. OrderedItemsView declares its value type covariant with TypeVar, as typeshed does for ItemsView, so a frozen mapping of a narrower value type is read as one of a wider type."
-
-[[exception]]
-path = "src/std/collections.py"
 rule = "the-core-touches-nothing"
 names = ["FrozenOrderedSet.__hash__", "FrozenOrderedDict.__hash__"]
 reason = "interpreter-only: A collection's own hash has to equal the hash of an equal frozenset or frozendict, so __hash__ asks the interpreter for that hash."
