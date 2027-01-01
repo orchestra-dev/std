@@ -13,8 +13,60 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  check:
+    name: gate / verdict
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: read
+    env:
+      GIT_TERMINAL_PROMPT: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: orchestra-dev/standards
+          ref: 00887f16658bcd494c22bc512d45a58eec71a1b2
+          path: .standards
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version-file: .standards/pyproject.toml
+
+      - working-directory: .standards
+        run: uv python install
+
+      - run: uv sync --frozen
+
+      - name: Install scc at the version Standards pins
+        env:
+          GOBIN: ${{ runner.temp }}/standards-tools
+        run: |
+          go install github.com/boyter/scc/v4@v4.1.0
+          echo "$RUNNER_TEMP/standards-tools" >> "$GITHUB_PATH"
+
+      - name: Run the checks on the pull request's head and store the passes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LIBRARIAN_OUTCOME_SCOPE: pr/${{ github.event.pull_request.number }}
+        run: uv run --frozen -q --all-packages --project .standards/checks python -I -m checks run
+
+      - name: Verify from the stored passes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LIBRARIAN_OUTCOME_SCOPE: pr/${{ github.event.pull_request.number }}
+        run: uv run --frozen -q --all-packages --project .standards/checks python -I -m checks verify
+
   verify:
     name: gate / verdict
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -51,15 +103,36 @@ jobs:
           go install github.com/boyter/scc/v4@v4.1.0
           echo "$RUNNER_TEMP/standards-tools" >> "$GITHUB_PATH"
 
+      - id: outcomes
+        name: Resolve the pull requests in this merge group
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          uv run --frozen -q --all-packages --project .standards/checks python -I
+          -m checks.runtime.merge_group_outcomes
+
+      - id: proof
+        name: Verify from the passes the pull requests stored
+        if: startsWith(steps.outcomes.outputs.scope, 'merge/')
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LIBRARIAN_OUTCOME_SCOPE: ${{ steps.outcomes.outputs.scope }}
+        run: uv run --frozen -q --all-packages --project .standards/checks python -I -m checks verify
+
       - name: Keep the passes this run makes on the runner
+        if: steps.proof.outcome != 'success'
         run: git remote set-url --push origin no-push
 
       - name: Run the checks that have no pass yet
+        if: steps.proof.outcome != 'success'
         env:
           GH_TOKEN: ${{ github.token }}
         run: uv run --frozen -q --all-packages --project .standards/checks python -I -m checks run
 
       - name: Verify from the passes this run made
+        if: steps.proof.outcome != 'success'
         env:
           GH_TOKEN: ${{ github.token }}
         run: uv run --frozen -q --all-packages --project .standards/checks python -I -m checks verify
