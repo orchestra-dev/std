@@ -38,6 +38,7 @@ lazy from pydantic_core.core_schema import (
 )
 
 from std._decode import (
+    TAG_REFUSAL,
     adapter,
     exact_literals,
     is_core_schema,
@@ -76,19 +77,19 @@ class _WriteMode(Enum):
 
     @property
     def is_toml(self) -> bool:
-        return self in {
-            _WriteMode.TOML,
-            _WriteMode.TOML_TAGGED,
-            _WriteMode.TOML_PLAIN,
-        }
+        return (
+            self is _WriteMode.TOML
+            or self is _WriteMode.TOML_TAGGED
+            or self is _WriteMode.TOML_PLAIN
+        )
 
     @property
     def is_plain(self) -> bool:
-        return self in {_WriteMode.PLAIN, _WriteMode.TOML_PLAIN}
+        return self is _WriteMode.PLAIN or self is _WriteMode.TOML_PLAIN
 
     @property
     def is_tagged(self) -> bool:
-        return self in {_WriteMode.TAGGED, _WriteMode.TOML_TAGGED}
+        return self is _WriteMode.TAGGED or self is _WriteMode.TOML_TAGGED
 
 
 def _invalid(
@@ -876,6 +877,172 @@ def _transform(
     return node
 
 
+@final
+@stateful
+class _Wire:
+    definitions: Mapping[str, CoreSchema]
+    legacy: Sequence[CoreSchema]
+
+
+def _reread(value: object, /, *, validator: SchemaValidator) -> object:
+    return cast(
+        "object", validator.validate_json(_json_bytes(value), strict=True)
+    )
+
+
+def _detached(node: CoreSchema, *, wire: _Wire) -> CoreSchema:
+    body = cast(
+        "CoreSchema",
+        exact_literals(
+            _transform_schema(_without_ref(node), definitions=wire.definitions)
+        ),
+    )
+    try:
+        validator = SchemaValidator(
+            core_schema.definitions_schema(body, [*wire.legacy])
+            if wire.legacy
+            else body,
+            config={"strict": True},
+        )
+        return core_schema.no_info_plain_validator_function(
+            partial(_reread, validator=validator), ref=node.get("ref")
+        )
+    except SchemaError as error:
+        raise _schema_error(error) from error
+
+
+def _tag_field(identity: str, /) -> CoreSchema:
+    try:
+        tag = core_schema.with_default_schema(
+            core_schema.custom_error_schema(
+                core_schema.literal_schema([identity]),
+                custom_error_type=TAG_REFUSAL,
+                custom_error_message="expected record tag {tag}",
+                custom_error_context={"tag": identity},
+            ),
+            default=identity,
+        )
+    except SchemaError as error:
+        raise _schema_error(error) from error
+    field = {
+        "type": "dataclass-field",
+        "name": _TAG,
+        "init_only": True,
+        "kw_only": True,
+        "schema": tag,
+    }
+    return cast("CoreSchema", cast("object", field))
+
+
+def _wire_record(body: DataclassSchema, /) -> CoreSchema:
+    _, owns_tag = _record_field_names(body)
+    arguments = cast("Mapping[str, object]", body.get("schema"))
+    declared = cast("Sequence[object]", arguments.get("fields"))
+    tagged = (
+        arguments
+        if owns_tag
+        else {
+            **arguments,
+            "fields": [*declared, _tag_field(body.get("cls").__name__)],
+        }
+    )
+    return cast(
+        "CoreSchema",
+        cast(
+            "object",
+            {
+                **body,
+                "strict": False,
+                "config": {**body.get("config", {}), "strict": True},
+                "schema": tagged,
+            },
+        ),
+    )
+
+
+def _prefers_text(node: CoreSchema, *, choices: Sequence[CoreSchema]) -> bool:
+    return (
+        node.get("mode") != "left_to_right"
+        and any(
+            choice.get("type") in {"date", "time", "datetime"}
+            for choice in choices
+        )
+        and any(map(_is_text_choice, choices))
+    )
+
+
+def _wire_union(
+    node: CoreSchema, *, choices: Sequence[CoreSchema], wire: _Wire
+) -> CoreSchema:
+    records = tuple(
+        cast("DataclassSchema", choice)
+        for choice in choices
+        if choice.get("type") == "dataclass"
+    )
+    if records and len(records) == len(choices):
+        return _record_union(node.get("ref"), records)
+    if len(records) > 1 or _prefers_text(node, choices=choices):
+        return _detached(node, wire=wire)
+    return _wire_rebuilt(node, wire=wire)
+
+
+def _wire_structure(node: CoreSchema, *, wire: _Wire) -> CoreSchema:
+    match node:
+        case {"type": "typed-dict"}:
+            return _wire_rebuilt(
+                {**node, "config": {**node.get("config", {}), "strict": True}},
+                wire=wire,
+            )
+        case {"type": "function-before" | "function-wrap", "function": {}}:
+            return _detached(node, wire=wire)
+        case {"type": "union", "choices": items}:
+            choices = tuple(
+                _choice(item, definitions=wire.definitions) for item in items
+            )
+            return _wire_union(node, choices=choices, wire=wire)
+        case {"type": "dataclass", "schema": {"type": "dataclass-args"}}:
+            return _wire_record(
+                cast("DataclassSchema", _wire_rebuilt(node, wire=wire))
+            )
+        case {"type": "dataclass"}:
+            return _detached(node, wire=wire)
+        case _:
+            return _wire_rebuilt(node, wire=wire)
+
+
+def _wire_schema(node: CoreSchema, *, wire: _Wire) -> CoreSchema:
+    ref = node.get("ref")
+    match cast("object", node.get("metadata")):
+        case {"std_representation": Representation.JSON_EXTERNAL}:
+            return _external_schema(
+                cast("CoreSchema", node.get("values_schema")),
+                ref=ref,
+                definitions=wire.definitions,
+            )
+        case {"std_representation": (object() as kind, object() as target)}:
+            return _representation(kind, target, ref=ref)
+        case _:
+            return _wire_structure(node, wire=wire)
+
+
+def _wire_rebuilt(node: CoreSchema, *, wire: _Wire) -> CoreSchema:
+    fields = cast("Mapping[object, object]", node)
+    rebuilt = dict(schema_items(fields, partial(_wire_transform, wire=wire)))
+    return cast("CoreSchema", cast("object", rebuilt))
+
+
+def _wire_transform(node: object, *, wire: _Wire) -> object:
+    transform = partial(_wire_transform, wire=wire)
+    if is_core_schema(node):
+        return _wire_schema(node, wire=wire)
+    if is_mapping(node):
+        return {key: transform(value) for key, value in node.items()}
+    if _is_sequence(node):
+        members = map(transform, node)
+        return tuple(members) if isinstance(node, tuple) else list(members)
+    return node
+
+
 def _definitions(schema: CoreSchema, /) -> Mapping[str, CoreSchema]:
     match schema:
         case {"type": "definitions", "definitions": definitions}:
@@ -923,25 +1090,60 @@ def _union_orders(target: object, /) -> Iterator[Sequence[object]]:
         yield from _union_orders(argument)
 
 
+def _orders(target: TypeForm[object], /) -> Sequence[Sequence[object]]:
+    return () if isinstance(target, type) else tuple(_union_orders(target))
+
+
 def _codec(target: TypeForm[object], /) -> _Codec:
-    if isinstance(target, type):
-        return _compiled(target)
-    return _compiled(target, *_union_orders(target))
+    return _compiled(target, *_orders(target))
+
+
+def _wire_validator(target: TypeForm[object], /) -> SchemaValidator:
+    return _wired(target, *_orders(target))
 
 
 @cache
-def _compiled(
+def _source(
     target: TypeForm[object], /, *_orders: Sequence[object]
-) -> _Codec:
-    source = _schema(target)
+) -> CoreSchema:
+    return _schema(target)
+
+
+@cache
+def _legacy(
+    target: TypeForm[object], /, *orders: Sequence[object]
+) -> tuple[CoreSchema, CoreSchema]:
+    source = _source(target, *orders)
     transformed = _transform_schema(source, definitions=_definitions(source))
-    exact = exact_literals(transformed)
+    return transformed, cast("CoreSchema", exact_literals(transformed))
+
+
+@cache
+def _compiled(target: TypeForm[object], /, *orders: Sequence[object]) -> _Codec:
+    transformed, exact = _legacy(target, *orders)
     try:
         return _Codec(
-            validator=SchemaValidator(
-                cast("CoreSchema", exact), config={"strict": True}
-            ),
+            validator=SchemaValidator(exact, config={"strict": True}),
             serializer=SchemaSerializer(transformed),
+        )
+    except SchemaError as error:
+        raise _schema_error(error) from error
+
+
+@cache
+def _wired(
+    target: TypeForm[object], /, *orders: Sequence[object]
+) -> SchemaValidator:
+    source = _source(target, *orders)
+    _, exact = _legacy(target, *orders)
+    wire = _Wire(
+        definitions=_definitions(source),
+        legacy=tuple(_definitions(exact).values()),
+    )
+    try:
+        return SchemaValidator(
+            cast("CoreSchema", exact_literals(_wire_schema(source, wire=wire))),
+            config={"strict": True},
         )
     except SchemaError as error:
         raise _schema_error(error) from error
@@ -965,12 +1167,9 @@ def _json_shaped(value: object) -> bool:
 def _validated(
     value: object, target: TypeForm[object], /, *, origin: str = "data"
 ) -> object:
-    validator = _codec(target).validator
     if origin == "JSON" or (origin != "TOML" and _json_shaped(value)):
-        return cast(
-            "object", validator.validate_json(_json_bytes(value), strict=True)
-        )
-    return cast("object", validator.validate_python(value))
+        return _reread(value, validator=_wire_validator(target))
+    return cast("object", _codec(target).validator.validate_python(value))
 
 
 def typed_value[T](
@@ -1025,7 +1224,7 @@ def _document[V](
     mode = _mode(toml=syntax.name == "TOML", preserve_type=preserve_type)
     data = _serialized(value, target=target, mode=mode)
     if syntax.accepts(data):
-        return syntax.render(data)
+        return syntax.accepted(data)
     return Err(
         Malformed(
             message=f"Invalid {syntax.name} value in {schema_name(target)}"

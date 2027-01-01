@@ -1,7 +1,7 @@
+import re
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime, time, timedelta
 from math import isfinite
-from re import search
 from typing import Final, TypeIs, cast
 
 type JsonValue = (
@@ -27,13 +27,13 @@ type TomlValue = (
 type TomlTable = Mapping[str, TomlValue]
 
 
-_SURROGATE: Final = r"[\ud800-\udfff]"
+_SURROGATE: Final = re.compile(r"[\ud800-\udfff]")
 _ZERO: Final = timedelta(0)
 _MINUTE: Final = timedelta(minutes=1)
 
 
 def is_unicode(text: str, /) -> bool:
-    return search(_SURROGATE, text) is None
+    return text.isascii() or _SURROGATE.search(text) is None
 
 
 def is_json_value(value: object, /) -> TypeIs[JsonValue]:

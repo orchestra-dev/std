@@ -20,11 +20,20 @@ class Syntax[V]:
     parse: Callable[[str], Result[V, Malformed]]
     render: Callable[[V], Result[str, Malformed]]
     accepts: Callable[[object], TypeIs[V]]
+    accepted: Callable[[V], Result[str, Malformed]]
 
 
 JSON: Final = Syntax[JsonValue](
-    name="JSON", parse=json.decode, render=json.encode, accepts=is_json_value
+    name="JSON",
+    parse=json.decode,
+    render=json.encode,
+    accepts=is_json_value,
+    accepted=json.accepted,
 )
 TOML: Final = Syntax[TomlTable](
-    name="TOML", parse=toml.decode, render=toml.encode, accepts=is_toml_table
+    name="TOML",
+    parse=toml.decode,
+    render=toml.encode,
+    accepts=is_toml_table,
+    accepted=toml.accepted,
 )

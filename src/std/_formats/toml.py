@@ -28,13 +28,20 @@ def _table(value: Table, /) -> Mapping[str, object]:
     return {key: _serialized(item) for key, item in value.items()}
 
 
+def accepted(value: Table, /) -> Result[str, Malformed]:
+    try:
+        return Ok(dumps(_table(value)))
+    except (TypeError, ValueError, RecursionError) as error:
+        return Err(Malformed(message=str(error)))
+
+
 def encode(value: Table, /) -> Result[str, Malformed]:
     try:
         if not is_toml_table(cast("object", value)):
             return Err(Malformed(message="Expected a TOML table"))
-        return Ok(dumps(_table(value)))
     except (TypeError, ValueError, RecursionError) as error:
         return Err(Malformed(message=str(error)))
+    return accepted(value)
 
 
 def decode(text: str, /) -> Result[Table, Malformed]:

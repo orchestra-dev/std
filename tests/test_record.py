@@ -2,7 +2,6 @@ from asyncio import Queue
 from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
 from copy import copy
-from dataclasses import field, replace
 from importlib.resources import files
 from inspect import Parameter, signature
 from itertools import count
@@ -15,7 +14,7 @@ from nodejs_wheel.executable import call_node
 
 from std.codec import validated
 from std.collections import FrozenList, FrozenOrderedSet
-from std.record import error, record, stateful
+from std.record import error, field, record, replace, stateful
 from std.result import Err, Ok
 
 TESTS: Final = Path(__file__).parent
