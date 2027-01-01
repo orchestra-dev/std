@@ -10,7 +10,7 @@ from std.effect import Effect, settled
 from std.record import record
 from std.result import Err, Ok, Result, Steps
 from std.runtime import run
-from std.stream import Stream, step, streamed
+from std.stream import Pipeline, Stream, streamed
 
 type Carried[T, E] = Result[T, E] | Effect[T, E] | Stream[T, E]
 type Observed = Result[object, object]
@@ -105,7 +105,7 @@ def ok_then_failing(carrier: Carrier) -> Carried[object, object]:
     return carrier.lifted(Ok(3)) >> halved
 
 
-half_then_double: Final = step(halved) >> doubled
+half_then_double: Final = Pipeline(halved) >> doubled
 
 
 def ok_then_pipeline(carrier: Carrier) -> Carried[object, object]:

@@ -21,7 +21,7 @@ from std.consumers import collect
 from std.effect import Effect, Scope, TimedOut, entered
 from std.result import Err, Ok, Result, catching
 from std.runtime import TestClock, run
-from std.stream import Pipeline, Stream, step, stream, streamed
+from std.stream import Pipeline, Stream, stream, streamed
 
 
 @final
@@ -53,7 +53,7 @@ def count_rows(connection: Connection) -> int:
             raise DataError(message)
 
 
-@step
+@Pipeline
 def summary(_: Path) -> Effect[int, Error, Capability[Connection, Database]]:
     return db >> count_rows
 
@@ -64,7 +64,7 @@ def contains(connection: Connection, *, item: int) -> bool:
     return connection.execute(query, (item,)).fetchone() is not None
 
 
-@step
+@Pipeline
 def exists(item: int) -> Effect[bool, Error, Capability[Connection, Database]]:
     return db >> partial(contains, item=item)
 

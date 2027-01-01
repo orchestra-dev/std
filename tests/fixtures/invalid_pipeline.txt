@@ -15,7 +15,7 @@ from std.files import exclusive, file_lines, file_size, locked, published, read,
 from std.result import Err, Ok, Result
 from std.runtime import run, run_async
 from std.schedule import Jittered, Linear, Schedule, Times, jitter, take
-from std.stream import each, pipe, step, streamed
+from std.stream import Pipeline, each, pipe, step, streamed
 
 def parse(row: str) -> int:
     return int(row)
@@ -39,7 +39,7 @@ def invalid_service(needs_database: Effect[int, ValueError, Database]) -> None:
 
     _ = needs_database > run
     _ = needs_database > run_async
-    _ = Ok("key") >> (lookup >> step(abs)) > run
+    _ = Ok("key") >> (lookup >> Pipeline(abs)) > run
 
 
 def requires_fixed(schedule: Schedule[Never]) -> None: ...
@@ -97,7 +97,7 @@ def invalid_stream_input(source: Path) -> None:
     _ = source >> numbers
     _ = Ok(source) >> numbers
     _ = source >> pipe >> numbers
-    _ = source >> (step(file_lines) >> write(str)) >> Path("target")
+    _ = source >> (Pipeline(file_lines) >> write(str)) >> Path("target")
 
 
 def invalid_conversions() -> None:
@@ -185,9 +185,9 @@ if __name__ == "__main__":
     with pytest.raises(TypeError, match="Supply the body"):
         _ = read(bytes) >> retry[Times(count=1)]
     with pytest.raises(TypeError, match="Supply the body"):
-        _ = step(variable) >> retry[Times(count=1)]
+        _ = Pipeline(variable) >> retry[Times(count=1)]
     with pytest.raises(TypeError, match="Supply the body"):
-        _ = step(retry[Times(count=1)])
+        _ = Pipeline(retry[Times(count=1)])
     with pytest.raises(TypeError, match="Supply the body"):
         _ = retry[Times(count=1)] >> parse_step
     with pytest.raises(TypeError, match="Supply the body"):

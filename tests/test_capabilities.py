@@ -16,7 +16,7 @@ from std.effect import Effect, Scope, Steps, do, effect, entered, settled
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import run
-from std.stream import Stream, step, streamed
+from std.stream import Pipeline, Stream, streamed
 
 
 @final
@@ -38,14 +38,14 @@ prices: Final = capability(Price)
 discounts: Final = capability(Discount)
 
 
-@step
+@Pipeline
 @do
 def price_items(quantity: int) -> Steps[Price, Never, Discounts]:
     discount = yield from discounts
     return Price(cents=quantity * 100 - discount.cents)
 
 
-@step
+@Pipeline
 @do
 def apply_discounts(price: Price) -> Steps[int, Never, Discounts]:
     discount = yield from discounts

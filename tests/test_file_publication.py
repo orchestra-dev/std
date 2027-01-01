@@ -39,7 +39,7 @@ from std.result import Err, Ok, Result, failing
 from std.runtime import TestClock, run
 from std.schedule import Linear, Spaced, cap, jitter, take
 from std.schema import Malformed
-from std.stream import Pipeline, PipelineWriter, Stream, each, step
+from std.stream import Pipeline, PipelineWriter, Stream, each
 from tests.test_effect import ran
 from tests.test_files import delayed, probed, slept, update_counter
 from tests.test_schedule import scripted
@@ -105,7 +105,7 @@ def test_polling_stops_at_a_malformed_read(tmp_path: Path) -> None:
     assert not target.exists()
 
 
-@step
+@Pipeline
 @do
 def prepare_parent(target: Path) -> Steps[Path, OSError]:
     yield from (target.parent >> ensured_directory)
@@ -235,7 +235,7 @@ def test_failure_skips_body(tmp_path: Path) -> None:
     assert seen.empty()
 
 
-@step
+@Pipeline
 @do
 def held_contents(path: Path) -> Steps[bytes, Held | OSError, Scope]:
     yield from (path >> shared(wait=False))
@@ -256,7 +256,7 @@ def test_writer_resources_last_through_the_check(tmp_path: Path) -> None:
     direct = source >> copy >> target
     _ = assert_type(direct, Effect[int, Held | OSError])
     assert (direct > run) == Ok(5)
-    from_env = step(variable) >> Path >> held_contents >> write(bytes)
+    from_env = Pipeline(variable) >> Path >> held_contents >> write(bytes)
     named = "INPUT" >> published[from_env](inspect) >> target
     _ = assert_type(named, Effect[int, Unset | Held | OSError, Environment])
     assert run(named, environment={"INPUT": str(source)}) == Ok(5)

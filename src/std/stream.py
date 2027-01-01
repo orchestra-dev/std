@@ -9,8 +9,11 @@ from contextlib import (
 )
 from dataclasses import is_dataclass
 from functools import partial, wraps
-from types import NotImplementedType
+from warnings import deprecated
+from types import NotImplementedType, UnionType
 from typing import (
+    get_args,
+    get_origin,
     Concatenate,
     Final,
     Literal,
@@ -61,7 +64,7 @@ from std._scope import (
     passed,
     task_group,
 )
-from std._shapes import takes_one_input
+from std._shapes import declared_result, takes_one_input
 from std._steps import (
     Configures,
     Fuses,
@@ -76,6 +79,7 @@ from std.collections import FrozenList, OrderedCollection
 from std.effect import (
     Attribute,
     Effect,
+    Steps,
     TimedOut,
     Tracer,
     settled,
@@ -1001,25 +1005,407 @@ class Step[A, **P, B, E = Never, R = Never](Pipeline[A, B, E, R]):
         return Pipeline(_configured(self._apply, *args, **kwargs))
 
 
-@overload
-def step[A, **P, B, E = Never, R = Never](
-    work: Ready[A, P, Effect[B, E, R] | Result[B, E] | B], /
-) -> Step[A, P, B, E, R]: ...
+_PURE_ONLY: Final = "A @step function is pure. Wrap a function that returns an effect or a stream in Pipeline(...)."
 
 
-@overload
-def step[A, **P, B, E = Never, R = Never](
-    work: Callable[Concatenate[A, P], Effect[B, E, R] | Result[B, E] | B], /
-) -> Settings[A, P, B, E, R]: ...
+@final
+class _LazyStepError(TypeError):
+    @override
+    def __str__(self) -> str:
+        return _PURE_ONLY
 
 
-def step[A, **P, B, E, R](
-    work: Ready[A, P, Effect[B, E, R] | Result[B, E] | B]
-    | Callable[Concatenate[A, P], Effect[B, E, R] | Result[B, E] | B],
+def _settled_now[B, E](found: Result[B, E] | B, /) -> Result[B, E]:
+    if isinstance(found, (Effect, Stream)):
+        raise _LazyStepError
+    return outcome(found)
+
+
+@final
+@stateful
+class _Then[A, T, B, E, F]:
+    previous: Callable[[A], Result[T, E] | T]
+    following: Callable[[T], Result[B, F] | B]
+
+    def __call__(self, value: A, /) -> Result[B, E | F]:
+        first = _settled_now(self.previous(value))
+        match first:
+            case Err(error):
+                return Err(error)
+            case _:
+                return _settled_now(self.following(first.value))
+
+    def lazy(self) -> Pipeline[A, B, E | F]:
+        return _lazy(self.previous) >> _lazy(self.following)
+
+
+def _chained[A, B, E](
+    work: Callable[[A], Result[B, E] | B], /
+) -> TypeIs[_Then[A, object, B, E, E]]:
+    return isinstance(work, _Then)
+
+
+def _lazy[A, B, E](
+    work: Callable[[A], Result[B, E] | B], /
+) -> Pipeline[A, B, E]:
+    if _chained(work):
+        return work.lazy()
+    return Pipeline(work)
+
+
+class _Immediate[A, B, E](Protocol):
+    @property
+    def work(self) -> Callable[[A], Result[B, E] | B]: ...
+
+
+def _before[X, Y, G, U, F, S](
+    work: Callable[[X], Result[Y, G] | Y],
+    following: _Following[Y, U, F, S, _RequiresRows],
     /,
-) -> Step[A, P, B, E, R] | Settings[A, P, B, E, R]:
+) -> Pipeline[X, U, G | F, S, _RequiresRows]:
+    return _lazy(work) >> following
+
+
+def _writer[Y, U, F, S](
+    following: _Immediate[Y, U, F]
+    | _Following[Y, U, F, S, _RequiresRows]
+    | PipelineWriter[Y, object, F, S, U, _RequiresRows]
+    | ReflectedShift,
+    /,
+) -> TypeIs[PipelineWriter[Y, object, F, S, U, _RequiresRows]]:
+    return isinstance(following, PipelineWriter)
+
+
+def _before_writer[X, Y, G, D, U, F, S](
+    work: Callable[[X], Result[Y, G] | Y],
+    following: PipelineWriter[Y, D, F, S, U, _RequiresRows],
+    /,
+) -> PipelineWriter[X, D, G | F, S, U, _RequiresRows]:
+    return _lazy(work) >> following
+
+
+def _pure[A, B, E](
+    following: _Immediate[A, B, E] | object, /
+) -> TypeIs[_Immediate[A, B, E]]:
+    return isinstance(following, (Pure, PureStep))
+
+
+def _piped[V, X, F, S](
+    source: _Input[X, F, S]
+    | _Producing[V, X, F, S]
+    | Pipeline[V, X, F, S, _RequiresRows],
+    /,
+) -> TypeIs[Pipeline[V, X, F, S, _RequiresRows]]:
+    return isinstance(source, Pipeline)
+
+
+def _after[V, X, B, E, F, S](
+    work: Callable[[X], Result[B, E] | B],
+    source: _Producing[V, X, F, S] | Pipeline[V, X, F, S, _RequiresRows],
+    /,
+) -> Pipeline[V, B, E | F, S, _RequiresRows]:
+    return source >> _lazy(work)
+
+
+def _continued[X, B, E, F, S](
+    work: Callable[[X], Result[B, E] | B], source: _Plan[X, F, S], /
+) -> _Plan[B, E | F, S]:
+    return source >> _lazy(work)
+
+
+def _entered[X, B, E, V, F, S](
+    work: Callable[[X], Result[B, E] | B],
+    source: _Input[X, F, S]
+    | _Producing[V, X, F, S]
+    | Pipeline[V, X, F, S, _RequiresRows],
+    /,
+) -> object:
+    if _piped(source) or _action(source):
+        return _after(work, source)
+    if not _is_operand(source):
+        return _entered_raw(work, source)
+    match source:
+        case Ok():
+            return _settled_now(work(source.value))
+        case Err():
+            return Err[E | F, B](source.error)
+        case _:
+            return _continued(work, source)
+
+
+def _entered_raw[X, B, E](
+    work: Callable[[X], Result[B, E] | B], source: X | Collection[X], /
+) -> Result[B, E] | Stream[B, E]:
+    _require_reusable(source)
+    if _single_input(source) or not _collection(source):
+        return _settled_now(work(source))
+    return streamed(source) >> _lazy(work)
+
+
+@final
+class Pure[A, B, E = Never]:
+    __slots__: Sequence[str] = ("_work",)
+
+    def __init__(self, work: Callable[[A], Result[B, E] | B], /) -> None:
+        self._work: Final = work
+
+    @property
+    def work(self) -> Callable[[A], Result[B, E] | B]:
+        return self._work
+
+    @overload
+    def __rshift__[X, Y, G, U, F = Never](
+        self: Pure[X, Y, G], following: _Immediate[Y, U, F], /
+    ) -> Pure[X, U, G | F]: ...
+
+    @overload
+    def __rshift__[X, Y, G, U, F = Never, S = Never](
+        self: Pure[X, Y, G],
+        following: Callable[[Y], Effect[U, F, S] | Result[U, F]],
+        /,
+    ) -> Pipeline[X, U, G | F, S]: ...
+
+    @overload
+    def __rshift__[X, Y, G, U, F = Never, S = Never, M: _RequiresRows = Never](
+        self: Pure[X, Y, G], following: _Following[Y, U, F, S, M], /
+    ) -> Pipeline[X, U, G | F, S, M]: ...
+
+    @overload
+    def __rshift__[
+        X,
+        Y,
+        G,
+        D,
+        U,
+        F = Never,
+        S = Never,
+        M: _RequiresRows = Never,
+    ](
+        self: Pure[X, Y, G],
+        following: PipelineWriter[Y, D, F, S, U, M],
+        /,
+    ) -> PipelineWriter[X, D, G | F, S, U, M]: ...
+
+    def __rshift__[X, Y, G, U, F, S](
+        self: Pure[X, Y, G],
+        following: _Immediate[Y, U, F]
+        | _Following[Y, U, F, S, _RequiresRows]
+        | PipelineWriter[Y, object, F, S, U, _RequiresRows]
+        | ReflectedShift,
+        /,
+    ) -> object:
+        if _pure(following):
+            return Pure(_Then(previous=self.work, following=following.work))
+        if _writer(following):
+            return _before_writer(self.work, following)
+        if _can_follow(following):
+            return _before(self.work, following)
+        return NotImplemented
+
+    @overload
+    def __rrshift__[F](self, source: Result[A, F], /) -> Result[B, E | F]: ...
+
+    @overload
+    def __rrshift__[X: _Scalar](
+        self: Pure[X, B, E], source: X, /
+    ) -> Result[B, E]: ...
+
+    @overload
+    def __rrshift__(
+        self: Pure[int, B, E], source: range, /
+    ) -> Stream[B, E]: ...
+
+    @overload
+    def __rrshift__[X, F = Never, S = Never](
+        self: Pure[X, B, E], source: _Items[X] | Stream[X, F, S], /
+    ) -> Stream[B, E | F, S]: ...
+
+    @overload
+    def __rrshift__[X, F = Never, S = Never](
+        self: Pure[X, B, E], source: Effect[X, F, S], /
+    ) -> Effect[B, E | F, S]: ...
+
+    @overload
+    def __rrshift__[X, V, F = Never, S = Never](
+        self: Pure[X, B, E], source: Callable[[V], Stream[X, F, S]], /
+    ) -> _Rows[V, B, E | F, S]: ...
+
+    @overload
+    def __rrshift__[X, V, F = Never, S = Never, M: _RequiresRows = Never](
+        self: Pure[X, B, E], source: _Following[V, X, F, S, M], /
+    ) -> Pipeline[V, B, E | F, S, M]: ...
+
+    def __rrshift__[X, V, F, S](
+        self: Pure[X, B, E],
+        source: _Input[X, F, S]
+        | _Producing[V, X, F, S]
+        | Pipeline[V, X, F, S, _RequiresRows],
+        /,
+    ) -> object:
+        return _entered(self.work, source)
+
+
+@TakesSettings.register
+@final
+class PureStep[A, **P, B, E = Never]:
+    __slots__: Sequence[str] = ("_work",)
+
+    def __init__(self, work: Ready[A, P, Result[B, E] | B], /) -> None:
+        self._work: Final = work
+
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Pure[A, B, E]:
+        if args:
+            raise _KeywordSettingsError
+        return Pure(partial(self._work, **kwargs))
+
+    @property
+    def work(self) -> Callable[[A], Result[B, E] | B]:
+        return self._work
+
+    @overload
+    def __rshift__[X, Y, G, U, F = Never](
+        self: PureStep[X, P, Y, G], following: _Immediate[Y, U, F], /
+    ) -> Pure[X, U, G | F]: ...
+
+    @overload
+    def __rshift__[X, Y, G, U, F = Never, S = Never](
+        self: PureStep[X, P, Y, G],
+        following: Callable[[Y], Effect[U, F, S] | Result[U, F]],
+        /,
+    ) -> Pipeline[X, U, G | F, S]: ...
+
+    @overload
+    def __rshift__[X, Y, G, U, F = Never, S = Never, M: _RequiresRows = Never](
+        self: PureStep[X, P, Y, G], following: _Following[Y, U, F, S, M], /
+    ) -> Pipeline[X, U, G | F, S, M]: ...
+
+    @overload
+    def __rshift__[
+        X,
+        Y,
+        G,
+        D,
+        U,
+        F = Never,
+        S = Never,
+        M: _RequiresRows = Never,
+    ](
+        self: PureStep[X, P, Y, G],
+        following: PipelineWriter[Y, D, F, S, U, M],
+        /,
+    ) -> PipelineWriter[X, D, G | F, S, U, M]: ...
+
+    def __rshift__[X, Y, G, U, F, S](
+        self: PureStep[X, P, Y, G],
+        following: _Immediate[Y, U, F]
+        | _Following[Y, U, F, S, _RequiresRows]
+        | PipelineWriter[Y, object, F, S, U, _RequiresRows]
+        | ReflectedShift,
+        /,
+    ) -> object:
+        if _pure(following):
+            return Pure(_Then(previous=self.work, following=following.work))
+        if _writer(following):
+            return _before_writer(self.work, following)
+        if _can_follow(following):
+            return _before(self.work, following)
+        return NotImplemented
+
+    @overload
+    def __rrshift__[F](self, source: Result[A, F], /) -> Result[B, E | F]: ...
+
+    @overload
+    def __rrshift__[X: _Scalar](
+        self: PureStep[X, P, B, E], source: X, /
+    ) -> Result[B, E]: ...
+
+    @overload
+    def __rrshift__(
+        self: PureStep[int, P, B, E], source: range, /
+    ) -> Stream[B, E]: ...
+
+    @overload
+    def __rrshift__[X, F = Never, S = Never](
+        self: PureStep[X, P, B, E], source: _Items[X] | Stream[X, F, S], /
+    ) -> Stream[B, E | F, S]: ...
+
+    @overload
+    def __rrshift__[X, F = Never, S = Never](
+        self: PureStep[X, P, B, E], source: Effect[X, F, S], /
+    ) -> Effect[B, E | F, S]: ...
+
+    @overload
+    def __rrshift__[X, V, F = Never, S = Never](
+        self: PureStep[X, P, B, E], source: Callable[[V], Stream[X, F, S]], /
+    ) -> _Rows[V, B, E | F, S]: ...
+
+    @overload
+    def __rrshift__[X, V, F = Never, S = Never, M: _RequiresRows = Never](
+        self: PureStep[X, P, B, E], source: _Following[V, X, F, S, M], /
+    ) -> Pipeline[V, B, E | F, S, M]: ...
+
+    def __rrshift__[X, V, F, S](
+        self: PureStep[X, P, B, E],
+        source: _Input[X, F, S]
+        | _Producing[V, X, F, S]
+        | Pipeline[V, X, F, S, _RequiresRows],
+        /,
+    ) -> object:
+        return _entered(self.work, source)
+
+
+@TakesSettings.register
+@NeedsSettings.register
+@final
+@stateful
+class PureSettings[A, **P, B, E = Never]:
+    work: Callable[Concatenate[A, P], Result[B, E] | B]
+
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Pure[A, B, E]:
+        if args:
+            raise _KeywordSettingsError
+        return Pure(partial(self.work, **kwargs))
+
+
+def _lazy_kind(declared: object, /) -> bool:
+    origin: object = get_origin(declared) or declared
+    if origin is UnionType:
+        members = cast("tuple[object, ...]", get_args(declared))
+        return any(_lazy_kind(member) for member in members)
+    return origin is Effect or origin is Stream or origin is Steps
+
+
+@overload
+@deprecated(_PURE_ONLY)
+def step[A, **P, B, E, R](
+    work: Callable[Concatenate[A, P], Effect[B, E, R] | Stream[B, E, R]], /
+) -> Never: ...
+
+
+@overload
+def step[A, **P, B, E = Never](
+    work: Ready[A, P, Result[B, E] | B], /
+) -> PureStep[A, P, B, E]: ...
+
+
+@overload
+def step[A, **P, B, E = Never](
+    work: Callable[Concatenate[A, P], Result[B, E] | B], /
+) -> PureSettings[A, P, B, E]: ...
+
+
+def step[A, **P, B, E](
+    work: Ready[A, P, Result[B, E] | B] | Callable[Concatenate[A, P], object],
+    /,
+) -> PureStep[A, P, B, E] | PureSettings[A, P, B, E]:
     require_callable(work)
-    return Step(work) if takes_one_input(work) else Settings(work=work)
+    if _lazy_kind(declared_result(work)):
+        raise _LazyStepError
+    if takes_one_input(work):
+        return PureStep(cast("Ready[A, P, Result[B, E] | B]", work))
+    return PureSettings(
+        work=cast("Callable[Concatenate[A, P], Result[B, E] | B]", work)
+    )
 
 
 async def _in_order[T, E](
@@ -1043,11 +1429,14 @@ class _Closable(Protocol):
 
 def each[T, U, F = Never, S = Never](
     step: Callable[[T], Effect[U, F, S] | Result[U, F] | U]
-    | Pipeline[T, U, F, S],
+    | Pipeline[T, U, F, S]
+    | _Immediate[T, U, F],
     *,
     at_once: int | None = 1,
     spaced: float = 0,
 ) -> Pipeline[Iterable[T], FrozenList[U], F, S]:
+    if _pure(step):
+        return each(_lazy(step.work), at_once=at_once, spaced=spaced)
     require_step(step, Pipeline)
 
     async def process(values: Iterable[T]) -> Result[FrozenList[U], F]:
