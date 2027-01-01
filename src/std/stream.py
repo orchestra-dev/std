@@ -55,6 +55,7 @@ from std._consume import (
     Subscription,
     materialized,
 )
+from std._memo import remembered
 from std._placement import placed_as, step_key
 from std._scope import (
     StartGate,
@@ -66,7 +67,6 @@ from std._scope import (
     task_group,
 )
 from std._shapes import declared_result, takes_one_input
-from std._memo import remembered
 from std._steps import (
     Configures,
     Declared,

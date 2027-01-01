@@ -29,8 +29,8 @@ from typing import (
     get_origin,
 )
 
-from std._record_class import completing_seconds
 from std._memo import Memo
+from std._record_class import completing_seconds
 from std.collections import FrozenList, FrozenOrderedSet, OrderedSet
 from std.result import Err, Ok, catching
 

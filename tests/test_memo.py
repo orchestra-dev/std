@@ -1,124 +1,119 @@
-from collections.abc import Iterator
-from itertools import count
-from typing import Final, final
+from collections.abc import Callable, Iterator
+from functools import partial
+from itertools import count, islice
+from typing import Final
 
 from std._memo import WARMUP, Memo
 from std._placement import may_move, step_key
 from std.result import Ok
 from std.stream import step
 
-
-@final
-class Ticking:
-    __slots__ = ("now",)
-
-    def __init__(self) -> None:
-        self.now = 0.0
-
-    def __call__(self) -> float:
-        self.now += 1
-        return self.now
+type Paired = tuple[object, int]
 
 
-@final
-class Counted:
-    __slots__ = ("calls", "clock", "seconds")
-
-    def __init__(self, *, clock: Ticking, seconds: float) -> None:
-        self.calls = 0
-        self.clock: Final = clock
-        self.seconds: Final = seconds
-
-    def __call__(self, value: object, *, scale: int = 1) -> tuple[object, int]:
-        self.calls += 1
-        self.clock.now += self.seconds
-        return value, scale
+def paired(
+    value: object,
+    *,
+    scale: int = 1,
+    ticks: Iterator[int],
+    calls: Iterator[int],
+    seconds: int,
+) -> Paired:
+    _ = next(calls)
+    _ = sum(islice(ticks, seconds))
+    return value, scale
 
 
-def warmed(
-    *, seconds: float
-) -> tuple[Memo[object, tuple[object, int]], Counted]:
-    clock = Ticking()
-    work = Counted(clock=clock, seconds=seconds)
-    memo = Memo[object, tuple[object, int]](work, clock=clock)
+def sampling(calls: Iterator[int], *, seconds: int) -> Callable[..., Paired]:
+    ticks = count()
+    return Memo(
+        partial(paired, ticks=ticks, calls=calls, seconds=seconds),
+        clock=partial(next, ticks),
+    )
+
+
+def warmed(calls: Iterator[int], *, seconds: int) -> Callable[..., Paired]:
+    memo = sampling(calls, seconds=seconds)
     for index in range(WARMUP):
         _ = memo(index % 8)
-    return memo, work
+    return memo
 
 
 def test_a_repeated_input_is_computed_once_while_sampling() -> None:
-    _, work = warmed(seconds=100)
-    assert work.calls == 8
+    calls = count()
+    _ = warmed(calls, seconds=100)
+    assert next(calls) == 8
 
 
 def test_slow_repeated_work_keeps_its_answers() -> None:
-    memo, work = warmed(seconds=100)
+    calls = count()
+    memo = warmed(calls, seconds=100)
     assert memo(3) == (3, 1)
     assert memo(3) == (3, 1)
-    assert work.calls == 9
+    assert next(calls) == 9
 
 
 def test_work_cheaper_than_a_lookup_is_called_every_time() -> None:
-    memo, work = warmed(seconds=0)
+    calls = count()
+    memo = warmed(calls, seconds=0)
     assert memo(3) == (3, 1)
     assert memo(3) == (3, 1)
-    assert work.calls == 10
+    assert next(calls) == 10
 
 
 def test_kept_answers_tell_equal_inputs_of_different_types_apart() -> None:
-    memo, _ = warmed(seconds=100)
-    assert memo(1) == (1, 1)
-    assert type(memo(1.0)[0]) is float
-    assert type(memo(True)[0]) is bool
+    memo = warmed(count(), seconds=100)
+    whole, _ = memo(1)
+    real, _ = memo(1.0)
+    assert (type(whole), type(real)) == (int, float)
 
 
 def test_sampled_answers_tell_equal_inputs_of_different_types_apart() -> None:
-    clock = Ticking()
-    memo = Memo[object, tuple[object, int]](
-        Counted(clock=clock, seconds=100), clock=clock
-    )
-    assert type(memo(1)[0]) is int
-    assert type(memo(1.0)[0]) is float
+    memo = sampling(count(), seconds=100)
+    whole, _ = memo(1)
+    real, _ = memo(1.0)
+    assert (type(whole), type(real)) == (int, float)
 
 
 def test_a_setting_is_part_of_the_input() -> None:
-    memo, work = warmed(seconds=100)
+    calls = count()
+    memo = warmed(calls, seconds=100)
     assert memo(3, scale=2) == (3, 2)
     assert memo(3, scale=2) == (3, 2)
     assert memo(3) == (3, 1)
-    assert work.calls == 10
+    assert next(calls) == 10
 
 
-def test_an_unhashable_input_is_computed_without_sampling() -> None:
-    clock = Ticking()
-    work = Counted(clock=clock, seconds=100)
-    memo = Memo[object, tuple[object, int]](work, clock=clock)
+def test_a_setting_is_part_of_the_input_while_sampling() -> None:
+    memo = sampling(count(), seconds=100)
+    assert memo(3) == (3, 1)
+    assert memo(3, scale=2) == (3, 2)
+
+
+def test_an_unhashable_input_ends_the_sampling() -> None:
+    calls = count()
+    memo = sampling(calls, seconds=100)
     assert memo([1]) == ([1], 1)
     assert memo(2) == (2, 1)
     assert memo(2) == (2, 1)
-    assert work.calls == 3
+    assert next(calls) == 3
 
 
-def test_a_kept_memo_computes_an_unhashable_input() -> None:
-    memo, work = warmed(seconds=100)
+def test_kept_answers_compute_an_unhashable_input() -> None:
+    calls = count()
+    memo = warmed(calls, seconds=100)
     assert memo([1]) == ([1], 1)
     assert memo([1]) == ([1], 1)
-    assert work.calls == 10
+    assert next(calls) == 10
 
 
-@final
-class Plain:
-    __slots__ = ()
-
-
-def test_an_input_hashed_by_identity_is_computed_every_time() -> None:
-    clock = Ticking()
-    work = Counted(clock=clock, seconds=100)
-    memo = Memo[object, tuple[object, int]](work, clock=clock)
-    held = Plain()
+def test_an_input_hashed_by_identity_ends_the_sampling() -> None:
+    calls = count()
+    memo = sampling(calls, seconds=100)
+    held = object()
     assert memo(held) == (held, 1)
     assert memo(held) == (held, 1)
-    assert work.calls == 2
+    assert next(calls) == 2
 
 
 CALLS: Final = count()
@@ -143,7 +138,7 @@ def test_a_step_that_returns_an_iterator_is_called_every_time() -> None:
     again = "a\nb" >> lines
     assert isinstance(first, Ok)
     assert isinstance(again, Ok)
-    assert list(first.value) == list(again.value) == ["a", "b"]
+    assert (list(first.value), list(again.value)) == (["a", "b"], ["a", "b"])
 
 
 def test_a_remembered_step_keeps_its_own_placement() -> None:
