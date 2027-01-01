@@ -1,7 +1,7 @@
 from collections.abc import Callable, Sequence
-from functools import lru_cache
+from functools import lru_cache, partial
 from time import perf_counter
-from typing import Concatenate, Final, cast, final
+from typing import Concatenate, Final, Protocol, cast, final
 
 WARMUP: Final = 256
 KEPT_ENTRIES: Final = 1 << 16
@@ -10,11 +10,14 @@ COSTLY: Final = 16
 PROBATION: Final = 4096
 ONE_SHOT: Final = ("Iterator", "Iterable", "Generator")
 
-type _Info = tuple[int, int, int | None, int]
+
+class _Tally(Protocol):
+    @property
+    def hits(self) -> int: ...
 
 
-def _no_hits() -> _Info:
-    return 0, 0, None, 0
+def _hits(info: Callable[[], _Tally], /) -> int:
+    return info().hits
 
 
 @final
@@ -33,7 +36,7 @@ class Memo[A, **P, T]:
         "_calls",
         "_clock",
         "_held",
-        "_info",
+        "_hits",
         "_lookup",
         "_saved",
         "_spent",
@@ -51,7 +54,7 @@ class Memo[A, **P, T]:
         self._clock: Final = clock
         self._answer: Callable[Concatenate[A, P], T] = self._sampled
         self._held: frozendict[object, _Answer[T]] = frozendict()
-        self._info: Callable[[], _Info] = _no_hits
+        self._hits: Callable[[], int] = int
         self._calls = 0
         self._lookup = 0.0
         self._saved = 0.0
@@ -98,15 +101,14 @@ class Memo[A, **P, T]:
 
     def _keeping(self) -> Callable[Concatenate[A, P], T]:
         kept = lru_cache(maxsize=KEPT_ENTRIES, typed=True)(self._missed)
-        self._info = kept.cache_info
+        self._hits = partial(_hits, kept.cache_info)
         return _answering(
             cast("Callable[Concatenate[A, P], T]", kept), work=self._work
         )
 
     def _missed(self, value: A, /, *args: P.args, **kwargs: P.kwargs) -> T:
         self._calls += 1
-        hits, *_ = self._info()
-        if self._calls == PROBATION and not hits:
+        if self._calls == PROBATION and not self._hits():
             self._answer = self._work
         return self._work(value, *args, **kwargs)
 
