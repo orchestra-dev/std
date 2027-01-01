@@ -2,6 +2,7 @@ from annotationlib import Format
 from collections.abc import Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import FrozenInstanceError, dataclass
+from itertools import chain
 from threading import RLock
 from time import thread_time
 from types import CellType, FunctionType
@@ -267,11 +268,9 @@ def _holds(cell: CellType, source: type, /) -> bool:
 
 def _rebind(source: type, built: type, /) -> None:
     body = cast("Mapping[str, object]", vars(source))
+    functions = chain.from_iterable(map(_functions, body.values()))
     cells = (
-        cell
-        for member in body.values()
-        for function in _functions(member)
-        for cell in function.__closure__ or ()
+        cell for function in functions for cell in function.__closure__ or ()
     )
     for cell in cells:
         if _holds(cell, source):
@@ -295,9 +294,7 @@ def record_class[T](cls: type[T], /, *, eq: bool) -> type[T]:
         **{
             name: member
             for name, member in body.items()
-            if name not in _DROPPED
-            and name not in own
-            and name not in plan.pending
+            if name not in {*_DROPPED, *own, *plan.pending}
         },
         **{name: body.get(name, frozen[name]) for name in _FROZEN},
         **({"__hash__": frozen["__hash__"]} if eq else {}),

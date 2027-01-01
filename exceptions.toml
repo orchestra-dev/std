@@ -74,7 +74,7 @@ reason = "shell-effect: functools.reduce cannot pull an async iterator. Fold sto
 [[exception]]
 path = "src/std/_*.py"
 rule = "unused"
-names = ["Reflected.__rxor__", "_shift_items", "__delattr__", "__setstate__", "__or__", "__ror__", "__getattr__"]
+names = ["Reflected.__rxor__", "_shift_items", "_Frozen.__delattr__", "_Frozen.__setstate__", "_Form.__or__", "_Form.__ror__", "_Form.__getattr__"]
 reason = "interpreter-only: Python dispatches ^ to the consumer's reflected operator. Singledispatch invokes _shift_items for ordered collections and results. The interpreter calls the record hooks for deletion and copying, and the operators and attribute hook of the stand-in annotation values."
 
 [[exception]]
