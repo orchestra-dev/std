@@ -15,6 +15,8 @@ from nodejs_wheel.executable import call_node
 from std.codec import validated
 from std.collections import FrozenList, FrozenOrderedSet
 from std.record import (
+    amend,
+    amended,
     error,
     field,
     fields,
@@ -22,8 +24,10 @@ from std.record import (
     record,
     replace,
     stateful,
+    to,
 )
 from std.result import Err, Ok
+from std.runtime import run
 
 TESTS: Final = Path(__file__).parent
 
@@ -367,3 +371,23 @@ def test_a_record_of_a_narrower_type_is_read_as_a_wider_one() -> None:
     box = Boxed[int](item=1)
     wide: Boxed[object] = box
     assert wide is box
+
+
+def test_a_change_gives_a_new_record_and_keeps_the_old_one() -> None:
+    start = Point(across=1, down=2)
+    assert amend(start, to(Point, down=3)) == Point(across=1, down=3)
+    assert start == Point(across=1, down=2)
+
+
+def test_a_change_is_a_step_in_a_pipeline() -> None:
+    moved = Ok(Point(across=1, down=2)) >> amended(by=to(Point, across=5))
+    assert (moved > run) == Ok(Point(across=5, down=2))
+
+
+def test_a_change_keeps_a_generic_record_s_type() -> None:
+    assert amend(Boxed[int](item=1), to(Boxed[int], item=2)) == Boxed(item=2)
+
+
+def test_a_change_refuses_a_value_that_is_not_a_record() -> None:
+    with pytest.raises(TypeError, match="amend takes a record"):
+        _ = amend(3, to(int))
