@@ -9,7 +9,6 @@ from contextlib import (
 )
 from dataclasses import is_dataclass
 from functools import partial, wraps
-from inspect import signature
 from types import NotImplementedType
 from typing import (
     Concatenate,
@@ -58,7 +57,10 @@ from std._scope import (
     passed,
     task_group,
 )
+from std._shapes import takes_one_input
 from std._steps import (
+    Configures,
+    Fuses,
     NeedsSettings,
     Ready,
     TakesSettings,
@@ -75,7 +77,7 @@ from std.effect import (
     settled,
 )
 from std.record import record, stateful
-from std.result import Err, Ok, ReflectedShift, Result, catching
+from std.result import Err, Ok, ReflectedShift, Result
 
 type _Plan[T, E, R] = Stream[T, E, R] | Effect[T, E, R]
 type _Operand[T, E, R] = _Plan[T, E, R] | Result[T, E]
@@ -312,6 +314,7 @@ class _Joining[T, E]:
 class _Mapped[A, T, E]:
     source: Subscription[A, E]
     steps: Pipeline[A, _Joining[T, E] | T, E, object]
+    fused: Pipeline[A, T, E, object] | None
 
     def __call__(
         self,
@@ -330,6 +333,12 @@ def _mapped_source[T, E](
     return isinstance(source, _Mapped)
 
 
+def _fuses[T, U, F, S](
+    step: Callable[[T], _Operand[U, F, S] | U], /
+) -> TypeGuard[Callable[[T], Effect[U, F, S]]]:
+    return isinstance(step, Fuses)
+
+
 def _mapped[T, E, U, F, S](
     source: Subscription[T, E],
     step: Callable[[T], _Operand[U, F, S] | U],
@@ -342,12 +351,28 @@ def _mapped[T, E, U, F, S](
             return _Joining(value.stream >> step)
         return settled(Ok(value)) >> step >> _joining
 
+    def joined(found: U) -> _Joining[U, E | F] | U:
+        return _joining(found)
+
     if _mapped_source(source):
+        if source.fused is not None and _fuses(step):
+            fused: Pipeline[object, U, E | F, object] = source.fused >> step
+            return _Mapped[object, U, E | F](
+                source=source.source, steps=fused >> joined, fused=fused
+            )
         return _Mapped[object, U, E | F](
             source=source.source,
             steps=source.steps >> following,
+            fused=None,
         )
-    return _Mapped[T, U, E | F](source=source, steps=Pipeline(step) >> _joining)
+    if _fuses(step):
+        first: Pipeline[T, U, E | F, object] = Pipeline(step)
+        return _Mapped[T, U, E | F](
+            source=source, steps=first >> joined, fused=first
+        )
+    return _Mapped[T, U, E | F](
+        source=source, steps=Pipeline(step) >> _joining, fused=None
+    )
 
 
 @final
@@ -750,6 +775,29 @@ class _KeywordSettingsError(TypeError):
         return "Pass a step's settings by keyword."
 
 
+class _Configuring[A, **P, T](Protocol):
+    def bound(self, *args: P.args, **kwargs: P.kwargs) -> Callable[[A], T]: ...
+
+
+def _configures[A, **P, T](
+    work: Callable[Concatenate[A, P], T], /
+) -> TypeGuard[_Configuring[A, P, T]]:
+    return isinstance(work, Configures)
+
+
+def _configured[A, **P, T](
+    work: Callable[Concatenate[A, P], T],
+    /,
+    *args: P.args,
+    **kwargs: P.kwargs,
+) -> Callable[[A], T]:
+    if args:
+        raise _KeywordSettingsError
+    if _configures(work):
+        return work.bound(*args, **kwargs)
+    return partial(work, **kwargs)
+
+
 @TakesSettings.register
 @NeedsSettings.register
 @final
@@ -760,9 +808,7 @@ class Settings[A, **P, B, E = Never, R = Never]:
     def __call__(
         self, *args: P.args, **kwargs: P.kwargs
     ) -> Pipeline[A, B, E, R]:
-        if args:
-            raise _KeywordSettingsError
-        return Pipeline(partial(self.work, **kwargs))
+        return Pipeline(_configured(self.work, *args, **kwargs))
 
 
 @TakesSettings.register
@@ -773,17 +819,7 @@ class Step[A, **P, B, E = Never, R = Never](Pipeline[A, B, E, R]):
     def __call__(
         self, *args: P.args, **kwargs: P.kwargs
     ) -> Pipeline[A, B, E, R]:
-        if args:
-            raise _KeywordSettingsError
-        return Pipeline(partial(self._apply, **kwargs))
-
-
-def _takes_one_input[**P](work: Callable[P, object], /) -> bool:
-    match catching(ValueError)(signature)(work):
-        case Ok(found):
-            return isinstance(catching(TypeError)(found.bind)(None), Ok)
-        case _:
-            return True
+        return Pipeline(_configured(self._apply, *args, **kwargs))
 
 
 @overload
@@ -804,7 +840,7 @@ def step[A, **P, B, E, R](
     /,
 ) -> Step[A, P, B, E, R] | Settings[A, P, B, E, R]:
     require_callable(work)
-    return Step(work) if _takes_one_input(work) else Settings(work=work)
+    return Step(work) if takes_one_input(work) else Settings(work=work)
 
 
 async def _in_order[T, E](
