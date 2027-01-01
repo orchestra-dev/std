@@ -21,6 +21,7 @@ from std.files import (
     file_kind,
     file_size,
     file_stat,
+    link_stat,
     read,
     resolved_path,
     unlinked,
@@ -33,7 +34,7 @@ from std.stream import Pipeline, step
 
 def test_stat_observes_a_dangling_entry_at_execution(tmp_path: Path) -> None:
     link = tmp_path / "link"
-    entry = link >> file_stat(follow_symlinks=False)
+    entry = link >> link_stat
     _ = assert_type(entry, Effect[stat_result, OSError])
     missing = entry > run
     assert isinstance(missing, Err)
@@ -51,7 +52,7 @@ def test_stat_follows_a_link_whose_target_appears_later(tmp_path: Path) -> None:
     link = tmp_path / "link"
     target = tmp_path / "binary"
     link.symlink_to(target)
-    followed = link >> file_stat(follow_symlinks=True)
+    followed = link >> file_stat
     assert (followed > run).failing_as(type) == Err(FileNotFoundError)
 
     _ = target.write_bytes(b"abc")
@@ -75,7 +76,7 @@ def fingerprint(info: stat_result) -> tuple[int, int]:
 
 
 def test_metadata_steps_observe_the_target_on_each_run(tmp_path: Path) -> None:
-    identify = file_stat(follow_symlinks=True) >> fingerprint
+    identify = file_stat >> fingerprint
     _ = assert_type(identify, Pipeline[Path, tuple[int, int], OSError])
     _ = assert_type(file_size, Pipeline[Path, int, OSError])
     _ = assert_type(file_kind, Pipeline[Path, FileKind, OSError])

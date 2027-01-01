@@ -18,12 +18,13 @@ from std.collections import (
     FrozenOrderedDict,
     FrozenOrderedSet,
     OrderedCollection,
-    OrderedItemsView,
     OrderedMapping,
     OrderedSequence,
     OrderedSet,
+    Relation,
     duplicates,
     grouped,
+    inverted,
     scanned,
     tally,
     totals,
@@ -149,7 +150,7 @@ def test_dict_keeps_insertion_order_and_last_value(
     assert FrozenList(table) == FrozenList(expected)
     assert FrozenList(table.values()) == FrozenList(expected.values())
     assert FrozenList(reversed(table)) == FrozenList(reversed(expected))
-    assert FrozenList(reversed(table.items())) == FrozenList(
+    assert FrozenList(reversed(FrozenList(table.items()))) == FrozenList(
         reversed(expected.items())
     )
     assert FrozenList(reversed(table.values())) == FrozenList(
@@ -476,8 +477,7 @@ def test_a_table_of_names_is_read_as_a_table_of_names_and_numbers() -> None:
     names = FrozenOrderedDict[str, str]((("b", "a"),))
     wider: FrozenOrderedDict[str, str | int] = names
     read: OrderedMapping[str, str | int] = names
-    pairs: OrderedItemsView[str, str | int] = names.items()
-    assert (wider, read, FrozenList(pairs)) == (
+    assert (wider, read, FrozenList(read.items())) == (
         names,
         names,
         FrozenList((("b", "a"),)),
@@ -490,3 +490,85 @@ def test_a_copied_set_keeps_its_items_in_order(
 ) -> None:
     found = FrozenOrderedSet(items)
     assert tuple(deepcopy(found)) == tuple(found)
+
+
+edges: Final = strategies.lists(
+    strategies.tuples(strategies.text(max_size=1), strategies.integers(0, 3)),
+    max_size=12,
+)
+type Edge = tuple[str, int]
+
+
+def source(edge: Edge) -> str:
+    key, _ = edge
+    return key
+
+
+@given(edges)
+def test_a_relation_keeps_first_seen_keys_and_each_value_once(
+    found: Sequence[Edge],
+) -> None:
+    relation = Relation(iter(found))
+    assert FrozenList(relation.pairs()) == FrozenList(
+        (key, value)
+        for key, members in grouped(found, by=source).items()
+        for value in FrozenOrderedSet(value for _, value in members)
+    )
+
+
+@given(edges)
+def test_a_relation_gives_no_values_at_a_key_it_lacks(
+    found: Sequence[Edge],
+) -> None:
+    relation = Relation(found)
+    assert (
+        relation.at("absent"),
+        FrozenList(relation.at(key) for key in relation),
+    ) == (FrozenOrderedSet[int](), FrozenList(relation.values()))
+
+
+@given(edges)
+def test_inverting_a_relation_twice_keeps_its_pairs(
+    found: Sequence[Edge],
+) -> None:
+    relation = Relation(found)
+    back = inverted(inverted(relation))
+    assert (
+        FrozenOrderedSet(back.pairs()),
+        FrozenOrderedSet(inverted(relation).pairs()),
+    ) == (
+        FrozenOrderedSet(relation.pairs()),
+        FrozenOrderedSet((value, key) for key, value in found),
+    )
+
+
+@given(edges, edges)
+def test_a_relation_adds_and_removes_pairs(
+    kept: Sequence[Edge], other: Sequence[Edge]
+) -> None:
+    relation = Relation(kept)
+    assert (
+        FrozenOrderedSet(relation.including(other).pairs()),
+        FrozenOrderedSet(relation.without(other).pairs()),
+        hash(relation.including(other)),
+    ) == (
+        FrozenOrderedSet((*kept, *other)),
+        FrozenOrderedSet(pair for pair in kept if pair not in other),
+        hash(Relation((*kept, *other))),
+    )
+
+
+def test_a_relation_of_names_is_read_as_one_of_names_and_numbers() -> None:
+    names = Relation[str, str]((("b", "a"),))
+    wider: Relation[str, str | int] = names
+    read: OrderedMapping[str, FrozenOrderedSet[str | int]] = names
+    assert (wider, read, Relation.of(read)) == (names, names, names)
+
+
+def test_pydantic_reads_a_relation_as_keys_with_their_values() -> None:
+    adapter = TypeAdapter(Relation[str, int])
+    read = adapter.validate_json(b'{"b":[2,1],"a":[2]}')
+    assert (read, adapter.dump_json(read)) == (
+        Relation((("b", 2), ("b", 1), ("a", 2))),
+        b'{"b":[2,1],"a":[2]}',
+    )

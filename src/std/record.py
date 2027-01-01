@@ -55,7 +55,10 @@ def record[T](
 
 
 @dataclass_transform(
-    frozen_default=True, kw_only_default=True, field_specifiers=(field,)
+    frozen_default=True,
+    kw_only_default=True,
+    field_specifiers=(field,),
+    skip_replace=True,
 )
 def record[T](
     cls: type[T] | None = None,
@@ -72,6 +75,7 @@ def record[T](
     kw_only_default=True,
     eq_default=False,
     field_specifiers=(field,),
+    skip_replace=True,
 )
 def stateful[T](cls: type[T]) -> type[T]:
     return record_class(cls, eq=False)
