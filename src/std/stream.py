@@ -11,18 +11,18 @@ from dataclasses import is_dataclass
 from functools import partial, wraps
 from types import NotImplementedType, UnionType
 from typing import (
-    get_args,
-    get_origin,
     Concatenate,
     Final,
     Literal,
     Never,
     Protocol,
-    TypeGuard,
     TypeAliasType,
+    TypeGuard,
     TypeIs,
     cast,
     final,
+    get_args,
+    get_origin,
     overload,
     override,
     runtime_checkable,
@@ -1028,12 +1028,11 @@ class _Then[A, T, B, E, F]:
     following: Callable[[T], Result[B, F] | B]
 
     def __call__(self, value: A, /) -> Result[B, E | F]:
-        first = _settled_now(self.previous(value))
-        match first:
-            case Err(error):
-                return Err(error)
-            case _:
-                return _settled_now(self.following(first.value))
+        match _settled_now(self.previous(value)):
+            case Ok(found):
+                return _settled_now(self.following(found))
+            case failure:
+                return Err(failure.error)
 
     def lazy(self) -> Pipeline[A, B, E | F]:
         return _lazy(self.previous) >> _lazy(self.following)
@@ -1382,10 +1381,10 @@ def _lazy_kind(declared: object, /) -> bool:
     origin: object = get_origin(declared) or declared
     if origin is UnionType:
         members = cast("tuple[object, ...]", get_args(declared))
-        lazy = sum(_lazy_kind(member) for member in members)
-        if 0 < lazy < len(members):
+        kinds = FrozenList(_lazy_kind(member) for member in members)
+        if any(kinds) and not all(kinds):
             raise TypeError(_ONE_KIND)
-        return bool(lazy)
+        return any(kinds)
     return origin is Effect or origin is Stream or origin is Steps
 
 

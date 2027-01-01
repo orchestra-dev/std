@@ -168,7 +168,7 @@ def test_an_alias_for_an_effect_makes_a_lazy_step() -> None:
 
 def test_a_return_type_mixing_both_kinds_is_refused() -> None:
     def either(text: str) -> Effect[str] | Result[str, KeyError]:
-        return Ok(text)
+        return Ok(text) if text else settled(Ok(text))
 
     refused = catching(TypeError)(step)(either)
     assert isinstance(refused, Err)
