@@ -1,4 +1,5 @@
 from contextlib import AbstractAsyncContextManager
+from contextvars import ContextVar
 from typing import Final, Never, Protocol, final, runtime_checkable
 lazy from collections.abc import (
     AsyncIterator,
@@ -9,11 +10,23 @@ lazy from collections.abc import (
 )
 
 from std.collections import FrozenList
+from std.record import stateful
 from std.result import Err, Ok, Result
 
 type Subscription[T, E] = Callable[
     [], AbstractAsyncContextManager[AsyncIterator[Result[T, E]]]
 ]
+
+
+@final
+@stateful
+class Sharing:
+    every: bool
+
+
+shared: Final[ContextVar[Sharing | None]] = ContextVar(
+    "std_shared_trips", default=None
+)
 
 
 class Reflected[Source = Never, Output = object](Protocol):

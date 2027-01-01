@@ -10,7 +10,7 @@ from types import NoneType
 from typing import Protocol, Self, final, overload
 
 from std import _subscription
-from std._consume import Collect, FindWhere
+from std._consume import Collect, FindWhere, Sharing
 from std.collections import FrozenList, FrozenOrderedDict, Relation
 from std.effect import Effect
 from std.record import record, stateful
@@ -103,7 +103,9 @@ class Fold[A, T]:
         self, source: Stream[T, E, R] | Effect[T, E, R], /
     ) -> Effect[A, E, R]:
         return _subscription.consumed(
-            streamed(source).subscribed, by=self._reduce
+            streamed(source).subscribed,
+            by=self._reduce,
+            sharing=Sharing(every=True),
         )
 
     async def _reduce[E](
