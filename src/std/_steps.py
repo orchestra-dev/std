@@ -39,7 +39,7 @@ class Fuses(ABC):
 
 class Configures(ABC):
     @abstractmethod
-    def bound(self, *settings: Never) -> object: ...
+    def bound(self, *args: Never) -> object: ...
 
 
 @final

@@ -351,14 +351,11 @@ def _mapped[T, E, U, F, S](
             return _Joining(value.stream >> step)
         return settled(Ok(value)) >> step >> _joining
 
-    def joined(found: U) -> _Joining[U, E | F] | U:
-        return _joining(found)
-
     if _mapped_source(source):
         if source.fused is not None and _fuses(step):
             fused: Pipeline[object, U, E | F, object] = source.fused >> step
             return _Mapped[object, U, E | F](
-                source=source.source, steps=fused >> joined, fused=fused
+                source=source.source, steps=fused, fused=fused
             )
         return _Mapped[object, U, E | F](
             source=source.source,
@@ -366,10 +363,8 @@ def _mapped[T, E, U, F, S](
             fused=None,
         )
     if _fuses(step):
-        first: Pipeline[T, U, E | F, object] = Pipeline(step)
-        return _Mapped[T, U, E | F](
-            source=source, steps=first >> joined, fused=first
-        )
+        first = Pipeline[T, U, E | F, object](step)
+        return _Mapped[T, U, E | F](source=source, steps=first, fused=first)
     return _Mapped[T, U, E | F](
         source=source, steps=Pipeline(step) >> _joining, fused=None
     )

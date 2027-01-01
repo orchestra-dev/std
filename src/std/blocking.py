@@ -65,8 +65,7 @@ class _Trip[A, E, T, F]:
     async def __call__(self) -> Result[T, E | F]:
         match await self.source():
             case Ok(value):
-                with real_work():
-                    return await run_sync(self.run, value)
+                return await _run(partial(self.run, value), catching=())
             case failure:
                 return Err(failure.error)
 

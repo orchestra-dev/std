@@ -32,10 +32,6 @@ def small(number: int, *, limit: int = 10) -> Result[int, str]:
     return Ok(number) if number < limit else Err("large")
 
 
-def unchanged(text: str) -> str:
-    return text
-
-
 def test_consecutive_blocking_steps_share_one_worker_trip() -> None:
     work = "a" >> marking >> with_mark
     _ = assert_type(work, Effect[str])
@@ -53,7 +49,7 @@ def test_a_composed_pipeline_of_blocking_steps_shares_the_trip() -> None:
 
 
 def test_a_step_between_blocking_steps_ends_the_trip() -> None:
-    work = "a" >> marking >> unchanged >> with_mark
+    work = "a" >> marking >> str >> with_mark
     assert (work > run) == Ok("a:unmarked")
 
 
