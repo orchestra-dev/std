@@ -128,7 +128,6 @@ _COLLECTIONS: Final = (FrozenList, FrozenOrderedSet, FrozenOrderedDict)
 
 
 @final
-@final
 class _NoOrderError(TypeError):
     @override
     def __str__(self) -> str:
@@ -138,6 +137,7 @@ class _NoOrderError(TypeError):
         )
 
 
+@final
 class Stream[T, E = Never, R = Never]:
     __slots__: Sequence[str] = ("_subscription", "_unordered")
     _subscription: Final[Subscription[T, E]]
@@ -205,10 +205,8 @@ class Stream[T, E = Never, R = Never]:
         match finish:
             case Ordered():
                 return Gathering(source=self) ^ finish
-            case Taken():
-                return Gathering(source=self._in_order()._taken(finish.count))
-            case Until():
-                return Gathering(source=self._in_order()._until(finish.stops))
+            case Taken() | Until():
+                return Gathering(source=self._limited(finish))
             case type() if finish in _COLLECTIONS:
                 gathered: Effect[FrozenList[T], E, R] = _subscription.consumed(
                     self._subscription,
@@ -234,10 +232,14 @@ class Stream[T, E = Never, R = Never]:
             case _:
                 return NotImplemented
 
-    def _in_order(self) -> Stream[T, E, R]:
+    def _limited(self, part: Taken | Until[T], /) -> Stream[T, E, R]:
         if self._unordered:
             raise _NoOrderError
-        return self
+        match part:
+            case Taken():
+                return self._taken(part.count)
+            case _:
+                return self._until(part.stops)
 
     @overload
     def __rshift__(self, step: Kept[T]) -> Stream[T, E, R]: ...
