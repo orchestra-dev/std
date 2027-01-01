@@ -1,11 +1,16 @@
 name: Standards
 
 on:
+  pull_request:
   merge_group:
   push:
     branches: [main]
 
 permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verify:
