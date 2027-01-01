@@ -406,9 +406,9 @@ def grouped[T, K](
 def gathered[K, V](
     pairs: Iterable[tuple[K, V]], /
 ) -> FrozenOrderedDict[K, FrozenOrderedSet[V]]:
-    groups = dict[K, dict[V, None]]()
+    groups = dict[K, list[V]]()
     for key, value in pairs:
-        _ = groups.setdefault(key, {}).setdefault(value)
+        groups.setdefault(key, []).append(value)
     return FrozenOrderedDict(
         (key, FrozenOrderedSet(members)) for key, members in groups.items()
     )
