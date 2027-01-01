@@ -11,4 +11,4 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - run: echo "The merge queue verifies this pull request once, merged onto main." >> "$GITHUB_STEP_SUMMARY"
+      - run: echo "The merge queue verifies this pull request once, merged onto main, and runs the checks there." >> "$GITHUB_STEP_SUMMARY"
