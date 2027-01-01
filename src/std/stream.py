@@ -1040,8 +1040,8 @@ class _Then[A, T, B, E, F]:
 
 def _chained[A, B, E](
     work: Callable[[A], Result[B, E] | B], /
-) -> TypeIs[_Then[A, object, B, E, E]]:
-    return isinstance(work, _Then)
+) -> TypeGuard[_Then[A, object, B, E, E]]:
+    return isinstance(cast("object", work), _Then)
 
 
 def _lazy[A, B, E](
