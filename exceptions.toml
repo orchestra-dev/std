@@ -85,3 +85,15 @@ reason = "interpreter-only: The codec initializer defines the pipeline steps and
 path = "**/[_fpt]*[_abci][bcfghlo][eir][elnos]*.py"
 rule = "IMM007"
 reason = "interpreter-only: key[acquire], stage[beside], locked[acquire], published[writer] and retry[schedule] select the resource or policy for a body. The pinned checker treats these scopes in files.py, _cores.py, _child_process.py and the tests and examples as collection indexing."
+
+[[exception]]
+path = "src/std/stream.py"
+rule = "structural-inheritance"
+names = ["Step"]
+reason = "third-party-shape: A step is piped bare and also called with settings. basedpyright treats a ParamSpec as invariant, so Pipeline can't carry the settings' signature without rejecting a configurable step wherever a plain Pipeline is expected. Step derives from Pipeline, adds only the settings call and holds no state of its own."
+
+[[exception]]
+path = "src/std/stream.py"
+rule = "declarations-are-final"
+names = ["Pipeline"]
+reason = "third-party-shape: Step derives from Pipeline to add the settings call, as the structural-inheritance exception for Step explains. Step is final and is the only subclass."

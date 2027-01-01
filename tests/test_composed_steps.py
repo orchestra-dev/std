@@ -9,7 +9,7 @@ from std.effect import Effect, Environment, Steps, Unset, do, variable
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import run
-from std.stream import Pipeline, Stream, step
+from std.stream import Pipeline, Step, Stream, step
 
 
 @step
@@ -126,10 +126,13 @@ def test_composed_step_retains_requirements_and_result_errors() -> None:
 
 def test_single_steps_share_the_type_and_syntax_of_compositions() -> None:
     checked = step(parse)
-    _ = assert_type(increment, Pipeline[int, int])
-    _ = assert_type(checked, Pipeline[str, int, ValueError])
-    _ = assert_type(price_items, Pipeline[int, int, ValueError])
-    assert not any(map(callable, (increment, checked, price_items)))
+    _ = assert_type(increment, Step[int, [], int])
+    _ = assert_type(checked, Step[str, [], int, ValueError])
+    _ = assert_type(price_items, Step[int, [], int, ValueError])
+    assert all(
+        isinstance(single, Pipeline)
+        for single in (increment, checked, price_items)
+    )
 
 
 def test_explicit_input_carries_a_function_as_data() -> None:

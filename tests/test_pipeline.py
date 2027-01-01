@@ -21,6 +21,7 @@ from std.schema import Malformed
 from std.stream import (
     Pipeline,
     PipelineWriter,
+    Step,
     Stream,
     each,
     pipe,
@@ -35,8 +36,7 @@ parse_step: Final = step(parse)
 
 def test_operator_aware_start() -> None:
     rows = ("4", "7")
-    assert not callable(parse_step)
-    _ = assert_type(parse_step, Pipeline[str, int, ValueError])
+    _ = assert_type(parse_step, Step[str, [], int, ValueError])
     assert (
         ("17" >> parse_step > run)
         == ("17" >> pipe >> parse_step > run)
@@ -478,8 +478,14 @@ def check_invalid_schedules(report: str) -> None:
 
 def check_invalid_operators(report: str) -> None:
     assert report.count('Operator ">" not supported') == 17
-    assert report.count('Operator ">>" not supported') == 53
+    assert report.count('Operator ">>" not supported') == 57
     assert report.count('No overloads for "streamed"') == 3
+
+
+def check_invalid_settings(report: str) -> None:
+    assert report.count("Expected 0 positional arguments") == 4
+    assert 'No parameter named "widht"' in report
+    assert 'cannot be assigned to parameter "suffix"' in report
 
 
 def test_type_checker_rejects_invalid_pipelines(tmp_path: Path) -> None:
@@ -501,10 +507,10 @@ def test_type_checker_rejects_invalid_pipelines(tmp_path: Path) -> None:
     assert isinstance(checked.stdout, str)
     assert checked.stdout.count('cannot be assigned to parameter "argv"') == 5
     assert 'cannot be assigned to parameter "env_add"' in checked.stdout
-    assert checked.stdout.count("is not callable") == 9
+    assert checked.stdout.count("is not callable") == 8
     check_invalid_schedules(checked.stdout)
     check_invalid_operators(checked.stdout)
-    assert "Expected 0 positional arguments" in checked.stdout
+    check_invalid_settings(checked.stdout)
     assert 'No parameter named "found"' in checked.stdout
     assert checked.stdout.count('cannot be assigned to parameter "writer"') == 2
     assert checked.stdout.count('No overloads for "__call__"') == 4
