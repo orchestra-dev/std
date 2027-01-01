@@ -29,6 +29,7 @@ from typing import (
     get_origin,
 )
 
+from std._record_class import completing_seconds
 from std.collections import FrozenList, FrozenOrderedSet, OrderedSet
 from std.result import Err, Ok, catching
 
@@ -139,11 +140,11 @@ class Placement:
     def measured[A, T](
         self, given: A, /, *, step: Callable[[A], T], key: object
     ) -> T:
-        began = thread_time()
+        began = thread_time() - completing_seconds()
         try:
             return step(given)
         finally:
-            self.sampled(key, thread_time() - began)
+            self.sampled(key, thread_time() - completing_seconds() - began)
 
 
 def may_move(step: object) -> bool:
