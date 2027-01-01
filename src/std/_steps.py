@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
-from typing import Never, final, override
+from collections.abc import Sequence
+from typing import Never, Protocol, final, overload, override
 
 
 class NeedsBody(ABC):
@@ -14,9 +15,37 @@ class _MissingBodyError(TypeError):
         return "Supply the body before piping."
 
 
+class Ready[A, **P, T](Protocol):
+    @overload
+    def __call__(self, value: A, /) -> T: ...
+
+    @overload
+    def __call__(self, value: A, /, *args: P.args, **kwargs: P.kwargs) -> T: ...
+
+
+class TakesSettings(ABC):
+    __slots__: Sequence[str] = ()
+
+    @abstractmethod
+    def __call__(self, *args: Never, **kwargs: Never) -> object: ...
+
+
+class NeedsSettings(TakesSettings, ABC):
+    __slots__: Sequence[str] = ()
+
+
+@final
+class _MissingSettingsError(TypeError):
+    @override
+    def __str__(self) -> str:
+        return "Supply the step's settings before piping."
+
+
 def require_body(candidate: object) -> None:
     if isinstance(candidate, NeedsBody):
         raise _MissingBodyError
+    if isinstance(candidate, NeedsSettings):
+        raise _MissingSettingsError
 
 
 @final

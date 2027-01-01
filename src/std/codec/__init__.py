@@ -17,7 +17,7 @@ from std.schema import Malformed
 lazy from std import _decode
 lazy from std._formats import yaml
 lazy from std.codec._model import rendered, typed_value
-lazy from std.stream import Pipeline, step
+lazy from std.stream import Pipeline
 
 type Recoverable[T] = _decode.Recoverable[T]
 type JsonValue = _values.JsonValue
@@ -164,9 +164,9 @@ def decode[Wire, T](
     source: TypeForm[T] | Decoder[Wire, T], /
 ) -> Pipeline[Wire, T, Malformed]:
     if _is_decoder(source):
-        return step(source.parse)
-    return step(_Validator(schema=source))
+        return Pipeline(source.parse)
+    return Pipeline(_Validator(schema=source))
 
 
 def encode[Wire, T](target: Codec[Wire, T], /) -> Pipeline[T, Wire, Malformed]:
-    return step(target.render)
+    return Pipeline(target.render)
