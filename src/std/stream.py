@@ -755,12 +755,95 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
             )
         return self._applied(_started(source))
 
+    def on[V, U, F, S, X](
+        self: Pipeline[V, U, F, S], kind: type[X], /
+    ) -> _StepOn[V, U, F, S, X]:
+        return _StepOn(self._apply, kind=kind)
+
     def _applied[F, S](
         self, started: _Plan[A, F, S], /
     ) -> _Plan[B, E | F, R | S]:
         if _composed(self._apply):
             return _applied_to(self._apply, started)
         return started >> self._apply
+
+
+@final
+@stateful
+class _Recovering[A, B, Rest, R, X, U, F, S]:
+    apply: Callable[[A], Effect[B, X | Rest, R] | Result[B, X | Rest] | B]
+    kind: type[X]
+    handle: (
+        Callable[[X], Effect[U, F, S] | Result[U, F] | U]
+        | Effect[U, F, S]
+        | Result[U, F]
+    )
+
+    def __call__(self, value: A, /) -> Effect[B | U, F | Rest, R | S]:
+        return (settled(Ok(value)) >> self.apply).on(self.kind) | self.handle
+
+
+@final
+class _StepOn[A, B, E, R, X]:
+    __slots__: Sequence[str] = ("_apply", "_kind")
+
+    def __init__(
+        self,
+        apply: Callable[[A], Effect[B, E, R] | Result[B, E] | B],
+        /,
+        *,
+        kind: type[X],
+    ) -> None:
+        self._apply: Final = apply
+        self._kind: Final[type[X]] = kind
+
+    @overload
+    def __or__[U, F = Never, S = Never](
+        self: _StepOn[A, B, X, R, X],
+        handle: Callable[[X], Effect[U, F, S] | Result[U, F]],
+    ) -> Pipeline[A, B | U, F, R | S]: ...
+
+    @overload
+    def __or__[U, F = Never, S = Never, Rest = Never](
+        self: _StepOn[A, B, X | Rest, R, X],
+        handle: Callable[[X], Effect[U, F, S] | Result[U, F]],
+    ) -> Pipeline[A, B | U, F | Rest, R | S]: ...
+
+    @overload
+    def __or__[U, F = Never, S = Never](
+        self: _StepOn[A, B, X, R, X],
+        handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
+        | Effect[U, F, S]
+        | Result[U, F],
+    ) -> Pipeline[A, B | U, F, R | S]: ...
+
+    @overload
+    def __or__[U, F = Never, S = Never, Rest = Never](
+        self: _StepOn[A, B, X | Rest, R, X],
+        handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
+        | Effect[U, F, S]
+        | Result[U, F],
+    ) -> Pipeline[A, B | U, F | Rest, R | S]: ...
+
+    def __or__[U, F, S, Rest](
+        self: _StepOn[A, B, X | Rest, R, X],
+        handle: Callable[[X], Effect[U, F, S] | Result[U, F] | U]
+        | Effect[U, F, S]
+        | Result[U, F],
+    ) -> Pipeline[A, B | U, F | Rest, R | S]:
+        return Pipeline(
+            _Recovering(apply=self._apply, kind=self._kind, handle=handle)
+        )
+
+
+def _or_default[T](found: T | None, /, *, default: T) -> T:
+    if found is None:
+        return default
+    return found
+
+
+def otherwise[T](default: T, /) -> Pipeline[T | None, T]:
+    return Pipeline(partial(_or_default, default=default))
 
 
 @final
