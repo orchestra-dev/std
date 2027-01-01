@@ -25,6 +25,7 @@ _DROPPED: Final = frozenset(("__dict__", "__weakref__"))
 _COMPLETING: Final = RLock()
 _SPENT: Final = ContextVar("std_record_completing_seconds", default=0.0)
 _STORE: Final = object.__setattr__
+_ABSENT: Final = object()
 
 
 def completing_seconds() -> float:
@@ -82,11 +83,11 @@ def _fill(plan: _Plan, /) -> None:
         message = f"{engine.__qualname__} declares a field std cannot plan"
         raise TypeError(message)
     for name in plan.pending:
-        source = "__hash__" if name == _FIELDS_HASH else name
-        if source in made:
-            setattr(plan.built, name, made[source])
-        else:
+        found = made.get("__hash__" if name == _FIELDS_HASH else name, _ABSENT)
+        if found is _ABSENT:
             delattr(plan.built, name)
+        else:
+            setattr(plan.built, name, found)
     plan.complete = True
 
 
@@ -150,7 +151,7 @@ class _Form:
         return iter((self,))
 
     def __getattr__(self, name: str, /) -> _Form:
-        return _SCOPE[name]
+        return _MARKED.get(name, _FIELD)
 
 
 _FIELD: Final = _Form()
@@ -291,13 +292,13 @@ def record_class[T](cls: type[T], /, *, eq: bool) -> type[T]:
     )
     namespace = {
         **{name: _Pending(plan, name) for name in plan.pending},
+        **{name: hook for name, hook in frozen.items() if name in _FROZEN},
         **{
             name: member
             for name, member in body.items()
             if name not in {*_DROPPED, *own, *plan.pending}
         },
-        **{name: body.get(name, frozen[name]) for name in _FROZEN},
-        **({"__hash__": frozen["__hash__"]} if eq else {}),
+        **({"__hash__": frozen.get("__hash__")} if eq else {}),
         "__slots__": (
             *(name for name in own if name not in inherited),
             *((HASH,) if hashed else ()),

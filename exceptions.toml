@@ -27,37 +27,16 @@ names = ["_Pending.__get__", "_Frozen.__setattr__", "_Frozen.__delattr__"]
 reason = "interpreter-only: A record's generated methods are made on first use, so a descriptor stands in for each until then. A record refuses assignment and deletion of every name through the two attribute hooks."
 
 [[exception]]
-path = "src/std/_record_class.py"
-rule = "no-monkeypatch"
-names = ["_fill"]
-reason = "interpreter-only: On first use _fill puts the methods dataclass generated onto the record class it completes, in place of the descriptors that stood in for them."
-
-[[exception]]
-path = "src/std/_record_class.py"
-rule = "namespaces-are-declared"
-reason = "interpreter-only: The builder reads the declared class body to copy its members into the record class, and a stand-in scope answers for any name so the field names can be read without evaluating the annotations."
-
-[[exception]]
-path = "src/std/_record_class.py"
+path = "src/std/_[er][re][rc]o*.py"
 rule = "no-reflection"
-reason = "interpreter-only: The builder reads the interpreter's own class attributes: the annotate function, bases, slots, closures and docstring of the declared class."
+names = ["rebuilt", "_fill", "_forms", "_own_names", "_inherited_names", "_keeps_hash", "_functions", "_rebind", "record_class"]
+reason = "interpreter-only: The record builder reads the interpreter's own attributes of the declared class: its annotate function, bases, slots, closures and docstring. third-party-shape: An @error constructor takes keyword arguments. Pickle supplies positional args, so rebuilt calls the exception class's __new__ without running __init__ again."
 
 [[exception]]
-path = "src/std/_record_class.py"
-rule = "IMM007"
-reason = "interpreter-only: Generated methods and frozen hooks are looked up by their dunder names in the class namespaces the interpreter gives."
-
-[[exception]]
-path = "src/std/_error_parts.py"
-rule = "no-reflection"
-names = ["rebuilt"]
-reason = "third-party-shape: An @error constructor takes keyword arguments. Pickle supplies positional args, so rebuilt calls the exception class's __new__ without running __init__ again."
-
-[[exception]]
-path = "src/std/_error_parts.py"
+path = "src/std/_[er][re][rc]o*.py"
 rule = "namespaces-are-declared"
-names = ["keeps_declared_fields", "error_parts", "rebuilt"]
-reason = "third-party-shape: The @error reducer copies the exception's instance attributes, including any added after construction. Workers check that the dictionary contains every declared field before sending the exception."
+names = ["keeps_declared_fields", "error_parts", "rebuilt", "_fill", "_forms", "_own_names", "_base_names", "_keeps_hash", "_rebind", "record_class", "_Form.__getattr__"]
+reason = "interpreter-only: The record builder reads the declared class body to copy its members into the record class, and a stand-in value answers for any name so the field names can be read without evaluating the annotations. third-party-shape: The @error reducer copies the exception's instance attributes, including any added after construction. Workers check that the dictionary contains every declared field before sending the exception."
 
 [[exception]]
 path = "src/std/consumers.py"
@@ -104,12 +83,6 @@ reason = "interpreter-only: key[acquire], stage[beside], locked[acquire], publis
 
 [[exception]]
 path = "tests/test_record.py"
-rule = "no-monkeypatch"
-names = ["test_a_record_refuses_assignment_to_any_name", "test_a_record_refuses_deletion_of_any_name"]
-reason = "interpreter-only: The tests assign to and delete from a record to show that it refuses both."
-
-[[exception]]
-path = "tests/test_record.py"
 rule = "structural-inheritance"
 names = ["Ranking"]
 reason = "interpreter-only: The test shows that a record extending a record keeps the base's fields first."
@@ -119,3 +92,9 @@ path = "tests/test_record.py"
 rule = "declarations-are-final"
 names = ["Named"]
 reason = "interpreter-only: Named stays open so the test can show a record that extends it."
+
+[[exception]]
+path = "**/[_t]*_record*.py"
+rule = "no-monkeypatch"
+names = ["_fill", "test_a_record_refuses_assignment_to_any_name", "test_a_record_refuses_deletion_of_any_name"]
+reason = "interpreter-only: On first use _fill puts the methods dataclass generated onto the record class it completes, in place of the descriptors that stood in for them. The two tests assign to and delete from a record to show that it refuses both."
