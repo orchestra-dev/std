@@ -53,14 +53,14 @@ breaking: Final = Pipeline(observing(_breaking, catching=()))
 
 
 def _files(folder: Path, count: int) -> FrozenList[Path]:
-    paths = FrozenList(folder / f"{number}.txt" for number in range(count))
+    paths = FrozenList.of(folder / f"{number}.txt" for number in range(count))
     for path in paths:
         _ = path.write_text(path.stem)
     return paths
 
 
 def _log(folder: Path) -> FrozenList[str]:
-    return FrozenList((folder / "log").read_text().splitlines())
+    return FrozenList.of((folder / "log").read_text().splitlines())
 
 
 def test_collected_items_share_worker_trips_in_input_order() -> None:
@@ -73,21 +73,21 @@ def test_collected_items_share_worker_trips_in_input_order() -> None:
 def test_collected_files_arrive_in_input_order(tmp_path: Path) -> None:
     paths = _files(tmp_path, 50)
     texts = paths >> read(str) ^ collect() > run
-    assert texts == Ok(FrozenList(str(number) for number in range(50)))
+    assert texts == Ok(FrozenList.of(str(number) for number in range(50)))
 
 
 def test_taking_one_item_reads_one_item(tmp_path: Path) -> None:
     paths = _files(tmp_path, 50)
     first = (paths >> logged >> read(str)).taken(1) ^ collect() > run
-    assert first == Ok(FrozenList(("0",)))
-    assert _log(tmp_path) == FrozenList(("0.txt",))
+    assert first == Ok(FrozenList("0"))
+    assert _log(tmp_path) == FrozenList("0.txt")
 
 
 def test_a_search_reads_at_most_twice_what_it_used(tmp_path: Path) -> None:
     paths = _files(tmp_path, 50)
     found = paths >> logged >> read(str) ^ find_where(partial(eq, "2")) > run
     assert found == Ok("2")
-    assert _log(tmp_path)[:3] == FrozenList(("0.txt", "1.txt", "2.txt"))
+    assert _log(tmp_path)[:3] == FrozenList("0.txt", "1.txt", "2.txt")
     assert len(_log(tmp_path)) <= 6
 
 
@@ -98,7 +98,7 @@ def test_a_stream_that_stops_on_a_value_reads_at_most_twice_what_it_used(
     kept = (paths >> logged >> read(str)).until(
         partial(eq, "3")
     ) ^ collect() > run
-    assert kept == Ok(FrozenList(("0", "1", "2", "3")))
+    assert kept == Ok(FrozenList("0", "1", "2", "3"))
     assert len(_log(tmp_path)) <= 8
 
 
@@ -108,7 +108,7 @@ def test_a_missing_file_stops_the_trip_where_it_fails(tmp_path: Path) -> None:
     failed = paths >> logged >> read(str) ^ collect() > run
     assert isinstance(failed, Err)
     assert isinstance(failed.error, FileNotFoundError)
-    assert _log(tmp_path) == FrozenList(("0.txt", "1.txt", "2.txt"))
+    assert _log(tmp_path) == FrozenList("0.txt", "1.txt", "2.txt")
 
 
 def test_an_optional_read_travels_with_the_steps_around_it(
@@ -118,7 +118,7 @@ def test_an_optional_read_travels_with_the_steps_around_it(
     (tmp_path / "1.txt").unlink()
     texts = paths >> optional(read(str)) ^ collect() > run
     assert isinstance(texts, Ok)
-    assert texts.value[:3] == FrozenList(("0", None, "2"))
+    assert texts.value[:3] == FrozenList("0", None, "2")
     places = paths >> counted >> optional(read(str)) >> position ^ collect()
     found = places > run
     assert isinstance(found, Ok)
@@ -163,7 +163,7 @@ def _passed_on(
 
 
 def _zeros(folder: Path, count: int) -> FrozenList[Path]:
-    paths = FrozenList(folder / f"{number}.txt" for number in range(count))
+    paths = FrozenList.of(folder / f"{number}.txt" for number in range(count))
     for path in paths:
         _ = path.write_text("0")
     return paths
@@ -194,7 +194,7 @@ def test_a_step_that_first_writes_late_is_seen_by_the_next_read(
 
 def test_a_handler_after_a_read_keeps_one_trip_for_each_item() -> None:
     rows = (streamed(range(50)) >> counted >> position).on_success(Ok)
-    assert (rows ^ collect() > run) == Ok(FrozenList((1,) * 50))
+    assert (rows ^ collect() > run) == Ok(FrozenList.of((1,) * 50))
 
 
 def _doubled(number: int, /) -> int:
@@ -203,7 +203,7 @@ def _doubled(number: int, /) -> int:
 
 def test_a_callers_step_after_a_read_keeps_one_trip_for_each_item() -> None:
     rows = streamed(range(50)) >> counted >> position >> _doubled
-    assert (rows ^ collect() > run) == Ok(FrozenList((2,) * 50))
+    assert (rows ^ collect() > run) == Ok(FrozenList.of((2,) * 50))
 
 
 @step
@@ -221,4 +221,4 @@ def test_a_declared_pure_step_after_a_read_keeps_the_shared_trips() -> None:
 def test_a_keyed_observing_step_pairs_each_input_with_its_result() -> None:
     sized = Pipeline(observing(len, catching=()).keyed())
     pairs = ("a", "bcd") >> sized ^ collect() > run
-    assert pairs == Ok(FrozenList((("a", 1), ("bcd", 3))))
+    assert pairs == Ok(FrozenList(("a", 1), ("bcd", 3)))
