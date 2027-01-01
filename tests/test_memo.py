@@ -193,3 +193,45 @@ def test_a_step_that_returns_an_iterator_is_called_every_time() -> None:
 def test_a_remembered_step_keeps_its_own_placement() -> None:
     assert step_key(numbered.work) == (__name__, "numbered")
     assert may_move(numbered.work)
+
+
+@step
+def scaled(pair: tuple[str, int], *, by: object = 1) -> tuple[str, int, object]:
+    text, number = pair
+    return text, number, by
+
+
+@step
+def spelled(pair: tuple[str, int]) -> Iterator[str]:
+    text, _ = pair
+    return iter(text)
+
+
+def kept_whole(work: object) -> bool:
+    return isinstance(work, Memo)
+
+
+def test_a_composed_pipeline_answers_a_repeated_input_from_memory() -> None:
+    both = numbered >> scaled
+    assert ("b" >> both) == ("b" >> both)
+
+
+def test_a_pipeline_composed_again_shares_its_answers() -> None:
+    first = numbered >> scaled(by=2)
+    again = numbered >> scaled(by=2)
+    assert kept_whole(first.work)
+    assert first.work is again.work
+
+
+def test_other_settings_get_their_own_answers() -> None:
+    assert (numbered >> scaled(by=2)).work is not (
+        numbered >> scaled(by=3)
+    ).work
+
+
+def test_a_pipeline_with_an_unhashable_setting_is_not_remembered() -> None:
+    assert not kept_whole((numbered >> scaled(by=[2])).work)
+
+
+def test_a_pipeline_that_ends_in_an_iterator_is_not_remembered() -> None:
+    assert not kept_whole((numbered >> spelled).work)
