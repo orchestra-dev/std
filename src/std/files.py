@@ -115,9 +115,8 @@ def _lock(
             partial(os.open, path, O_RDWR | O_CREAT, 0o644), catching=OSError
         )
         descriptor = yield from opened.released(by=_closed_lock)
-        yield from _wait_for_lock(
-            Effect(partial(_tried, descriptor, path=path, shared=shared))
-        )
+        attempt = Effect(partial(_tried, descriptor, path=path, shared=shared))
+        yield from _wait_for_lock(attempt)
     else:
         tried = blocking.call(
             partial(_opened_lock, path, shared=shared), catching=OSError
@@ -407,7 +406,8 @@ def _destination(path: object) -> Path:
 
 def _binary_writer(*, mode: WriteMode) -> PipelineWriter[bytes, Path, OSError]:
     def bind(target: Path) -> Pipeline[bytes, None, OSError]:
-        return Pipeline(partial(_write_bytes, _destination(target), mode=mode))
+        destination = _destination(target)
+        return Pipeline(partial(_write_bytes, destination, mode=mode))
 
     return PipelineWriter(bind)
 
@@ -462,7 +462,8 @@ def _converted[A, T](
     path: Path,
     convert: Callable[[A], Result[T, Malformed]],
 ) -> Result[T, Malformed]:
-    return convert(data).failing_as(partial(Malformed.at, origin=str(path)))
+    located = partial(Malformed.at, origin=str(path))
+    return convert(data).failing_as(located)
 
 
 _block_size: Final = 1 << 16
@@ -730,7 +731,8 @@ class _Publication[A, E, R]:
             @do
             def checked(source: A) -> Steps[B, E | F, Scope | R | S]:
                 yield from (Ok(source) >> publish)
-                return (yield from check)
+                delivered = yield from check
+                return delivered
 
             def within(source: A) -> Effect[B, E | F, R | S]:
                 return _subscription.effect_scope(checked(source))

@@ -1,0 +1,66 @@
+name: Pull request
+
+on:
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: gate / verdict
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      GIT_TERMINAL_PROMPT: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: orchestra-dev/standards
+          ref: 83c9fc0e8257fc318cbc2e2e86963eb9c332d696
+          path: .standards
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version-file: .standards/pyproject.toml
+
+      - working-directory: .standards
+        run: uv python install
+
+      - run: uv sync --frozen
+
+      - name: Install scc at the version Standards pins
+        env:
+          GOBIN: ${{ runner.temp }}/standards-tools
+        run: |
+          go install github.com/boyter/scc/v4@v4.1.0
+          echo "$RUNNER_TEMP/standards-tools" >> "$GITHUB_PATH"
+
+      - name: Hide stored passes so every check runs
+        run: |
+          git init --quiet --bare "$RUNNER_TEMP/no-passes.git"
+          git remote set-url origin "$RUNNER_TEMP/no-passes.git"
+          git remote set-url --push origin no-push
+
+      - name: Run every check
+        run: uv run --frozen -q --all-packages --project .standards/checks python -I -m checks run
+
+      - name: Point origin back at the repository, for reading only
+        run: git remote set-url origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+
+      - name: Verify from the passes this run made
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --frozen -q --all-packages --project .standards/checks python -I -m checks verify

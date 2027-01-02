@@ -5,13 +5,12 @@ from datetime import datetime, timedelta
 from errno import EFBIG, EIO
 from functools import partial
 from operator import neg
-from os import mkfifo
+from os import getpid, mkfifo
 from pathlib import Path
 from resource import RLIMIT_FSIZE, getrlimit, setrlimit
-from secrets import token_hex
 from signal import SIG_IGN, SIGXFSZ, signal
 from tempfile import gettempdir
-from typing import Final, Never, assert_type, final
+from typing import Final, Literal, Never, assert_type, final
 
 import pytest
 
@@ -111,15 +110,17 @@ def test_each_counter_is_locked_independently(tmp_path: Path) -> None:
     assert second.read_bytes() == b"0"
 
 
+two_more: Final = partial(increment, amount=2)
 update_counter: Final = retry(on=Held)[Linear(seconds=0.002) >> take(3)](
-    locked[exclusive(wait=False)](partial(increment, amount=2))
+    locked[exclusive(wait=False)](two_more)
 )
 
 
 @do
 def delayed[T, E, R](seconds: float, work: Effect[T, E, R]) -> Steps[T, E, R]:
     yield from slept(seconds)
-    return (yield from work)
+    finished = yield from work
+    return finished
 
 
 def test_retrying_the_second_lock_keeps_the_first_increment_once(
@@ -225,15 +226,18 @@ def test_competing_stream_skips_its_step_on_contention(tmp_path: Path) -> None:
 
 
 def probed(path: Path) -> Effect[None, Held | OSError]:
-    return locked[path >> exclusive(wait=False)](settled(Ok(None)))
+    nothing = settled(Ok(None))
+    return locked[path >> exclusive(wait=False)](nothing)
 
 
 def succeeded(path: Path) -> Effect[None, Held | OSError]:
-    return locked[path >> exclusive()](settled(Ok(None)))
+    nothing = settled(Ok(None))
+    return locked[path >> exclusive()](nothing)
 
 
 def failed(path: Path) -> Effect[None, Held | OSError | str]:
-    return locked[path >> exclusive()](settled(Err("broken")))
+    broken = settled(Err("broken"))
+    return locked[path >> exclusive()](broken)
 
 
 def interrupted(path: Path) -> Effect[None, object]:
@@ -247,7 +251,8 @@ def holding(path: Path, *, seconds: float) -> Effect[None, Held | OSError]:
 @do
 def waiting(path: Path) -> Steps[datetime, Held | OSError, Clock]:
     yield from delayed(0.5, succeeded(path))
-    return (yield from Clock.need() >> now)
+    time = yield from Clock.need() >> now
+    return time
 
 
 def lock_file(directory: Path) -> Path:
@@ -297,7 +302,8 @@ def both_shared(path: Path) -> Effect[None, Held | OSError]:
 
 @do
 def outer_shared(path: Path) -> Steps[None, Held | OSError]:
-    yield from locked[path >> shared()](settled(Ok(None)))
+    nothing = settled(Ok(None))
+    yield from locked[path >> shared()](nothing)
     yield from probed(path)
 
 
@@ -393,12 +399,13 @@ def test_the_workspace_is_removed_before_the_next_step(
 @final
 @record
 class Made:
-    exists: bool
+    kind: Literal["directory", "missing"]
     name: str
 
 
 def made_directory(directory: Path) -> Made:
-    return Made(exists=directory.is_dir(), name=directory.name)
+    kind = "directory" if directory.is_dir() else "missing"
+    return Made(kind=kind, name=directory.name)
 
 
 def test_each_run_creates_a_directory_owned_by_the_caller(
@@ -443,7 +450,7 @@ def test_a_temp_directory_is_created_in_the_chosen_parent(
 
 def test_a_temp_directory_exists_in_its_scope_named_with_its_prefix() -> None:
     match temp_directory(prefix="lane-") >> made_directory > run:
-        case Ok(Made(exists=True, name=name)):
+        case Ok(Made(kind="directory", name=name)):
             assert name.startswith("lane-")
         case other:
             pytest.fail(f"expected a directory, got {other!r}")
@@ -734,9 +741,10 @@ def test_a_lock_pipeline_can_follow_a_link_and_keep_the_input_path(
     gate = actual.with_suffix(".lock")
     alias.symlink_to(actual)
     _ = actual.write_bytes(b"name = 3")
+    settings = read(Toml(Config))
     load = alias >> locked[
         resolved_path >> with_suffix(".lock") >> shared(wait=False)
-    ](read(Toml(Config)))
+    ](settings)
     _ = assert_type(load, Effect[Config, Held | OSError | Malformed])
     assert not gate.exists()
     assert (locked[gate >> exclusive()](load) > run(core_limit=1)) == Err(
@@ -956,7 +964,7 @@ def test_a_failed_probe_closes_its_descriptor_before_its_scope_closes(
 
 
 def test_a_temp_directory_made_after_its_waiter_left_is_removed() -> None:
-    prefix = f"std-gate-{token_hex(4)}-"
+    prefix = f"std-gate-{getpid()}-"
     flow = cancelled_at_the_gate(
         temp_directory(prefix=prefix), done=partial(made_with, prefix)
     )

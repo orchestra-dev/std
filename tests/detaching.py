@@ -70,4 +70,5 @@ if __name__ == "__main__":
     if CDLL(None).prctl(SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
         raise SystemExit(2)
     _ = umask(0o002)
-    raise SystemExit(observed(Path(root), mode=action))
+    status = observed(Path(root), mode=action)
+    raise SystemExit(status)

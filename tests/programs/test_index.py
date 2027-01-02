@@ -1,5 +1,6 @@
 import re
 from pathlib import Path
+from re import Match
 from typing import Final, final
 
 from std import (
@@ -27,6 +28,7 @@ from std.files import read
 from std.result import Ok
 from std.runtime import run
 from std.stream import step
+lazy from std.collections import OrderedSequence, OrderedSet
 
 MODULES: Final = FrozenOrderedDict.of({
     "std.blocking": blocking,
@@ -71,31 +73,34 @@ class Project:
     tool: Tool
 
 
+def absent(found: Match[str]) -> bool:
+    module = MODULES.get(found.group(1))
+    return not hasattr(module, found.group(2))
+
+
 @step
-def absent_names(index: str) -> FrozenList[str]:
+def absent_names(index: str) -> OrderedSequence[str]:
     return FrozenList.of(
-        found.group()
-        for found in NAME.finditer(index)
-        if not hasattr(MODULES.get(found.group(1)), found.group(2))
+        found.group() for found in NAME.finditer(index) if absent(found)
     )
 
 
 @step
-def indexed_modules(index: str) -> FrozenOrderedSet[str]:
+def indexed_modules(index: str) -> OrderedSet[str]:
     return FrozenOrderedSet.of(
         found.group(1) for found in ENTRY.finditer(index)
     )
 
 
 @step
-def programs(index: str) -> FrozenList[Path]:
+def programs(index: str) -> OrderedSequence[Path]:
     return FrozenList.of(
         ROOT / found.group(1) for found in PROGRAM.finditer(index)
     )
 
 
 @step
-def top_level(project: Project) -> FrozenOrderedSet[str]:
+def top_level(project: Project) -> OrderedSet[str]:
     return FrozenOrderedSet.of(
         module
         for module in project.tool.standards.interfaces

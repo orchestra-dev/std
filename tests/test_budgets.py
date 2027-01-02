@@ -11,6 +11,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 from std.result import Ok, Result
 from std.schema import Malformed
+lazy from std.collections import OrderedSet
 
 
 @final
@@ -44,10 +45,11 @@ def symbol(line: int) -> Symbol:
     )
 
 
+targets: Final = map(symbol, range(2, 6))
 READING: Final = Reading(
     kind="read",
     symbol=symbol(1),
-    targets=FrozenList.of(map(symbol, range(2, 6))),
+    targets=FrozenList.of(targets),
 )
 DECODE_CALLS: Final = 40
 VALIDATE_CALLS: Final = 200
@@ -85,16 +87,15 @@ def text(found: Result[str, Malformed], /) -> str:
 
 
 def reading(targets: int) -> Reading:
-    return Reading(
-        kind="read",
-        symbol=symbol(1),
-        targets=FrozenList.of(map(symbol, range(targets))),
-    )
+    found = map(symbol, range(targets))
+    return Reading(kind="read", symbol=symbol(1), targets=FrozenList.of(found))
 
 
 def test_decoding_json_text_makes_no_call_for_each_record() -> None:
-    few = text(DOCUMENT.render(reading(4)))
-    many = text(DOCUMENT.render(reading(40)))
+    small = DOCUMENT.render(reading(4))
+    few = text(small)
+    large = DOCUMENT.render(reading(40))
+    many = text(large)
     assert DOCUMENT.parse(many) == Ok(reading(40))
     assert calls(partial(DOCUMENT.parse, few)) == calls(
         partial(DOCUMENT.parse, many)
@@ -124,12 +125,12 @@ def test_a_record_that_was_hashed_hashes_again_within_its_calls() -> None:
     assert calls(partial(hash, READING)) <= HASH_CALLS
 
 
-def names(size: int) -> FrozenOrderedSet[str]:
+def names(size: int) -> OrderedSet[str]:
     return FrozenOrderedSet.of(f"name{index}" for index in range(size))
 
 
-def lengths(size: int) -> FrozenOrderedDict[str, int]:
-    return FrozenOrderedDict.of_pairs((name, len(name)) for name in names(size))
+def lengths(size: int) -> Iterator[tuple[str, int]]:
+    return ((name, len(name)) for name in names(size))
 
 
 def set_calls(size: int) -> int:
@@ -148,7 +149,8 @@ def set_calls(size: int) -> int:
 
 
 def mapping_calls(size: int) -> int:
-    left, right = lengths(size), lengths(size)
+    left = FrozenOrderedDict.of_pairs(lengths(size))
+    right = FrozenOrderedDict.of_pairs(lengths(size))
 
     def work() -> None:
         assert left == right
@@ -169,7 +171,7 @@ def test_a_mapping_operation_makes_no_call_for_each_entry() -> None:
 
 
 def test_a_missing_key_costs_no_more_calls_than_a_present_one() -> None:
-    found = lengths(4)
+    found = FrozenOrderedDict.of_pairs(lengths(4))
     assert calls(partial(found.get, "absent")) == calls(
         partial(found.get, "name1")
     )
@@ -179,5 +181,5 @@ def test_a_missing_key_costs_no_more_calls_than_a_present_one() -> None:
 
 
 def test_freezing_a_frozen_mapping_returns_it() -> None:
-    found = lengths(4)
+    found = FrozenOrderedDict.of_pairs(lengths(4))
     assert FrozenOrderedDict.of(found) is found

@@ -399,7 +399,8 @@ def test_asdict_turns_nested_records_into_dictionaries() -> None:
 
 
 def test_asdict_keeps_each_collection_s_own_type() -> None:
-    assert repr(asdict(_route())) == (
+    plain = asdict(_route())
+    assert repr(plain) == (
         "{'stops': FrozenList({'across': 1, 'down': 2}), "
         "'items': ({'across': 1, 'down': 2},), "
         "'named': {'start': {'across': 1, 'down': 2}}, "

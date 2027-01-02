@@ -12,6 +12,7 @@ from asyncio import (
 )
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
+from enum import Enum
 from functools import partial
 from gc import collect
 from os import close, environ, pipe
@@ -60,13 +61,15 @@ type Parsed = Result[int, str]
 
 @effect
 async def counted(text: str) -> Result[int, Never]:
-    return await sleep(0, Ok(len(text)))
+    size = len(text)
+    return await sleep(0, Ok(size))
 
 
 @effect
 async def parsed(text: str) -> Result[int, str]:
     if text.isdigit():
-        return await sleep(0, Ok(int(text)))
+        number = int(text)
+        return await sleep(0, Ok(number))
     return await sleep(0, Err(f"{text} is no number"))
 
 
@@ -255,7 +258,8 @@ def test_a_server_started_by_run_awaits_work_in_its_handlers() -> None:
 def test_an_external_host_keeps_its_loop_and_gets_runtime_services() -> None:
     @effect
     async def loop() -> Ok[AbstractEventLoop]:
-        return await sleep(0, Ok(get_running_loop()))
+        loop = get_running_loop()
+        return await sleep(0, Ok(loop))
 
     async def request(profile: str) -> None:
         work = (variable("PROFILE") & loop()) & (Random.need() >> drawn)
@@ -363,34 +367,38 @@ def blocked_request(
     return blocking.call(start).released(by=release) >> hold
 
 
-async def cancel_request(*, during_acquisition: bool) -> Ending:
+class During(Enum):
+    ACQUISITION = "the resource is being acquired"
+    HOLD = "the resource is held"
+
+
+async def cancel_request(during: During) -> Ending:
     acquiring, acquired = Event(), Event()
     proceed = concurrent.futures.Future[None]()
     released = Future[Ending]()
     work = blocked_request(
         acquiring, acquired=acquired, proceed=proceed, released=released
     )
-    if not during_acquisition:
+    if during is During.HOLD:
         proceed.set_result(None)
     async with TaskGroup() as requests:
         task = requests.create_task(work > run_async)
-        _ = await (acquiring if during_acquisition else acquired).wait()
+        _ = await (
+            acquiring if during is During.ACQUISITION else acquired
+        ).wait()
         _ = task.cancel()
         await sleep(0)
-        if during_acquisition:
+        if during is During.ACQUISITION:
             proceed.set_result(None)
         with pytest.raises(CancelledError):
             _ = await task
-    assert acquired.is_set() != during_acquisition
+    assert acquired.is_set() is (during is During.HOLD)
     return released.result()
 
 
-@pytest.mark.parametrize("during_acquisition", [True, False])
-def test_host_cancellation_waits_for_release(
-    *,
-    during_acquisition: bool,
-) -> None:
-    request = cancel_request(during_acquisition=during_acquisition)
+@pytest.mark.parametrize("during", During)
+def test_host_cancellation_waits_for_release(during: During) -> None:
+    request = cancel_request(during)
     assert asyncio.run(wait_for(request, timeout=10)) == Cancelled()
 
 
@@ -418,4 +426,5 @@ def test_exit_status_of_an_unlisted_failure_is_otherwise_when_given() -> None:
 
 def test_exit_status_takes_the_first_kind_in_order_that_matches() -> None:
     codes = {OSError: 3, FileNotFoundError: 4}
-    assert exit_status(Err(FileNotFoundError("x")), codes=codes) == 3
+    missing = FileNotFoundError("x")
+    assert exit_status(Err(missing), codes=codes) == 3

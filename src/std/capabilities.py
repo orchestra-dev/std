@@ -171,7 +171,8 @@ class Capability[T, I]:
         return self._effect >> following
 
     def _fixed(self, value: T, /) -> Provides[Self]:
-        return self._built_by(settled(Ok(value)))
+        ready = settled(Ok(value))
+        return self._built_by(ready)
 
     def provides(self, value: T, /) -> Provider[Self]:
         return Provider(self._fixed(value))

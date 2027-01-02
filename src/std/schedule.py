@@ -29,7 +29,9 @@ def _combined[R](
         return Ok(choose(left.value, right.value))
 
     async def selected() -> Ok[float]:
-        return Ok(choose(value(await left), value(await right)))
+        first = value(await left)
+        second = value(await right)
+        return Ok(choose(first, second))
 
     return Effect(selected)
 
@@ -108,7 +110,8 @@ class Linear(Schedule[Never]):
 
     @override
     def steps(self) -> Iterator[Ok[float]]:
-        return map(Ok, map(partial(mul, self.seconds), count(1)))
+        delays = map(partial(mul, self.seconds), count(1))
+        return map(Ok, delays)
 
 
 @final
@@ -119,9 +122,8 @@ class Exponential(Schedule[Never]):
 
     @override
     def steps(self) -> Iterator[Ok[float]]:
-        return map(
-            Ok, accumulate(repeat(self.factor), mul, initial=self.seconds)
-        )
+        delays = accumulate(repeat(self.factor), mul, initial=self.seconds)
+        return map(Ok, delays)
 
 
 @final

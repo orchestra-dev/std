@@ -60,12 +60,14 @@ def at_least_three(total: int) -> int | BelowTarget:
     return total if total >= 3 else BelowTarget(last=total)
 
 
+total: Final = read(Json(int))
 ready_total: Final = retry(on=BelowTarget)[Spaced(seconds=1) >> take(2)](
-    locked[shared(wait=False)](read(Json(int))) >> at_least_three
+    locked[shared(wait=False)](total) >> at_least_three
 )
+current: Final = read(Json(int))
 publish_total: Final = published[
     ready_total >> write(Json(int), mode="replace")
-](read(Json(int)))
+](current)
 
 
 def test_polling_releases_the_lock_between_reads(tmp_path: Path) -> None:
@@ -241,7 +243,8 @@ def test_failure_skips_body(tmp_path: Path) -> None:
 @do
 def held_contents(path: Path) -> Steps[bytes, Held | OSError, Scope]:
     yield from (path >> shared(wait=False))
-    return (yield from (path >> read(bytes)))
+    contents = yield from (path >> read(bytes))
+    return contents
 
 
 def test_writer_resources_last_through_the_check(tmp_path: Path) -> None:
@@ -252,7 +255,8 @@ def test_writer_resources_last_through_the_check(tmp_path: Path) -> None:
     @do
     def inspect(path: Path) -> Steps[int, OSError]:
         assert (yield from probed(source).exited()) == Err(Held(path=source))
-        return (yield from (path >> file_size))
+        size = yield from (path >> file_size)
+        return size
 
     copy = published[held_contents >> write(bytes)](inspect)
     direct = source >> copy >> target
@@ -308,10 +312,12 @@ def test_contention_never_checks_stale_data(tmp_path: Path) -> None:
 read_backoff: Final = (
     Linear(seconds=0.002) >> jitter >> cap(seconds=0.004) >> take(2)
 )
+settings: Final = read(Toml(Config))
 export_with_jitter: Final = retry(on=(Held, FileNotFoundError))[read_backoff](
-    locked[with_suffix(".lock") >> exclusive(wait=False)](read(Toml(Config)))
+    locked[with_suffix(".lock") >> exclusive(wait=False)](settings)
 ) >> write(Json(Config), mode="replace")
-publish_config: Final = published[export_with_jitter](read(Json(Config)))
+published_config: Final = read(Json(Config))
+publish_config: Final = published[export_with_jitter](published_config)
 
 
 def test_varied_export_draws_only_for_retries_before_publication(
@@ -353,7 +359,8 @@ def test_body_resource_released_before_next_step(tmp_path: Path) -> None:
     def opened(path: Path) -> Steps[bytes, OSError, Scope]:
         current = yield from settled(Ok(path)).released(by=close)
         events.put_nowait("reading " + current.name)
-        return (yield from (current >> read(bytes)))
+        contents = yield from (current >> read(bytes))
+        return contents
 
     def after(data: bytes) -> int:
         events.put_nowait("next")
@@ -501,7 +508,8 @@ def test_grouped_codecs_keep_failures_and_document_boundaries() -> None:
     assert (documents >> as_toml >> normalized ^ FrozenList > run) == expected
 
 
-export_configs: Final = each(decode(Toml(Config))) >> write(
+parsed: Final = decode(Toml(Config))
+export_configs: Final = each(parsed) >> write(
     Json(FrozenList[Config]), mode="replace"
 )
 

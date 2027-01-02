@@ -2,7 +2,7 @@ from collections.abc import Callable
 from enum import Enum, auto
 from functools import wraps
 from os import getpid
-from typing import Final, Never, final
+from typing import Final, Literal, Never, final
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import Effect, Steps, do, effect, settled
@@ -31,7 +31,7 @@ class Report:
 class Replaced:
     following: Place
     later: Place
-    killed_gone: bool
+    killed: Literal["gone", "running"]
 
 
 def worked(size: int) -> int:
@@ -88,11 +88,13 @@ def worker_pid(main: int) -> int:
 
 
 def where_later(main: int) -> Effect[Place, Never]:
-    return settled(Ok(where(main)))
+    place = where(main)
+    return settled(Ok(place))
 
 
 def where_maybe_later(main: int) -> Result[Place, str] | Effect[Place, str]:
-    return settled(Ok(where(main)))
+    place = where(main)
+    return settled(Ok(place))
 
 
 @effect

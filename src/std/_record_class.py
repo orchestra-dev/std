@@ -268,7 +268,8 @@ def _holds(cell: CellType, source: type, /) -> bool:
 
 def _rebind(source: type, built: type, /) -> None:
     body = cast("Mapping[str, object]", vars(source))
-    functions = chain.from_iterable(map(_functions, body.values()))
+    found = map(_functions, body.values())
+    functions = chain.from_iterable(found)
     cells = (
         cell for function in functions for cell in function.__closure__ or ()
     )

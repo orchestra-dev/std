@@ -312,11 +312,13 @@ class Stream[T, E = Never, R = Never]:
         self,
         other: _Operand[U, F, S],
     ) -> Stream[T | U, E | F, R | S]:
+        first = _alone(self._subscription)
+        second = _alone(streamed(other)._subscription)
         return self._next(
             partial(
                 _union,
-                _alone(self._subscription),
-                other=_alone(streamed(other)._subscription),
+                first,
+                other=second,
             )
         )
 
@@ -403,11 +405,13 @@ class Stream[T, E = Never, R = Never]:
         return partial(_some, self._subscription)
 
     def _taken(self, count: int, /) -> Stream[T, E, R]:
+        source = self._partly()
+        transform = partial(_up_to, count=count)
         return self._next(
             partial(
                 _filtered,
-                self._partly(),
-                transform=partial(_up_to, count=count),
+                source,
+                transform=transform,
             )
         )
 
@@ -418,11 +422,13 @@ class Stream[T, E = Never, R = Never]:
         return self._filtered(partial(_chunked, size=size))
 
     def _until(self, stops: Callable[[T], bool], /) -> Stream[T, E, R]:
+        source = self._partly()
+        transform = partial(_until, stops=stops)
         return self._next(
             partial(
                 _filtered,
-                self._partly(),
-                transform=partial(_until, stops=stops),
+                source,
+                transform=transform,
             )
         )
 
@@ -609,7 +615,8 @@ class _Given[T]:
     def __call__(
         self,
     ) -> AbstractAsyncContextManager[AsyncIterator[Result[T, Never]]]:
-        return _source(partial(_read_from, partial(_ok_inputs, self.values)))
+        inputs = partial(_ok_inputs, self.values)
+        return _source(partial(_read_from, inputs))
 
 
 @final
@@ -621,9 +628,8 @@ class _Carrying[A, T, E]:
     def __call__(
         self,
     ) -> AbstractAsyncContextManager[AsyncIterator[Result[T, E]]]:
-        return _source(
-            partial(self.stage.over, self.values, sharing=shared.get())
-        )
+        sharing = shared.get()
+        return _source(partial(self.stage.over, self.values, sharing=sharing))
 
 
 def _given[T, E](
@@ -829,9 +835,11 @@ def streamed[T, E, R](
         case Stream():
             return found
         case Effect():
-            return Stream(_reading(partial(iter, (found,))))
+            single = partial(iter, (found,))
+            return Stream(_reading(single))
         case Ok() | Err():
-            return Stream(_reading(partial(iter, (settled(found),))))
+            single = partial(iter, (settled(found),))
+            return Stream(_reading(single))
         case _:
             _require_reusable(found)
             return Stream(
@@ -2121,7 +2129,8 @@ def stream[**P, T, E](
 ) -> Callable[P, Stream[T, E]]:
     @wraps(work)
     def made(*args: P.args, **kwargs: P.kwargs) -> Stream[T, E]:
-        return Stream(partial(_source, partial(work, *args, **kwargs)))
+        call = partial(work, *args, **kwargs)
+        return Stream(partial(_source, call))
 
     return made
 
@@ -2290,14 +2299,15 @@ async def _limited[T, E](
     seconds: float,
 ) -> AsyncGenerator[Result[T, E | TimedOut]]:
     deadline = get_running_loop().time() + seconds
-    while not isinstance(
-        item := await before_deadline(
+    late = Err(TimedOut(seconds=seconds))
+    while True:
+        item = await before_deadline(
             anext(items, _ended),
             seconds=deadline - get_running_loop().time(),
-            otherwise=Err(TimedOut(seconds=seconds)),
-        ),
-        _Ended,
-    ):
+            otherwise=late,
+        )
+        if isinstance(item, _Ended):
+            return
         yield item
         if isinstance(item, Err):
             return
@@ -2327,10 +2337,9 @@ async def _union[T, E](
     send, receive = channel
     with send, receive:
         async with task_group() as group:
-            _ = group.start_soon(
-                partial(_offer, subscription, supply=send.clone())
-            )
-            _ = group.start_soon(partial(_offer, other, supply=send.clone()))
+            mine, theirs = send.clone(), send.clone()
+            _ = group.start_soon(partial(_offer, subscription, supply=mine))
+            _ = group.start_soon(partial(_offer, other, supply=theirs))
             send.close()
             async with aclosing(_through_failure(receive)) as items:
                 try:

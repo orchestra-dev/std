@@ -1,4 +1,3 @@
-from asyncio import create_subprocess_exec
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from math import inf
@@ -8,7 +7,6 @@ from typing import (
     Annotated,
     Final,
     Literal,
-    Never,
     TypedDict,
     TypeForm,
     assert_type,
@@ -35,7 +33,7 @@ from std.codec import (
     validated,
 )
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.effect import effect
+from std.command import Argv, command_status
 from std.record import record
 from std.result import Err, Ok, Result, raised
 from std.runtime import run
@@ -50,6 +48,7 @@ from std.schema import (
     pascal,
 )
 from tests.core_records import Case
+lazy from std.effect import Effect, Environment
 
 TABLE: Final = '{"a": 1}'
 A_IS_ONE: Final = Ok(FrozenOrderedDict.of({"a": 1}))
@@ -373,9 +372,8 @@ def test_toml_wire_scalars_keep_their_conversions_beside_native_dates() -> None:
             Invoice(file=Path("total"), amount=Decimal("2.5"), due=due)
         )
         assert Toml(Invoice).parse(text) == expected
-        assert (
-            Json(toml.Text[Invoice]).parse(value(Json.render(text))) == expected
-        )
+        rendered = value(Json.render(text))
+        assert Json(toml.Text[Invoice]).parse(rendered) == expected
 
 
 @pytest.mark.parametrize("item", ['"1"', "true", "1.0"])
@@ -417,7 +415,8 @@ def test_quoted_toml_values_survive_validation_and_rewriting(
     assert parsed == expected
     assert (text >> decode(Toml) >> decode(schema) > run) == expected
     assert validated(value(expected), schema) == expected
-    rendered = value(codec.render(value(parsed)))
+    invoice = value(parsed)
+    rendered = value(codec.render(invoice))
     assert codec.parse(rendered) == expected
 
 
@@ -432,7 +431,8 @@ def test_unquoted_toml_dates_and_times_keep_their_native_types() -> None:
         "start": time(12, 0, 1),
         "stamp": datetime(2026, 11, 30, 12, 0, 1, tzinfo=UTC),
     })
-    rendered = value(codec.render(value(parsed)))
+    invoice = value(parsed)
+    rendered = value(codec.render(invoice))
     assert codec.parse(rendered) == parsed
     assert isinstance(codec.parse("release = 42"), Err)
 
@@ -1091,7 +1091,8 @@ def test_length_counts_distinct_items_only_for_sets() -> None:
     for text, expected in (("[]", ()), ("[1,1]", (1,))):
         ids = value(single.parse(text))
         assert tuple(ids) == expected
-        assert single.parse(value(single.render(ids))) == Ok(ids)
+        rendered = value(single.render(ids))
+        assert single.parse(rendered) == Ok(ids)
         assert isinstance(Json(PairOfIds).parse(text), Err)
     repeated = Json(Annotated[FrozenList[int], Length(least=2)])
     assert repeated.parse("[1,1]") == Ok(FrozenList(1, 1))
@@ -1104,7 +1105,8 @@ def test_separate_length_bounds_both_count_distinct_items() -> None:
     assert isinstance(codec.parse("[1,1]"), Err)
     ids = value(codec.parse("[2,1,2]"))
     assert tuple(ids) == (2, 1)
-    assert codec.parse(value(codec.render(ids))) == Ok(ids)
+    rendered = value(codec.render(ids))
+    assert codec.parse(rendered) == Ok(ids)
     assert isinstance(codec.parse("[1,2,3]"), Err)
 
 
@@ -1112,7 +1114,8 @@ def test_set_length_preserves_item_diagnostics_and_first_seen_order() -> None:
     codec = Json(Selection)
     found = value(codec.parse('{"ids":[2,1,2]}'))
     assert tuple(found.ids) == (2, 1)
-    assert codec.parse(value(codec.render(found))) == Ok(found)
+    rendered = value(codec.render(found))
+    assert codec.parse(rendered) == Ok(found)
     assert validated({"ids": [2, 1, 2]}, Selection) == Ok(found)
     assert Toml(Selection).parse("ids = [2,1,2]") == Ok(found)
     for items in ([1, 1], [1, 2, 3]):
@@ -1155,13 +1158,13 @@ def test_pattern_on_an_alias_keeps_both_rules_local_to_the_field() -> None:
     for name in ("a", "z", "zebra"):
         data = {"name": name, "prefix": "z"}
         assert "name:" in message(validated(data, Identifier))
-        assert "name:" in message(
-            Json(Identifier).parse(value(Json.render(data)))
-        )
+        rendered = value(Json.render(data))
+        assert "name:" in message(Json(Identifier).parse(rendered))
     accepted = {"name": "za", "prefix": "z"}
+    rendered = value(Json.render(accepted))
     assert (
         validated(accepted, Identifier)
-        == Json(Identifier).parse(value(Json.render(accepted)))
+        == Json(Identifier).parse(rendered)
         == Ok(Identifier(name="za", prefix="z"))
     )
 
@@ -1284,10 +1287,8 @@ DECODING: Final = (
 )
 
 
-@effect
-async def exit_code(script: str) -> Result[int, Never]:
-    process = await create_subprocess_exec(executable, "-c", script)
-    return Ok(await process.wait())
+def exit_code(script: str) -> Effect[int, OSError, Environment]:
+    return Argv.of(executable, "-c", script) >> command_status
 
 
 def test_only_record_conversion_needs_pydantic() -> None:

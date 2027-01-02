@@ -232,7 +232,8 @@ def test_a_keyed_read_shares_trips_and_pairs_each_path_with_its_text(
 ) -> None:
     paths = _files(tmp_path, 3)
     (tmp_path / "1.txt").unlink()
-    texts = paths >> keyed(optional(read(str))) ^ FrozenOrderedDict
+    text = optional(read(str))
+    texts = paths >> keyed(text) ^ FrozenOrderedDict
     assert (texts > run) == Ok(
         FrozenOrderedDict.of({
             tmp_path / "0.txt": "0",
@@ -255,7 +256,8 @@ place: Final = Pipeline(observing(_place, catching=()))
 
 
 def test_each_over_a_collection_shares_trips_for_a_read_step() -> None:
-    found = Ok(FrozenList.of(range(200))) >> each(place) > run
+    numbers = FrozenList.of(range(200))
+    found = Ok(numbers) >> each(place) > run
     assert isinstance(found, Ok)
     assert max(found.value) > 1
 

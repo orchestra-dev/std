@@ -30,7 +30,8 @@ def _table(value: Table, /) -> Mapping[str, object]:
 
 def accepted(value: Table, /) -> Result[str, Malformed]:
     try:
-        return Ok(dumps(_table(value)))
+        table = _table(value)
+        return Ok(dumps(table))
     except (TypeError, ValueError, RecursionError) as error:
         return Err(Malformed(message=str(error)))
 
@@ -48,7 +49,8 @@ def decode(text: str, /) -> Result[Table, Malformed]:
     try:
         if not is_unicode(text):
             return Err(Malformed(message="Invalid TOML string"))
-        return Ok(cast("Table", loads(text)))
+        loaded = loads(text)
+        return Ok(cast("Table", loaded))
     except TOMLDecodeError as error:
         return Err(
             Malformed(

@@ -314,7 +314,8 @@ def _write_record(
     omissible: Collection[str],
 ) -> object:
     fields = cast("object", handler(value))
-    mode = cast("_WriteMode", next(iter(info)).context)
+    first = next(iter(info))
+    mode = cast("_WriteMode", first.context)
     if not is_mapping(fields):
         return fields
     represented = (
@@ -329,9 +330,9 @@ def _write_record(
 
 
 def _record_schema(body: DataclassSchema) -> CoreSchema:
+    identity = body.get("cls").__name__
+    ref = body.get("ref")
     try:
-        identity = body.get("cls").__name__
-        ref = body.get("ref")
         omissible, owns_tag = _record_field_names(body)
         schema: DataclassSchema = {
             **cast("DataclassSchema", _without_ref(body)),
@@ -345,12 +346,13 @@ def _record_schema(body: DataclassSchema) -> CoreSchema:
             ]),
             python_schema=schema,
         )
+        written = partial(_write_record, identity=identity, omissible=omissible)
         return core_schema.no_info_before_validator_function(
             partial(_record_fields, identity=identity, owns_tag=owns_tag),
             validation,
             ref=ref,
             serialization=core_schema.wrap_serializer_function_ser_schema(
-                partial(_write_record, identity=identity, omissible=omissible),
+                written,
                 schema=schema,
                 info_arg=True,
             ),
@@ -719,11 +721,10 @@ def _mixed_union(
     if is_mapping(value):
         candidates = _candidates(value, members)
         if _TAG in value and candidates:
-            return (
-                _matched(value, candidates)
-                if len(candidates) != 1
-                else _validated(value, next(iter(candidates)))
-            )
+            if len(candidates) != 1:
+                return _matched(value, candidates)
+            [only] = candidates
+            return _validated(value, only)
         first = next(_matches(value, candidates), None)
         if first is not None:
             return first
@@ -758,9 +759,8 @@ def _read_wire_scalar(
     validator: SchemaValidator,
 ) -> object:
     if type(value) in {str, int, float, bool}:
-        return cast(
-            "object", validator.validate_json(_json_bytes(value), strict=True)
-        )
+        data = _json_bytes(value)
+        return cast("object", validator.validate_json(data, strict=True))
     return cast("object", handler(value))
 
 
@@ -843,8 +843,9 @@ def _transform_schema(
     ref = node.get("ref")
     match cast("object", node.get("metadata")):
         case {"std_representation": Representation.JSON_EXTERNAL}:
+            values = node.get("values_schema")
             return _external_schema(
-                cast("CoreSchema", node.get("values_schema")),
+                cast("CoreSchema", values),
                 ref=ref,
                 definitions=definitions,
             )
@@ -922,17 +923,17 @@ class _Wire:
 
 
 def _reread(value: object, /, *, validator: SchemaValidator) -> object:
-    return cast(
-        "object", validator.validate_json(_json_bytes(value), strict=True)
-    )
+    data = _json_bytes(value)
+    return cast("object", validator.validate_json(data, strict=True))
 
 
 def _detached(node: CoreSchema, *, wire: _Wire) -> CoreSchema:
+    transformed = _transform_schema(
+        _without_ref(node), definitions=wire.definitions
+    )
     body = cast(
         "CoreSchema",
-        exact_literals(
-            _transform_schema(_without_ref(node), definitions=wire.definitions)
-        ),
+        exact_literals(transformed),
     )
     try:
         validator = SchemaValidator(
@@ -950,9 +951,10 @@ def _detached(node: CoreSchema, *, wire: _Wire) -> CoreSchema:
 
 def _tag_field(identity: str, /) -> CoreSchema:
     try:
+        literal = core_schema.literal_schema([identity])
         tag = core_schema.with_default_schema(
             core_schema.custom_error_schema(
-                core_schema.literal_schema([identity]),
+                literal,
                 custom_error_type=TAG_REFUSAL,
                 custom_error_message="expected record tag {tag}",
                 custom_error_context={"tag": identity},
@@ -1041,9 +1043,8 @@ def _wire_structure(node: CoreSchema, *, wire: _Wire) -> CoreSchema:
             )
             return _wire_union(node, choices=choices, wire=wire)
         case {"type": "dataclass", "schema": {"type": "dataclass-args"}}:
-            return _wire_record(
-                cast("DataclassSchema", _wire_rebuilt(node, wire=wire))
-            )
+            rebuilt = _wire_rebuilt(node, wire=wire)
+            return _wire_record(cast("DataclassSchema", rebuilt))
         case {"type": "dataclass"}:
             return _detached(node, wire=wire)
         case _:
@@ -1054,8 +1055,9 @@ def _wire_schema(node: CoreSchema, *, wire: _Wire) -> CoreSchema:
     ref = node.get("ref")
     match cast("object", node.get("metadata")):
         case {"std_representation": Representation.JSON_EXTERNAL}:
+            values = node.get("values_schema")
             return _external_schema(
-                cast("CoreSchema", node.get("values_schema")),
+                cast("CoreSchema", values),
                 ref=ref,
                 definitions=wire.definitions,
             )
@@ -1067,7 +1069,8 @@ def _wire_schema(node: CoreSchema, *, wire: _Wire) -> CoreSchema:
 
 def _wire_rebuilt(node: CoreSchema, *, wire: _Wire) -> CoreSchema:
     fields = cast("Mapping[object, object]", node)
-    rebuilt = dict(schema_items(fields, partial(_wire_transform, wire=wire)))
+    transform = partial(_wire_transform, wire=wire)
+    rebuilt = dict(schema_items(fields, transform))
     return cast("CoreSchema", cast("object", rebuilt))
 
 
@@ -1109,9 +1112,8 @@ def _schema_error(error: SchemaError, /) -> ValueError:
 
 
 def _schema(target: TypeForm[object], /) -> CoreSchema:
-    found = adapter(
-        cast("typing_extensions.TypeForm[object]", cast("object", target))
-    )
+    form = cast("object", target)
+    found = adapter(cast("typing_extensions.TypeForm[object]", form))
     if isinstance(found, Err):
         message = "{message}"
         raise _invalid(
@@ -1187,8 +1189,9 @@ def _wired(
         legacy=tuple(_definitions(exact).values()),
     )
     try:
+        schema = exact_literals(_wire_schema(source, wire=wire))
         return SchemaValidator(
-            cast("CoreSchema", exact_literals(_wire_schema(source, wire=wire))),
+            cast("CoreSchema", schema),
             config={"strict": True},
         )
     except SchemaError as error:
@@ -1229,7 +1232,8 @@ def typed_value[T](
     origin: str,
 ) -> Result[T, Malformed]:
     try:
-        return Ok(cast("T", _validated(value, target, origin=origin)))
+        validated = _validated(value, target, origin=origin)
+        return Ok(cast("T", validated))
     except ValidationError as error:
         return Err(
             Malformed(

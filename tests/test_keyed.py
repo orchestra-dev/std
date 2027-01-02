@@ -26,7 +26,8 @@ def whole(text: str, *, base: int = 10) -> Result[int, ValueError]:
 def texts(
     paths: Sequence[Path],
 ) -> Effect[FrozenOrderedDict[Path, str | None], OSError | Malformed]:
-    return streamed(paths) >> keyed(optional(read(str))) ^ FrozenOrderedDict
+    text = optional(read(str))
+    return streamed(paths) >> keyed(text) ^ FrozenOrderedDict
 
 
 def test_files_are_read_into_a_mapping_beside_their_paths(

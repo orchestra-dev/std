@@ -39,6 +39,7 @@ from std.effect import Effect, Environment, TimedOut
 from std.result import Err, Ok, Result, raised
 from std.runtime import run
 from std.stream import Pipeline, Stream
+lazy from std.collections import OrderedSequence
 
 PROFILE: Final = (
     executable,
@@ -482,11 +483,11 @@ def test_a_missing_program_is_not_found() -> None:
             pytest.fail(f"expected FileNotFoundError, got {other!r}")
 
 
-@pytest.mark.parametrize("logged", [False, True])
+@pytest.mark.parametrize("output", ["captured", "logged"])
 def test_a_limited_command_ends_its_child(
     tmp_path: Path,
     *,
-    logged: bool,
+    output: str,
 ) -> None:
     pid_file = tmp_path / "pid"
     script = (
@@ -498,7 +499,7 @@ def test_a_limited_command_ends_its_child(
     log = ToFile(path=tmp_path / "log", mode="append")
     work = (
         (Argv.of(*argv) >> executed(stdout=log, stderr=MERGED)) >> checked
-        if logged
+        if output == "logged"
         else (Argv.of(*argv) >> command)
     )
     assert (work.limited(seconds=1) > run) == Err(TimedOut(seconds=1))
@@ -575,9 +576,13 @@ def _whole_lines(data: bytes, limit: int) -> Iterator[Result[str, LineTooLong]]:
         yield Ok(payload.decode(errors="replace"))
 
 
+SHORT_BYTES: Final = strategies.binary(max_size=12)
+SIZES: Final = strategies.integers(0, 8)
+
+
 @given(
-    parts=strategies.lists(strategies.binary(max_size=12), max_size=10),
-    sizes=strategies.lists(strategies.integers(0, 8), max_size=18),
+    parts=strategies.lists(SHORT_BYTES, max_size=10),
+    sizes=strategies.lists(SIZES, max_size=18),
     limit=strategies.integers(0, 16),
 )
 def test_command_line_framing_is_independent_of_chunk_boundaries(
@@ -595,7 +600,7 @@ def test_command_line_framing_is_independent_of_chunk_boundaries(
             yield data[start:end]
         yield data[sum(sizes) :]
 
-    async def read() -> FrozenList[Result[str, LineTooLong]]:
+    async def read() -> OrderedSequence[Result[str, LineTooLong]]:
         return FrozenList.of([
             line
             async for line in framed(
@@ -629,8 +634,9 @@ def test_command_lines_releases_a_child_after_oversized_output(
             pytest.fail(
                 f"expected the pipe name and line failure, got {other!r}"
             )
+    pid = int(pid_file.read_text())
     with pytest.raises(ProcessLookupError):
-        kill(int(pid_file.read_text()), 0)
+        kill(pid, 0)
     for fd in Path("/proc/self/fd").iterdir():
         with suppress(FileNotFoundError):
             assert str(fd.readlink()) != pipe

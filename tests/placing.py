@@ -53,7 +53,8 @@ QUEUED: Final = 5
 @do
 def twice[T, E](flow: Effect[T, E]) -> Steps[Exit[T, E], Never]:
     _ = yield from flow.exited()
-    return (yield from flow.exited())
+    ending = yield from flow.exited()
+    return ending
 
 
 def moved(found: Place) -> bool:
@@ -77,7 +78,8 @@ def worker_process(main: int) -> Effect[int, NoMatch]:
 @do
 def warmed[T, E](flow: Effect[T, E], *, main: int) -> Steps[T, E | NoMatch]:
     _ = yield from main >> worker_placement
-    return (yield from flow)
+    answer = yield from flow
+    return answer
 
 
 def where_in_main(main: int) -> Place:
@@ -93,14 +95,16 @@ def where_given(_: object, *, main: int) -> Place:
 def crossing_after_one_that_cannot(main: int) -> Steps[Place, Never]:
     step = partial(where_given, main=main)
     _ = yield from (settled(Ok(n for n in range(1))) >> step).exited()
-    return (yield from settled(Ok(main)) >> step)
+    place = yield from settled(Ok(main)) >> step
+    return place
 
 
 @do
 def warmed_unpicklable(main: int) -> Steps[Place, Never]:
     step = partial(where_given, main=main)
     _ = yield from settled(Ok(main)) >> step
-    return (yield from settled(Ok(n for n in range(1))) >> step)
+    place = yield from settled(Ok(n for n in range(1))) >> step
+    return place
 
 
 def flows(main: int) -> FrozenOrderedDict[str, Effect[object, object]]:
@@ -154,7 +158,8 @@ def after_killing_an_idle_worker(
     pid = yield from main >> worker_process >> killed
     following = yield from Ok(main) >> where
     later = yield from main >> worker_placement
-    return Replaced(following=following, later=later, killed_gone=gone(pid))
+    left = "gone" if gone(pid) else "running"
+    return Replaced(following=following, later=later, killed=left)
 
 
 def replaced_after_killing(main: int) -> str:
@@ -166,9 +171,8 @@ def replaced_after_killing(main: int) -> str:
 
 
 def slots_left_beside_a_pool(*, core_limit: int | None) -> Result[int, NoMatch]:
-    return warmed(
-        _subscription.effect_scope(reserved_cores()), main=getpid()
-    ) > run(core_limit=core_limit)
+    reserved = _subscription.effect_scope(reserved_cores())
+    return warmed(reserved, main=getpid()) > run(core_limit=core_limit)
 
 
 def first_batch(main: int) -> Result[FrozenList[tuple[Place, int]], Never]:
@@ -194,7 +198,8 @@ def holds_a_lock(pid: int) -> bool:
 
 @effect
 async def lock_checked(main: int) -> Result[bool, Never]:
-    return await sleep(0, Ok(holds_a_lock(main)))
+    held = holds_a_lock(main)
+    return await sleep(0, Ok(held))
 
 
 @do
@@ -250,7 +255,8 @@ def unpicklable_beside_a_busy_worker(
     _ = yield from start >> step
     _ = yield from start >> step
     _ = yield from held_worker(second)
-    return (yield from start >> step)
+    place = yield from start >> step
+    return place
 
 
 def placed_beside_a_busy_worker(
@@ -359,7 +365,8 @@ def observation_report(mode: str) -> str:
             monitoring.set_events(tool, monitoring.events.LINE)
         case _:
             pass
-    flow = settled(Ok(getpid())) >> where
+    main = Ok(getpid())
+    flow = settled(main) >> where
     return repr(twice(flow) > run(core_limit=2))
 
 

@@ -24,13 +24,15 @@ class Config:
     name: str
 
 
+settings: Final = read(Toml(Config))
 export_config: Final = retry(on=(Held, FileNotFoundError))[
     Linear(seconds=0.002) >> take(2)
-](
-    locked[with_suffix(".lock") >> exclusive(wait=False)](read(Toml(Config)))
-) >> write(Json(Config), mode="replace")
+](locked[with_suffix(".lock") >> exclusive(wait=False)](settings)) >> write(
+    Json(Config), mode="replace"
+)
 
-checked_export: Final = published[export_config](read(Json(Config)))
+exported: Final = read(Json(Config))
+checked_export: Final = published[export_config](exported)
 
 
 if __name__ == "__main__":

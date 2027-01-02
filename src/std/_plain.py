@@ -52,13 +52,11 @@ def _plain(value: object, factory: _Factory, /) -> object:
     if type(value) in _ATOMIC:
         return value
     if is_dataclass(value) and not isinstance(value, type):
-        return factory([
-            (
-                item.name,
-                _plain(cast("object", getattr(value, item.name)), factory),
-            )
+        held = (
+            (item.name, cast("object", getattr(value, item.name)))
             for item in fields(value)
-        ])
+        )
+        return factory([(name, _plain(part, factory)) for name, part in held])
     match value:
         case FrozenList():
             return FrozenList.of(_plain(item, factory) for item in value)

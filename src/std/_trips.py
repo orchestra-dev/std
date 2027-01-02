@@ -145,7 +145,8 @@ class Observing[A, T, E]:
     ran: Callable[[A], Result[T, E]]
 
     def __call__(self, value: A, /) -> Effect[T, E]:
-        return Effect(partial(run, partial(self.ran, value), catching=()))
+        work = partial(self.ran, value)
+        return Effect(partial(run, work, catching=()))
 
     def after[F](
         self,

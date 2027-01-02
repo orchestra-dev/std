@@ -4,6 +4,7 @@ from collections.abc import (
     Callable,
     Iterable,
     Iterator,
+    Mapping,
 )
 from itertools import islice
 from types import NoneType
@@ -195,9 +196,13 @@ class Grouped[T, K]:
         groups = dict[K, list[S]]()
         for item in items:
             groups.setdefault(self.by(item), []).append(item)
-        return FrozenOrderedDict.of_pairs(
-            (key, FrozenList.of(members)) for key, members in groups.items()
-        )
+        return FrozenOrderedDict.of_pairs(_frozen(groups))
+
+
+def _frozen[K, S](
+    groups: Mapping[K, Iterable[S]],
+) -> Iterator[tuple[K, FrozenList[S]]]:
+    return ((key, FrozenList.of(members)) for key, members in groups.items())
 
 
 def grouped[T, K](*, by: Callable[[T], K]) -> Grouped[T, K]:
@@ -257,7 +262,8 @@ class Duplicated:
         return self.reduced(source)
 
     def reduced[T](self, items: Iterable[T], /) -> FrozenList[T]:
-        return FrozenList.of(islice(_repeats(items), self.at_most))
+        repeats = islice(_repeats(items), self.at_most)
+        return FrozenList.of(repeats)
 
 
 def duplicated(*, at_most: int | None = None) -> Duplicated:
