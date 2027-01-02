@@ -466,7 +466,7 @@ def _file_place(place: object, /, *, resource: str) -> Path:
             raise _ExpectedPathError(resource)
 
 
-class _OnDisk(Effect[bytes, OSError], Receiving[bytes | str, OSError]):
+class _OnDisk(Effect[bytes, OSError], Receiving[OSError]):
     def __init__(self, path: Path, /, *, mode: _Mode, resource: str) -> None:
         place = _file_place(path, resource=resource)
         super().__init__(partial(_loaded, place))

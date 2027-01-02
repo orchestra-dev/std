@@ -8,7 +8,7 @@ from typing import Final, assert_type, final
 
 from nodejs_wheel.executable import call_node
 
-from std.codec import Json, Utf8, decode, encode
+from std.codec import Json, Utf8, decode, encode, text
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import command_status
 from std.consumers import Empty, collect, maximum
@@ -94,7 +94,7 @@ def test_binary_write_accepts_raw_and_upstream_bytes(tmp_path: Path) -> None:
     source = tmp_path / "source"
     snapshot = tmp_path / "snapshot"
     publish = File(snapshot)
-    _ = assert_type(publish, File[bytes, OSError])
+    _ = assert_type(publish, File)
     copy = source >> read >> File(snapshot)
     _ = assert_type(copy, Effect[bytes, OSError])
     assert isinstance(copy > run, Err)
@@ -125,7 +125,8 @@ def test_binary_write_composes_with_a_reusable_step(tmp_path: Path) -> None:
 def test_each_stream_item_appends_one_payload(tmp_path: Path) -> None:
     target = tmp_path / "log"
     append = Log(target)
-    log = streamed((b"one", b"two")) >> append
+    first: FrozenList[bytes] = FrozenList((b"one", b"two"))
+    log = streamed(first) >> append
     _ = assert_type(log, Stream[bytes, OSError])
     assert not target.exists()
     assert (log ^ collect() > run) == Ok(FrozenList((b"one", b"two")))
@@ -178,8 +179,9 @@ def test_a_failed_source_skips_publication(tmp_path: Path) -> None:
     ready = Ok(b"ready") >> publish
     _ = assert_type(ready, Effect[bytes, OSError])
     assert (ready > run) == Ok(b"ready")
-    skipped = Err("absent") >> publish
-    _ = assert_type(skipped, Effect[bytes, str | OSError])
+    absent: Result[bytes, str] = Err("absent")
+    skipped = absent >> publish
+    _ = assert_type(skipped, Effect[bytes, OSError | str])
     assert (skipped > run) == Err("absent")
     planned = variable("VALUE") >> encode(Utf8) >> publish
     _ = assert_type(
@@ -253,12 +255,12 @@ def test_a_writer_accepts_a_callable_record(tmp_path: Path) -> None:
     job = Job(name="build")
     output = tmp_path / "job"
     writer = File(output)
-    direct = job >> writer
-    _ = assert_type(direct, Effect[Job, OSError | Malformed])
+    direct = job >> encode(Json(Job)) >> writer
+    _ = assert_type(direct, Effect[str, Malformed | OSError])
     assert type(direct) is Effect
-    for plan in (direct, job >> pipe >> writer):
+    for plan in (direct, job >> pipe >> encode(Json(Job)) >> writer):
         assert not output.exists()
-        assert (plan > run) == Ok(job)
+        assert (plan > run) == (writer >> text > run)
         assert (output >> read >> decode(Json(Job)) > run) == Ok(job)
         output.unlink()
 
@@ -272,8 +274,8 @@ def test_a_record_class_still_composes_as_a_constructor(tmp_path: Path) -> None:
     assert ("build" >> label > run) == Ok("build")
     target = tmp_path / "job"
     save = Job >> encode(Json(Job)) >> File(target)
-    _ = assert_type(save, Pipeline[str, Job, OSError | Malformed])
-    assert ("check" >> save > run) == Ok(Job(name="check"))
+    _ = assert_type(save, Pipeline[str, str, OSError | Malformed])
+    assert ("check" >> save > run) == (target >> read >> text > run)
     assert (target >> read >> decode(Json(Job)) > run) == Ok(Job(name="check"))
 
 
@@ -321,7 +323,7 @@ def test_an_empty_collection_record_still_runs_the_writer(
     target = tmp_path / "summary"
     save = summarize >> Log(target)
     work = report >> save
-    _ = assert_type(work, Effect[str, OSError | Malformed])
+    _ = assert_type(work, Effect[str, OSError])
     assert not target.exists()
     assert (work > run) == Ok("checks (0)")
     assert target.read_text() == "checks (0)"
@@ -458,7 +460,7 @@ def check_invalid_schedules(report: str) -> None:
 
 def check_invalid_operators(report: str) -> None:
     assert report.count('Operator ">" not supported') == 15
-    assert report.count('Operator ">>" not supported') == 49
+    assert report.count('Operator ">>" not supported') == 56
     assert report.count('No overloads for "streamed"') == 3
 
 
@@ -492,16 +494,16 @@ def test_type_checker_rejects_invalid_pipelines(tmp_path: Path) -> None:
     )
     assert printed.count('cannot be assigned to parameter "argv"') == 5
     assert 'cannot be assigned to parameter "env_add"' in printed
-    assert printed.count("is not callable") == 8
+    assert printed.count("is not callable") == 10
     check_invalid_schedules(printed)
     check_invalid_operators(printed)
     check_invalid_settings(printed)
     assert 'No parameter named "found"' in printed
-    assert printed.count('cannot be assigned to parameter "writer"') == 2
-    assert printed.count('No overloads for "__call__"') == 4
-    assert printed.count('No overloads for "__getitem__"') == 6
-    assert printed.count('No overloads for "read"') == 4
-    assert printed.count('No overloads for "write"') == 7
+    assert printed.count('cannot be assigned to parameter "writer"') == 1
+    assert printed.count('No overloads for "__call__"') == 5
+    assert printed.count('No overloads for "__getitem__"') == 5
+    assert printed.count('cannot be assigned to parameter "path"') == 5
+    assert printed.count('No parameter named "mode"') == 2
     assert 'in function "encode"' in printed
 
 

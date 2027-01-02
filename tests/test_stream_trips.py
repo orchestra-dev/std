@@ -163,7 +163,7 @@ def _passed_on(text: str, /, *, folder: Path) -> Effect[Path, OSError]:
     return str(total) >> File(path) >> partial(_placed, path)
 
 
-def _placed(path: Path, _text: bytes | str, /) -> Path:
+def _placed(path: Path, _text: str, /) -> Path:
     return path
 
 

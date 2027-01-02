@@ -42,7 +42,7 @@ def located(_written: object, *, at: Path) -> Path:
     return at
 
 
-def export_config(*, to: Path) -> Pipeline[Path, bytes | str, Failure]:
+def export_config(*, to: Path) -> Pipeline[Path, str, Failure]:
     return locked_config >> encode(Json(Config)) >> File(to)
 
 

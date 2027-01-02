@@ -1049,56 +1049,69 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
         return started >> self._apply
 
 
-class Receiving[T, E = Never](Receives, ABC):
+@final
+class _ReceivesOnlyError(TypeError):
+    @override
+    def __str__(self) -> str:
+        return "This end only receives. Nothing flows out of it."
+
+
+def _giving(source: object, /) -> object:
+    match source:
+        case Effect():
+            return source
+        case Receives():
+            raise _ReceivesOnlyError
+        case _:
+            return source
+
+
+class Receiving[E = Never](Receives, ABC):
     @abstractmethod
-    def receiver(self) -> Pipeline[T, T, E]: ...
+    def receiver(self) -> Pipeline[bytes | str, bytes | str, E]: ...
 
     @override
     def received(self, source: object, /) -> object:
-        return cast("Effect[T]", source) >> self.receiver()
+        return cast("Effect[bytes | str]", _giving(source)) >> self.receiver()
+
+    def __rshift__(self, step: Never, /) -> Never:
+        raise _ReceivesOnlyError
 
     @overload
-    def __rrshift__[F = Never, S = Never](
+    def __rrshift__[T: bytes | str, F = Never, S = Never](
         self, source: Result[T, F] | Effect[T, F, S], /
     ) -> Effect[T, E | F, S]: ...
 
     @overload
-    def __rrshift__(
-        self: Receiving[int, E], source: range, /
-    ) -> Stream[int, E]: ...
-
-    @overload
-    def __rrshift__[F = Never, S = Never](
+    def __rrshift__[T: bytes | str, F = Never, S = Never](
         self, source: _Items[T] | Stream[T, F, S], /
     ) -> Stream[T, E | F, S]: ...
 
     @overload
-    def __rrshift__[V: _Scalar](
-        self: Receiving[V, E], source: V, /
-    ) -> Effect[V, E]: ...
+    def __rrshift__[T: bytes | str](self, source: T, /) -> Effect[T, E]: ...
 
     @overload
-    def __rrshift__[V, H, F, S](
+    def __rrshift__[T: bytes | str, V, H, F, S](
         self, source: Pipeline[V, Stream[T, H, S], F, S, _RequiresRows], /
     ) -> _Rows[V, T, E | H | F, S]: ...
 
     @overload
-    def __rrshift__[V, F, S, M: _RequiresRows = Never](
+    def __rrshift__[T: bytes | str, V, F, S, M: _RequiresRows = Never](
         self, source: Pipeline[V, T, F, S, M], /
     ) -> Pipeline[V, T, E | F, S, M]: ...
 
     @overload
-    def __rrshift__[V, F, S](
+    def __rrshift__[T: bytes | str, V, F, S](
         self, source: Callable[[V], Stream[T, F, S]], /
     ) -> _Rows[V, T, E | F, S]: ...
 
     @overload
-    def __rrshift__[V, F = Never, S = Never](
+    def __rrshift__[T: bytes | str, V, F = Never, S = Never](
         self, source: _Action[V, T, F, S], /
     ) -> Pipeline[V, T, E | F, S]: ...
 
     @overload
-    def __rrshift__[V, F, S](
+    def __rrshift__[T: bytes | str, V, F, S](
         self, source: _Producing[V, T, F, S], /
     ) -> Pipeline[V, T, E | F, S, _RequiresRows]: ...
 

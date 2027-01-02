@@ -1,19 +1,19 @@
 from asyncio import Queue
 from pathlib import Path
 from sys import executable
-from typing import assert_type
+from typing import Final, assert_type, final, override
 
 from std.codec import Json, decode, encode, text
 from std.collections import FrozenList
 from std.command import Exited, executed
 from std.consumers import collect
 from std.effect import Effect, Environment, settled
-from std.files import File, Out
-from std.places import STDOUT, Sink, Source
+from std.files import File
+from std.places import STDOUT
 from std.result import Err, Ok
 from std.runtime import run
 from std.schema import Malformed
-from std.stream import Stream, streamed
+from std.stream import Pipeline, Receiving, Stream
 from tests.standard_streams import double, shout
 
 
@@ -45,7 +45,7 @@ def test_standard_input_flows_to_standard_output() -> None:
 
 
 def test_a_codec_converts_both_standard_streams() -> None:
-    _ = assert_type(double, Effect[int, OSError | Malformed])
+    _ = assert_type(double, Effect[str, OSError | Malformed])
     assert (program("double", given=b"21") > run) == exited(
         "double", stdout=b"42"
     )
@@ -63,47 +63,44 @@ def test_standard_error_is_its_own_place() -> None:
     )
 
 
-def test_an_output_is_a_resource_for_its_content() -> None:
-    save = STDOUT
-    _ = assert_type(save, Out[str])
-    _ = assert_type(STDOUT, Out[bytes, OSError])
+@final
+class Outbox(Receiving[OSError]):
+    def __init__(self, sent: Queue[bytes | str], /) -> None:
+        self._sent: Final = sent
+
+    @override
+    def receiver(self) -> Pipeline[bytes | str, bytes | str, OSError]:
+        return Pipeline(self._give)
+
+    def _give(self, data: bytes | str, /) -> Effect[bytes | str, OSError]:
+        self._sent.put_nowait(data)
+        return settled(Ok(data))
 
 
-def test_a_source_and_a_sink_move_bytes_for_any_place(tmp_path: Path) -> None:
-    sent = Queue[bytes]()
-
-    def take() -> Effect[bytes, OSError]:
-        return settled(Ok(b'{"name":"lane"}'))
-
-    def give(data: bytes) -> Effect[None, OSError]:
-        sent.put_nowait(data)
-        return settled(Ok(None))
-
-    inbox = Source(name="inbox", take=take)
-    outbox = Sink(name="outbox", give=give)
+def test_a_receiving_end_takes_what_any_source_gives(tmp_path: Path) -> None:
+    sent = Queue[bytes | str]()
+    outbox = Outbox(sent)
+    inbox = settled(Ok(b'{"name":"lane"}'))
     relay = inbox >> decode(Json) >> encode(Json) >> outbox
-    assert (relay > run) == Ok({"name": "lane"})
-    assert sent.get_nowait() == b'{"name":"lane"}'
-    rows = streamed(("a", "b")) >> outbox
-    _ = assert_type(rows, Stream[str, OSError | Malformed])
+    _ = assert_type(relay, Effect[str, Malformed | OSError])
+    assert (relay > run) == Ok('{"name":"lane"}')
+    assert sent.get_nowait() == '{"name":"lane"}'
+    rows = FrozenList(("a", "b")) >> outbox
+    _ = assert_type(rows, Stream[str, OSError])
     assert (rows ^ collect() > run) == Ok(FrozenList(("a", "b")))
-    assert (sent.get_nowait(), sent.get_nowait()) == (b"a", b"b")
+    assert (sent.get_nowait(), sent.get_nowait()) == ("a", "b")
     assert sent.empty()
-    copy = inbox >> File(tmp_path / "copy")
+    copy = inbox >> File(tmp_path / "copy") >> outbox
     assert (copy > run) == Ok(b'{"name":"lane"}')
+    assert sent.get_nowait() == b'{"name":"lane"}'
 
 
-def test_a_failing_place_keeps_its_failure() -> None:
-    def refused() -> Effect[bytes, OSError]:
-        return settled(Err(ConnectionResetError()))
-
-    closed = Source(name="closed", take=refused)
+def test_a_failing_source_keeps_its_failure() -> None:
+    closed: Effect[bytes, OSError] = settled(Err(ConnectionResetError()))
     assert (closed >> text > run).failing_as(type) == Err(ConnectionResetError)
-
-    def garbled() -> Effect[bytes, OSError]:
-        return settled(Ok(b"\xff"))
-
-    text = Source(name="wire", take=garbled) >> text
-    assert (text > run) == Err(
-        Malformed(message="wire: Invalid UTF-8 at byte 0")
+    assert (closed >> STDOUT > run).failing_as(type) == Err(
+        ConnectionResetError
+    )
+    assert (b"\xff" >> text > run) == Err(
+        Malformed(message="Invalid UTF-8 at byte 0")
     )

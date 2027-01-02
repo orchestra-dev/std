@@ -6,13 +6,13 @@ from typing import Never, override
 import pytest
 
 from std.capabilities import capability, retry
-from std.codec import Json, Toml, Utf8, decode, encode
+from std.codec import Json, Toml, Utf8, decode, encode, text
 from std.collections import FrozenList
 from std.command import ToFile, command, command_lines, command_status, executed
 from std.consumers import collect, drain, find_where
 from std.effect import Effect, Random, Service, variable
-from std.files import File, In, Out, exclusive, file_lines, file_size, locked, published, read, with_suffix
-from std.places import STDOUT
+from std.files import File, Log, New, exclusive, file_lines, file_size, locked, published, read, with_suffix
+from std.places import STDIN, STDOUT
 from std.result import Err, Ok, Result
 from std.runtime import run, run_async
 from std.schedule import Jittered, Linear, Schedule, Times, jitter, take
@@ -102,22 +102,26 @@ def invalid_stream_input(source: Path) -> None:
 
 
 def invalid_conversions() -> None:
-    _ = read >> decode(Json(int))
-    _ = read >> text >> decode(Utf8)
+    _ = read >> text >> text
     _ = read >> decode(Toml(int)) >> encode(Json(str)) >> File(Path("target"))
     _ = read >> decode(Json(int)) >> File(Path("target"))
     _ = Ok(3) >> encode(Json(str))
-    _ = read >> decode(Json(str)) >> File("target")
-    _ = read >> decode(Json(str)) >> STDOUT
+    _ = read >> File("target")
+    _ = read >> decode(Json(int)) >> STDOUT
+    _ = 3 >> Log(Path("target"))
     _ = STDOUT >> text
+    _ = STDOUT >> File(Path("output"))
+    _ = File(Path("source")) >> STDIN
+    _ = read(bytes)
+    _ = File(Path("target"), mode="append")
     _ = encode(int)
 
 
 def invalid_publication(choice: Result[Path, str], target: Path) -> None:
     save = read >> File(target)
-    checked = published[save](file_size)
+    checked = published[save](text)
     _ = choice >> checked >> read
-    _ = published[save](decode(Utf8))
+    _ = published[save](file_size)
     _ = published[checked](read)
     _ = Ok("source") >> save
     _ = Ok((1, 2)) >> each(checked)
@@ -125,18 +129,22 @@ def invalid_publication(choice: Result[Path, str], target: Path) -> None:
 
 
 if __name__ == "__main__":
-    with pytest.raises(TypeError, match="Select bytes, str or a text codec"):
-        _ = read(int)
-    with pytest.raises(TypeError, match="Select bytes, str or a text codec"):
-        _ = read("JSON")
+    with pytest.raises(TypeError, match="not callable"):
+        _ = read(bytes)
     with pytest.raises(TypeError, match="File requires a Path"):
         _ = File("document")
-    with pytest.raises(TypeError, match="Select bytes, str or a text codec"):
-        _ = File(Path("output"))
-    with pytest.raises(TypeError, match="Out requires a Sink"):
-        _ = "output"
-    with pytest.raises(TypeError, match="In requires a Source"):
+    with pytest.raises(TypeError, match="Log requires a Path"):
+        _ = Log("journal")
+    with pytest.raises(TypeError, match="New requires a Path"):
+        _ = "text" >> New("output")
+    with pytest.raises(TypeError, match="unexpected keyword argument"):
+        _ = File(Path("output"), mode="append")
+    with pytest.raises(TypeError, match="only receives"):
         _ = STDOUT >> text
+    with pytest.raises(TypeError, match="only receives"):
+        _ = STDOUT >> File(Path("output"))
+    with pytest.raises(TypeError, match="unsupported operand"):
+        _ = File(Path("source")) >> STDIN
     argv = ("git", "rev-parse", "HEAD")
     log = Path(__file__).with_suffix(".log")
     with pytest.raises(TypeError, match="argument vector of strings"):

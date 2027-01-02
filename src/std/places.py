@@ -38,7 +38,7 @@ def _given(
 
 
 @final
-class _Standard(Receiving[bytes | str, OSError]):
+class _Standard(Receiving[OSError]):
     def __init__(self, *, error: bool) -> None:
         self._receiver: Final = Pipeline(partial(_given, error=error))
 
