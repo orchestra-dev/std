@@ -1,5 +1,5 @@
 from asyncio import sleep
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from datetime import timedelta
 from functools import partial
 from itertools import count
@@ -200,7 +200,7 @@ class Cancelled:
 @stateful
 class Request:
     note: Note
-    looks: Iterator[int]
+    look: Callable[[], int]
     patience: int
 
     def told(self, _: object) -> Effect[None]:
@@ -208,7 +208,7 @@ class Request:
         return settled(Ok(None))
 
     def wanted(self, _: object) -> Effect[None, Cancelled]:
-        attempts = next(self.looks)
+        attempts = self.look()
         if attempts > self.patience:
             return settled(Err(Cancelled(attempts=attempts)))
         return settled(Ok(None))
@@ -237,7 +237,7 @@ def test_a_caller_can_speak_once_and_stop_while_in_line(
 ) -> None:
     lock = lock_file(tmp_path)
     notes = list[str]()
-    request = Request(note=notes.append, looks=count(1), patience=3)
+    request = Request(note=notes.append, look=partial(next, count(1)), patience=3)
     mine = in_line >> patient(at_front >> exclusive(), request=request)
     queued = lock >> locked[mine](tickets)
     first = partial(worked, name="first", note=notes.append)
@@ -252,7 +252,7 @@ def test_a_caller_can_speak_once_and_stop_while_in_line(
     assert (both > run(clock=TestClock())) == Err(Cancelled(attempts=4))
     assert notes == ["first", "queued"]
     assert (tickets(lock) > run) == Ok(FrozenList[Path]())
-    calm = Request(note=notes.append, looks=count(1), patience=0)
+    calm = Request(note=notes.append, look=partial(next, count(1)), patience=0)
     free = in_line >> patient(at_front >> exclusive(), request=calm)
     assert isinstance(lock >> locked[free](tickets) > run, Ok)
     assert notes == ["first", "queued"]
