@@ -2281,9 +2281,10 @@ class Gathering[T, E = Never, R = Never]:
             return self._then(part.arranged)
         match part:
             case Taken():
-                return replace(self, source=self.source.taken(part.count))
+                limited = self.source.taken(part.count)
             case _:
-                return replace(self, source=self.source.until(part.stops))
+                limited = self.source.until(part.stops)
+        return amend(self, to(Gathering[T, E, R], source=limited))
 
 
 @final
