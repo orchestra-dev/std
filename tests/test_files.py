@@ -133,7 +133,7 @@ def test_retrying_the_second_lock_keeps_the_first_increment_once(
     owner = holding(second, seconds=0.008)
     updates = delayed(0.001, (first, second) >> update_counter ^ FrozenList)
     _ = assert_type(updates, Effect[FrozenList[int], Held | OSError])
-    assert run(owner & updates, clock=clock, core_limit=1) == Ok((
+    assert (owner & updates > run(clock=clock, core_limit=1)) == Ok((
         None,
         FrozenList(2, 2),
     ))
@@ -148,7 +148,10 @@ def test_separate_stream_locks_allow_both_items_to_be_in_flight(
 
     @effect
     async def meet(
-        value: int, *, inside: Event, peer: Event
+        value: int,
+        *,
+        inside: Event,
+        peer: Event,
     ) -> Result[int, Never]:
         inside.set()
         _ = await peer.wait()
@@ -253,7 +256,7 @@ def lock_file(directory: Path) -> Path:
 
 def test_a_held_lock_is_not_taken_without_waiting(tmp_path: Path) -> None:
     path = lock_file(tmp_path)
-    assert run(locked[path >> exclusive()](probed(path))) == Err(
+    assert (locked[path >> exclusive()](probed(path)) > run) == Err(
         Held(path=path)
     )
 
@@ -266,7 +269,7 @@ def test_a_consumed_lock_is_free_at_the_next_step(tmp_path: Path) -> None:
         return probed(path)
 
     for source in (lock, streamed(lock)):
-        assert run((source ^ find_where(bool)) >> again) == Ok(None)
+        assert ((source ^ find_where(bool)) >> again > run) == Ok(None)
 
 
 def test_a_completed_acquisition_cannot_guard_another_scope(
@@ -285,7 +288,7 @@ def test_a_completed_acquisition_cannot_guard_another_scope(
 def test_two_shared_locks_hold_at_once(tmp_path: Path) -> None:
     path = lock_file(tmp_path)
     shared_twice = locked[path >> shared()](path >> shared(wait=False))
-    assert isinstance(run(shared_twice), Ok)
+    assert isinstance(shared_twice > run, Ok)
 
 
 def both_shared(path: Path) -> Effect[None, Held | OSError]:
@@ -300,15 +303,17 @@ def outer_shared(path: Path) -> Steps[None, Held | OSError]:
 
 @pytest.mark.parametrize("inner", [both_shared, outer_shared])
 def test_a_shared_lock_keeps_out_an_exclusive_one(
-    tmp_path: Path, inner: Callable[[Path], Effect[None, Held | OSError]]
+    tmp_path: Path,
+    inner: Callable[[Path], Effect[None, Held | OSError]],
 ) -> None:
     path = lock_file(tmp_path)
-    assert run(locked[path >> shared()](inner(path))) == Err(Held(path=path))
+    assert (locked[path >> shared()](inner(path)) > run) == Err(Held(path=path))
 
 
 @pytest.mark.parametrize("ended", [succeeded, failed, interrupted])
 def test_a_lock_is_free_once_its_scope_ends(
-    tmp_path: Path, ended: Ending
+    tmp_path: Path,
+    ended: Ending,
 ) -> None:
     path = lock_file(tmp_path)
 
@@ -317,14 +322,14 @@ def test_a_lock_is_free_once_its_scope_ends(
         yield from ended(path).exited()
         yield from probed(path)
 
-    assert run(probe_after_release(), clock=TestClock()) == Ok(None)
+    assert (probe_after_release() > run(clock=TestClock())) == Ok(None)
 
 
 def test_a_waiting_lock_is_taken_once_the_holder_ends(tmp_path: Path) -> None:
     path = lock_file(tmp_path)
     start = datetime(2026, 1, 1).astimezone()
     raced = holding(path, seconds=1) & waiting(path)
-    match run(raced, clock=TestClock(start=start)):
+    match raced > run(clock=TestClock(start=start)):
         case Ok((None, taken)):
             assert (
                 timedelta(seconds=1) <= taken - start < timedelta(seconds=1.1)
@@ -335,7 +340,7 @@ def test_a_waiting_lock_is_taken_once_the_holder_ends(tmp_path: Path) -> None:
 
 def test_a_lock_in_a_missing_directory_is_not_found(tmp_path: Path) -> None:
     path = lock_file(tmp_path / "missing")
-    match run(probed(path)):
+    match probed(path) > run:
         case Err(FileNotFoundError()):
             pass
         case other:
@@ -380,7 +385,9 @@ def test_the_workspace_is_removed_before_the_next_step(
 
     checked = work.limited(seconds=1).exited() >> after
     environment = {"TMPDIR": str(tmp_path)}
-    assert run(checked, clock=TestClock(), environment=environment) == Ok(None)
+    assert (checked > run(clock=TestClock(), environment=environment)) == Ok(
+        None
+    )
 
 
 @final
@@ -400,7 +407,7 @@ def test_each_run_creates_a_directory_owned_by_the_caller(
     allocate = allocate_directory(prefix="logs-", inside=tmp_path)
     _ = assert_type(allocate, Effect[Path, OSError])
     assert not tuple(tmp_path.iterdir())
-    match run(allocate), run(allocate):
+    match allocate > run, allocate > run:
         case Ok(first), Ok(second):
             assert first != second
             for path in (first, second):
@@ -414,7 +421,7 @@ def test_each_run_creates_a_directory_owned_by_the_caller(
 def test_allocating_a_directory_reports_a_missing_parent(
     tmp_path: Path,
 ) -> None:
-    match run(allocate_directory(inside=tmp_path / "missing")):
+    match allocate_directory(inside=tmp_path / "missing") > run:
         case Err(FileNotFoundError()):
             pass
         case other:
@@ -426,7 +433,7 @@ def test_a_temp_directory_is_created_in_the_chosen_parent(
 ) -> None:
     stage = temp_directory(inside=tmp_path)
     _ = assert_type(stage, Effect[Path, OSError, Scope])
-    match run(stage, environment={"TMPDIR": str(tmp_path / "missing")}):
+    match stage > run(environment={"TMPDIR": str(tmp_path / "missing")}):
         case Ok(path):
             assert path.parent == tmp_path
             assert not path.exists()
@@ -435,7 +442,7 @@ def test_a_temp_directory_is_created_in_the_chosen_parent(
 
 
 def test_a_temp_directory_exists_in_its_scope_named_with_its_prefix() -> None:
-    match run(temp_directory(prefix="lane-") >> made_directory):
+    match temp_directory(prefix="lane-") >> made_directory > run:
         case Ok(Made(exists=True, name=name)):
             assert name.startswith("lane-")
         case other:
@@ -451,7 +458,7 @@ def test_each_allocation_uses_the_current_runtime_environment(
     other.mkdir()
     local = Environment.provides({"TMPDIR": str(other)}).provide(allocate)
     environment = {"TMPDIR": str(tmp_path)}
-    match run(allocate & local, environment=environment):
+    match allocate & local > run(environment=environment):
         case Ok((first, second)):
             assert first.parent == tmp_path
             assert second.parent == other
@@ -466,7 +473,7 @@ def test_a_missing_runtime_temp_parent_reports_the_error(
 ) -> None:
     allocate = temp_directory()
     _ = assert_type(allocate, Effect[Path, OSError, Scope | Environment])
-    result = run(allocate, environment={"TMPDIR": str(tmp_path / "missing")})
+    result = allocate > run(environment={"TMPDIR": str(tmp_path / "missing")})
     assert isinstance(result, Err)
     assert isinstance(result.error, FileNotFoundError)
 
@@ -474,7 +481,7 @@ def test_a_missing_runtime_temp_parent_reports_the_error(
 def test_an_unset_or_empty_tmpdir_uses_the_system_default() -> None:
     stage = temp_directory()
     for environment in ({}, {"TMPDIR": ""}):
-        result = run(stage, environment=environment)
+        result = stage > run(environment=environment)
         assert isinstance(result, Ok)
         assert result.value.parent == Path(gettempdir())
         assert not result.value.exists()
@@ -483,12 +490,12 @@ def test_an_unset_or_empty_tmpdir_uses_the_system_default() -> None:
 def test_binary_read_runs_lazily(tmp_path: Path) -> None:
     path = tmp_path / "payload"
     load = path >> read(bytes)
-    missing = run(load)
+    missing = load > run
     assert isinstance(missing, Err)
     assert isinstance(missing.error, FileNotFoundError)
     payload = bytes((0, 255, 13, 10))
     _ = path.write_bytes(payload)
-    assert run(load) == Ok(payload)
+    assert (load > run) == Ok(payload)
 
 
 def test_binary_write_runs_against_the_path_at_execution(
@@ -497,12 +504,12 @@ def test_binary_write_runs_against_the_path_at_execution(
     path = tmp_path / "missing" / "payload"
     payload = bytes((255, 0))
     save = payload >> write(bytes) >> path
-    missing = run(save)
+    missing = save > run
     assert isinstance(missing, Err)
     assert isinstance(missing.error, FileNotFoundError)
     path.parent.mkdir()
-    assert run(save) == Ok(None)
-    assert run(path >> read(bytes)) == Ok(payload)
+    assert (save > run) == Ok(None)
+    assert (path >> read(bytes) > run) == Ok(payload)
 
 
 def test_binary_write_truncates_only_when_run(tmp_path: Path) -> None:
@@ -510,7 +517,7 @@ def test_binary_write_truncates_only_when_run(tmp_path: Path) -> None:
     _ = path.write_bytes(b"old")
     empty = b"" >> write(bytes) >> path
     assert path.read_bytes() == b"old"
-    assert run(empty) == Ok(None)
+    assert (empty > run) == Ok(None)
     assert path.read_bytes() == b""
 
 
@@ -518,8 +525,8 @@ def test_append_creates_and_retains_existing_bytes(tmp_path: Path) -> None:
     path = tmp_path / "log"
     append = b"\xff" >> write(bytes, mode="append") >> path
     assert not path.exists()
-    assert run(append) == Ok(None)
-    assert run(append) == Ok(None)
+    assert (append > run) == Ok(None)
+    assert (append > run) == Ok(None)
     assert path.read_bytes() == b"\xff\xff"
 
 
@@ -529,11 +536,11 @@ def test_replace_publishes_a_new_inode_with_existing_permissions(
     path = tmp_path / "cache"
     replace = b"new" >> write(bytes, mode="replace") >> path
     assert not path.exists()
-    assert run(b"old" >> write(bytes, mode="replace") >> path) == Ok(None)
+    assert (b"old" >> write(bytes, mode="replace") >> path > run) == Ok(None)
     assert path.stat().st_mode & 0o077 == 0
     path.chmod(0o640)
     with path.open("rb") as previous:
-        assert run(replace) == Ok(None)
+        assert (replace > run) == Ok(None)
         assert previous.read() == b"old"
     assert path.stat().st_mode & 0o777 == 0o640
     assert path.read_bytes() == b"new"
@@ -546,7 +553,7 @@ def test_replace_swaps_a_symlink_and_preserves_its_target(
     original.touch(mode=0o644)
     path = tmp_path / "cache"
     path.symlink_to(original)
-    assert run(b"new" >> write(bytes, mode="replace") >> path) == Ok(None)
+    assert (b"new" >> write(bytes, mode="replace") >> path > run) == Ok(None)
     assert not path.is_symlink()
     assert path.read_bytes() == b"new"
     assert original.read_bytes() == b""
@@ -557,7 +564,7 @@ def test_create_preserves_the_first_complete_payload(tmp_path: Path) -> None:
 
     def attempt(payload: bytes) -> tuple[bytes, Result[None, OSError]]:
         create = payload >> write(bytes, mode="exclusive") >> path
-        return payload, run(create, core_limit=1)
+        return payload, create > run(core_limit=1)
 
     with ThreadPoolExecutor(max_workers=2) as workers:
         results = tuple(workers.map(attempt, (b"first", b"second")))
@@ -583,10 +590,11 @@ def test_cleanup_failure_preserves_publication_outcome(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("mode", ["truncate", "exclusive", "replace", "append"])
 def test_byte_operations_report_missing_parent(
-    mode: WriteMode, tmp_path: Path
+    mode: WriteMode,
+    tmp_path: Path,
 ) -> None:
-    result = run(
-        b"" >> write(bytes, mode=mode) >> tmp_path / "missing" / "data"
+    result = (
+        b"" >> write(bytes, mode=mode) >> tmp_path / "missing" / "data" > run
     )
     assert isinstance(result, Err)
     assert isinstance(result.error, FileNotFoundError)
@@ -597,7 +605,9 @@ def size_limited_write(path: Path, mode: WriteMode) -> int | None:
     soft_limit, hard_limit = getrlimit(RLIMIT_FSIZE)
     try:
         setrlimit(RLIMIT_FSIZE, (3, hard_limit))
-        result = run(b"123456" >> write(bytes, mode=mode) >> path, core_limit=1)
+        result = b"123456" >> write(bytes, mode=mode) >> path > run(
+            core_limit=1
+        )
     finally:
         setrlimit(RLIMIT_FSIZE, (soft_limit, hard_limit))
         _ = signal(SIGXFSZ, previous_signal)
@@ -643,7 +653,7 @@ def test_failed_replacement_leaves_a_directory_and_its_contents(
     target.mkdir()
     child = target / "original"
     _ = child.write_bytes(b"old")
-    result = run(b"new" >> write(bytes, mode="replace") >> target)
+    result = b"new" >> write(bytes, mode="replace") >> target > run
     assert isinstance(result, Err)
     assert isinstance(result.error, IsADirectoryError)
     assert tuple(tmp_path.iterdir()) == (target,)
@@ -667,7 +677,7 @@ def test_the_export_binds_each_source_and_destination_independently(
     assert not tuple(tmp_path.iterdir())
     _ = first.write_text('name = "first"')
     _ = second.write_text('name = "second"')
-    assert run(copy_left & copy_right, core_limit=1) == Ok((None, None))
+    assert (copy_left & copy_right > run(core_limit=1)) == Ok((None, None))
     decoded = read(Json(Config))
     _ = assert_type(decoded, Pipeline[Path, Config, OSError | Malformed])
     assert (left >> decoded > run) == Ok(Config(name="first"))
@@ -687,7 +697,7 @@ def test_each_execution_of_a_bound_export_gets_all_its_retries(
     work = source >> export_config >> target
     for _ in range(2):
         start = clock.now()
-        result = run(work, clock=clock, core_limit=1)
+        result = work > run(clock=clock, core_limit=1)
         assert result.failing_as(type) == Err(FileNotFoundError)
         assert clock.now() - start == timedelta(milliseconds=6)
     assert not target.exists()
@@ -709,11 +719,11 @@ def test_the_reader_retries_a_busy_lock_then_a_missing_config(
     reader = delayed(0.001, path >> export_config >> target)
     clock = TestClock()
     start = clock.now()
-    found = run((owner & writer) & reader, clock=clock, core_limit=1)
+    found = (owner & writer) & reader > run(clock=clock, core_limit=1)
     assert found == Ok(((None, None), None))
     assert (target >> read(Json(Config)) > run) == Ok(Config(name="lane"))
     assert clock.now() - start == timedelta(milliseconds=7)
-    assert run(probed(gate), core_limit=1) == Ok(None)
+    assert (probed(gate) > run(core_limit=1)) == Ok(None)
 
 
 def test_a_lock_pipeline_can_follow_a_link_and_keep_the_input_path(
@@ -729,10 +739,10 @@ def test_a_lock_pipeline_can_follow_a_link_and_keep_the_input_path(
     ](read(Toml(Config)))
     _ = assert_type(load, Effect[Config, Held | OSError | Malformed])
     assert not gate.exists()
-    assert run(locked[gate >> exclusive()](load), core_limit=1) == Err(
+    assert (locked[gate >> exclusive()](load) > run(core_limit=1)) == Err(
         Held(path=gate)
     )
-    refused = run(load, core_limit=1)
+    refused = load > run(core_limit=1)
     assert isinstance(refused, Err)
     assert isinstance(refused.error, Malformed)
     assert refused.error.message.startswith(str(alias))
@@ -746,7 +756,7 @@ def test_a_malformed_config_does_not_consume_a_retry(tmp_path: Path) -> None:
     _ = target.write_bytes(b"previous")
     clock = TestClock()
     start = clock.now()
-    found = run(path >> export_config >> target, clock=clock, core_limit=1)
+    found = path >> export_config >> target > run(clock=clock, core_limit=1)
     assert isinstance(found, Err)
     assert isinstance(found.error, Malformed)
     assert str(path) in found.error.message
@@ -762,7 +772,7 @@ def test_the_last_error_survives_a_change_in_failure_kind(
     reader = delayed(0.001, path >> export_config >> tmp_path / "tool.json")
     clock = TestClock()
     start = clock.now()
-    found = run(owner & reader, clock=clock, core_limit=1)
+    found = owner & reader > run(clock=clock, core_limit=1)
     assert found.failing_as(type) == Err(FileNotFoundError)
     assert clock.now() - start == timedelta(milliseconds=7)
 
@@ -774,10 +784,8 @@ def test_a_missing_output_directory_does_not_retry_the_read(
     _ = path.write_bytes(b'name = "lane"')
     clock = TestClock()
     start = clock.now()
-    found = run(
-        path >> export_config >> tmp_path / "absent" / "tool.json",
-        clock=clock,
-        core_limit=1,
+    found = path >> export_config >> tmp_path / "absent" / "tool.json" > run(
+        clock=clock, core_limit=1
     )
     assert found.failing_as(type) == Err(FileNotFoundError)
     assert clock.now() == start
@@ -802,7 +810,8 @@ def test_text_files_preserve_newlines_and_report_the_first_invalid_byte(
 
 @pytest.mark.parametrize("mode", ["truncate", "exclusive", "replace", "append"])
 def test_text_encoding_fails_before_publication(
-    tmp_path: Path, mode: WriteMode
+    tmp_path: Path,
+    mode: WriteMode,
 ) -> None:
     target = tmp_path / "document"
     _ = target.write_bytes(b"unchanged")
@@ -864,20 +873,20 @@ def test_text_steps_compose_with_a_stream_of_paths(tmp_path: Path) -> None:
 def test_a_toml_file_reads_into_its_schema(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
     _ = path.write_text('name = "lane"')
-    assert run(path >> read(Toml(Config))) == Ok(Config(name="lane"))
+    assert (path >> read(Toml(Config)) > run) == Ok(Config(name="lane"))
 
 
 def test_a_toml_file_refusal_starts_with_its_path(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
     _ = path.write_text("name = 3")
     refused = "Invalid TOML for Config: name: expected a valid string"
-    assert run(path >> read(Toml(Config))) == Err(
+    assert (path >> read(Toml(Config)) > run) == Err(
         Malformed(message=f"{path}: {refused}")
     )
 
 
 def test_a_missing_toml_file_is_not_found(tmp_path: Path) -> None:
-    match run(tmp_path / "absent.toml" >> read(Toml(Config))):
+    match tmp_path / "absent.toml" >> read(Toml(Config)) > run:
         case Err(FileNotFoundError()):
             pass
         case other:
@@ -906,7 +915,8 @@ def opened_at(path: Path) -> bool:
 
 @effect
 async def interrupted_once(
-    done: Callable[[], bool], fork: Fork[None, object]
+    done: Callable[[], bool],
+    fork: Fork[None, object],
 ) -> Result[None, Never]:
     for _ in range(100_000):
         if done():
@@ -916,7 +926,9 @@ async def interrupted_once(
 
 
 def cancelled_at_the_gate[R = Never](
-    acquired: Effect[object, object, Scope | R], *, done: Callable[[], bool]
+    acquired: Effect[object, object, Scope | R],
+    *,
+    done: Callable[[], bool],
 ) -> Effect[None, Never, R]:
     @do
     def stay() -> Steps[None, object, Scope | R]:
@@ -940,7 +952,7 @@ def test_a_failed_probe_closes_its_descriptor_before_its_scope_closes(
         return count_opened_at(path)
 
     flow = locked[path >> exclusive()](count_while_locked())
-    assert run(flow) == Ok(1)
+    assert (flow > run) == Ok(1)
 
 
 def test_a_temp_directory_made_after_its_waiter_left_is_removed() -> None:
@@ -948,7 +960,7 @@ def test_a_temp_directory_made_after_its_waiter_left_is_removed() -> None:
     flow = cancelled_at_the_gate(
         temp_directory(prefix=prefix), done=partial(made_with, prefix)
     )
-    assert (run(flow), made_with(prefix)) == (Ok(None), False)
+    assert (flow > run, made_with(prefix)) == (Ok(None), False)
 
 
 def test_a_lock_file_opened_after_its_waiter_left_is_closed(
@@ -956,7 +968,7 @@ def test_a_lock_file_opened_after_its_waiter_left_is_closed(
 ) -> None:
     path = lock_file(tmp_path).resolve()
     flow = cancelled_at_the_gate(path >> exclusive(), done=path.exists)
-    assert (run(flow), opened_at(path)) == (Ok(None), False)
+    assert (flow > run, opened_at(path)) == (Ok(None), False)
 
 
 def test_file_sizes_deliver_each_size_and_report_a_missing_path(

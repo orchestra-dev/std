@@ -506,7 +506,8 @@ def test_toml_refuses_a_null_field_that_omission_would_change() -> None:
 
 
 def _json_children(
-    items: strategies.SearchStrategy[JsonValue], /
+    items: strategies.SearchStrategy[JsonValue],
+    /,
 ) -> strategies.SearchStrategy[JsonValue]:
     return strategies.lists(items, max_size=4) | strategies.dictionaries(
         TEXT, items, max_size=4
@@ -514,7 +515,8 @@ def _json_children(
 
 
 def _toml_children(
-    items: strategies.SearchStrategy[TomlValue], /
+    items: strategies.SearchStrategy[TomlValue],
+    /,
 ) -> strategies.SearchStrategy[TomlValue]:
     return strategies.lists(items, max_size=4) | strategies.dictionaries(
         TEXT, items, max_size=4
@@ -583,7 +585,8 @@ class EmbeddedDocuments:
 @given(JSON_DOCUMENTS, TOML_DOCUMENTS)
 @example(None, {"": "0"})
 def test_generic_embedded_documents_round_trip_through_json(
-    json_data: JsonValue, toml_data: TomlTable
+    json_data: JsonValue,
+    toml_data: TomlTable,
 ) -> None:
     original = EmbeddedDocuments(json_data=json_data, toml_data=toml_data)
     restored = (

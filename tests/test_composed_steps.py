@@ -80,10 +80,10 @@ def surround(work: Pipeline[int, int], _: int) -> Pipeline[int, int]:
 def test_twenty_thousand_composed_steps_keep_their_order() -> None:
     initial = increment >> abs
     plan = reduce(surround, range(10_000), initial)
-    assert run(-20_000 >> plan, core_limit=1) == Ok(19_999)
+    assert (-20_000 >> plan > run(core_limit=1)) == Ok(19_999)
     rows = (-20_000,) >> plan
     _ = assert_type(rows, Stream[int])
-    assert run(rows ^ FrozenList, core_limit=1) == Ok(FrozenList(19_999))
+    assert (rows ^ FrozenList > run(core_limit=1)) == Ok(FrozenList(19_999))
 
 
 @final
@@ -187,9 +187,9 @@ def test_grouping_preserves_service_requirements_and_short_circuits() -> None:
     _ = assert_type(inline, Effect[int, Unset | ValueError, Environment])
     _ = assert_type(named, Effect[int, Unset | ValueError, Environment])
     for work in (inline, named):
-        assert run(work, environment={"QUANTITY": "2"}) == Ok(20)
-        assert run(work, environment={}) == Err(Unset(name="QUANTITY"))
-        invalid = run(work, environment={"QUANTITY": "bad"})
+        assert (work > run(environment={"QUANTITY": "2"})) == Ok(20)
+        assert (work > run(environment={})) == Err(Unset(name="QUANTITY"))
+        invalid = work > run(environment={"QUANTITY": "bad"})
         assert isinstance(invalid, Err)
         assert isinstance(invalid.error, ValueError)
         assert invalid.error.args == ("bad",)

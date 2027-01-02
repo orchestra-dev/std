@@ -39,17 +39,23 @@ class Schedule[R = Never](Protocol):
 
     @overload
     def __xor__(
-        self, finish: type[FrozenList[object]], /
+        self,
+        finish: type[FrozenList[object]],
+        /,
     ) -> Effect[FrozenList[float], Never, R]: ...
 
     @overload
     def __xor__[F](
-        self, finish: FindWhere[float, F], /
+        self,
+        finish: FindWhere[float, F],
+        /,
     ) -> Effect[float, F, R]: ...
 
     @overload
     def __xor__[T](
-        self, finish: Reflected[Stream[float, Never, R], T], /
+        self,
+        finish: Reflected[Stream[float, Never, R], T],
+        /,
     ) -> T: ...
 
     def __xor__[F, T](
@@ -71,7 +77,8 @@ class Schedule[R = Never](Protocol):
         _require_transform(following)
 
         def apply(
-            schedule: Schedule[R | S], step: _Change[S]
+            schedule: Schedule[R | S],
+            step: _Change[S],
         ) -> Schedule[R | S]:
             return step(schedule)
 
@@ -215,7 +222,9 @@ def _require_transform(operand: object, /) -> None:
 
 class _Change[S](Protocol):
     def __call__[R = Never](
-        self, schedule: Schedule[R], /
+        self,
+        schedule: Schedule[R],
+        /,
     ) -> Schedule[R | S]: ...
 
 

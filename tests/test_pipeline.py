@@ -189,7 +189,7 @@ def test_a_failed_source_skips_publication(tmp_path: Path) -> None:
     _ = assert_type(
         planned, Effect[None, OSError | Unset | Malformed, Environment]
     )
-    assert run(planned, environment={}) == Err(Unset(name="VALUE"))
+    assert (planned > run(environment={})) == Err(Unset(name="VALUE"))
     assert target.read_bytes() == b"ready"
 
 
@@ -405,8 +405,8 @@ def test_grouped_file_writer_binds_each_line_in_either_order(
     )
     for work in (inline, named, bound):
         assert not output.exists()
-        assert run(
-            work ^ FrozenList, environment={"FIRST": "a", "SECOND": "b"}
+        assert (
+            work ^ FrozenList > run(environment={"FIRST": "a", "SECOND": "b"})
         ) == Ok(FrozenList(None, None))
         assert output.read_text() == "ab"
         output.unlink()
@@ -562,7 +562,7 @@ def test_collection_step_keeps_required_services() -> None:
     keys = FrozenList("DATA_PATH")
     config = keys >> variable ^ FrozenList
     _ = assert_type(config, Effect[FrozenList[str], Unset, Environment])
-    assert run(config, environment={"DATA_PATH": "root"}) == Ok(
+    assert (config > run(environment={"DATA_PATH": "root"})) == Ok(
         FrozenList("root")
     )
 

@@ -12,7 +12,10 @@ class Representation(Enum):
     TEXT_FORM = auto()
 
     def core_schema(
-        self, source: object, handler: SchemaHandler, /
+        self,
+        source: object,
+        handler: SchemaHandler,
+        /,
     ) -> CoreSchema:
         if self is Representation.JSON_EXTERNAL:
             return {

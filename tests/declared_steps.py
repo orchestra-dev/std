@@ -45,7 +45,9 @@ def wrapped(main: int) -> Moved:
 
 
 def beside_a_refusing_parameter(
-    main: int, *, beside: Refusing[int] | None = None
+    main: int,
+    *,
+    beside: Refusing[int] | None = None,
 ) -> bool:
     return moved(main) or beside is not None
 

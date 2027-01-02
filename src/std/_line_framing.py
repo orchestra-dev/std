@@ -5,7 +5,11 @@ from std.result import Err, Ok, Result
 
 
 def _chunk_lines[E](
-    chunk: bytes, pending: BytesIO, *, limit: int, overlong: E
+    chunk: bytes,
+    pending: BytesIO,
+    *,
+    limit: int,
+    overlong: E,
 ) -> Iterator[Result[str, E]]:
     payloads = chunk.split(b"\n")
     for index, payload in enumerate(payloads):
@@ -21,7 +25,10 @@ def _chunk_lines[E](
 
 
 async def framed[E](
-    chunks: AsyncIterable[bytes], limit: int, *, overlong: E
+    chunks: AsyncIterable[bytes],
+    limit: int,
+    *,
+    overlong: E,
 ) -> AsyncGenerator[Result[str, E]]:
     pending = BytesIO()
     async for chunk in chunks:

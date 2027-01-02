@@ -56,7 +56,12 @@ class KnownSteps:
 
 class Placing(Protocol):
     def placed[A, T](
-        self, given: A, /, *, step: Callable[[A], T], key: object
+        self,
+        given: A,
+        /,
+        *,
+        step: Callable[[A], T],
+        key: object,
     ) -> Awaitable[T] | None: ...
 
 
@@ -65,7 +70,11 @@ in_worker: Final[ContextVar[bool]] = ContextVar("in_worker", default=False)
 
 
 def placed_as[A, T](
-    given: A, /, *, step: Callable[[A], T], key: object
+    given: A,
+    /,
+    *,
+    step: Callable[[A], T],
+    key: object,
 ) -> Awaitable[T] | None:
     found = placing.get()
     return (
@@ -74,7 +83,10 @@ def placed_as[A, T](
 
 
 def placed_call[A, T](
-    given: A, /, *, step: Callable[[A], T]
+    given: A,
+    /,
+    *,
+    step: Callable[[A], T],
 ) -> Awaitable[T] | None:
     return placed_as(given, step=step, key=step_key(step))
 
@@ -145,7 +157,12 @@ class Placement:
         self.samples |= {key: FrozenList.of(recent[-RECENT_SAMPLES:])}
 
     def measured[A, T](
-        self, given: A, /, *, step: Callable[[A], T], key: object
+        self,
+        given: A,
+        /,
+        *,
+        step: Callable[[A], T],
+        key: object,
     ) -> T:
         began = thread_time() - completing_seconds()
         try:

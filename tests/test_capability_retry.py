@@ -39,13 +39,13 @@ def test_a_fixed_retry_can_run_without_a_random_provider() -> None:
 
 def test_retry_runs_again_until_it_succeeds() -> None:
     outcomes = iter((Err("first"), Err("second"), Ok(3)))
-    assert run(retry[Times(count=2)](replayed(outcomes))) == Ok(3)
+    assert (retry[Times(count=2)](replayed(outcomes)) > run) == Ok(3)
 
 
 def test_retry_gives_the_last_failure_when_its_schedule_runs_out() -> None:
     outcomes = iter((Err("first"), Err("second"), Ok(3)))
     assert (
-        run(retry[Times(count=1)](replayed(outcomes))),
+        retry[Times(count=1)](replayed(outcomes)) > run,
         FrozenList.of(outcomes),
     ) == (Err("second"), FrozenList(Ok(3)))
 
@@ -53,7 +53,7 @@ def test_retry_gives_the_last_failure_when_its_schedule_runs_out() -> None:
 def test_retry_on_an_empty_schedule_runs_once() -> None:
     outcomes = iter((Err("first"), Ok(2)))
     assert (
-        run(retry[Times(count=0)](replayed(outcomes))),
+        retry[Times(count=0)](replayed(outcomes)) > run,
         FrozenList.of(outcomes),
     ) == (Err("first"), FrozenList(Ok(2)))
 
@@ -61,7 +61,7 @@ def test_retry_on_an_empty_schedule_runs_once() -> None:
 def test_retry_stops_at_the_first_success() -> None:
     outcomes = iter((Ok(1), Ok(2)))
     assert (
-        run(retry[Times(count=2)](replayed(outcomes))),
+        retry[Times(count=2)](replayed(outcomes)) > run,
         FrozenList.of(outcomes),
     ) == (Ok(1), FrozenList(Ok(2)))
 
@@ -74,8 +74,8 @@ def test_polling_requires_a_match_before_the_next_step() -> None:
     _ = assert_type(work, Effect[str, str | NoMatch])
     clock = TestClock()
     start = clock.now()
-    assert run(work, clock=clock) == Err(NoMatch())
-    assert run(work, clock=clock) == Ok("1")
+    assert (work > run(clock=clock)) == Err(NoMatch())
+    assert (work > run(clock=clock)) == Ok("1")
     assert clock.now() - start == timedelta(seconds=1)
 
 
@@ -85,7 +85,9 @@ def test_cancelling_the_wait_prevents_the_next_observation() -> None:
     poll = retry(on=NoMatch)[Spaced(seconds=10)](ready)
     clock = TestClock()
     start = clock.now()
-    assert run(poll.limited(seconds=1), clock=clock) == Err(TimedOut(seconds=1))
+    assert (poll.limited(seconds=1) > run(clock=clock)) == Err(
+        TimedOut(seconds=1)
+    )
     assert clock.now() - start == timedelta(seconds=1)
     assert next(outcomes) == Ok(1)
 
@@ -113,7 +115,7 @@ def test_retry_on_a_kind_retries_that_failure() -> None:
     start = clock.now()
     outcomes = iter((Err(NotReady()), Err(NotReady()), Ok(3)))
     retried = retry(on=NotReady)[Spaced(seconds=1)](polled(outcomes))
-    assert (run(retried, clock=clock), clock.now() - start) == (
+    assert (retried > run(clock=clock), clock.now() - start) == (
         Ok(3),
         timedelta(seconds=2),
     )
@@ -125,7 +127,7 @@ def test_retry_on_a_kind_ends_at_another_failure() -> None:
     outcomes = iter((Err(Broken()), Ok(2)))
     retried = retry(on=NotReady)[Spaced(seconds=1)](polled(outcomes))
     assert (
-        run(retried, clock=clock),
+        retried > run(clock=clock),
         clock.now() - start,
         FrozenList.of(outcomes),
     ) == (Err(Broken()), timedelta(0), FrozenList(Ok(2)))
@@ -140,9 +142,9 @@ def test_one_schedule_can_serve_different_failure_selections() -> None:
     pending = Err(NotReady())
     outcomes = (pending, pending, Ok(3))
 
-    assert run(Ok(iter(outcomes)) >> once, clock=clock) == pending
+    assert (Ok(iter(outcomes)) >> once > run(clock=clock)) == pending
     assert clock.now() == start
-    assert run(Ok(iter(outcomes)) >> polling, clock=clock) == Ok(3)
+    assert (Ok(iter(outcomes)) >> polling > run(clock=clock)) == Ok(3)
     assert clock.now() - start == timedelta(seconds=3)
 
 
@@ -155,9 +157,9 @@ def test_one_failure_selection_can_use_different_schedules() -> None:
     quick = polling[Times(count=1)](polled)
     patient = polling[Linear(seconds=1) >> take(2)](polled)
 
-    assert run(Ok(iter(outcomes)) >> quick, clock=clock) == pending
+    assert (Ok(iter(outcomes)) >> quick > run(clock=clock)) == pending
     assert clock.now() == start
-    assert run(Ok(iter(outcomes)) >> patient, clock=clock) == Ok(3)
+    assert (Ok(iter(outcomes)) >> patient > run(clock=clock)) == Ok(3)
     assert clock.now() - start == timedelta(seconds=3)
 
 
@@ -170,7 +172,7 @@ def test_retry_backs_off_on_virtual_time() -> None:
     clock = TestClock()
     start = clock.now()
     backoff = Exponential(seconds=1) >> take(3)
-    assert run(retry[backoff](refused()), clock=clock) == Err("refused")
+    assert (retry[backoff](refused()) > run(clock=clock)) == Err("refused")
     assert clock.now() - start == timedelta(seconds=7)
 
 
@@ -183,9 +185,9 @@ def test_jitter_is_reproducible_with_a_seeded_random(
     jittered = Spaced(seconds=10) >> jitter >> take(3)
     control = copy(seeded)
     waited = sum(10 * (0.8 + 0.4 * control.random()) for _ in range(3))
-    assert run(retry[jittered](refused()), clock=clock, random=seeded) == Err(
-        "refused"
-    )
+    assert (
+        retry[jittered](refused()) > run(clock=clock, random=seeded)
+    ) == Err("refused")
     assert clock.now() - start == timedelta(seconds=waited)
 
 
@@ -206,12 +208,12 @@ def test_jitter_only_draws_for_a_delay_that_will_be_used() -> None:
     done = iter((Ok(1),))
     broken = iter((Err(Broken()),))
     busy = iter((Err(NotReady()), Ok(2)))
-    assert run(policy(polled(done)), clock=clock, random=draws) == Ok(1)
-    assert run(policy(polled(broken)), clock=clock, random=draws) == Err(
+    assert (policy(polled(done)) > run(clock=clock, random=draws)) == Ok(1)
+    assert (policy(polled(broken)) > run(clock=clock, random=draws)) == Err(
         Broken()
     )
     assert draws.seen.empty()
-    assert run(policy(polled(busy)), clock=clock, random=draws) == Ok(2)
+    assert (policy(polled(busy)) > run(clock=clock, random=draws)) == Ok(2)
     assert draws.seen.qsize() == 1
 
 
@@ -237,7 +239,7 @@ def test_intersection_draws_once_per_shared_delay_in_either_order() -> None:
             clock = TestClock()
             start = clock.now()
             for execution in (1, 2):
-                assert run(work, clock=clock, random=draws) == Err("refused")
+                assert (work > run(clock=clock, random=draws)) == Err("refused")
                 assert draws.seen.qsize() == execution * budget
                 assert clock.now() - start == timedelta(
                     seconds=execution * seconds
@@ -301,7 +303,7 @@ def test_retry_inherits_the_body_and_schedule_requirements() -> None:
     varied = retry[Linear(seconds=1) >> jitter >> take(2)](sized("uv"))
     _ = assert_type(varied, Effect[int, str, Registry | Random])
     assert asyncio.run(ran(tools.provide(work))) == Ok(7)
-    assert run(tools.provide(varied)) == Ok(7)
+    assert (tools.provide(varied) > run) == Ok(7)
 
 
 def test_retry_calls_a_result_step_again_for_the_same_input() -> None:
@@ -312,4 +314,4 @@ def test_retry_calls_a_result_step_again_for_the_same_input() -> None:
 
     work = 3 >> retry(on=BlockingIOError)[Times(count=1)](checked)
     _ = assert_type(work, Effect[int, BlockingIOError])
-    assert run(work, core_limit=1) == Ok(3)
+    assert (work > run(core_limit=1)) == Ok(3)

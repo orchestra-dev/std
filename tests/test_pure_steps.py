@@ -24,7 +24,9 @@ def titles(text: str, *, marker: str = "# ") -> FrozenList[str]:
 
 @step
 def at_least(
-    found: Sequence[str], *, count: int
+    found: Sequence[str],
+    *,
+    count: int,
 ) -> Result[FrozenList[str], ValueError]:
     if len(found) < count:
         return Err(ValueError(len(found)))
@@ -92,7 +94,9 @@ def test_each_takes_a_pure_step() -> None:
 @step
 @do
 def kept(
-    found: Sequence[str], *, minimum: int = 1
+    found: Sequence[str],
+    *,
+    minimum: int = 1,
 ) -> Steps[FrozenList[str], ValueError]:
     checked = yield from settled(Ok(found) >> at_least(count=minimum))
     return checked
@@ -114,7 +118,9 @@ def later[T](value: T) -> Effect[T]:
 
 
 def contents(
-    source: Path, *, minimum: int
+    source: Path,
+    *,
+    minimum: int,
 ) -> Effect[str, OSError | ValueError]:
     return (
         source

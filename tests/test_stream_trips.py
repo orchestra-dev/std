@@ -159,7 +159,10 @@ def test_an_empty_collection_makes_no_trip() -> None:
 
 
 def _passed_on(
-    text: str, /, *, folder: Path
+    text: str,
+    /,
+    *,
+    folder: Path,
 ) -> Effect[None, OSError | Malformed]:
     total = int(text) + 1
     return str(total) >> write(str) >> folder / f"{total}.txt"
@@ -180,7 +183,10 @@ def test_a_step_that_writes_is_seen_by_the_next_read(tmp_path: Path) -> None:
 
 
 def _late(
-    text: str, /, *, folder: Path
+    text: str,
+    /,
+    *,
+    folder: Path,
 ) -> Effect[None, OSError | Malformed] | None:
     return _passed_on(text, folder=folder) if int(text) >= 3 else None
 

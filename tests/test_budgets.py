@@ -57,7 +57,10 @@ DOCUMENT: Final = Json(Reading)
 
 
 def _tally(
-    counted: Iterator[int], _frame: FrameType, event: str, _argument: object
+    counted: Iterator[int],
+    _frame: FrameType,
+    event: str,
+    _argument: object,
 ) -> None:
     if event in {"call", "c_call"}:
         _ = next(counted)

@@ -145,7 +145,8 @@ def test_invalid_yaml_reports_the_location(text: str, where: str) -> None:
     ],
 )
 def test_duplicate_keys_and_aliases_fail_at_the_offending_token(
-    text: str, reason: str
+    text: str,
+    reason: str,
 ) -> None:
     assert _WORKFLOW.parse(text) == Err(
         Malformed(message=f"Invalid YAML at {reason}")

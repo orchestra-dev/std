@@ -52,10 +52,9 @@ def test_one_batch_groups_points_and_uses_one_timestamp(tmp_path: Path) -> None:
     root = tmp_path / ".local" / "share" / "telemetry"
     assert not root.exists()
     traced = Tracer.built_by(written("standards")).provide(work.traced("run"))
-    assert run(
-        traced,
-        environment={"HOME": str(tmp_path)},
-        clock=TestClock(start=START),
+    assert (
+        traced
+        > run(environment={"HOME": str(tmp_path)}, clock=TestClock(start=START))
     ) == Ok(None)
     assert metrics(root).read_text() == FIXTURE.read_text()
     trace = root / "standards" / f"traces-{getpid()}.jsonl"
@@ -69,10 +68,10 @@ def test_survivor_pipeline_appends_only_complete_batches(
     work = FrozenList.of(counts.items()) >> survivor ^ write_metrics(
         "standards", root=tmp_path
     )
-    assert run(work, environment={}, clock=TestClock()) == Ok(None)
+    assert (work > run(environment={}, clock=TestClock())) == Ok(None)
     first = metrics(tmp_path).read_text()
     assert len(first.splitlines()) == 1
-    assert run(work, environment={}, clock=TestClock()) == Ok(None)
+    assert (work > run(environment={}, clock=TestClock())) == Ok(None)
     assert metrics(tmp_path).read_text() == first * 2
 
 
@@ -82,8 +81,8 @@ def test_telemetry_needs_an_absolute_home_by_default(
 ) -> None:
     work = settled(Ok(counter("runs", delta=0))) ^ write_metrics("standards")
     missing = Err(Unset(name="HOME"))
-    assert run(work, environment=environment) == missing
-    assert run(written("standards"), environment=environment) == missing
+    assert (work > run(environment=environment)) == missing
+    assert (written("standards") > run(environment=environment)) == missing
 
 
 def test_one_reading_can_be_written_without_home(tmp_path: Path) -> None:
@@ -93,13 +92,15 @@ def test_one_reading_can_be_written_without_home(tmp_path: Path) -> None:
     traced = Tracer.built_by(written("standards", root=tmp_path)).provide(
         work.traced("run")
     )
-    assert run(traced, environment={}) == Ok(None)
+    assert (traced > run(environment={})) == Ok(None)
     assert '"asInt":"0"' in metrics(tmp_path).read_text()
 
 
 def test_an_empty_stream_never_opens_the_destination(tmp_path: Path) -> None:
     empty = streamed(FrozenList[Metric]())
-    assert run(empty ^ write_metrics("standards"), environment={}) == Ok(None)
+    assert (empty ^ write_metrics("standards") > run(environment={})) == Ok(
+        None
+    )
     assert (empty ^ write_metrics("standards", root=tmp_path) > run) == Ok(None)
     assert not metrics(tmp_path).parent.exists()
 
@@ -118,7 +119,8 @@ def test_an_empty_stream_never_opens_the_destination(tmp_path: Path) -> None:
     ],
 )
 def test_invalid_metric_refuses_the_whole_batch(
-    tmp_path: Path, bad: Metric
+    tmp_path: Path,
+    bad: Metric,
 ) -> None:
     points = streamed((gauge("temperature", -3), bad))
     result = points ^ write_metrics("standards", root=tmp_path) > run

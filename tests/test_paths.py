@@ -242,7 +242,10 @@ def test_unlink_reports_an_inaccessible_parent(tmp_path: Path) -> None:
 
 @do
 def saved_after(
-    prepare: Effect[None, OSError], *, data: bytes, target: Path
+    prepare: Effect[None, OSError],
+    *,
+    data: bytes,
+    target: Path,
 ) -> Steps[None, OSError]:
     yield from prepare
     yield from (data >> write(bytes, mode="replace") >> target)

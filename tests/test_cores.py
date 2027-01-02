@@ -43,7 +43,9 @@ def test_two_leases_of_twelve_on_sixteen_slots_get_twelve_and_four(
 
 @pytest.mark.parametrize("xdg", [True, False])
 def test_a_slot_locked_by_standards_is_unavailable_to_std(
-    tmp_path: Path, *, xdg: bool
+    tmp_path: Path,
+    *,
+    xdg: bool,
 ) -> None:
     cache = tmp_path / ("cache" if xdg else ".cache")
     slots = cache / "standards" / "slots"
@@ -97,7 +99,8 @@ def test_reserved_cores_refuses_a_bound_below_one(at_most: int) -> None:
 
 @pytest.mark.parametrize("number", [EEXIST, EISDIR])
 def test_core_reservations_surface_filesystem_errors(
-    tmp_path: Path, number: int
+    tmp_path: Path,
+    number: int,
 ) -> None:
     slots = tmp_path / ".cache" / "standards" / "slots"
     if number == EISDIR:
