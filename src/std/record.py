@@ -12,7 +12,7 @@ from typing import (
 )
 
 from std._error_parts import by_parts
-from std._plain import plain, rebuilt
+from std._plain import holds_fields, plain, rebuilt
 from std._pydantic import configured
 from std._record_class import fill_record, record_class
 
@@ -25,7 +25,7 @@ to: Final = partial
 
 
 def amend[R](old: R, new: partial[R], /) -> R:
-    if new.args or not is_dataclass(old) or isinstance(old, type):
+    if new.args or not holds_fields(old):
         message = "amend takes a record and to(Record, field=value)"
         raise TypeError(message)
     return rebuilt(old, **new.keywords)

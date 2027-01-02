@@ -249,8 +249,13 @@ class Capability[T, I]:
         value: _Body[A, T, E, Scope | R] | T,
         /,
     ) -> Derived[A, Self, E, R] | Provider[Self]:
-        if not isinstance(value, Pipeline) and not callable(value):
-            return self.provides(value)
+        match value:
+            case Pipeline():
+                pass
+            case _ if not callable(value):
+                return self.provides(value)
+            case _:
+                pass
 
         derive = cast("_Body[A, T, E, Scope | R]", value)
         require_body(derive)
@@ -322,8 +327,11 @@ class _Retry[S]:
         | Pipeline[A, T, E, R],
         /,
     ) -> Effect[T, E, R | S] | Pipeline[A, T, E, R | S]:
-        if isinstance(body, Effect):
-            return self._applied(body)
+        match body:
+            case Effect():
+                return self._applied(body)
+            case _:
+                pass
 
         require_step(body, Pipeline)
 

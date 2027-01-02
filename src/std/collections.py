@@ -259,9 +259,11 @@ class FrozenList[T](tuple[T, ...], OrderedSequence[T]):
     def __getitem__(self, index: slice) -> FrozenList[T]: ...
     @override
     def __getitem__(self, index: SupportsIndex | slice) -> T | FrozenList[T]:
-        if isinstance(index, slice):
-            return FrozenList.of(super().__getitem__(index))
-        return super().__getitem__(index)
+        match index:
+            case slice():
+                return FrozenList.of(super().__getitem__(index))
+            case _:
+                return super().__getitem__(index)
 
     @override
     def __repr__(self) -> str:
@@ -304,9 +306,11 @@ class FrozenOrderedSet[T](OrderedSet[T]):
 
     @override
     def __le__(self, other: collections.abc.Set[object]) -> bool:
-        if isinstance(other, FrozenOrderedSet):
-            return self._items <= other._items
-        return super().__le__(other)
+        match other:
+            case FrozenOrderedSet():
+                return self._items <= other._items
+            case _:
+                return super().__le__(other)
 
     @override
     def isdisjoint(self, other: Iterable[object]) -> bool:

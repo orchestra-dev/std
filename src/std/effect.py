@@ -56,8 +56,8 @@ from std._steps import (
     Declared,
     Extends,
     Fuses,
-    TakesSettings,
     require_body,
+    takes_settings,
 )
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 from std.record import record, stateful
@@ -274,7 +274,7 @@ class Effect[T, E = Never, R = Never]:
         | ReflectedShift,
     ) -> NotImplementedType | Effect[U, E | F, R | S]:
         require_body(step)
-        if not callable(step) or isinstance(step, TakesSettings):
+        if not callable(step) or takes_settings(step):
             return NotImplemented
         if _fuses(step):
             return Effect(step.after(self._work))
@@ -521,12 +521,15 @@ class Tracer(Service[TracerPort]):
         async def send() -> None:
             await finalized(exporter(span))
 
-        if isinstance(sent := await _awaited(send, catching=Exception), Err):
-            get_running_loop().call_exception_handler({
-                "message": "Span exporter failed",
-                "exception": sent.error,
-                "span": span,
-            })
+        match await _awaited(send, catching=Exception):
+            case Err(error):
+                get_running_loop().call_exception_handler({
+                    "message": "Span exporter failed",
+                    "exception": error,
+                    "span": span,
+                })
+            case _:
+                pass
 
 
 @final
@@ -1134,8 +1137,11 @@ async def _kept[T, E](
     value: Future[T],
 ) -> Result[T, E]:
     result = await found
-    if isinstance(result, Ok):
-        value.set_result(result.value)
+    match result:
+        case Ok():
+            value.set_result(result.value)
+        case _:
+            pass
     return result
 
 
@@ -1151,10 +1157,12 @@ async def _done[T, E](steps: Callable[[], Steps[T, E, object]]) -> Result[T, E]:
     value = Future[T]()
     running = _finishing(steps(), value=value)
     for step in running:
-        result = await step
-        if isinstance(result, Err):
-            running.close()
-            return Err(result.error)
+        match await step:
+            case Err(error):
+                running.close()
+                return Err(error)
+            case _:
+                pass
     return Ok(value.result())
 
 
@@ -1231,13 +1239,16 @@ async def _released_on_close[T, E](
     release: Callable[[T, Ending], Effect[object, Never, object]],
 ) -> Result[T, E]:
     result = await found
-    if isinstance(result, Ok):
-        _ = await current_scope.get().releases.enter_async_context(
-            _Release(
-                release=partial(release, result.value),
-                services=_bindings.current.get(),
+    match result:
+        case Ok(value):
+            _ = await current_scope.get().releases.enter_async_context(
+                _Release(
+                    release=partial(release, value),
+                    services=_bindings.current.get(),
+                )
             )
-        )
+        case _:
+            pass
     return result
 
 

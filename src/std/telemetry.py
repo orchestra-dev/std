@@ -268,10 +268,15 @@ def _fits_int64(value: Attribute) -> bool:
 
 def _valid(reading: Metric) -> bool:
     value = reading.value
-    if isinstance(value, bool) or (reading.kind == "counter" and value < 0):
-        return False
-    if isinstance(value, float) and not isfinite(value):
-        return False
+    match value:
+        case bool():
+            return False
+        case float() if not isfinite(value):
+            return False
+        case _ if reading.kind == "counter" and value < 0:
+            return False
+        case _:
+            pass
     values = reading.attributes.values()
     return _fits_int64(value) and all(map(_fits_int64, values))
 

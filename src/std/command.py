@@ -258,13 +258,12 @@ async def _executed(
     stderr: _Errors = CAPTURE,
     stops: Stops = Stops.COMMAND,
 ) -> Exited:
-    if (
-        isinstance(stdout, ToFile)
-        and isinstance(stderr, ToFile)
-        and _same_file(stdout.path, stderr.path)
-    ):
-        message = "Use stderr=MERGED for a single output file"
-        raise ValueError(message)
+    match stdout, stderr:
+        case ToFile(), ToFile() if _same_file(stdout.path, stderr.path):
+            message = "Use stderr=MERGED for a single output file"
+            raise ValueError(message)
+        case _:
+            pass
     source, given = _input(stdin)
     with ExitStack() as files:
         output = 2 if stdout is PARENT_STDERR else _destination(stdout, files)
@@ -393,11 +392,13 @@ async def _lines(
         async for line in framed(
             _child_process.chunks(output), _line_limit, overlong=overlong
         ):
-            if isinstance(line, Err):
-                await resources.aclose()
-                yield line
-                return
-            yield line
+            match line:
+                case Ok():
+                    yield line
+                case _:
+                    await resources.aclose()
+                    yield line
+                    return
         status = await _child_process.waited(child)
     finally:
         await resources.aclose()

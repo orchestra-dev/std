@@ -36,7 +36,10 @@ async def framed[E](
             chunk, pending, limit=limit, overlong=overlong
         ):
             yield line
-            if isinstance(line, Err):
-                return
+            match line:
+                case Err():
+                    return
+                case _:
+                    pass
     if pending.tell() != 0:
         yield Ok(pending.getvalue().decode(errors="replace"))

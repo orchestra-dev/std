@@ -169,11 +169,6 @@ reason = "shell-effect: These modules implement the file and command steps that 
 
 [[exception]]
 path = "src/std/**/*.py"
-rule = "isinstance-branch"
-reason = "interpreter-only: std tells apart a value, a Result, an effect and a stream so that its callers don't have to, and its loops ask of every item whether it is an Err before passing it on."
-
-[[exception]]
-path = "src/std/**/*.py"
 rule = "bool-parameter"
 reason = "interpreter-only: The wait setting of shared, exclusive and reserved_cores is public API, and a lock waiting policy is to replace it. The others are private keywords that carry wait, flock's and dataclass's own flags, or a loop's mode."
 

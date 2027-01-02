@@ -5,6 +5,8 @@ from sys import maxsize
 from typing import final
 lazy from collections.abc import Awaitable, Iterable, Iterator
 
+lazy from anyio.abc import TaskGroup
+
 import std.result
 from std._scope import StartGate, check_cancellation, passed, task_group
 from std.collections import FrozenList
@@ -28,6 +30,22 @@ class _Done[T, E]:
     result: Result[T, E]
 
 
+async def _ran[T, E](
+    item: _Work[T, E],
+    *,
+    gate: StartGate,
+    group: TaskGroup,
+) -> Result[T, E]:
+    try:
+        await passed(gate)
+        result = await item
+        await check_cancellation()
+    except CancelledError:
+        group.cancel()
+        raise
+    return result
+
+
 async def _finished[T, E](
     found: Iterable[_Work[T, E]],
     *,
@@ -42,17 +60,14 @@ async def _finished[T, E](
 
         async def work(first: _Indexed[T, E]) -> None:
             for index, item in chain((first,), queued):
-                try:
-                    await passed(gate)
-                    result = await item
-                    await check_cancellation()
-                except CancelledError:
-                    group.cancel()
-                    raise
+                result = await _ran(item, gate=gate, group=group)
                 completed.append(_Done(index=index, result=result))
-                if stop_on_failure and isinstance(result, Err):
-                    group.cancel()
-                    return
+                match result:
+                    case Err() if stop_on_failure:
+                        group.cancel()
+                        return
+                    case _:
+                        pass
 
         for first in islice(queued, at_once):
             _ = group.start_soon(work, first)

@@ -25,8 +25,11 @@ def _combined[R](
     *,
     choose: Callable[[float, float], float],
 ) -> _Delay[R]:
-    if isinstance(left, Ok) and isinstance(right, Ok):
-        return Ok(choose(left.value, right.value))
+    match left, right:
+        case Ok(one), Ok(other):
+            return Ok(choose(one, other))
+        case _:
+            pass
 
     async def selected() -> Ok[float]:
         first = value(await left)
@@ -218,8 +221,11 @@ class _ScheduleOperandError(TypeError):
 
 
 def _require_transform(operand: object, /) -> None:
-    if not isinstance(operand, _Transform):
-        raise _ScheduleOperandError
+    match operand:
+        case _Transform():
+            return
+        case _:
+            raise _ScheduleOperandError
 
 
 class _Change[S](Protocol):

@@ -28,9 +28,11 @@ def _machine_cores() -> int:
 
 
 def _available_count(error: Held | OSError) -> int:
-    if isinstance(error, Held):
-        return 0
-    raise error
+    match error:
+        case Held():
+            return 0
+        case _:
+            raise error
 
 
 @do

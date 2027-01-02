@@ -72,11 +72,11 @@ class _Raised:
 
     def restored(self) -> Exception:
         if self.serialized is not None:
-            restored = catching(Exception)(_deserialized)(self.serialized)
-            if isinstance(restored, Ok) and isinstance(
-                restored.value, Exception
-            ):
-                return restored.value
+            match catching(Exception)(_deserialized)(self.serialized):
+                case Ok(Exception() as restored):
+                    return restored
+                case _:
+                    pass
         return self.diagnostic
 
 
@@ -180,14 +180,16 @@ def _wrapped(call: Callable[[], object]) -> Ok[object]:
 
 def _performed(encoded: bytes) -> Ok[object] | _Raised | _UnreadableCall:
     with in_worker.set(True):
-        decoded = catching(Exception)(_deserialized)(encoded)
-        if isinstance(decoded, Err):
-            return _UnreadableCall(raised=_raised(decoded.error))
-        call = cast("Callable[[], object]", decoded.value)
-        attempted = catching(Exception)(_wrapped)(call)
-        if isinstance(attempted, Err):
-            return _raised(attempted.error)
-        return Ok(attempted.value)
+        match catching(Exception)(_deserialized)(encoded):
+            case Err(error):
+                return _UnreadableCall(raised=_raised(error))
+            case decoded:
+                call = cast("Callable[[], object]", decoded.value)
+        match catching(Exception)(_wrapped)(call):
+            case Err(error):
+                return _raised(error)
+            case attempted:
+                return Ok(attempted.value)
 
 
 def _named(step: object) -> str:
@@ -275,13 +277,13 @@ class Workers:
         key: object,
     ) -> T:
         call = partial(step, given)
-        encoded = catching(Exception)(_serialized)(call)
-        if isinstance(encoded, Ok):
-            limiter = await self._granted()
-            if limiter.total_tokens:
-                return await _moved(
-                    call, encoded=encoded.value, limiter=limiter
-                )
+        match catching(Exception)(_serialized)(call):
+            case Ok(encoded):
+                limiter = await self._granted()
+                if limiter.total_tokens:
+                    return await _moved(call, encoded=encoded, limiter=limiter)
+            case _:
+                pass
         return self._placement.measured(given, step=step, key=key)
 
 
