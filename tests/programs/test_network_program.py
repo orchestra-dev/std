@@ -5,7 +5,7 @@ from std.codec import Json, decode, encode
 from std.collections import FrozenList, OrderedSequence
 from std.consumers import taken
 from std.effect import Scope, Steps, do
-from std.files import text
+from std.files import Held, text
 from std.network import (
     Connection,
     Tcp,
@@ -44,7 +44,8 @@ answer: Final = (decode(Json(Job)) >> doubled >> encode(Json(Job))).on(
     Malformed
 ) | refusal
 
-type Failure = OSError | Malformed
+type Lost = OSError | Malformed
+type Failure = Lost | Held
 
 
 @do
@@ -86,7 +87,7 @@ def shouted(row: str) -> str:
 
 
 @do
-def greeted(there: Connection) -> Steps[None, Failure]:
+def greeted(there: Connection) -> Steps[None, Lost]:
     _ = yield from "ready\n" >> there.wire
     _ = yield from there.lines >> shouted >> there.wire ^ FrozenList
 
