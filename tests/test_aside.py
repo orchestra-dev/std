@@ -57,9 +57,8 @@ def test_a_side_pipe_runs_once_for_each_stream_item(tmp_path: Path) -> None:
 
 def test_published_reads_back_through_an_effect(tmp_path: Path) -> None:
     out = tmp_path / "config.json"
-    checked = published[encode(Json(Config)) >> File(out)](
-        File(out) >> decode(Json(Config))
-    )
+    written = encode(Json(Config)) >> File(out)
+    checked = published[written](File(out) >> decode(Json(Config)))
     _ = assert_type(checked, Pipeline[Config, Config, OSError | Malformed])
     config = Config(name="lane", jobs=9)
     assert (config >> checked > run) == Ok(config)

@@ -580,12 +580,6 @@ def optional[A, B, E, R](
     return step.on(FileNotFoundError) | Ok(None)
 
 
-def _afterwards[B, F, S](
-    _written: object, /, *, body: Effect[B, F, S]
-) -> Effect[B, F, S]:
-    return body
-
-
 def _body[T, B, F, S](
     body: Callable[[T], Effect[B, F, S] | Result[B, F] | B]
     | Pipeline[T, B, F, S]
@@ -594,7 +588,11 @@ def _body[T, B, F, S](
 ) -> Callable[[T], Effect[B, F, S] | Result[B, F] | B] | Pipeline[T, B, F, S]:
     match body:
         case Effect():
-            return partial(_afterwards, body=body)
+
+            def afterwards(_: T) -> Effect[B, F, S]:
+                return body
+
+            return afterwards
         case _:
             require_step(body, Pipeline)
             return body
