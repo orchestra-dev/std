@@ -66,7 +66,7 @@ def test_a_refusal_says_what_to_write_instead() -> None:
     refused = Argv("check", "src", "--jobs", "0") >> parsed(Run)
     assert isinstance(refused, Err)
     first, _, usage = refused.error.message.partition("\n")
-    assert first == "check: --jobs: 0 is not at least 1, got '0'"
+    assert first == "check: --jobs: must be at least 1, got '0'"
     assert usage == HELP
 
 

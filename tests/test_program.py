@@ -171,9 +171,7 @@ def test_a_field_without_a_kind_cannot_be_an_argument() -> None:
         ),
         (
             FrozenOrderedDict(("HOME", "/a"), ("LIBRARY_PORT", "0")),
-            Err(
-                Malformed(message="LIBRARY_PORT: 0 is not between 1 and 65535")
-            ),
+            Err(Malformed(message="LIBRARY_PORT: must be between 1 and 65535")),
         ),
     ],
 )

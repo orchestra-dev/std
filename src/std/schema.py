@@ -76,10 +76,10 @@ class Text(str):
 
     def __init__(self, raw: str, /) -> None:
         if _outside(len(raw), least=self.least, most=self.most):
-            message = f"{raw!r} has {len(raw)} characters"
+            message = f"must have {_bounds(self.least, self.most)} characters"
             raise ValueError(message)
         if self.pattern is not None and not fullmatch(self.pattern, raw):
-            message = f"{raw!r} does not match {self.pattern}"
+            message = f"must match {self.pattern}"
             raise ValueError(message)
 
     @classmethod
@@ -109,7 +109,7 @@ class Whole(int):
 
     def __init__(self, raw: int, /) -> None:
         if _outside(raw, least=self.least, most=self.most):
-            message = f"{raw} is not {_bounds(self.least, self.most)}"
+            message = f"must be {_bounds(self.least, self.most)}"
             raise ValueError(message)
 
     @classmethod
