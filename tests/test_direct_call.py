@@ -1,8 +1,8 @@
-from typing import assert_type
+from typing import Final, assert_type, final
 
 from std.codec import Json, decode
 from std.collections import FrozenList
-from std.effect import Effect, effect
+from std.effect import Effect, settled
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import run
@@ -10,18 +10,21 @@ from std.schema import Malformed
 from std.stream import Stream, step, streamed
 
 
+@final
 @record
 class Assignment:
     project: str
     issue: str
 
 
+@final
 @record(unknown="ignore")
 class Response:
     revision: str
     title: str
 
 
+@final
 @record
 class Brief:
     name: str
@@ -43,14 +46,11 @@ def shouted(brief: Brief) -> str:
     return brief.text.upper()
 
 
-@effect
-async def home_output(assignment: Assignment) -> Result[str, Malformed]:
-    return Ok(f'{{"revision": "r7", "title": "Fix {assignment.issue}"}}')
-
-
 @step
 def shown(assignment: Assignment) -> Effect[str, Malformed]:
-    return home_output(assignment)
+    return settled(
+        Ok(f'{{"revision": "r7", "title": "Fix {assignment.issue}"}}')
+    )
 
 
 @step
@@ -67,8 +67,8 @@ def prepare(assignment: Assignment) -> Effect[Brief, Malformed]:
     )
 
 
-TICKET = Assignment(project="std", issue="42")
-BRIEF = Brief(name="std-42@r7", text="Fix 42")
+TICKET: Final = Assignment(project="std", issue="42")
+BRIEF: Final = Brief(name="std-42@r7", text="Fix 42")
 
 
 def test_a_step_runs_in_a_pipe_and_when_called() -> None:

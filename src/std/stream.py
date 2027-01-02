@@ -1252,6 +1252,10 @@ def otherwise[T](default: T, /) -> Pipeline[T | None, T]:
     return Pipeline(partial(_or_default, default=default))
 
 
+class _Direct(Protocol):
+    def __call__(self, *args: object, **kwargs: object) -> object: ...
+
+
 class _Configuring[A, **P, T](Protocol):
     def bound(self, *args: P.args, **kwargs: P.kwargs) -> Callable[[A], T]: ...
 
@@ -1271,14 +1275,6 @@ def _configured[A, **P, T](
     if _configures(work):
         return work.bound(*args, **kwargs)
     return partial(work, **kwargs)
-
-
-def _called_lazy(
-    work: Callable[..., object], /, *args: object, **kwargs: object
-) -> object:
-    if args:
-        return work(*args, **kwargs)
-    return Pipeline(_configured(work, **kwargs))
 
 
 @TakesSettings.register
@@ -1308,7 +1304,9 @@ class Settings[A, **P, B, E = Never, R = Never]:
     ) -> Pipeline[A, B, E, R]: ...
 
     def __call__(self, *args: object, **kwargs: object) -> object:
-        return _called_lazy(self.work, *args, **kwargs)
+        if args:
+            return cast("_Direct", self.work)(*args, **kwargs)
+        return Pipeline(_configured(cast("_Direct", self.work), **kwargs))
 
 
 @TakesSettings.register
@@ -1336,7 +1334,9 @@ class Step[A, **P, B, E = Never, R = Never](Pipeline[A, B, E, R]):
     ) -> Pipeline[A, B, E, R]: ...
 
     def __call__(self, *args: object, **kwargs: object) -> object:
-        return _called_lazy(self._apply, *args, **kwargs)
+        if args:
+            return cast("_Direct", self._apply)(*args, **kwargs)
+        return Pipeline(_configured(self._apply, **kwargs))
 
 
 _PURE_ONLY: Final = "This @step function returned an effect or a stream. Declare that as its return type."
@@ -1650,14 +1650,6 @@ class Pure[A, B, E = Never]:
         return _entry(type(source))(self._work, source)
 
 
-def _called(
-    work: Callable[..., object], /, *args: object, **kwargs: object
-) -> object:
-    if args:
-        return work(*args, **kwargs)
-    return Pure(partial(work, **kwargs))
-
-
 @TakesSettings.register
 @final
 class PureStep[A, **P, B, E = Never, W = Result[B, E] | B]:
@@ -1673,7 +1665,9 @@ class PureStep[A, **P, B, E = Never, W = Result[B, E] | B]:
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Pure[A, B, E]: ...
 
     def __call__(self, *args: object, **kwargs: object) -> object:
-        return _called(self._work, *args, **kwargs)
+        if args:
+            return cast("_Direct", self._work)(*args, **kwargs)
+        return Pure(partial(self._work, **kwargs))
 
     @property
     def work(self) -> Callable[[A], Result[B, E] | B]:
@@ -1785,7 +1779,9 @@ class PureSettings[A, **P, B, E = Never, W = Result[B, E] | B]:
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Pure[A, B, E]: ...
 
     def __call__(self, *args: object, **kwargs: object) -> object:
-        return _called(self.work, *args, **kwargs)
+        if args:
+            return cast("_Direct", self.work)(*args, **kwargs)
+        return Pure(partial(self.work, **kwargs))
 
 
 _ONE_KIND: Final = (
