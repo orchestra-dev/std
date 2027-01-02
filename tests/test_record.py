@@ -8,7 +8,6 @@ from inspect import Parameter, signature
 from itertools import count
 from pathlib import Path
 from sys import executable
-from types import new_class
 from typing import ClassVar, Final, Protocol, final, override
 
 import pytest
@@ -16,6 +15,7 @@ from nodejs_wheel.executable import call_node
 
 from std.codec import validated
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.command import Argv, executed
 from std.record import (
     amend,
     amended,
@@ -28,7 +28,7 @@ from std.record import (
     stateful,
     to,
 )
-from std.result import Err, Ok
+from std.result import Err, Ok, raised
 from std.runtime import run
 
 TESTS: Final = Path(__file__).parent
@@ -283,19 +283,18 @@ def test_a_copied_record_equals_the_original() -> None:
     assert (copy(point), deepcopy(point)) == (point, point)
 
 
-def test_a_record_refuses_a_subclass() -> None:
-    with pytest.raises(TypeError, match="Landmark extends a record"):
-        _ = new_class("Landmark", (Point,))
-
-
-def test_a_generic_record_refuses_a_subclass_of_one_form() -> None:
-    with pytest.raises(TypeError, match="Crate extends a record"):
-        _ = new_class("Crate", (Boxed[int],))
-
-
-def test_a_stateful_class_refuses_a_subclass() -> None:
-    with pytest.raises(TypeError, match="Outbox extends a record"):
-        _ = new_class("Outbox", (Inbox,))
+@pytest.mark.parametrize(
+    ("declared", "extended"),
+    FrozenList(
+        ("@record\nclass Point:\n    across: int", "Point"),
+        ("@record\nclass Point[T]:\n    across: T", "Point[int]"),
+        ("@stateful\nclass Point:\n    across: int", "Point"),
+    ),
+)
+def test_a_record_refuses_a_subclass(declared: str, extended: str) -> None:
+    program = f"from std.record import record, stateful\n\n{declared}\n\nclass Landmark({extended}): ...\n"
+    exited = raised(Argv(executable, "-c", program) >> executed > run)
+    assert b"TypeError: Landmark extends a record" in exited.stderr
 
 
 def test_a_class_variable_is_not_a_field() -> None:
