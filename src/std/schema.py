@@ -1,6 +1,7 @@
 from collections.abc import Mapping
 from functools import partial
-from typing import Annotated, Protocol, Self, final
+from re import fullmatch
+from typing import Annotated, ClassVar, Final, Protocol, Self, final
 lazy from collections.abc import Callable
 
 from std._fields import Length as Length
@@ -9,6 +10,7 @@ from std._fields import Range as Range
 from std._fields import kinds as kinds
 from std._pydantic import configured
 from std._representations import Representation
+from std.collections import CoreSchema
 from std.record import record
 from std.result import Err, Ok, Result
 
@@ -29,6 +31,85 @@ class Malformed:
 
     def at(self, origin: str) -> Malformed:
         return Malformed(message=f"{origin}: {self.message}")
+
+
+def _outside(size: int, /, *, least: int | None, most: int | None) -> bool:
+    below = least is not None and size < least
+    return below or (most is not None and size > most)
+
+
+def _value_schema(kind: type[Text | Whole], _handler: object, /) -> CoreSchema:
+    return {
+        "type": "function-after",
+        "function": {"type": "no-info", "function": kind},
+        "schema": {"type": kind.plain, "strict": True},
+    }
+
+
+class Text(str):
+    __slots__: tuple[()] = ()
+    plain: ClassVar[str] = "str"
+    pattern: ClassVar[str | None] = None
+    least: ClassVar[int | None] = None
+    most: ClassVar[int | None] = None
+
+    def __init_subclass__(
+        cls,
+        *,
+        pattern: str | None = None,
+        least: int | None = None,
+        most: int | None = None,
+    ) -> None:
+        cls.pattern = pattern
+        cls.least = least
+        cls.most = most
+
+    def __init__(self, raw: str, /) -> None:
+        if _outside(len(raw), least=self.least, most=self.most):
+            message = f"{raw!r} has {len(raw)} characters"
+            raise ValueError(message)
+        if self.pattern is not None and not fullmatch(self.pattern, raw):
+            message = f"{raw!r} does not match {self.pattern}"
+            raise ValueError(message)
+
+    @classmethod
+    def of(cls, raw: str, /) -> Result[Self, Malformed]:
+        try:
+            return Ok(cls(raw))
+        except ValueError as error:
+            return Err(Malformed(message=str(error)))
+
+    __get_pydantic_core_schema__: Final = staticmethod(_value_schema)
+
+
+class Whole(int):
+    __slots__: tuple[()] = ()
+    plain: ClassVar[str] = "int"
+    least: ClassVar[int | None] = None
+    most: ClassVar[int | None] = None
+
+    def __init_subclass__(
+        cls,
+        *,
+        least: int | None = None,
+        most: int | None = None,
+    ) -> None:
+        cls.least = least
+        cls.most = most
+
+    def __init__(self, raw: int, /) -> None:
+        if _outside(raw, least=self.least, most=self.most):
+            message = f"{raw} is outside {self.least} to {self.most}"
+            raise ValueError(message)
+
+    @classmethod
+    def of(cls, raw: int, /) -> Result[Self, Malformed]:
+        try:
+            return Ok(cls(raw))
+        except ValueError as error:
+            return Err(Malformed(message=str(error)))
+
+    __get_pydantic_core_schema__: Final = staticmethod(_value_schema)
 
 
 def to_bytes(value: bytes | str, /) -> Result[bytes, Malformed]:
