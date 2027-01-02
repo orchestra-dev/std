@@ -105,6 +105,21 @@ class Whole(int):
     __get_pydantic_core_schema__: Final = staticmethod(_value_schema)
 
 
+def to_bytes(value: bytes | str, /) -> Result[bytes, Malformed]:
+    match value:
+        case bytes():
+            return Ok(value)
+        case _:
+            try:
+                return Ok(value.encode("utf-8"))
+            except UnicodeEncodeError as error:
+                return Err(
+                    Malformed(
+                        message=f"Invalid UTF-8 at character {error.start}"
+                    )
+                )
+
+
 _LENGTHED: Final = FrozenOrderedSet(
     "str", "bytes", "list", "tuple", "set", "frozenset", "dict"
 )

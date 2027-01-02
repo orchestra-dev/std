@@ -21,11 +21,11 @@ def test_digest_of_is_the_sha256_of_the_bytes() -> None:
 def test_a_file_pipes_into_its_digest(tmp_path: Path) -> None:
     source = tmp_path / "source"
     _ = source.write_bytes(b"text")
-    assert (source >> read(bytes) >> digest_of > run) == (b"text" >> digest_of)
+    assert (source >> read >> digest_of > run) == (b"text" >> digest_of)
 
 
 def tree(paths: Sequence[Path]) -> Effect[Digest, OSError]:
-    return streamed(paths) >> keyed(read(bytes) >> digest_of) ^ digested()
+    return streamed(paths) >> keyed(read >> digest_of) ^ digested()
 
 
 def test_digested_closes_a_stream_with_one_digest(tmp_path: Path) -> None:

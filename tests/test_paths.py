@@ -13,6 +13,7 @@ from std.collections import FrozenList
 from std.command import Argv, Exited, executed
 from std.effect import Effect, Environment, Scope, Steps, do
 from std.files import (
+    File,
     FileKind,
     Held,
     ensured_directory,
@@ -24,7 +25,6 @@ from std.files import (
     read,
     resolved_path,
     unlinked,
-    write,
 )
 from std.result import Err, Ok
 from std.runtime import run
@@ -163,8 +163,8 @@ def test_resolving_dependencies_preserves_input_order(tmp_path: Path) -> None:
     places = dependencies >> resolved_path ^ FrozenList
     _ = assert_type(places, Effect[FrozenList[Path], OSError])
     assert (places > run) == Ok(FrozenList(pending, file))
-    contents = alias >> resolved_path >> read(bytes)
-    assert (b"ready" >> write(bytes) >> file > run) == Ok(None)
+    contents = alias >> resolved_path >> read
+    assert (b"ready" >> File(file) > run) == Ok(b"ready")
     assert (contents > run) == Ok(b"ready")
 
 
@@ -248,7 +248,7 @@ def saved_after(
     target: Path,
 ) -> Steps[None, OSError]:
     yield from prepare
-    yield from (data >> write(bytes, mode="replace") >> target)
+    yield from (data >> File(target))
 
 
 def test_directory_preparation_is_lazy_and_reusable(tmp_path: Path) -> None:
