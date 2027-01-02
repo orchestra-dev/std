@@ -1219,7 +1219,8 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
         started = _started(source)
         if _is_operand(source) or not _gives_stream(self._apply):
             return self._applied(started)
-        return self._applied(streamed(cast("Effect[X]", started)))
+        given = cast("Effect[X]", started)
+        return self._applied(streamed(given))
 
     def _beside[K, V, F, S, M: _RequiresRows](
         self: Pipeline[K, V, F, S, M],

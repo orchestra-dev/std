@@ -9,8 +9,8 @@ from std.stream import Stream, step, streamed
 
 
 @step
-def letters(word: str, /, *, upper: bool = False) -> Stream[str]:
-    return streamed(FrozenList.of(word.upper() if upper else word))
+def letters(word: str, /, *, ending: str = "") -> Stream[str]:
+    return streamed(FrozenList.of(word + ending))
 
 
 @step
@@ -25,9 +25,9 @@ def test_a_value_piped_into_a_stream_step_gives_the_stream() -> None:
 
 
 def test_settings_keep_the_stream() -> None:
-    found = "abc" >> letters(upper=True)
+    found = "abc" >> letters(ending="d")
     _ = assert_type(found, Stream[str])
-    assert (found ^ FrozenList > run) == Ok(FrozenList("A", "B", "C"))
+    assert (found ^ FrozenList > run) == Ok(FrozenList("a", "b", "c", "d"))
 
 
 def test_a_pipeline_that_ends_in_a_stream_step_gives_the_stream() -> None:

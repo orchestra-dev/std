@@ -1289,7 +1289,7 @@ DECODING: Final = (
 
 
 def exit_code(script: str) -> Effect[int, OSError, Environment]:
-    launched = Argv.of(executable, "-c", script) >> shown(env_add=HELPERS)
+    launched = Argv(executable, "-c", script) >> shown(env_add=HELPERS)
     return launched >> status_of
 
 
