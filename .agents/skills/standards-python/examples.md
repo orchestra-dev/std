@@ -300,6 +300,40 @@ def with_tag(tags: OrderedSequence[str]) -> OrderedSequence[str]:
     return FrozenList(*tags, "reviewed")
 ```
 
+## `records-are-already-final`
+
+Fails:
+
+```python
+from typing import final
+from std.record import record
+
+
+@final
+@record
+class Order:
+    amount: int
+```
+
+Passes:
+
+```python
+from typing import final
+
+from std.record import error, record
+
+
+@record
+class Order:
+    amount: int
+
+
+@final
+@error
+class MissingOrderError(Exception):
+    order: int
+```
+
 ## `repeated-dict-key-assignment`
 
 Fails:
@@ -342,12 +376,9 @@ def applied(order: Order, rate: int) -> None:
 Passes:
 
 ```python
-from typing import final
-
 from std.record import amend, record, to
 
 
-@final
 @record
 class Order:
     total: int
@@ -1087,12 +1118,9 @@ class Reader:
 Passes:
 
 ```python
-from typing import final
-
 from std.record import record
 
 
-@final
 @record
 class Header:
     title: str
@@ -1150,12 +1178,9 @@ class Box:
 Passes:
 
 ```python
-from typing import final
-
 from std.record import record
 
 
-@final
 @record
 class Box:
     width: int
@@ -1310,12 +1335,9 @@ class A:
 Passes:
 
 ```python
-from typing import final
-
 from std.record import record
 
 
-@final
 @record
 class Page:
     size: int
@@ -1486,12 +1508,9 @@ class Marked:
 Passes:
 
 ```python
-from typing import final
-
 from std.record import amend, record, to
 
 
-@final
 @record
 class Ticket:
     label: str
@@ -1533,12 +1552,9 @@ class Held:
 Passes:
 
 ```python
-from typing import final
-
 from std.record import record
 
 
-@final
 @record
 class Held:
     total: int
@@ -1604,12 +1620,9 @@ class Value:
 Passes:
 
 ```python
-from typing import final
-
 from std.record import record
 
 
-@final
 @record
 class Token:
     text: str
@@ -1632,18 +1645,15 @@ Passes:
 
 ```python
 from pathlib import Path
-from typing import final
 
 from std.record import record
 
 
-@final
 @record
 class Build:
     cache: Path
 
 
-@final
 @record
 class Config:
     build: Build
@@ -1794,12 +1804,9 @@ class Basket:
 Passes:
 
 ```python
-from typing import final
-
 from std.record import record
 
 
-@final
 @record
 class Basket:
     owner: str
@@ -1824,7 +1831,7 @@ from std.files import read
 
 
 def contents(path: Path) -> Effect[bytes, OSError]:
-    return path >> read(bytes)
+    return path >> read
 ```
 
 ## `function-with-many-type-guards`
@@ -2012,12 +2019,9 @@ def f(row):
 Passes:
 
 ```python
-from typing import final
-
 from std.record import record
 
 
-@final
 @record
 class Box:
     width: int
@@ -2083,12 +2087,9 @@ def field_of(raw: str) -> tuple[str, str, str]:
 Passes:
 
 ```python
-from typing import final
-
 from std.record import record
 
 
-@final
 @record
 class Field:
     key: str
@@ -2113,12 +2114,9 @@ def listed(target):
 Passes:
 
 ```python
-from typing import final
-
 from std.record import record
 
 
-@final
 @record
 class Item:
     title: str
@@ -2142,12 +2140,9 @@ class Point:
 Passes:
 
 ```python
-from typing import final
-
 from std.record import record
 
 
-@final
 @record
 class Point:
     across: int
@@ -2166,12 +2161,9 @@ def read(value):
 Passes:
 
 ```python
-from typing import final
-
 from std.record import record
 
 
-@final
 @record
 class Event:
     name: str
@@ -2243,12 +2235,9 @@ class A:
 Passes:
 
 ```python
-from typing import final
-
 from std.record import record
 
 
-@final
 @record
 class Account:
     owner: str
@@ -2268,12 +2257,9 @@ from dataclasses import field, replace
 Passes:
 
 ```python
-from typing import final
-
 from std.record import amend, record, to
 
 
-@final
 @record
 class Order:
     total: int
@@ -2425,13 +2411,11 @@ Passes:
 
 ```python
 from pathlib import Path
-from typing import final
 
 from std.collections import FrozenList
 from std.record import record
 
 
-@final
 @record
 class Reads:
     files: FrozenList[Path]
@@ -2506,18 +2490,16 @@ def named(node):
 Passes:
 
 ```python
-from typing import assert_never, final
+from typing import assert_never
 
 from std.record import record
 
 
-@final
 @record
 class Name:
     value: str
 
 
-@final
 @record
 class Index:
     number: int
@@ -2531,6 +2513,26 @@ def label(node: Name | Index) -> str:
             return f"#{number}"
         case _:
             assert_never(node)
+```
+
+## `type-the-reader-by-its-target`
+
+Fails:
+
+```python
+names = FrozenList[str].of(found)
+```
+
+Passes:
+
+```python
+from collections.abc import Iterable
+
+from std.collections import FrozenList, OrderedSequence
+
+
+def names(found: Iterable[str]) -> OrderedSequence[str]:
+    return FrozenList.of(found)
 ```
 
 ## `typeis-predicate`
@@ -2575,12 +2577,9 @@ def f(a, b, c):
 Passes:
 
 ```python
-from typing import final
-
 from std.record import record
 
 
-@final
 @record
 class Interval:
     start: int
@@ -2700,7 +2699,7 @@ from std.files import read
 
 
 def contents(path: Path) -> Effect[bytes, OSError]:
-    return path >> read(bytes)
+    return path >> read
 ```
 
 ## `no-try-except`
@@ -2742,12 +2741,9 @@ def f(a, b):
 Passes:
 
 ```python
-from typing import final
-
 from std.record import record
 
 
-@final
 @record
 class Rectangle:
     width: int
@@ -2898,7 +2894,7 @@ parser.add_argument("--depth", type=int)
 Passes:
 
 ```python
-from typing import Annotated, Literal, final
+from typing import Annotated, Literal
 lazy from collections.abc import Iterable
 
 from standards_cli.arguments import build
@@ -2907,7 +2903,6 @@ from std.record import record
 from std.result import catching
 
 
-@final
 @record
 class Show:
     command: Literal["show"]
@@ -3058,6 +3053,31 @@ def amount(rows: OrderedMapping[str, int]) -> int:
             return 0
         case found:
             return found
+```
+
+## `hand-built-relation`
+
+Fails:
+
+```python
+def f(pairs):
+    found = {}
+    for key, value in pairs:
+        found.setdefault(key, set()).add(value)
+    return found
+```
+
+Passes:
+
+```python
+from collections.abc import Iterable
+
+from std.collections import Relation
+from std.consumers import related
+
+
+def owners(pairs: Iterable[tuple[str, str]]) -> Relation[str, str]:
+    return pairs ^ related()
 ```
 
 ## `len-as-condition`
@@ -3270,12 +3290,10 @@ Passes:
 
 ```python
 from collections.abc import Iterable, Iterator
-from typing import final
 
 from std.record import record
 
 
-@final
 @record
 class Cell:
     owner: str
@@ -3395,13 +3413,11 @@ Passes:
 
 ```python
 from collections.abc import Iterator
-from typing import final
 
 from std.collections import FrozenList
 from std.record import record
 
 
-@final
 @record
 class Rows:
     values: FrozenList[int]
@@ -3886,12 +3902,9 @@ def reset():
 Passes:
 
 ```python
-from typing import final
-
 from std.record import record
 
 
-@final
 @record
 class Cart:
     items: int
@@ -4088,12 +4101,9 @@ class Payload(TypedDict):
 Passes:
 
 ```python
-from typing import final
-
 from std.record import record
 
 
-@final
 @record
 class Tally:
     word: str
