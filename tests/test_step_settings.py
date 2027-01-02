@@ -3,7 +3,6 @@ from typing import Never, assert_type
 
 from std import blocking
 from std.collections import FrozenList
-from std.consumers import collect
 from std.effect import Effect, settled
 from std.result import Err, Ok, Result
 from std.runtime import run
@@ -41,12 +40,12 @@ def shorter_than(text: str, *, limit: int) -> Result[str, ValueError]:
 
 @blocking.step(catching=OSError)
 def names_in(folder: Path) -> FrozenList[str]:
-    return FrozenList(sorted(entry.name for entry in folder.iterdir()))
+    return FrozenList.of(sorted(entry.name for entry in folder.iterdir()))
 
 
 @blocking.step(catching=OSError)
 def names_ending(folder: Path, *, suffix: str) -> FrozenList[str]:
-    return FrozenList(
+    return FrozenList.of(
         name
         for name in sorted(entry.name for entry in folder.iterdir())
         if name.endswith(suffix)
@@ -102,11 +101,11 @@ def test_every_kind_of_source_reaches_a_configurable_step() -> None:
     assert (settled(Ok("ab")) >> padded > run) == Ok("ab.")
     rows = ("a", "ab") >> padded
     _ = assert_type(rows, Stream[str])
-    assert (rows ^ collect() > run) == Ok(FrozenList(("a..", "ab.")))
+    assert (rows ^ FrozenList > run) == Ok(FrozenList("a..", "ab."))
     after = settled(Ok("abcd")) >> (length >> str) >> padded
     assert (after > run) == Ok("4..")
     streamed_after = (("a", "ab") >> length >> str) >> padded(width=2)
-    assert (streamed_after ^ collect() > run) == Ok(FrozenList(("1.", "2.")))
+    assert (streamed_after ^ FrozenList > run) == Ok(FrozenList("1.", "2."))
 
 
 def test_a_callable_without_a_signature_is_a_step() -> None:
@@ -120,7 +119,7 @@ def test_a_blocking_step_runs_on_a_worker_and_keeps_its_failure(
     _ = (tmp_path / "b.toml").write_text("")
     _ = (tmp_path / "a.txt").write_text("")
     _ = assert_type(names_in, Step[Path, [], FrozenList[str], OSError])
-    assert (tmp_path >> names_in > run) == Ok(FrozenList(("a.txt", "b.toml")))
+    assert (tmp_path >> names_in > run) == Ok(FrozenList("a.txt", "b.toml"))
     missing = tmp_path / "missing" >> names_in > run
     assert isinstance(missing, Err)
     assert isinstance(missing.error, FileNotFoundError)

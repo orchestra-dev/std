@@ -56,7 +56,11 @@ class _Validator[T]:
 
 
 def _decoded[T](
-    parsed: Result[object, Malformed], schema: TypeForm[T], /, *, origin: str
+    parsed: Result[object, Malformed],
+    schema: TypeForm[T],
+    /,
+    *,
+    origin: str,
 ) -> Result[T, Malformed]:
     match parsed:
         case Ok(value):
@@ -110,7 +114,11 @@ class _Format[V]:
         return self.syntax.render(value)
 
     def __call__[T](
-        self, schema: TypeForm[T], /, *, tags: Tags = Tags.WRITTEN
+        self,
+        schema: TypeForm[T],
+        /,
+        *,
+        tags: Tags = Tags.WRITTEN,
     ) -> Document[T, V]:
         return Document(syntax=self.syntax, schema=schema, tags=tags)
 
@@ -146,7 +154,8 @@ Utf8: Final = _Utf8()
 
 
 def _is_decoder[Wire, T](
-    source: TypeForm[T] | Decoder[Wire, T], /
+    source: TypeForm[T] | Decoder[Wire, T],
+    /,
 ) -> TypeIs[Decoder[Wire, T]]:
     return not isinstance(source, type) and isinstance(source, Decoder)
 
@@ -157,12 +166,14 @@ def decode[T](source: TypeForm[T], /) -> Pipeline[object, T, Malformed]: ...
 
 @overload
 def decode[Wire, T](
-    source: Decoder[Wire, T], /
+    source: Decoder[Wire, T],
+    /,
 ) -> Pipeline[Wire, T, Malformed]: ...
 
 
 def decode[Wire, T](
-    source: TypeForm[T] | Decoder[Wire, T], /
+    source: TypeForm[T] | Decoder[Wire, T],
+    /,
 ) -> Pipeline[Wire, T, Malformed]:
     if _is_decoder(source):
         return Pipeline(source.parse)

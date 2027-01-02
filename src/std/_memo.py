@@ -129,7 +129,10 @@ def _answering[A, **P, T](
 
 
 def remembered[A, **P, T](
-    work: Callable[Concatenate[A, P], T], /, *, returns: object
+    work: Callable[Concatenate[A, P], T],
+    /,
+    *,
+    returns: object,
 ) -> Callable[Concatenate[A, P], T]:
     if any(word in str(returns) for word in ONE_SHOT):
         return work
@@ -167,7 +170,11 @@ def _remembers(work: object, /) -> bool:
 
 
 def composed[A, T](
-    joined: Callable[[A], T], /, *, previous: object, following: object
+    joined: Callable[[A], T],
+    /,
+    *,
+    previous: object,
+    following: object,
 ) -> Callable[[A], T]:
     if not _remembers(following):
         return joined

@@ -26,7 +26,11 @@ CHILD_SECONDS: Final = 120
 
 
 def reported(
-    *, temporary: Path, cores: int, program: Sequence[str], root: Path = ROOT
+    *,
+    temporary: Path,
+    cores: int,
+    program: Sequence[str],
+    root: Path = ROOT,
 ) -> str:
     argv = [executable, "-X", f"cpu_count={cores}", *program]
     environment = {
@@ -34,17 +38,17 @@ def reported(
         "HOME": str(temporary),
         "PYTHONPATH": str(root),
     }
-    ran = run(
-        (Argv(*argv) >> executed(cwd=root, env=environment) >> checked).limited(
-            seconds=CHILD_SECONDS
-        )
-    )
+    ran = (
+        Argv(*argv) >> executed(cwd=root, env=environment) >> checked
+    ).limited(seconds=CHILD_SECONDS) > run
     assert isinstance(ran, Ok), ran
     return ran.value.stdout
 
 
 def worker_report(
-    factory: pytest.TempPathFactory, *, group: str
+    factory: pytest.TempPathFactory,
+    *,
+    group: str,
 ) -> Mapping[str, str]:
     temporary = factory.mktemp(group)
     _ = copytree(
@@ -89,8 +93,8 @@ def placed(tmp_path_factory: pytest.TempPathFactory) -> Mapping[str, str]:
 def report(where: Place) -> Report:
     return Report(
         where=where,
-        items=FrozenList((1, 2)),
-        table=FrozenOrderedDict((("b", 1), ("a", 2))),
+        items=FrozenList(1, 2),
+        table=FrozenOrderedDict(("b", 1), ("a", 2)),
     )
 
 
@@ -98,7 +102,8 @@ def report(where: Place) -> Report:
     "name", ["returns a plain value", "defined in the main module"]
 )
 def test_a_slow_step_crosses_to_a_worker(
-    name: str, placed: Mapping[str, str]
+    name: str,
+    placed: Mapping[str, str],
 ) -> None:
     assert placed.get(name) == repr(Ok(Place.MOVED))
 
@@ -119,7 +124,9 @@ def test_a_value_that_cannot_cross_stays_in_place(
     ],
 )
 def test_observation_keeps_an_eligible_step_in_the_caller(
-    mode: str, where: Place, tmp_path: Path
+    mode: str,
+    where: Place,
+    tmp_path: Path,
 ) -> None:
     found = reported(
         temporary=tmp_path, cores=4, program=("-m", "tests.placing", mode)
@@ -160,7 +167,7 @@ def test_a_step_whose_first_value_cannot_cross_moves_for_the_next_value(
 
 def test_stream_mapping_moves_a_slow_step(placed: Mapping[str, str]) -> None:
     assert placed.get("stream mapping") == repr(
-        Ok(FrozenList((Place.MOVED,) * 2))
+        Ok(FrozenList.of((Place.MOVED,) * 2))
     )
 
 
@@ -215,7 +222,7 @@ def test_a_call_waiting_long_for_a_busy_worker_moves_when_it_frees(
 ) -> None:
     queued = (Place.IN_PLACE, *(Place.MOVED,) * (QUEUED - 1))
     assert placed.get("waited for a busy worker") == repr(
-        Ok(FrozenList(queued))
+        Ok(FrozenList.of(queued))
     )
 
 
@@ -249,8 +256,8 @@ def lost_in(step: str) -> str:
     return f"Defect(exception=MovedStepError(step='tests.lost_steps.{step}'))"
 
 
-IN_PLACE_ONLY: Final = FrozenList(((0, Place.IN_PLACE),))
-RAN_IN_A_WORKER: Final = FrozenList(((0, Place.IN_PLACE), (1, Place.MOVED)))
+IN_PLACE_ONLY: Final = FrozenList((0, Place.IN_PLACE))
+RAN_IN_A_WORKER: Final = FrozenList((0, Place.IN_PLACE), (1, Place.MOVED))
 
 
 @pytest.mark.parametrize(
@@ -300,7 +307,9 @@ def test_a_worker_lost_during_each_never_replays_its_call(
     ],
 )
 def test_a_moved_step_ends_in_the_exception_it_raises_as_in_place(
-    step: str, raised: str, raised_reports: Mapping[str, str]
+    step: str,
+    raised: str,
+    raised_reports: Mapping[str, str],
 ) -> None:
     decoded = (
         raised_reports.get(f"raising {step}", "") >> decode(Json(Raising)) > run
@@ -408,12 +417,12 @@ def test_generated_declared_exception_fields_match_local_and_moved_observations(
     found = decoded.value
     assert found.local == found.expected
     assert found.moved == found.expected
-    assert found.local_journal == FrozenList(
+    assert found.local_journal == FrozenList.of(
         (number, found.main) for number in range(len(found.expected) + 1)
     )
-    (worker,) = frozenset(pid for number, pid in found.moved_journal if number)
+    [worker] = frozenset(pid for number, pid in found.moved_journal if number)
     assert worker != found.main
-    assert found.moved_journal == FrozenList((
+    assert found.moved_journal == FrozenList(
         (0, found.main),
         *((number, worker) for number in range(1, len(found.expected) + 1)),
-    ))
+    )

@@ -22,7 +22,7 @@ _UNKNOWN: Final = (
 
 
 def _paths(info: SourceCodeInfo) -> FrozenList[FrozenList[int]]:
-    return FrozenList(FrozenList(item.path) for item in info.location)
+    return FrozenList.of(FrozenList.of(item.path) for item in info.location)
 
 
 def test_generated_messages_keep_mixed_packed_and_signed_values_in_order(
@@ -48,7 +48,7 @@ def test_generated_messages_keep_mixed_packed_and_signed_values_in_order(
     assert (path >> paths > run).failing_as(type) == Err(FileNotFoundError)
     _ = path.write_bytes(data)
     assert (path >> paths > run) == Ok(
-        FrozenList((FrozenList((4, 2, -1, 9)), FrozenList[int]()))
+        FrozenList(FrozenList(4, 2, -1, 9), FrozenList[int]())
     )
 
 
@@ -92,7 +92,9 @@ def test_field_offsets_preserve_original_tags_lengths_and_unknowns() -> None:
     ],
 )
 def test_wire_failures_locate_the_first_invalid_or_missing_byte(
-    data: bytes, at: int, reason: str
+    data: bytes,
+    at: int,
+    reason: str,
 ) -> None:
     location = f"at byte {at}, {reason}"
     assert fields(data) == Err(
@@ -112,7 +114,8 @@ def test_wire_failures_locate_the_first_invalid_or_missing_byte(
     ],
 )
 def test_nested_and_packed_varints_stop_at_their_own_boundary(
-    data: bytes, at: int
+    data: bytes,
+    at: int,
 ) -> None:
     assert isinstance(fields(data), Ok)
     assert _INFO.parse(data) == Err(

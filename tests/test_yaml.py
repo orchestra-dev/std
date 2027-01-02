@@ -31,7 +31,7 @@ _WORKFLOW: Final = Yaml(Workflow)
 
 
 def _commands(workflow: Workflow) -> FrozenList[str]:
-    return FrozenList(step.run for step in workflow.steps)
+    return FrozenList.of(step.run for step in workflow.steps)
 
 
 def test_one_yaml_decoder_handles_text_and_a_lazy_file_pipeline(
@@ -41,7 +41,7 @@ def test_one_yaml_decoder_handles_text_and_a_lazy_file_pipeline(
     result = _WORKFLOW.parse(text)
     _ = assert_type(result, Result[Workflow, Malformed])
     assert result == Ok(
-        Workflow(on="push", steps=FrozenList((Step(run="first\nsecond\n"),)))
+        Workflow(on="push", steps=FrozenList(Step(run="first\nsecond\n")))
     )
     assert not isinstance(_WORKFLOW, Codec)
     commands = read(str) >> decode(_WORKFLOW) >> _commands
@@ -52,14 +52,14 @@ def test_one_yaml_decoder_handles_text_and_a_lazy_file_pipeline(
     assert (path >> commands > run).failing_as(type) == Err(FileNotFoundError)
     plan = path >> commands
     _ = path.write_text(text)
-    assert (plan > run) == Ok(FrozenList(("first\nsecond\n",)))
+    assert (plan > run) == Ok(FrozenList("first\nsecond\n"))
     assert _WORKFLOW.parse("on: off") == Ok(Workflow(on="off"))
 
 
 def test_only_plain_core_boolean_words_resolve_to_booleans() -> None:
     raw = "[on, OFF, Yes, no, true, True, TRUE, false, False, FALSE, \"true\", 'false', !!str true, tRuE]"
     assert Yaml(FrozenList[str | bool]).parse(raw) == Ok(
-        FrozenList((
+        FrozenList.of((
             "on",
             "OFF",
             "Yes",
@@ -83,14 +83,14 @@ def test_only_plain_core_boolean_words_resolve_to_booleans() -> None:
 
 def test_scalar_styles_and_explicit_core_tags_preserve_types() -> None:
     assert Yaml(FrozenList[int]).parse("[010, 0o10, 0x10, !!int '7']") == Ok(
-        FrozenList((10, 8, 16, 7))
+        FrozenList(10, 8, 16, 7)
     )
     assert Yaml(FrozenList[float]).parse("[1e2, -.5, !!float 2]") == Ok(
-        FrozenList((100.0, -0.5, 2.0))
+        FrozenList(100.0, -0.5, 2.0)
     )
     assert Yaml(FrozenList[str | None]).parse(
         '[~, null, "null", "", 2026-01-01]'
-    ) == Ok(FrozenList((None, None, "null", "", "2026-01-01")))
+    ) == Ok(FrozenList(None, None, "null", "", "2026-01-01"))
     assert Yaml(str | None).parse("") == Ok(None)
     assert Yaml(bool).parse("!!bool 'False'") == Yaml(bool).parse("false")
 
@@ -145,7 +145,8 @@ def test_invalid_yaml_reports_the_location(text: str, where: str) -> None:
     ],
 )
 def test_duplicate_keys_and_aliases_fail_at_the_offending_token(
-    text: str, reason: str
+    text: str,
+    reason: str,
 ) -> None:
     assert _WORKFLOW.parse(text) == Err(
         Malformed(message=f"Invalid YAML at {reason}")

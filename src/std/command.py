@@ -69,7 +69,7 @@ def _strings(values: Sequence[object]) -> TypeIs[Sequence[str]]:
 def _arguments(argv: Sequence[str], /) -> FrozenList[str]:
     match argv:
         case tuple() | list() | OrderedSequence() if (
-            arguments := FrozenList(argv)
+            arguments := FrozenList.of(argv)
         ) and _strings(arguments):
             return arguments
         case _:
@@ -359,7 +359,10 @@ command: Final = executed >> checked
 
 
 def _failed(
-    errors: IO[bytes], invocation: _Invocation, *, status: int
+    errors: IO[bytes],
+    invocation: _Invocation,
+    *,
+    status: int,
 ) -> Err[CommandFailed]:
     _ = errors.seek(0)
     return Err(
@@ -432,7 +435,9 @@ def command_lines(
 
 @effect(failing=CommandFailed)
 async def _logged_status(
-    child: Popen[bytes], *, requested: _Invocation
+    child: Popen[bytes],
+    *,
+    requested: _Invocation,
 ) -> CommandFailed | None:
     status = await _child_process.waited(child)
     if status != 0:
@@ -472,7 +477,9 @@ def _create_log(path: str, flags: int) -> int:
 
 @effect
 async def _spawn(
-    worker: _Invocation, *, log: Path
+    worker: _Invocation,
+    *,
+    log: Path,
 ) -> Result[None, CommandFailed | OSError]:
     env = worker.env
     match env.get("LC_ALL"):
@@ -484,10 +491,10 @@ async def _spawn(
             locale = "keep"
     args = (executable, "-I", "-S", str(_launcher), locale, *worker.argv)
     launch_env = (
-        env if locale == "keep" else env | FrozenOrderedDict((("LC_ALL", "C"),))
+        env if locale == "keep" else env | FrozenOrderedDict(("LC_ALL", "C"))
     )
     invocation = _Invocation(
-        argv=FrozenList(args), cwd=worker.cwd, env=launch_env
+        argv=FrozenList.of(args), cwd=worker.cwd, env=launch_env
     )
     return await _logged(
         invocation,

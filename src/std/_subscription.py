@@ -32,7 +32,9 @@ def effect_scope[T, E, Rest = Never](
 
 @asynccontextmanager
 async def wanting[T, E](
-    subscription: Subscription[T, E], *, sharing: Sharing | None
+    subscription: Subscription[T, E],
+    *,
+    sharing: Sharing | None,
 ) -> AsyncGenerator[AsyncIterator[Result[T, E]]]:
     async with AsyncExitStack() as opened:
         wanted = shared.set(sharing)
@@ -122,7 +124,9 @@ async def _requested[T, E](
 
 @asynccontextmanager
 async def managed[T, E](
-    subscription: Subscription[T, E], *, around: _Around[E] | None = None
+    subscription: Subscription[T, E],
+    *,
+    around: _Around[E] | None = None,
 ) -> AsyncGenerator[AsyncIterator[Result[T, E]]]:
     request_channel: tuple[
         MemoryObjectSendStream[None], MemoryObjectReceiveStream[None]

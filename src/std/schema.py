@@ -28,17 +28,11 @@ class Malformed:
         return Malformed(message=f"{origin}: {self.message}")
 
 
-_LENGTHED: Final = FrozenOrderedSet((
-    "str",
-    "bytes",
-    "list",
-    "tuple",
-    "set",
-    "frozenset",
-    "dict",
-))
-_RANGED: Final = FrozenOrderedSet(("int", "float", "decimal"))
-_PATTERNED: Final = FrozenOrderedSet(("str",))
+_LENGTHED: Final = FrozenOrderedSet(
+    "str", "bytes", "list", "tuple", "set", "frozenset", "dict"
+)
+_RANGED: Final = FrozenOrderedSet("int", "float", "decimal")
+_PATTERNED: Final = FrozenOrderedSet("str")
 
 
 def _is_schema(value: object) -> TypeIs[CoreSchema]:
@@ -54,7 +48,11 @@ def _target(source: object, handler: SchemaHandler, /) -> CoreSchema:
 
 
 def _constrained(
-    schema: CoreSchema, /, *, kinds: Collection[str], keys: Mapping[str, object]
+    schema: CoreSchema,
+    /,
+    *,
+    kinds: Collection[str],
+    keys: Mapping[str, object],
 ) -> CoreSchema:
     match schema:
         case {"type": "str", "pattern": _} if "pattern" in keys:
@@ -103,7 +101,9 @@ def _combined_bound(key: str, existing: object, *, added: object) -> object:
 
 
 def _bounds(
-    *, least: tuple[str, object], most: tuple[str, object]
+    *,
+    least: tuple[str, object],
+    most: tuple[str, object],
 ) -> Mapping[str, object]:
     return {key: bound for key, bound in (least, most) if bound is not None}
 
@@ -113,7 +113,7 @@ def _counts_distinct(schema: CoreSchema, /) -> bool:
         case {"type": "function-after", "function": check, "schema": inner} if (
             _is_schema(check) and _is_schema(inner)
         ):
-            normalizes = check.get("function") is FrozenOrderedSet
+            normalizes = check.get("function") is FrozenOrderedSet.of
             return normalizes or _counts_distinct(inner)
         case _:
             return False
@@ -126,7 +126,10 @@ class Length:
     most: int | None = None
 
     def _core_schema(
-        self, source: object, handler: SchemaHandler, /
+        self,
+        source: object,
+        handler: SchemaHandler,
+        /,
     ) -> CoreSchema:
         schema = _target(source, handler)
         if _counts_distinct(schema):
@@ -156,7 +159,10 @@ class Range:
     most: float | None = None
 
     def _core_schema(
-        self, source: object, handler: SchemaHandler, /
+        self,
+        source: object,
+        handler: SchemaHandler,
+        /,
     ) -> CoreSchema:
         return _constrained(
             _target(source, handler),
@@ -173,7 +179,10 @@ class Pattern:
     regex: str
 
     def _core_schema(
-        self, source: object, handler: SchemaHandler, /
+        self,
+        source: object,
+        handler: SchemaHandler,
+        /,
     ) -> CoreSchema:
         return _constrained(
             _target(source, handler),
@@ -189,7 +198,8 @@ def _listed(name: str, /, *, names: Mapping[str, str]) -> str:
 
 
 def keyed[T](
-    convert: Callable[[str], str] | Mapping[str, str], /
+    convert: Callable[[str], str] | Mapping[str, str],
+    /,
 ) -> Callable[[type[T]], type[T]]:
     generator = (
         partial(_listed, names=convert)

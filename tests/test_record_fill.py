@@ -13,7 +13,7 @@ class Words:
     count: int
 
     def __init__(self, *items: str) -> None:
-        fill(self, {"items": FrozenList(items), "count": len(items)})
+        fill(self, {"items": FrozenList.of(items), "count": len(items)})
 
 
 @final
@@ -23,12 +23,12 @@ class Partial:
     count: int
 
     def __init__(self, *items: str) -> None:
-        fill(self, {"items": FrozenList(items)})
+        fill(self, {"items": FrozenList.of(items)})
 
 
 def test_a_record_constructor_fills_its_declared_fields() -> None:
     words = Words("git", "status")
-    assert words.items == FrozenList(("git", "status"))
+    assert words.items == FrozenList("git", "status")
     assert words == Words("git", "status")
     assert hash(words) == hash(Words("git", "status"))
     assert words != Words("git")
@@ -41,4 +41,4 @@ def test_fill_refuses_a_missing_field() -> None:
 
 def test_fill_refuses_a_name_that_is_not_a_field() -> None:
     with pytest.raises(TypeError, match="takes exactly its fields"):
-        fill(Words("git"), {"items": FrozenList(()), "count": 0, "extra": 1})
+        fill(Words("git"), {"items": FrozenList(), "count": 0, "extra": 1})
