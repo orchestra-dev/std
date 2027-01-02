@@ -20,7 +20,7 @@ from std._file_publication import publish_bytes
 from std.capabilities import capability, retry
 from std.codec import Json, Tags, Toml, decode, encode
 from std.collections import FrozenList
-from std.consumers import collect, find_where
+from std.consumers import find_where, taken
 from std.effect import (
     Clock,
     ClockPort,
@@ -88,7 +88,7 @@ def test_two_streams_update_a_total_one_item_at_a_time(tmp_path: Path) -> None:
     update = locked[exclusive()](increment)
     left = left_items >> update
     right = right_items >> update
-    plan = (left + right) ^ collect()
+    plan = (left + right) ^ FrozenList
     _ = assert_type(plan, Effect[FrozenList[int], Held | OSError])
     assert total.read_bytes() == b"0"
 
@@ -104,7 +104,7 @@ def test_each_counter_is_locked_independently(tmp_path: Path) -> None:
     _ = first.write_bytes(b"0")
     _ = second.write_bytes(b"0")
     update = locked[exclusive(wait=False)](partial(increment, amount=2))
-    work = (first, second) >> update ^ collect()
+    work = (first, second) >> update ^ FrozenList
 
     assert (locked[second >> exclusive()](work) > run) == Err(Held(path=second))
     assert first.read_bytes() == b"2"
@@ -131,7 +131,7 @@ def test_retrying_the_second_lock_keeps_the_first_increment_once(
     clock = TestClock()
     start = clock.now()
     owner = holding(second, seconds=0.008)
-    updates = delayed(0.001, (first, second) >> update_counter ^ collect())
+    updates = delayed(0.001, (first, second) >> update_counter ^ FrozenList)
     _ = assert_type(updates, Effect[FrozenList[int], Held | OSError])
     assert run(owner & updates, clock=clock, core_limit=1) == Ok((
         None,
@@ -158,7 +158,7 @@ def test_separate_stream_locks_allow_both_items_to_be_in_flight(
     second = locked[tmp_path / "right.lock" >> exclusive()]
     left = (1,) >> first(partial(meet, inside=left_inside, peer=right_inside))
     right = (2,) >> second(partial(meet, inside=right_inside, peer=left_inside))
-    result = (left + right ^ collect()).limited(seconds=5) > run
+    result = (left + right ^ FrozenList).limited(seconds=5) > run
     assert isinstance(result, Ok)
     assert sorted(result.value) == [1, 2]
 
@@ -171,7 +171,7 @@ def test_item_lock_releases_before_the_next_pipeline_step(
     probe = locked[path >> exclusive(wait=False)]
 
     source = (1, 2) >> guard(neg) >> probe(neg)
-    assert (source ^ collect() > run) == Ok((1, 2))
+    assert (source ^ FrozenList > run) == Ok((1, 2))
 
 
 def test_whole_stream_lock_releases_when_the_consumer_stops(
@@ -184,10 +184,10 @@ def test_whole_stream_lock_releases_when_the_consumer_stops(
     def probe_while_open(_: int) -> Effect[None, Held | OSError]:
         return probed(path)
 
-    assert (guarded >> probe_while_open ^ collect() > run) == Err(
+    assert (guarded >> probe_while_open ^ FrozenList > run) == Err(
         Held(path=path)
     )
-    assert (guarded.taken(1) ^ collect() > run) == Ok((1,))
+    assert (guarded ^ taken(1) ^ FrozenList > run) == Ok((1,))
     assert (probed(path) > run) == Ok(None)
 
 
@@ -215,7 +215,7 @@ def test_competing_stream_skips_its_step_on_contention(tmp_path: Path) -> None:
 
     owner = (1,) >> guard(hold)
     contender = (2,) >> pipe >> after_owner >> probe(observed)
-    result = (owner + contender ^ collect()).limited(seconds=5) > run
+    result = (owner + contender ^ FrozenList).limited(seconds=5) > run
     assert result == Err(Held(path=path))
     assert not entered_contender.is_set()
     assert (probed(path) > run) == Ok(None)
@@ -857,7 +857,7 @@ def test_text_steps_compose_with_a_stream_of_paths(tmp_path: Path) -> None:
     append = read(str) >> write(str, mode="append")
     writes = (source, source) >> append >> target
     _ = assert_type(writes, Stream[None, OSError | Malformed])
-    assert (writes ^ collect() > run) == Ok(FrozenList((None, None)))
+    assert (writes ^ FrozenList > run) == Ok(FrozenList((None, None)))
     assert target.read_text() == "å\nå\n"
 
 
@@ -968,9 +968,9 @@ def test_file_sizes_deliver_each_size_and_report_a_missing_path(
     _ = short.write_bytes(b"x")
     sizes = (long, short) >> file_size
     _ = assert_type(sizes, Stream[int, OSError])
-    assert (sizes ^ collect() > run) == Ok(FrozenList((4, 1)))
+    assert (sizes ^ FrozenList > run) == Ok(FrozenList((4, 1)))
     missing = tmp_path / "missing"
-    result = streamed((short, missing)) >> file_size ^ collect() > run
+    result = streamed((short, missing)) >> file_size ^ FrozenList > run
     assert isinstance(result, Err)
     assert isinstance(result.error, FileNotFoundError)
     assert str(missing) in str(result.error)

@@ -4,7 +4,6 @@ from functools import reduce
 from typing import assert_type, final
 
 from std.collections import FrozenList
-from std.consumers import collect
 from std.effect import Effect, Environment, Steps, Unset, do, variable
 from std.record import record
 from std.result import Err, Ok, Result
@@ -37,7 +36,7 @@ def test_effect_steps_compose_and_remain_reusable() -> None:
     assert (work > run) == Ok(36.0)
     stream = (1, 2) >> price
     _ = assert_type(stream, Stream[float, ValueError | OverflowError])
-    assert (stream ^ collect() > run) == Ok(FrozenList((9.0, 18.0)))
+    assert (stream ^ FrozenList > run) == Ok(FrozenList((9.0, 18.0)))
 
     first = -1 >> price > run
     assert isinstance(first, Err)
@@ -84,7 +83,7 @@ def test_twenty_thousand_composed_steps_keep_their_order() -> None:
     assert run(-20_000 >> plan, core_limit=1) == Ok(19_999)
     rows = (-20_000,) >> plan
     _ = assert_type(rows, Stream[int])
-    assert run(rows ^ collect(), core_limit=1) == Ok(FrozenList((19_999,)))
+    assert run(rows ^ FrozenList, core_limit=1) == Ok(FrozenList((19_999,)))
 
 
 @final

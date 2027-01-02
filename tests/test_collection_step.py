@@ -1,6 +1,8 @@
 from pathlib import Path
 from typing import Final, assert_type
 
+import pytest
+
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.consumers import ordered, taken, tallied, until
 from std.effect import Effect
@@ -104,3 +106,13 @@ def test_a_reduction_closes_the_step() -> None:
     assert (gathering ^ tallied() > run) == Ok(
         FrozenOrderedDict((("b", 2), ("a", 1)))
     )
+
+
+def test_a_set_must_be_ordered_before_it_is_limited() -> None:
+    unordered = streamed(frozenset((3, 1, 2))) >> distance
+    with pytest.raises(TypeError, match="no order"):
+        _ = unordered ^ taken(2)
+    with pytest.raises(TypeError, match="no order"):
+        _ = unordered ^ until(big)
+    smallest = unordered ^ ordered(by=int) ^ taken(2) ^ FrozenList
+    assert (smallest > run) == Ok(FrozenList((0, 1)))

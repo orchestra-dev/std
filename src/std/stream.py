@@ -53,7 +53,6 @@ lazy from anyio.streams.memory import (
 
 from std import _batch, _subscription
 from std._consume import (
-    Collect,
     FindWhere,
     Ordered,
     Reduction,
@@ -132,20 +131,36 @@ _COLLECTIONS: Final = (FrozenList, FrozenOrderedSet, FrozenOrderedDict)
 
 
 @final
-class Stream[T, E = Never, R = Never]:
-    __slots__: Sequence[str] = ("_subscription",)
-    _subscription: Final[Subscription[T, E]]
+class _NoOrderError(TypeError):
+    @override
+    def __str__(self) -> str:
+        return (
+            "A set has no order, so taken and until would pick arbitrary "
+            "items. Put ordered(by=...) before them."
+        )
 
-    def __init__(self, subscription: Subscription[T, E], /) -> None:
+
+@final
+class Stream[T, E = Never, R = Never]:
+    __slots__: Sequence[str] = ("_subscription", "_unordered")
+    _subscription: Final[Subscription[T, E]]
+    _unordered: Final[bool]
+
+    def __init__(
+        self, subscription: Subscription[T, E], /, *, unordered: bool = False
+    ) -> None:
         self._subscription = subscription
+        self._unordered = unordered
+
+    def _next[U, F, S](
+        self, subscription: Subscription[U, F], /
+    ) -> Stream[U, F, S]:
+        return Stream(subscription, unordered=self._unordered)
 
     def subscribed(
         self,
     ) -> AbstractAsyncContextManager[AsyncIterator[Result[T, E]]]:
         return _subscription.managed(self._subscription)
-
-    @overload
-    def __xor__(self, finish: Collect, /) -> Effect[FrozenList[T], E, R]: ...
 
     @overload
     def __xor__[F](self, finish: FindWhere[T, F], /) -> Effect[T, E | F, R]: ...
@@ -179,8 +194,7 @@ class Stream[T, E = Never, R = Never]:
 
     def __xor__[F](
         self,
-        finish: Collect
-        | FindWhere[T, F]
+        finish: FindWhere[T, F]
         | Ordered[T]
         | Taken
         | Until[T]
@@ -192,8 +206,10 @@ class Stream[T, E = Never, R = Never]:
         NotImplementedType | Gathering[T, E, R] | Effect[object, object, object]
     ):
         match finish:
-            case Ordered() | Taken() | Until():
+            case Ordered():
                 return Gathering(source=self) ^ finish
+            case Taken() | Until():
+                return Gathering(source=self._limited(finish))
             case type() if finish in _COLLECTIONS:
                 gathered: Effect[FrozenList[T], E, R] = _subscription.consumed(
                     self._subscription,
@@ -210,12 +226,6 @@ class Stream[T, E = Never, R = Never]:
                     sharing=Sharing(every=True),
                 )
                 return collected >> finish.reduced
-            case Collect():
-                return _subscription.consumed(
-                    self._subscription,
-                    by=materialized,
-                    sharing=Sharing(every=True),
-                )
             case FindWhere():
                 return _subscription.consumed(
                     self._subscription,
@@ -224,6 +234,18 @@ class Stream[T, E = Never, R = Never]:
                 )
             case _:
                 return NotImplemented
+
+    def _limited(self, part: Taken | Until[T], /) -> Stream[T, E, R]:
+        if self._unordered:
+            raise _NoOrderError
+        match part:
+            case Taken():
+                return self._taken(part.count)
+            case _:
+                return self._until(part.stops)
+
+    @overload
+    def __rshift__(self, step: Kept[T]) -> Stream[T, E, R]: ...
 
     @overload
     def __rshift__[U, F = Never, S = Never](
@@ -237,13 +259,15 @@ class Stream[T, E = Never, R = Never]:
 
     def __rshift__[U, F, S](
         self,
-        step: Callable[[T], _Operand[U, F, S] | U] | ReflectedShift,
-    ) -> NotImplementedType | Stream[U, E | F, R | S]:
+        step: Callable[[T], _Operand[U, F, S] | U] | Kept[T] | ReflectedShift,
+    ) -> NotImplementedType | Stream[T, E, R] | Stream[U, E | F, R | S]:
+        if isinstance(step, Kept):
+            return self._kept(step.keeps)
         require_body(step)
         if not callable(step) or isinstance(step, TakesSettings):
             return NotImplemented
 
-        return Stream(_mapped(self._subscription, step))
+        return self._next(_mapped(self._subscription, step))
 
     @overload
     def __or__[U, F = Never, S = Never](
@@ -265,12 +289,12 @@ class Stream[T, E = Never, R = Never]:
         ) -> Effect[T | _Joining[U, F] | U, F, S]:
             return item | handling
 
-        return Stream(_each(self._subscription, recovered, failures=True))
+        return self._next(_each(self._subscription, recovered, failures=True))
 
     def __add__[U, F = Never, S = Never](
         self, other: _Operand[U, F, S]
     ) -> Stream[T | U, E | F, R | S]:
-        return Stream(
+        return self._next(
             partial(
                 _union,
                 _alone(self._subscription),
@@ -282,7 +306,7 @@ class Stream[T, E = Never, R = Never]:
         return _On(self._subscription, kind=kind)
 
     def merged(self) -> Stream[T | E, Never, R]:
-        return Stream(
+        return self._next(
             _each(self._subscription, Effect[T, E].merged, failures=True)
         )
 
@@ -290,7 +314,7 @@ class Stream[T, E = Never, R = Never]:
         def converted(item: Effect[T, E]) -> Effect[T, F]:
             return item.failing_as(convert)
 
-        return Stream(_each(self._subscription, converted, failures=True))
+        return self._next(_each(self._subscription, converted, failures=True))
 
     def on_success[F = Never, S = Never](
         self, step: Callable[[T], Effect[object, F, S] | Result[object, F]]
@@ -298,7 +322,7 @@ class Stream[T, E = Never, R = Never]:
         def observed(item: Effect[T, E]) -> Effect[T, E | F, S]:
             return item.on_success(step)
 
-        return Stream(_each(self._subscription, observed))
+        return self._next(_each(self._subscription, observed))
 
     def on_failure[F = Never, S = Never](
         self, step: Callable[[E], Effect[object, F, S] | Result[object, F]]
@@ -306,10 +330,10 @@ class Stream[T, E = Never, R = Never]:
         def observed(item: Effect[T, E]) -> Effect[T, E | F, S]:
             return item.on_failure(step)
 
-        return Stream(_each(self._subscription, observed, failures=True))
+        return self._next(_each(self._subscription, observed, failures=True))
 
     def limited(self, *, seconds: float) -> Stream[T, E | TimedOut, R]:
-        return Stream(
+        return self._next(
             partial(_limited_stream, self._subscription, seconds=seconds)
         )
 
@@ -321,7 +345,7 @@ class Stream[T, E = Never, R = Never]:
         ) -> Effect[None, E, object]:
             return work.ensuring(cleanup)
 
-        return Stream(
+        return self._next(
             partial(_subscription.managed, self._subscription, around=ensured)
         )
 
@@ -337,7 +361,7 @@ class Stream[T, E = Never, R = Never]:
         ) -> Effect[None, E, object]:
             return work.traced(name, attributes=attributes)
 
-        return Stream(
+        return self._next(
             partial(
                 _subscription.managed, self._subscription, around=traced_work
             )
@@ -350,15 +374,15 @@ class Stream[T, E = Never, R = Never]:
         ],
         /,
     ) -> Stream[U, F, R]:
-        return Stream(
+        return self._next(
             partial(_filtered, self._subscription, transform=transform)
         )
 
     def _partly(self) -> Subscription[T, E]:
         return partial(_some, self._subscription)
 
-    def taken(self, count: int, /) -> Stream[T, E, R]:
-        return Stream(
+    def _taken(self, count: int, /) -> Stream[T, E, R]:
+        return self._next(
             partial(
                 _filtered,
                 self._partly(),
@@ -366,14 +390,14 @@ class Stream[T, E = Never, R = Never]:
             )
         )
 
-    def kept(self, keeps: Callable[[T], bool], /) -> Stream[T, E, R]:
+    def _kept(self, keeps: Callable[[T], bool], /) -> Stream[T, E, R]:
         return self._filtered(partial(_kept, keeps=keeps))
 
     def chunked(self, size: int, /) -> Stream[FrozenList[T], E, R]:
         return self._filtered(partial(_chunked, size=size))
 
-    def until(self, stops: Callable[[T], bool], /) -> Stream[T, E, R]:
-        return Stream(
+    def _until(self, stops: Callable[[T], bool], /) -> Stream[T, E, R]:
+        return self._next(
             partial(
                 _filtered,
                 self._partly(),
@@ -763,7 +787,10 @@ def streamed[T, E, R](
             return Stream(_reading(partial(iter, (settled(found),))))
         case _:
             _require_reusable(found)
-            return Stream(_Given(values=found))
+            return Stream(
+                _Given(values=found),
+                unordered=isinstance(found, (set, frozenset)),
+            )
 
 
 type _Items[T] = (
@@ -2223,7 +2250,7 @@ class Gathering[T, E = Never, R = Never]:
     def _closed[U, Out](
         self, close: Callable[[Iterable[U]], Out], /
     ) -> Effect[Out, E, R]:
-        return (self.source ^ Collect()) >> _Closed(
+        return (self.source ^ FrozenList) >> _Closed(
             arrange=self.arrange,
             close=cast("Callable[[Iterable[object]], Out]", close),
         )
@@ -2275,11 +2302,7 @@ class Gathering[T, E = Never, R = Never]:
     def _limited(self, part: Taken | Until[T], /) -> Gathering[T, E, R]:
         if self.rearranged:
             return self._then(part.arranged)
-        match part:
-            case Taken():
-                return replace(self, source=self.source.taken(part.count))
-            case _:
-                return replace(self, source=self.source.until(part.stops))
+        return self.source ^ part
 
 
 @final
@@ -2336,11 +2359,6 @@ def timed[K, V, F = Never, S = Never](
 @stateful
 class Kept[T]:
     keeps: Callable[[T], bool]
-
-    def __rrshift__[U, E, R](
-        self: Kept[U], source: Stream[U, E, R], /
-    ) -> Stream[U, E, R]:
-        return source.kept(self.keeps)
 
 
 def kept[T](keeps: Callable[[T], bool], /) -> Kept[T]:

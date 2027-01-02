@@ -7,7 +7,6 @@ from typing import Final, Never, assert_type, final
 from std.capabilities import retry
 from std.codec import Json, Toml, Utf8, decode, encode
 from std.collections import FrozenList
-from std.consumers import collect
 from std.effect import (
     Cancelled,
     Effect,
@@ -190,7 +189,7 @@ def test_a_stream_returns_each_published_config_in_order(
     _ = second.write_text('name = "two"')
     batch = (first, second) >> checked_export >> target
     _ = assert_type(batch, Stream[Config, Failure])
-    assert (batch ^ collect() > run) == Ok(
+    assert (batch ^ FrozenList > run) == Ok(
         FrozenList((Config(name="one"), Config(name="two")))
     )
     assert (target >> read(Json(Config)) > run) == Ok(Config(name="two"))
@@ -208,7 +207,7 @@ def test_one_document_and_a_stream_of_documents(tmp_path: Path) -> None:
     documents = FrozenList((rows, FrozenList[Config]()))
     many = documents >> checked >> target
     _ = assert_type(many, Stream[FrozenList[Config], OSError | Malformed])
-    assert (many ^ collect() > run) == Ok(documents)
+    assert (many ^ FrozenList > run) == Ok(documents)
     assert (target >> read(document) > run) == Ok(FrozenList[Config]())
 
 
@@ -323,7 +322,7 @@ def test_varied_export_draws_only_for_retries_before_publication(
     _ = assert_type(plan, Effect[Config, Failure, Random])
     clock = TestClock()
     start = clock.now()
-    sample = read_backoff ^ collect()
+    sample = read_backoff ^ FrozenList
     _ = assert_type(sample, Effect[FrozenList[float], Never, Random])
     assert run(sample, clock=clock, random=scripted(0.0, 1.0)) == Ok(
         FrozenList((0.0016, 0.004))
@@ -374,7 +373,7 @@ def test_one_scope_per_append(tmp_path: Path) -> None:
     sizes = published[write(str, mode="append")](file_size)
     rows = FrozenList(("å", "b", "cd")) >> sizes >> target
     _ = assert_type(rows, Stream[int, OSError | Malformed])
-    assert (rows ^ collect() > run) == Ok(FrozenList((2, 3, 5)))
+    assert (rows ^ FrozenList > run) == Ok(FrozenList((2, 3, 5)))
     assert (target >> read(str) > run) == Ok("åbcd")
 
 
@@ -495,8 +494,8 @@ def test_grouped_codecs_keep_failures_and_document_boundaries() -> None:
     converted = Ok(documents) >> each(rendered)
     _ = assert_type(converted, Effect[FrozenList[str], Malformed])
     expected = Ok(FrozenList(('name = "sol"', 'name = "måne"')))
-    assert (batch ^ collect() > run) == (converted > run) == expected
-    assert (documents >> as_toml >> normalized ^ collect() > run) == expected
+    assert (batch ^ FrozenList > run) == (converted > run) == expected
+    assert (documents >> as_toml >> normalized ^ FrozenList > run) == expected
 
 
 export_configs: Final = each(decode(Toml(Config))) >> write(

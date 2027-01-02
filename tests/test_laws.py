@@ -5,7 +5,7 @@ import pytest
 
 import std.effect
 import std.result
-from std.consumers import collect
+from std.collections import FrozenList
 from std.effect import Effect, settled
 from std.record import record
 from std.result import Err, Ok, Result, Steps
@@ -60,7 +60,7 @@ def observed(found: Carried[object, object]) -> Observed:
         case Effect():
             return run(found)
         case Stream():
-            return run((found ^ collect()) >> single)
+            return run((found ^ FrozenList) >> single)
         case _:
             return found
 
@@ -266,7 +266,7 @@ def test_an_effect_pairs_as_a_result_does(
 
 def test_a_stream_union_delivers_both_sides() -> None:
     merged = streamed(Ok(1)) + Ok(2)
-    assert run((merged ^ collect()) >> frozenset) == Ok(frozenset((1, 2)))
+    assert run((merged ^ FrozenList) >> frozenset) == Ok(frozenset((1, 2)))
 
 
 def three_steps(numbers: Iterator[int]) -> Steps[str, str | int]:
