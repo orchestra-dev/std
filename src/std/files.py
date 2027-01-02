@@ -657,7 +657,10 @@ in_line: Final = Pipeline(_in_line)
 
 
 @do
-def _at_front(ticket: _Ticket, /) -> Steps[Path, Held | OSError]:
+def _at_front(
+    ticket: _Ticket,
+    /,
+) -> Steps[Path, Held | OSError, Scope]:
     place = _place_in_queue(ticket.mine)
 
     def is_ahead(other: Path) -> bool:
@@ -666,7 +669,8 @@ def _at_front(ticket: _Ticket, /) -> Steps[Path, Held | OSError]:
     ahead = files_under(ticket.mine.parent) >> kept(is_ahead)
     tickets = yield from (ahead ^ ordered(by=_place_in_queue) ^ FrozenList)
     for other in reversed(tickets):
-        yield from (other >> locked[exclusive()](_cleared))
+        yield from (other >> exclusive())
+        yield from (other >> _cleared)
     return ticket.lock
 
 

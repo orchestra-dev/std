@@ -1,11 +1,12 @@
 from asyncio import sleep
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import timedelta
 from functools import partial
+from itertools import count
 from os import umask
 from pathlib import Path
 from stat import S_IMODE
-from typing import Final, Never, assert_type
+from typing import Final, Never, assert_type, final
 
 from std.capabilities import retry
 from std.collections import FrozenList
@@ -189,15 +190,17 @@ def test_a_lock_file_follows_the_umask(tmp_path: Path) -> None:
     assert S_IMODE(lock.stat().st_mode) == 0o664
 
 
+@final
 @error
 class Cancelled:
     attempts: int
 
 
+@final
 @stateful
 class Request:
     note: Note
-    looks: list[None]
+    looks: Iterator[int]
     patience: int
 
     def told(self, _: object) -> Effect[None]:
@@ -205,8 +208,7 @@ class Request:
         return settled(Ok(None))
 
     def wanted(self, _: object) -> Effect[None, Cancelled]:
-        attempts = len(self.looks) + 1
-        self.looks.append(None)
+        attempts = next(self.looks)
         if attempts > self.patience:
             return settled(Err(Cancelled(attempts=attempts)))
         return settled(Ok(None))
@@ -217,8 +219,8 @@ def patient[A, T, E, R](
     *,
     request: Request,
 ) -> Pipeline[A, T, E | Cancelled, R]:
-    told: Pipeline[A, object] = Pipeline(request.told)
-    wanted: Pipeline[A, object, Cancelled] = Pipeline(request.wanted)
+    told = Pipeline[A, object](request.told)
+    wanted = Pipeline[A, object, Cancelled](request.wanted)
 
     def tried(value: A) -> Effect[T, E | Cancelled, R]:
         def queued(_: Held) -> Effect[T, E | Cancelled, R]:
@@ -235,7 +237,7 @@ def test_a_caller_can_speak_once_and_stop_while_in_line(
 ) -> None:
     lock = lock_file(tmp_path)
     notes = list[str]()
-    request = Request(note=notes.append, looks=[], patience=3)
+    request = Request(note=notes.append, looks=count(1), patience=3)
     mine = in_line >> patient(at_front >> exclusive(), request=request)
     queued = lock >> locked[mine](tickets)
     first = partial(worked, name="first", note=notes.append)
@@ -250,7 +252,7 @@ def test_a_caller_can_speak_once_and_stop_while_in_line(
     assert (both > run(clock=TestClock())) == Err(Cancelled(attempts=4))
     assert notes == ["first", "queued"]
     assert (tickets(lock) > run) == Ok(FrozenList[Path]())
-    calm = Request(note=notes.append, looks=[], patience=0)
+    calm = Request(note=notes.append, looks=count(1), patience=0)
     free = in_line >> patient(at_front >> exclusive(), request=calm)
     assert isinstance(lock >> locked[free](tickets) > run, Ok)
     assert notes == ["first", "queued"]
