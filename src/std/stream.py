@@ -200,9 +200,7 @@ class Stream[T, E = Never, R = Never]:
                     by=materialized,
                     sharing=Sharing(every=True),
                 )
-                return gathered >> cast(
-                    "Callable[[FrozenList[T]], object]", finish
-                )
+                return gathered >> _closing(finish)
             case Reduction():
                 collected: Effect[FrozenList[T], E, R] = _subscription.consumed(
                     self._subscription,
@@ -2293,9 +2291,16 @@ class _NoCollectionError(TypeError):
 
 
 def _closing(found: type[object], /) -> Callable[[Iterable[object]], object]:
-    if found not in {FrozenList, FrozenOrderedSet, FrozenOrderedDict}:
-        raise _NoCollectionError
-    return cast("Callable[[Iterable[object]], object]", found)
+    if found is FrozenList:
+        return FrozenList[object].of
+    if found is FrozenOrderedSet:
+        return FrozenOrderedSet[object].of
+    if found is FrozenOrderedDict:
+        return cast(
+            "Callable[[Iterable[object]], object]",
+            FrozenOrderedDict[object, object].of_pairs,
+        )
+    raise _NoCollectionError
 
 
 @final

@@ -10,8 +10,8 @@ from std.runtime import run
 from std.schema import Malformed
 from std.stream import Gathering, kept, keyed, streamed
 
-NUMBERS: Final[FrozenList[int]] = FrozenList((3, 1, 3))
-WORDS: Final[FrozenList[str]] = FrozenList(("b", "a", "b", "c"))
+NUMBERS: Final = FrozenList[int](3, 1, 3)
+WORDS: Final = FrozenList[str]("b", "a", "b", "c")
 
 
 def python(path: Path) -> bool:
@@ -48,10 +48,10 @@ def tree(root: Path) -> Path:
 def test_a_stream_closes_straight_into_a_collection() -> None:
     listed = streamed(NUMBERS) ^ FrozenList
     _ = assert_type(listed, Effect[FrozenList[int]])
-    assert (listed > run) == Ok(FrozenList((3, 1, 3)))
+    assert (listed > run) == Ok(FrozenList(3, 1, 3))
     distinct = streamed(NUMBERS) ^ FrozenOrderedSet
     _ = assert_type(distinct, Effect[FrozenOrderedSet[int]])
-    assert (distinct > run) == Ok(FrozenOrderedSet((3, 1)))
+    assert (distinct > run) == Ok(FrozenOrderedSet(3, 1))
 
 
 def test_the_two_largest_files_of_a_folder(tmp_path: Path) -> None:
@@ -66,23 +66,22 @@ def test_the_two_largest_files_of_a_folder(tmp_path: Path) -> None:
         largest, Effect[FrozenOrderedDict[Path, str], OSError | Malformed]
     )
     assert (largest > run) == Ok(
-        FrozenOrderedDict((
-            (root / "pkg" / "c.py", "cccc"),
-            (root / "pkg" / "a.py", "aaa"),
-        ))
+        FrozenOrderedDict(
+            (root / "pkg" / "c.py", "cccc"), (root / "pkg" / "a.py", "aaa")
+        )
     )
 
 
 def test_parts_apply_in_the_order_written() -> None:
-    numbers = streamed(FrozenList((5, 1, 4, 2, 3)))
+    numbers = streamed(FrozenList(5, 1, 4, 2, 3))
     assert (numbers ^ ordered(by=distance) ^ taken(2) ^ FrozenList > run) == Ok(
-        FrozenList((3, 4))
+        FrozenList(3, 4)
     )
     assert (numbers ^ taken(2) ^ ordered(by=distance) ^ FrozenList > run) == Ok(
-        FrozenList((5, 1))
+        FrozenList(5, 1)
     )
     assert (numbers ^ ordered(by=int) ^ until(big) ^ FrozenList > run) == Ok(
-        FrozenList((1, 2, 3))
+        FrozenList(1, 2, 3)
     )
 
 
@@ -94,7 +93,7 @@ def test_taking_first_stops_the_stream_early() -> None:
         return number
 
     first = streamed((1, 2, 3, 4)) >> noted ^ taken(2) ^ FrozenList
-    assert (first > run) == Ok(FrozenList((1, 2)))
+    assert (first > run) == Ok(FrozenList(1, 2))
     assert pulled == [1, 2]
 
 
@@ -102,5 +101,5 @@ def test_a_reduction_closes_the_step() -> None:
     gathering = streamed(WORDS) ^ taken(3)
     _ = assert_type(gathering, Gathering[str])
     assert (gathering ^ tallied() > run) == Ok(
-        FrozenOrderedDict((("b", 2), ("a", 1)))
+        FrozenOrderedDict(("b", 2), ("a", 1))
     )

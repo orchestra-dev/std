@@ -92,7 +92,7 @@ class Ordered[T]:
     by: Callable[[T], SupportsRichComparison]
 
     def arranged(self, items: Iterable[T], /) -> Iterable[object]:
-        return FrozenList(sorted(items, key=self.by))
+        return FrozenList.of(sorted(items, key=self.by))
 
 
 @final
