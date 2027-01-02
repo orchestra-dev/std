@@ -372,7 +372,10 @@ async def _reported(talk: Awaitable[Result[object, _Lost]]) -> None:
 
 
 def _serving[S](
-    talk: Callable[[_Line], Effect[object, _Lost, S]], /, *, at_once: int
+    talk: Callable[[_Line], Effect[object, _Lost, S]],
+    /,
+    *,
+    at_once: int,
 ) -> Pipeline[Listener, None, OSError, S]:
     async def attend(line: _Line) -> None:
         await _reported(talk(line))
@@ -386,7 +389,10 @@ type _Step[A, B, F, S] = Callable[[A], Effect[B, F, S]] | Pipeline[A, B, F, S]
 
 @overload
 def accepting(
-    step: _Step[Connection, object, _Lost, Scope], /, *, at_once: int = 100
+    step: _Step[Connection, object, _Lost, Scope],
+    /,
+    *,
+    at_once: int = 100,
 ) -> Pipeline[Listener, None, OSError]: ...
 
 

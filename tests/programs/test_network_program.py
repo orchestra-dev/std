@@ -49,7 +49,8 @@ type Failure = OSError | Malformed
 
 @do
 def asked(
-    at: Address, jobs: FrozenList[Job]
+    at: Address,
+    jobs: FrozenList[Job],
 ) -> Steps[FrozenList[Job], Failure, Scope]:
     listener = yield from at >> listening
     _ = yield from (listener >> serving(answer)).forked()

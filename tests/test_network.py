@@ -128,7 +128,8 @@ def test_a_server_reports_a_reply_it_could_not_send(
 
 
 def test_a_server_reports_text_it_could_not_encode(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     at = Unix(path=tmp_path / "s")
 
@@ -154,7 +155,8 @@ def test_a_silent_server_can_be_given_a_limit(tmp_path: Path) -> None:
 
 
 def test_a_server_outlives_a_caller_that_hangs_up(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     at = Unix(path=tmp_path / "s")
     left = Event()
