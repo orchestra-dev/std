@@ -61,21 +61,20 @@ def holding(note: Note) -> Steps[int, Never]:
 def swallowing(note: Note) -> Steps[int, Never]:
     try:
         count = yield from blocking.call(missing)
-        return count
     except KeyError:
         note("caught")
         return 0
+    return count
 
 
 @do
 def retrying(note: Note) -> Steps[int, Never]:
     try:
         count = yield from blocking.call(missing)
-        return count
     except KeyError:
         note("caught")
         count = yield from blocking.call(int)
-        return count
+    return count
 
 
 @do
