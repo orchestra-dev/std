@@ -235,21 +235,22 @@ def _inner(declared: object, /) -> object:
 @final
 @_kind
 class Positional[T]:
-    help: str = ""
+    text: str = ""
     metavar: str | None = None
     default: object = ...
 
     def field_default(self) -> object:
         return _default(self.default)
 
-    def declared_as(self, declared: object, /) -> object:
+    @staticmethod
+    def declared_as(declared: object, /) -> object:
         return _inner(declared)
 
 
 @final
 @_kind
 class Option[T]:
-    help: str = ""
+    text: str = ""
     short: str | None = None
     metavar: str | None = None
     default: object = ...
@@ -257,7 +258,8 @@ class Option[T]:
     def field_default(self) -> object:
         return _default(self.default)
 
-    def declared_as(self, declared: object, /) -> object:
+    @staticmethod
+    def declared_as(declared: object, /) -> object:
         return _inner(declared)
 
 
@@ -266,13 +268,14 @@ class Option[T]:
 class Flag[T]:
     on: object
     default: object
-    help: str = ""
+    text: str = ""
     spelling: str | None = None
 
     def field_default(self) -> object:
         return _default(self.default)
 
-    def declared_as(self, declared: object, /) -> object:
+    @staticmethod
+    def declared_as(declared: object, /) -> object:
         return _inner(declared)
 
 

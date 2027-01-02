@@ -54,16 +54,16 @@ class Pattern:
 
 @final
 class Positional[T]:
-    help: str
+    text: str
     metavar: str | None
     default: object
     @overload
     def __init__(
-        self, *, help: str = "", metavar: str | None = None
+        self, *, text: str = "", metavar: str | None = None
     ) -> None: ...
     @overload
     def __init__(
-        self, *, help: str = "", metavar: str | None = None, default: T
+        self, *, text: str = "", metavar: str | None = None, default: T
     ) -> None: ...
     @overload
     def __get__(self, instance: None, owner: type, /) -> Self: ...
@@ -73,7 +73,7 @@ class Positional[T]:
 
 @final
 class Option[T]:
-    help: str
+    text: str
     short: str | None
     metavar: str | None
     default: object
@@ -81,7 +81,7 @@ class Option[T]:
     def __init__(
         self,
         *,
-        help: str = "",
+        text: str = "",
         short: str | None = None,
         metavar: str | None = None,
     ) -> None: ...
@@ -89,7 +89,7 @@ class Option[T]:
     def __init__(
         self,
         *,
-        help: str = "",
+        text: str = "",
         short: str | None = None,
         metavar: str | None = None,
         default: T,
@@ -104,10 +104,10 @@ class Option[T]:
 class Flag[T]:
     on: T
     default: object
-    help: str
+    text: str
     spelling: str | None
     def __init__(
-        self, *, on: T, default: T, help: str = "", spelling: str | None = None
+        self, *, on: T, default: T, text: str = "", spelling: str | None = None
     ) -> None: ...
     @overload
     def __get__(self, instance: None, owner: type, /) -> Self: ...

@@ -5,7 +5,12 @@ from typing import Literal, final
 import pytest
 
 from std.codec import Variables, decode
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    OrderedMapping,
+    OrderedSequence,
+)
 from std.command import Argv, executed
 from std.effect import Environment
 from std.program import (
@@ -105,7 +110,7 @@ def test_words_after_the_double_dash_are_positional() -> None:
     ],
 )
 def test_a_wrong_command_line_is_refused(
-    words: tuple[str, ...], reason: str
+    words: OrderedSequence[str], reason: str
 ) -> None:
     assert refusal(Argv("cp", *words) >> parsed(CopyFiles)) == reason
 
@@ -114,7 +119,7 @@ def test_a_wrong_command_line_is_refused(
     "words", [("-n", "x"), ("-nx",), ("-n=x",), ("--name", "x"), ("--name=x",)]
 )
 def test_an_option_takes_its_value_in_every_form(
-    words: tuple[str, ...],
+    words: OrderedSequence[str],
 ) -> None:
     assert Argv("show", *words) >> parsed(Show) == Ok(Show(name="x"))
 
@@ -173,7 +178,7 @@ def test_a_field_without_a_kind_cannot_be_an_argument() -> None:
     ],
 )
 def test_settings_come_from_the_environment(
-    given: FrozenOrderedDict[str, str], expected: Result[Settings, Malformed]
+    given: OrderedMapping[str, str], expected: Result[Settings, Malformed]
 ) -> None:
     settings = Environment.need() >> decode(Variables(Settings))
     assert (settings > run(environment=given)) == expected
@@ -198,7 +203,7 @@ def checked_name(given: Show) -> Result[str, Malformed]:
     ],
 )
 def test_a_program_ends_with_a_status(
-    words: tuple[str, ...], status: int, output: str, errors: str
+    words: OrderedSequence[str], status: int, output: str, errors: str
 ) -> None:
     line = Argv(executable, "-m", "tests.test_program", *words)
     ended = raised(line >> executed(env_add=HELPERS) > run)

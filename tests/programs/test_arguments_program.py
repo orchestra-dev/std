@@ -24,16 +24,16 @@ class Scope(Enum):
 @about("run the checks")
 @record
 class Run:
-    project: Positional[Path] = Positional(help="the folder to check")
+    project: Positional[Path] = Positional(text="the folder to check")
     scope: Flag[Scope] = Flag(
         on=Scope.STATIC,
         default=Scope.FULL,
         spelling="--static",
-        help="run the fast checks only",
+        text="run the fast checks only",
     )
     jobs: Option[Jobs | None] = Option(default=None, short="-j")
     rules: Option[FrozenList[str]] = Option(
-        default=FrozenList[str](), metavar="RULE", help="repeat to add more"
+        default=FrozenList[str](), metavar="RULE", text="repeat to add more"
     )
 
 

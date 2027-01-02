@@ -128,17 +128,18 @@ class _Format[V]:
         return Document(syntax=self.syntax, schema=schema, tags=tags)
 
 
+def _unfit(reason: str, /) -> Malformed:
+    return Malformed(message=reason)
+
+
 @final
 @stateful
 class _FromVariables[T]:
     schema: type[T]
 
     def parse(self, given: Mapping[str, str], /) -> Result[T, Malformed]:
-        match read_variables(given, schema=self.schema):
-            case Ok(value):
-                return Ok(cast("T", value))
-            case Err(reason):
-                return Err(Malformed(message=reason))
+        found = read_variables(given, schema=self.schema)
+        return cast("Result[T, str]", found).failing_as(_unfit)
 
 
 @final

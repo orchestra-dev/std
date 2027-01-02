@@ -1,4 +1,4 @@
-from itertools import takewhile
+from itertools import chain, cycle, repeat, takewhile
 from types import NoneType, UnionType
 from typing import (
     Final,
@@ -18,7 +18,7 @@ from std._fields import Flag, Option, Positional, kinds
 from std._pydantic import title_of
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import MISSING, fields, record
-from std.result import Err, Ok, Result, raised
+from std.result import Err, Ok, Result, Steps, collected, do, raised
 from std.schema import kebab
 
 type Style = Positional[object] | Option[object] | Flag[object]
@@ -124,12 +124,15 @@ class _Word:
     @property
     def line(self) -> tuple[str, str]:
         match self.style:
-            case Option(help=text, short=short, default=default):
+            case Option(text=text, short=short, default=default):
                 left = f"{short}, {self.shown}" if short else self.shown
                 unsaid = default is ... or not default
-                return left, text if unsaid else f"{text} (default: {default})"
+                return (
+                    left,
+                    text if unsaid else f"{text} (default: {default})".lstrip(),
+                )
             case _:
-                return self.spelling, cast("Flag[object]", self.style).help
+                return self.spelling, cast("Flag[object]", self.style).text
 
 
 def _word(
@@ -158,9 +161,88 @@ def _listed(lines: Iterable[tuple[str, str]], /) -> str:
 
 @final
 @record
+class _Said:
+    label: str
+    word: _Word | None
+    text: str | None
+
+
+@final
+@record
 class _Given:
-    word: _Word
+    name: str
     value: object
+
+
+def _named(
+    text: str,
+    /,
+    *,
+    words: Mapping[str, _Word],
+) -> _Said:
+    match words.get(text[:2]):
+        case _Word(style=Option(short=str() as short)) as word if text != short:
+            value = text.removeprefix(short).removeprefix("=")
+            return _Said(label=short, word=word, text=value)
+        case _:
+            spelling, equals, value = text.partition("=")
+            return _Said(
+                label=spelling,
+                word=words.get(spelling),
+                text=value if equals else None,
+            )
+
+
+def _option(
+    text: str,
+    /,
+    *,
+    rest: Iterator[str],
+    words: Mapping[str, _Word],
+) -> Result[_Said, str]:
+    said = _named(text, words=words)
+    match said:
+        case _Said(word=None):
+            return Err(f"unknown option {said.label}")
+        case _Said(word=_Word(style=Flag()), text=str()):
+            return Err(f"{said.label} takes no value")
+        case _Said(word=_Word(style=Option()), text=None):
+            following = next(rest, None)
+            if following is None or following in words:
+                return Err(f"{said.label} needs a value")
+            return Ok(_Said(label=said.label, word=said.word, text=following))
+        case _:
+            return Ok(said)
+
+
+def _before_the_end(
+    texts: Sequence[str],
+    /,
+    *,
+    words: Mapping[str, _Word],
+) -> Iterator[Result[_Said, str]]:
+    rest = iter(texts)
+    for text in rest:
+        if text == "-" or not text.startswith("-"):
+            yield Ok(_Said(label="", word=None, text=text))
+        else:
+            yield _option(text, rest=rest, words=words)
+
+
+@do
+def _typed_value(said: _Said, /) -> Steps[_Given, str]:
+    match said:
+        case _Said(word=_Word(name=name) as word, text=str() as text):
+            found = _typed(text, form=word.item, label=said.label)
+            value = yield from found.failing_as(
+                lambda reason: f"{reason}, got {text!r}"
+            )
+            return _Given(name=name, value=value)
+        case _Said(word=_Word(name=name, style=style)):
+            return _Given(name=name, value=cast("Flag[object]", style).on)
+        case _:
+            unplaced = yield from Err(f"unexpected argument {said.text!r}")
+            return unplaced
 
 
 @final
@@ -181,107 +263,87 @@ class _Command:
             f"{_listed(lines)}"
         )
 
-    def refused(self, reason: str, /) -> Err[Usage]:
-        return Err(
-            Usage(message=f"{self.name}: {reason}\n{self.usage}", asked=False)
-        )
+    def refused(self, reason: str, /) -> Usage:
+        message = f"{self.name}: {reason}\n{self.usage}"
+        return Usage(message=message, asked=False)
 
-    def given(self, texts: Sequence[str], /) -> Iterator[Result[_Given, str]]:
-        named = {
-            spelling: word for word in self.words for spelling in word.spellings
-        }
-        places = iter([word for word in self.words if not any(word.spellings)])
-        place: _Word | None = None
-        rest = iter(texts)
-        ended = False
-        for text in rest:
-            if text == _END and not ended:
-                ended = True
-                continue
-            if ended or text == "-" or not text.startswith("-"):
-                if place is None or not place.repeats:
-                    place = next(places, None)
-                yield _placed(text, word=place)
-                continue
-            spelling, equals, attached = _split(text, named=named)
-            match named.get(spelling):
-                case None:
-                    yield Err(f"unknown option {spelling}")
-                case _Word(style=Flag()) as word:
-                    yield (
-                        Err(f"{spelling} takes no value")
-                        if equals
-                        else Ok(
-                            _Given(
-                                word=word,
-                                value=cast("Flag[object]", word.style).on,
-                            )
-                        )
-                    )
-                case word:
-                    value = attached if equals else next(rest, _END)
-                    if not equals and (value == _END or value in named):
-                        yield Err(f"{spelling} needs a value")
-                        return
-                    yield _valued(value, word=word, label=spelling)
+    def placed(self, texts: Iterable[str], /) -> Iterator[_Said]:
+        words = FrozenList.of(
+            word for word in self.words if not any(word.spellings)
+        )
+        places = chain(
+            (word for word in words if not word.repeats),
+            cycle(word for word in words if word.repeats),
+            repeat(None),
+        )
+        for word, text in zip(places, texts, strict=False):
+            label = word.spelling if word else ""
+            yield _Said(label=label, word=word, text=text)
+
+    def joined(
+        self,
+        word: _Word,
+        /,
+        *,
+        given: FrozenList[_Given],
+    ) -> Result[FrozenList[_Given], str]:
+        values = FrozenList.of(
+            each.value for each in given if each.name == word.name
+        )
+        match values:
+            case [] if word.required:
+                return Err(f"missing {word.spelling}")
+            case []:
+                return Ok(FrozenList[_Given]())
+            case _ if word.repeats:
+                return Ok(FrozenList(_Given(name=word.name, value=values)))
+            case [value]:
+                return Ok(FrozenList(_Given(name=word.name, value=value)))
+            case _:
+                return Err(f"{word.spelling} is given twice")
+
+    @do
+    def assembled(
+        self,
+        texts: Sequence[str],
+        /,
+    ) -> Steps[object, str]:
+        words = FrozenOrderedDict.of_pairs(
+            (spelling, word)
+            for word in self.words
+            for spelling in word.spellings
+        )
+        options = FrozenList.of(takewhile(_END.__ne__, texts))
+        said = yield from collected(_before_the_end(options, words=words))
+        loose = (each.text for each in said if each.word is None)
+        placed = self.placed(
+            chain(filter(None, loose), texts[len(options) + 1 :])
+        )
+        named = (each for each in said if each.word is not None)
+        given = yield from collected(map(_typed_value, chain(named, placed)))
+        joined = yield from collected(
+            self.joined(word, given=given) for word in self.words
+        )
+        values = FrozenOrderedDict.of_pairs(
+            (each.name, each.value) for found in joined for each in found
+        )
+        built = yield from self.built(values)
+        return built
 
     def read(self, texts: Sequence[str], /) -> Result[object, Usage]:
         if any(text in _HELP for text in takewhile(_END.__ne__, texts)):
             return Err(Usage(message=self.usage, asked=True))
-        values: dict[str, object] = {}
-        for found in self.given(texts):
-            match found:
-                case Err(reason):
-                    return self.refused(reason)
-                case Ok(_Given(word=word, value=value)) if word.repeats:
-                    earlier = cast(
-                        "tuple[object, ...]", values.get(word.name, ())
-                    )
-                    values[word.name] = (*earlier, value)
-                case Ok(_Given(word=word)) if word.name in values:
-                    return self.refused(f"{word.spelling} is given twice")
-                case Ok(_Given(word=word, value=value)):
-                    values[word.name] = value
-        missing = ", ".join(
-            word.spelling
-            for word in self.words
-            if word.required and word.name not in values
-        )
-        if missing:
-            return self.refused(f"missing {missing}")
-        return self.built(values)
+        return self.assembled(texts).failing_as(self.refused)
 
-    def built(self, values: Mapping[str, object], /) -> Result[object, Usage]:
+    def built(self, values: Mapping[str, object], /) -> Result[object, str]:
         found = raised(adapter(cast("type[object]", self.schema)))
         try:
-            return Ok(found.validate_python(values))
+            return Ok(found.validate_python({**values}))
         except ValidationError as error:
-            return self.refused(_plain(error))
+            return Err(_plain(error))
 
 
 _HELP_LINE: Final = (", ".join(_HELP), "show this help")
-
-
-def _split(text: str, /, *, named: Mapping[str, _Word]) -> tuple[str, str, str]:
-    match named.get(text[:2]):
-        case _Word(style=Option(short=str() as short)) if text != short:
-            return short, "=", text.removeprefix(short).removeprefix("=")
-        case _:
-            return text.partition("=")
-
-
-def _valued(text: str, /, *, word: _Word, label: str) -> Result[_Given, str]:
-    match _typed(text, form=word.item, label=label):
-        case Ok(value):
-            return Ok(_Given(word=word, value=value))
-        case refused:
-            return Err(f"{refused.error}, got {text!r}")
-
-
-def _placed(text: str, /, *, word: _Word | None) -> Result[_Given, str]:
-    if word is None:
-        return Err(f"unexpected argument {text!r}")
-    return _valued(text, word=word, label=word.spelling)
 
 
 def _command(schema: type, /, *, name: str) -> _Command:
@@ -350,22 +412,43 @@ def read_arguments(
             return _command(cast("type", schema), name=name).read(texts)
 
 
+@do
+def _variable(
+    given: Mapping[str, str],
+    /,
+    *,
+    name: str,
+    form: object,
+    required: bool,
+) -> Steps[FrozenList[_Given], str]:
+    label = name.upper()
+    match given.get(label):
+        case str() as text:
+            value = yield from _typed(text, form=form, label=label)
+            return FrozenList(_Given(name=name, value=value))
+        case _ if required:
+            unset = yield from Err(f"{label} is not set")
+            return unset
+        case _:
+            return FrozenList[_Given]()
+
+
+@do
 def read_variables(
-    given: Mapping[str, str], /, *, schema: type
-) -> Result[object, str]:
+    given: Mapping[str, str],
+    /,
+    *,
+    schema: type,
+) -> Steps[object, str]:
     forms = _forms(schema)
-    values: dict[str, object] = {}
-    for field in fields(schema):
-        label = field.name.upper()
-        match given.get(label):
-            case None if field.default is MISSING:
-                return Err(f"{label} is not set")
-            case None:
-                pass
-            case text:
-                match _typed(text, form=forms[field.name], label=label):
-                    case Ok(value):
-                        values[field.name] = value
-                    case refused:
-                        return refused
-    return Ok(cast("object", schema(**values)))
+    found = yield from collected(
+        _variable(
+            given,
+            name=field.name,
+            form=forms[field.name],
+            required=field.default is MISSING,
+        )
+        for field in fields(schema)
+    )
+    values = {each.name: each.value for listed in found for each in listed}
+    return cast("object", schema(**values))

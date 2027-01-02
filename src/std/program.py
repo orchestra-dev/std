@@ -1,6 +1,6 @@
 import sys
 from pathlib import Path
-from typing import Final, Never, TypeForm, cast, final
+from typing import Final, TypeForm, cast, final
 lazy from collections.abc import Callable, Mapping
 
 from std._arguments import Usage as Usage
@@ -11,19 +11,18 @@ from std._fields import Positional as Positional
 from std._pydantic import configured
 from std.collections import FrozenOrderedDict
 from std.command import Argv
-from std.effect import Clock, Effect, Environment, Random, Scope, effect
+from std.effect import Clock, Effect, Environment, Random, Scope, settled
 from std.record import stateful
 from std.result import Err, Ok, Result
 from std.runtime import exit_status, run
 from std.stream import Pure
 
 
-@effect
-async def _received() -> Result[Argv, Never]:
-    return Ok(Argv(*sys.argv))
+def _received(_: None, /) -> Argv:
+    return Argv(*sys.argv)
 
 
-ARGV: Final = _received()
+ARGV: Final = settled(Ok(None)) >> _received
 
 
 def about[T](text: str, /) -> Callable[[type[T]], type[T]]:
@@ -90,8 +89,8 @@ class _Program:
             case Err(Usage(message=message)):
                 _ = sys.stderr.write(message)
                 return 2
-            case Err(error) as failed:
-                _ = sys.stderr.write(f"{_message(error)}\n")
+            case failed:
+                _ = sys.stderr.write(f"{_message(failed.error)}\n")
                 return exit_status(failed, codes=self.codes)
 
 
