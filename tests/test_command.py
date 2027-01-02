@@ -41,6 +41,7 @@ from std.runtime import run
 from std.stream import Pipeline, Stream
 lazy from std.collections import OrderedSequence
 
+ROOT: Final = Path(__file__).parent.parent
 PROFILE: Final = (
     executable,
     "-c",
@@ -716,9 +717,8 @@ def test_cancellation_respects_the_owned_process_group(
     mode: str,
 ) -> None:
     args = (executable, "-m", "tests.process_groups", str(tmp_path), mode)
-    observed = (Argv.of(*args) >> executed).limited(seconds=15) > run(
-        core_limit=1
-    )
+    worker = Argv.of(*args) >> executed(cwd=ROOT)
+    observed = worker.limited(seconds=15) > run(core_limit=1)
     assert isinstance(observed, Ok)
     assert observed.value.status == 0, observed.value.stderr
 

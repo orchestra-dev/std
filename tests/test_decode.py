@@ -33,7 +33,7 @@ from std.codec import (
     validated,
 )
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.command import Argv, command_status
+from std.command import Argv, shown, status_of
 from std.record import record
 from std.result import Err, Ok, Result, raised
 from std.runtime import run
@@ -50,6 +50,7 @@ from std.schema import (
 from tests.core_records import Case
 lazy from std.effect import Effect, Environment
 
+ROOT: Final = Path(__file__).parent.parent
 TABLE: Final = '{"a": 1}'
 A_IS_ONE: Final = Ok(FrozenOrderedDict.of({"a": 1}))
 
@@ -1288,7 +1289,7 @@ DECODING: Final = (
 
 
 def exit_code(script: str) -> Effect[int, OSError, Environment]:
-    return Argv.of(executable, "-c", script) >> command_status
+    return Argv.of(executable, "-c", script) >> shown(cwd=ROOT) >> status_of
 
 
 def test_only_record_conversion_needs_pydantic() -> None:

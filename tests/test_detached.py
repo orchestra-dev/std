@@ -1,6 +1,7 @@
 from pathlib import Path
 from stat import S_IMODE
 from sys import executable, platform
+from typing import Final
 
 import pytest
 
@@ -13,6 +14,8 @@ from std.command import (
 )
 from std.result import Err, Ok
 from std.runtime import run
+
+ROOT: Final = Path(__file__).parent.parent
 
 
 def test_detached_validates_argv_before_opening_the_log(tmp_path: Path) -> None:
@@ -41,9 +44,8 @@ def test_detached_distinguishes_a_missing_worker_from_a_bad_log(
 
 def worker_status(folder: Path, mode: str) -> int:
     args = (executable, "-m", "tests.detaching", str(folder), mode)
-    observed = (Argv.of(*args) >> executed).limited(seconds=10) > run(
-        core_limit=1
-    )
+    worker = Argv.of(*args) >> executed(cwd=ROOT)
+    observed = worker.limited(seconds=10) > run(core_limit=1)
     assert isinstance(observed, Ok)
     assert observed.value.stderr == b""
     return observed.value.status
