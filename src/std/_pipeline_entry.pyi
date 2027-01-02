@@ -3,8 +3,20 @@ from typing import Never, overload
 
 from std.effect import Effect
 from std.result import Result
-from std.stream import Stream
+from std.stream import Pure, PureStep, Stream
 
+@overload
+def shift_input[T, E, U, F = Never](
+    items: Result[T, E],
+    step: PureStep[T, ..., U, F, object] | Pure[T, U, F],
+    /,
+) -> Result[U, E | F]: ...
+@overload
+def shift_input[T, U, F = Never](
+    items: Collection[T],
+    step: PureStep[T, ..., U, F, object] | Pure[T, U, F],
+    /,
+) -> Stream[U, F]: ...
 @overload
 def shift_input[T, U, E = Never, R = Never](
     items: Collection[T], step: Callable[[T], Stream[U, E, R]], /

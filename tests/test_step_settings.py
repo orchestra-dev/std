@@ -59,7 +59,7 @@ def halved(number: int, *, odd: str = "odd") -> Result[int, str]:
 
 
 def test_a_step_without_settings_is_piped_bare() -> None:
-    _ = assert_type(length, PureStep[str, [], int])
+    _ = assert_type(length, PureStep[str, [], int, Never, int])
     assert not isinstance(length, Pipeline)
     assert ("four" >> length) == Ok(4)
 
