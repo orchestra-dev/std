@@ -2290,17 +2290,23 @@ class _NoCollectionError(TypeError):
         )
 
 
-def _closing(found: type[object], /) -> Callable[[Iterable[object]], object]:
-    if found is FrozenList:
-        return FrozenList[object].of
-    if found is FrozenOrderedSet:
-        return FrozenOrderedSet[object].of
-    if found is FrozenOrderedDict:
-        return cast(
+_READERS: Final[Mapping[type[object], Callable[[Iterable[object]], object]]] = (
+    FrozenOrderedDict.of({
+        FrozenList: FrozenList[object].of,
+        FrozenOrderedSet: FrozenOrderedSet[object].of,
+        FrozenOrderedDict: cast(
             "Callable[[Iterable[object]], object]",
             FrozenOrderedDict[object, object].of_pairs,
-        )
-    raise _NoCollectionError
+        ),
+    })
+)
+
+
+def _closing(found: type[object], /) -> Callable[[Iterable[object]], object]:
+    reader = _READERS.get(found)
+    if reader is None:
+        raise _NoCollectionError
+    return reader
 
 
 @final
