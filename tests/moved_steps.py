@@ -59,8 +59,8 @@ def where_and_worked(main: int) -> Result[tuple[Place, int], Never]:
 def reported(main: int) -> Report:
     return Report(
         where=where(main),
-        items=FrozenList((1, 2)),
-        table=FrozenOrderedDict((("b", 1), ("a", 2))),
+        items=FrozenList(1, 2),
+        table=FrozenOrderedDict(("b", 1), ("a", 2)),
     )
 
 

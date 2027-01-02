@@ -160,11 +160,11 @@ class CountedError(Exception):
     count: int = field(init=False, default=0)
 
 
-ERRORS: Final = FrozenList((
+ERRORS: Final = FrozenList(
     RefusedError(reason="closed"),
     LimitedError(reason="slow down"),
     CountedError(reason="counted"),
-))
+)
 
 
 @pytest.fixture(scope="module")
@@ -190,14 +190,14 @@ def test_a_generic_error_crosses_to_a_worker_process_unchanged(
 
 
 def test_a_record_takes_its_fields_by_keyword_only() -> None:
-    assert FrozenList(
+    assert FrozenList.of(
         parameter.kind for parameter in signature(Point).parameters.values()
-    ) == FrozenList((Parameter.KEYWORD_ONLY, Parameter.KEYWORD_ONLY))
+    ) == FrozenList(Parameter.KEYWORD_ONLY, Parameter.KEYWORD_ONLY)
 
 
 def test_equal_records_hash_alike() -> None:
-    found = FrozenOrderedSet((Point(across=1, down=2), Point(across=1, down=2)))
-    assert FrozenList(found) == FrozenList((Point(across=1, down=2),))
+    found = FrozenOrderedSet(Point(across=1, down=2), Point(across=1, down=2))
+    assert FrozenList.of(found) == FrozenList(Point(across=1, down=2))
 
 
 def test_a_record_hashes_its_fields_once() -> None:
@@ -211,14 +211,14 @@ def test_a_record_that_declares_its_hash_computes_it_once() -> None:
 
 
 def is_closed(refused: Refused) -> bool:
-    return refused in FrozenOrderedSet((Refused(message="closed", status=1),))
+    return refused in FrozenOrderedSet(Refused(message="closed", status=1))
 
 
 def test_a_hashed_record_is_found_by_its_fields_in_a_worker_process(
     worker: ProcessPoolExecutor,
 ) -> None:
     sent = Refused(message="closed", status=1)
-    assert sent in FrozenOrderedSet((sent,))
+    assert sent in FrozenOrderedSet(sent)
     assert worker.submit(is_closed, sent).result()
 
 
@@ -266,9 +266,9 @@ def test_a_mutable_default_fails_where_the_record_is_declared() -> None:
 
 def test_a_record_lists_its_fields_before_it_is_first_built() -> None:
     assert is_record(Unbuilt)
-    assert FrozenList(item.name for item in fields(Unbuilt)) == FrozenList((
-        "size",
-    ))
+    assert FrozenList.of(item.name for item in fields(Unbuilt)) == FrozenList(
+        "size"
+    )
 
 
 def test_a_record_method_reaches_its_base_through_super() -> None:
@@ -283,18 +283,18 @@ def test_a_copied_record_equals_the_original() -> None:
 
 def test_a_class_variable_is_not_a_field() -> None:
     assert (Limited(size=1), Limited.LIMIT) == (Limited(size=1), 3)
-    assert FrozenList(item.name for item in fields(Limited)) == FrozenList((
-        "size",
-    ))
+    assert FrozenList.of(item.name for item in fields(Limited)) == FrozenList(
+        "size"
+    )
 
 
 def test_a_stateful_class_takes_its_fields_by_keyword_and_keeps_no_dictionary() -> (
     None
 ):
     inbox = Inbox(owner="a", pending=Queue[int]())
-    assert FrozenList(
+    assert FrozenList.of(
         parameter.kind for parameter in signature(Inbox).parameters.values()
-    ) == FrozenList((Parameter.KEYWORD_ONLY, Parameter.KEYWORD_ONLY))
+    ) == FrozenList(Parameter.KEYWORD_ONLY, Parameter.KEYWORD_ONLY)
     assert not hasattr(inbox, "__dict__")
 
 
@@ -306,10 +306,10 @@ def test_stateful_instances_over_the_same_queue_are_not_equal() -> None:
 
 
 def test_an_error_takes_its_fields_by_keyword_only() -> None:
-    assert FrozenList(
+    assert FrozenList.of(
         parameter.kind
         for parameter in signature(RefusedError).parameters.values()
-    ) == FrozenList((Parameter.KEYWORD_ONLY,))
+    ) == FrozenList(Parameter.KEYWORD_ONLY)
 
 
 def test_an_error_raises_with_its_fields() -> None:
@@ -380,7 +380,7 @@ class Route:
 def _route() -> Route:
     here = Point(across=1, down=2)
     return Route(
-        stops=FrozenList((here,)),
+        stops=FrozenList(here),
         items=(here,),
         named={"start": here},
         kept=FrozenOrderedDict.of({"start": here}),
@@ -390,7 +390,7 @@ def _route() -> Route:
 def test_asdict_turns_nested_records_into_dictionaries() -> None:
     plain = {"across": 1, "down": 2}
     assert asdict(_route()) == {
-        "stops": FrozenList((plain,)),
+        "stops": FrozenList(plain),
         "items": (plain,),
         "named": {"start": plain},
         "kept": FrozenOrderedDict.of({"start": Point(across=1, down=2)}),
@@ -399,10 +399,10 @@ def test_asdict_turns_nested_records_into_dictionaries() -> None:
 
 def test_asdict_keeps_each_collection_s_own_type() -> None:
     assert repr(asdict(_route())) == (
-        "{'stops': FrozenList(({'across': 1, 'down': 2},)), "
+        "{'stops': FrozenList({'across': 1, 'down': 2}), "
         "'items': ({'across': 1, 'down': 2},), "
         "'named': {'start': {'across': 1, 'down': 2}}, "
-        "'kept': FrozenOrderedDict({'start': Point(across=1, down=2)})}"
+        "'kept': FrozenOrderedDict.of({'start': Point(across=1, down=2)})}"
     )
 
 

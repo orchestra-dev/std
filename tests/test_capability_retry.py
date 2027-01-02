@@ -46,24 +46,24 @@ def test_retry_gives_the_last_failure_when_its_schedule_runs_out() -> None:
     outcomes = iter((Err("first"), Err("second"), Ok(3)))
     assert (
         run(retry[Times(count=1)](replayed(outcomes))),
-        FrozenList(outcomes),
-    ) == (Err("second"), FrozenList((Ok(3),)))
+        FrozenList.of(outcomes),
+    ) == (Err("second"), FrozenList(Ok(3)))
 
 
 def test_retry_on_an_empty_schedule_runs_once() -> None:
     outcomes = iter((Err("first"), Ok(2)))
     assert (
         run(retry[Times(count=0)](replayed(outcomes))),
-        FrozenList(outcomes),
-    ) == (Err("first"), FrozenList((Ok(2),)))
+        FrozenList.of(outcomes),
+    ) == (Err("first"), FrozenList(Ok(2)))
 
 
 def test_retry_stops_at_the_first_success() -> None:
     outcomes = iter((Ok(1), Ok(2)))
     assert (
         run(retry[Times(count=2)](replayed(outcomes))),
-        FrozenList(outcomes),
-    ) == (Ok(1), FrozenList((Ok(2),)))
+        FrozenList.of(outcomes),
+    ) == (Ok(1), FrozenList(Ok(2)))
 
 
 def test_polling_requires_a_match_before_the_next_step() -> None:
@@ -127,8 +127,8 @@ def test_retry_on_a_kind_ends_at_another_failure() -> None:
     assert (
         run(retried, clock=clock),
         clock.now() - start,
-        FrozenList(outcomes),
-    ) == (Err(Broken()), timedelta(0), FrozenList((Ok(2),)))
+        FrozenList.of(outcomes),
+    ) == (Err(Broken()), timedelta(0), FrozenList(Ok(2)))
 
 
 def test_one_schedule_can_serve_different_failure_selections() -> None:
@@ -250,9 +250,9 @@ def test_retry_exports_one_span_per_attempt() -> None:
     result, spans = recorded(
         retry[Times(count=2)](replayed(outcomes).traced("try"))
     )
-    assert (result, FrozenList(span.ending for span in read(spans))) == (
+    assert (result, FrozenList.of(span.ending for span in read(spans))) == (
         Ok(1),
-        FrozenList((busy, busy, Succeeded())),
+        FrozenList(busy, busy, Succeeded()),
     )
 
 
@@ -285,7 +285,7 @@ def test_retry_keeps_the_price_and_starts_a_new_budget_for_each_item() -> None:
     )
     assert priced.empty()
     assert attempts.empty()
-    assert (work > run) == Ok(FrozenList((9.0, 18.0)))
+    assert (work > run) == Ok(FrozenList(9.0, 18.0))
     assert tuple(priced.get_nowait() for _ in range(priced.qsize())) == (1, 2)
     assert tuple(attempts.get_nowait() for _ in range(attempts.qsize())) == (
         10,

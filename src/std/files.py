@@ -517,12 +517,12 @@ def _is_folder(entry: DirEntry[str], /) -> bool:
 
 def _listing(folder: Path, /) -> _Listing:
     with scandir(folder) as entries:
-        found = FrozenList(sorted(entries, key=_entry_name))
+        found = FrozenList.of(sorted(entries, key=_entry_name))
     return _Listing(
-        files=FrozenList(
+        files=FrozenList.of(
             Path(entry.path) for entry in found if not _is_folder(entry)
         ),
-        folders=FrozenList(
+        folders=FrozenList.of(
             Path(entry.path) for entry in found if _is_folder(entry)
         ),
     )

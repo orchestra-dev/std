@@ -89,8 +89,8 @@ def placed(tmp_path_factory: pytest.TempPathFactory) -> Mapping[str, str]:
 def report(where: Place) -> Report:
     return Report(
         where=where,
-        items=FrozenList((1, 2)),
-        table=FrozenOrderedDict((("b", 1), ("a", 2))),
+        items=FrozenList(1, 2),
+        table=FrozenOrderedDict(("b", 1), ("a", 2)),
     )
 
 
@@ -160,7 +160,7 @@ def test_a_step_whose_first_value_cannot_cross_moves_for_the_next_value(
 
 def test_stream_mapping_moves_a_slow_step(placed: Mapping[str, str]) -> None:
     assert placed.get("stream mapping") == repr(
-        Ok(FrozenList((Place.MOVED,) * 2))
+        Ok(FrozenList.of((Place.MOVED,) * 2))
     )
 
 
@@ -215,7 +215,7 @@ def test_a_call_waiting_long_for_a_busy_worker_moves_when_it_frees(
 ) -> None:
     queued = (Place.IN_PLACE, *(Place.MOVED,) * (QUEUED - 1))
     assert placed.get("waited for a busy worker") == repr(
-        Ok(FrozenList(queued))
+        Ok(FrozenList.of(queued))
     )
 
 
@@ -249,8 +249,8 @@ def lost_in(step: str) -> str:
     return f"Defect(exception=MovedStepError(step='tests.lost_steps.{step}'))"
 
 
-IN_PLACE_ONLY: Final = FrozenList(((0, Place.IN_PLACE),))
-RAN_IN_A_WORKER: Final = FrozenList(((0, Place.IN_PLACE), (1, Place.MOVED)))
+IN_PLACE_ONLY: Final = FrozenList((0, Place.IN_PLACE))
+RAN_IN_A_WORKER: Final = FrozenList((0, Place.IN_PLACE), (1, Place.MOVED))
 
 
 @pytest.mark.parametrize(
@@ -408,12 +408,12 @@ def test_generated_declared_exception_fields_match_local_and_moved_observations(
     found = decoded.value
     assert found.local == found.expected
     assert found.moved == found.expected
-    assert found.local_journal == FrozenList(
+    assert found.local_journal == FrozenList.of(
         (number, found.main) for number in range(len(found.expected) + 1)
     )
     (worker,) = frozenset(pid for number, pid in found.moved_journal if number)
     assert worker != found.main
-    assert found.moved_journal == FrozenList((
+    assert found.moved_journal == FrozenList(
         (0, found.main),
         *((number, worker) for number in range(1, len(found.expected) + 1)),
-    ))
+    )

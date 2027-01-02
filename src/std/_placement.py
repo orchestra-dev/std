@@ -142,7 +142,7 @@ class Placement:
 
     def sampled(self, key: object, seconds: float) -> None:
         recent = (*self.recent(key), seconds)
-        self.samples |= {key: FrozenList(recent[-RECENT_SAMPLES:])}
+        self.samples |= {key: FrozenList.of(recent[-RECENT_SAMPLES:])}
 
     def measured[A, T](
         self, given: A, /, *, step: Callable[[A], T], key: object
@@ -233,7 +233,7 @@ def _plain_alias(
     value: object = call_evaluate_function(
         alias.evaluate_value, Format.FORWARDREF
     )
-    aliased = seen | FrozenOrderedSet((alias,))
+    aliased = seen | FrozenOrderedSet(alias)
     return _plain(value, seen=aliased, owner=owner)
 
 

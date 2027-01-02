@@ -22,7 +22,7 @@ _UNKNOWN: Final = (
 
 
 def _paths(info: SourceCodeInfo) -> FrozenList[FrozenList[int]]:
-    return FrozenList(FrozenList(item.path) for item in info.location)
+    return FrozenList.of(FrozenList.of(item.path) for item in info.location)
 
 
 def test_generated_messages_keep_mixed_packed_and_signed_values_in_order(
@@ -48,7 +48,7 @@ def test_generated_messages_keep_mixed_packed_and_signed_values_in_order(
     assert (path >> paths > run).failing_as(type) == Err(FileNotFoundError)
     _ = path.write_bytes(data)
     assert (path >> paths > run) == Ok(
-        FrozenList((FrozenList((4, 2, -1, 9)), FrozenList[int]()))
+        FrozenList(FrozenList(4, 2, -1, 9), FrozenList[int]())
     )
 
 

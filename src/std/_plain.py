@@ -61,7 +61,7 @@ def _plain(value: object, factory: _Factory, /) -> object:
         ])
     match value:
         case FrozenList():
-            return FrozenList(_plain(item, factory) for item in value)
+            return FrozenList.of(_plain(item, factory) for item in value)
         case tuple() | list():
             return _sequence(cast("Sequence[object]", value), factory)
         case dict() | frozendict():

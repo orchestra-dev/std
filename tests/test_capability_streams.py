@@ -44,7 +44,7 @@ def test_provided_reuses_one_service_through_each_subscription() -> None:
     found: Stream[int] = Provider(Value.built_by(built(events)))(source)
     _ = assert_type(found, Stream[int])
     for _ in range(2):
-        assert run(found ^ FrozenList) == Ok(FrozenList((7, 7, 7)))
+        assert run(found ^ FrozenList) == Ok(FrozenList(7, 7, 7))
     assert tuple(events.get_nowait() for _ in range(events.qsize())) == (
         "acquired",
         "released",
@@ -57,7 +57,7 @@ def test_provided_releases_on_early_stop() -> None:
     events = Queue[str]()
     source = streamed(range(3)) >> needed
     found: Stream[int] = Provider(Value.built_by(built(events)))(source)
-    assert run(found ^ taken(1) ^ FrozenList) == Ok(FrozenList((7,)))
+    assert run(found ^ taken(1) ^ FrozenList) == Ok(FrozenList(7))
     assert tuple(events.get_nowait() for _ in range(events.qsize())) == (
         "acquired",
         "released",
@@ -114,7 +114,7 @@ def test_provided_keeps_other_service_requirements() -> None:
     found = Provider(Value.provides(7))(source)
     _ = assert_type(found, Stream[tuple[int, int], Never, Other])
     outer = Other.provides(9)
-    assert run(outer.provide(found ^ FrozenList)) == Ok(FrozenList(((7, 9),)))
+    assert run(outer.provide(found ^ FrozenList)) == Ok(FrozenList((7, 9)))
 
 
 def test_service_and_capability_with_the_same_tag_remain_independent() -> None:
@@ -156,7 +156,7 @@ def test_one_tag_can_hold_two_shapes_through_a_stream_override() -> None:
     bound = text.provides("ok")(during)
     for _ in range(2):
         assert run(bound ^ FrozenList) == Ok(
-            FrozenList(((7, "OK"), (11, "OK"), (7, "OK")))
+            FrozenList((7, "OK"), (11, "OK"), (7, "OK"))
         )
         assert events.get_nowait() == "acquired"
         assert events.get_nowait() == "released"

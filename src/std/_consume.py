@@ -50,7 +50,7 @@ async def materialized[T, E](
         if isinstance(item, Err):
             return Err(item.error)
         values.append(item.value)
-    return Ok(FrozenList(values))
+    return Ok(FrozenList.of(values))
 
 
 @final
@@ -88,7 +88,7 @@ class Ordered[T]:
     by: Callable[[T], SupportsRichComparison]
 
     def arranged(self, items: Iterable[T], /) -> Iterable[object]:
-        return FrozenList(sorted(items, key=self.by))
+        return FrozenList.of(sorted(items, key=self.by))
 
 
 @final

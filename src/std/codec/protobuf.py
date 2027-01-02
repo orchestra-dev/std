@@ -117,7 +117,7 @@ def _fields(source: BytesIO, stop: int, *, depth: int = 0) -> Iterator[Field]:
 
 def fields(data: bytes, /) -> Result[FrozenList[Field], Malformed]:
     try:
-        return Ok(FrozenList(_fields(BytesIO(data), len(data))))
+        return Ok(FrozenList.of(_fields(BytesIO(data), len(data))))
     except _WireError as failure:
         return Err(Malformed(message=f"Invalid protobuf {failure}"))
 

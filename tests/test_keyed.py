@@ -37,14 +37,14 @@ def test_files_are_read_into_a_mapping_beside_their_paths(
     _ = last.write_text("two")
     found = texts((first, absent, last)) > run
     assert found == Ok(
-        FrozenOrderedDict(((first, "one"), (absent, None), (last, "two")))
+        FrozenOrderedDict((first, "one"), (absent, None), (last, "two"))
     )
 
 
 def test_a_pure_step_is_keyed_in_a_stream() -> None:
     sizes = streamed(("a", "bcd")) >> keyed(length) ^ FrozenOrderedDict
     _ = assert_type(sizes, Effect[FrozenOrderedDict[str, int]])
-    assert (sizes > run) == Ok(FrozenOrderedDict((("a", 1), ("bcd", 3))))
+    assert (sizes > run) == Ok(FrozenOrderedDict(("a", 1), ("bcd", 3)))
 
 
 def test_a_keyed_step_keeps_settings_and_failures() -> None:
