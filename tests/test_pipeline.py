@@ -323,7 +323,7 @@ def test_an_empty_collection_record_still_runs_the_writer(
     target = tmp_path / "summary"
     save = summarize >> Log(target)
     work = report >> save
-    _ = assert_type(work, Effect[str, OSError])
+    _ = assert_type(work, Effect[str, OSError | Malformed])
     assert not target.exists()
     assert (work > run) == Ok("checks (0)")
     assert target.read_text() == "checks (0)"

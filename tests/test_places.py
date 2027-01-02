@@ -86,7 +86,7 @@ def test_a_receiving_end_takes_what_any_source_gives(tmp_path: Path) -> None:
     assert (relay > run) == Ok('{"name":"lane"}')
     assert sent.get_nowait() == '{"name":"lane"}'
     rows = FrozenList(("a", "b")) >> outbox
-    _ = assert_type(rows, Stream[str, OSError])
+    _ = assert_type(rows, Stream[str, OSError | Malformed])
     assert (rows ^ collect() > run) == Ok(FrozenList(("a", "b")))
     assert (sent.get_nowait(), sent.get_nowait()) == ("a", "b")
     assert sent.empty()

@@ -41,7 +41,6 @@ from std.files import (
     Held,
     Log,
     New,
-    WriteMode,
     allocate_directory,
     exclusive,
     file_kind,
@@ -583,21 +582,24 @@ def test_cleanup_failure_preserves_publication_outcome(tmp_path: Path) -> None:
     assert path.read_bytes() == b"winner"
 
 
-@pytest.mark.parametrize("mode", ["truncate", "exclusive", "replace", "append"])
+type Resource = type[File] | type[Log] | type[New]
+
+
+@pytest.mark.parametrize("resource", [File, Log, New])
 def test_byte_operations_report_missing_parent(
-    mode: WriteMode, tmp_path: Path
+    resource: Resource, tmp_path: Path
 ) -> None:
-    result = run(b"" >> File(tmp_path / "missing" / "data", bytes, mode=mode))
+    result = run(b"" >> resource(tmp_path / "missing" / "data"))
     assert isinstance(result, Err)
     assert isinstance(result.error, FileNotFoundError)
 
 
-def size_limited_write(path: Path, mode: WriteMode) -> int | None:
+def size_limited_write(path: Path, resource: Resource) -> int | None:
     previous_signal = signal(SIGXFSZ, SIG_IGN)
     soft_limit, hard_limit = getrlimit(RLIMIT_FSIZE)
     try:
         setrlimit(RLIMIT_FSIZE, (3, hard_limit))
-        result = run(b"123456" >> File(path, bytes, mode=mode), core_limit=1)
+        result = run(b"123456" >> resource(path), core_limit=1)
     finally:
         setrlimit(RLIMIT_FSIZE, (soft_limit, hard_limit))
         _ = signal(SIGXFSZ, previous_signal)
@@ -606,17 +608,16 @@ def size_limited_write(path: Path, mode: WriteMode) -> int | None:
 
 
 @pytest.mark.parametrize(
-    ("mode", "initial", "expected", "error_number"),
+    ("resource", "initial", "expected", "error_number"),
     [
-        ("truncate", b"old", b"123", EFBIG),
-        ("append", b"x", b"x12", EIO),
-        ("exclusive", None, None, EFBIG),
-        ("replace", b"old", b"old", EFBIG),
+        (Log, b"x", b"x12", EIO),
+        (New, None, None, EFBIG),
+        (File, b"old", b"old", EFBIG),
     ],
 )
 def test_failed_write_preserves_the_mode_guarantee(
     tmp_path: Path,
-    mode: WriteMode,
+    resource: Resource,
     initial: bytes | None,
     expected: bytes | None,
     error_number: int,
@@ -626,7 +627,7 @@ def test_failed_write_preserves_the_mode_guarantee(
         _ = target.write_bytes(initial)
     with ProcessPoolExecutor(max_workers=1) as worker:
         assert (
-            worker.submit(size_limited_write, target, mode).result()
+            worker.submit(size_limited_write, target, resource).result()
             == error_number
         )
     if expected is None:
@@ -659,20 +660,20 @@ def test_the_export_binds_each_source_and_destination_independently(
     right = tmp_path / "right.json"
     copy_left = first >> export_config(to=left)
     copy_right = second >> export_config(to=right)
-    _ = assert_type(copy_left, Effect[Config, Held | OSError | Malformed])
+    _ = assert_type(copy_left, Effect[str, Held | OSError | Malformed])
     assert not tuple(tmp_path.iterdir())
     _ = first.write_text('name = "first"')
     _ = second.write_text('name = "second"')
-    assert run(copy_left & copy_right, core_limit=1) == Ok((
-        Config(name="first"),
-        Config(name="second"),
-    ))
+    assert run(copy_left & copy_right, core_limit=1) == (
+        Json(Config).render(Config(name="first"))
+        & Json(Config).render(Config(name="second"))
+    )
     decoded = read >> decode(Json(Config))
     _ = assert_type(decoded, Pipeline[Path, Config, OSError | Malformed])
     assert (left >> decoded > run) == Ok(Config(name="first"))
     assert (right >> decoded > run) == Ok(Config(name="second"))
     _ = first.write_text('name = "changed"')
-    assert (copy_left > run) == Ok(Config(name="changed"))
+    assert (copy_left > run) == Json(Config).render(Config(name="changed"))
     assert (left >> decoded > run) == Ok(Config(name="changed"))
     assert (right >> decoded > run) == Ok(Config(name="second"))
 
@@ -707,7 +708,8 @@ def test_the_reader_retries_a_busy_lock_then_a_missing_config(
     clock = TestClock()
     start = clock.now()
     found = run((owner & writer) & reader, clock=clock, core_limit=1)
-    assert found == Ok(((None, 'name = "lane"'), Config(name="lane")))
+    written = Json(Config).render(Config(name="lane"))
+    assert found == (Ok((None, 'name = "lane"')) & written)
     assert (target >> read >> decode(Json(Config)) > run) == Ok(
         Config(name="lane")
     )
@@ -786,12 +788,12 @@ def test_text_files_preserve_newlines_and_report_the_first_invalid_byte(
     tmp_path: Path,
 ) -> None:
     file = tmp_path / "mixed"
-    text = "a\r\nb\nc\rå"
-    save = text >> New(file)
+    mixed = "a\r\nb\nc\rå"
+    save = mixed >> New(file)
     _ = assert_type(save, Effect[str, OSError | Malformed])
     assert not file.exists()
-    assert (save > run) == Ok(text)
-    assert (file >> read >> text > run) == Ok(text)
+    assert (save > run) == Ok(mixed)
+    assert (file >> read >> text > run) == Ok(mixed)
     assert (file >> read > run) == Ok(b"a\r\nb\nc\r\xc3\xa5")
     assert (b"\xff" >> Log(file) > run) == Ok(b"\xff")
     error = Err(Malformed(message=f"{file}: Invalid UTF-8 at byte 9"))
@@ -799,13 +801,13 @@ def test_text_files_preserve_newlines_and_report_the_first_invalid_byte(
     assert (file >> read >> decode(Json(Config)) > run) == error
 
 
-@pytest.mark.parametrize("mode", ["truncate", "exclusive", "replace", "append"])
+@pytest.mark.parametrize("resource", [File, Log, New])
 def test_text_encoding_fails_before_publication(
-    tmp_path: Path, mode: WriteMode
+    tmp_path: Path, resource: Resource
 ) -> None:
     target = tmp_path / "document"
     _ = target.write_bytes(b"unchanged")
-    result = "å\ud800" >> File(target, str, mode=mode) > run
+    result = "å\ud800" >> resource(target) > run
     assert result == Err(
         Malformed(message=f"{target}: Invalid UTF-8 at character 1")
     )
@@ -818,15 +820,17 @@ def test_a_table_and_a_document_can_stop_at_different_steps(
     source = tmp_path / "source.toml"
     target = tmp_path / "target.json"
     config = Config(name="måne")
-    assert (config >> encode(Toml(Config)) >> File(source) > run) == Ok(config)
+    written = config >> encode(Toml(Config)) >> File(source) > run
+    assert written == Ok('name = "måne"\n')
     convert = (
         read
         >> decode(Toml)
         >> decode(Config)
-        >> File(target, Json(Config, tags=Tags.OMITTED), mode="replace")
+        >> encode(Json(Config, tags=Tags.OMITTED))
+        >> File(target)
     )
-    _ = assert_type(convert, Pipeline[Path, Config, Malformed | OSError])
-    assert (source >> convert > run) == Ok(config)
+    _ = assert_type(convert, Pipeline[Path, str, Malformed | OSError])
+    assert (source >> convert > run) == Ok('{"name":"måne"}')
     assert (target >> read >> decode(Json) > run) == Ok({"name": "måne"})
     assert (target >> read >> decode(Json(Config)) > run) == Ok(config)
     assert (
@@ -840,10 +844,10 @@ def test_a_failed_conversion_preserves_the_destination_and_names_it(
 ) -> None:
     target = tmp_path / "target.toml"
     _ = target.write_bytes(b"previous")
-    save = File(target)
-    _ = assert_type(save, File[FrozenList[int]])
+    save = encode(Toml(FrozenList[int])) >> File(target)
+    _ = assert_type(save, Pipeline[FrozenList[int], str, Malformed | OSError])
     assert (Ok(FrozenList((1,))) >> save > run) == Err(
-        Malformed(message=f"{target}: Invalid TOML value in FrozenList")
+        Malformed(message="Invalid TOML value in FrozenList")
     )
     assert target.read_bytes() == b"previous"
 

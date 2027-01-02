@@ -22,6 +22,7 @@ from std.schema import LocatedText, Malformed, origin_of
 lazy from std import _decode
 lazy from std._formats import yaml
 lazy from std.codec._model import rendered, rendered_plain, typed_value
+lazy from std.codec._text import text as text
 lazy from std.stream import Pipeline
 
 type Recoverable[T] = _decode.Recoverable[T]
@@ -291,6 +292,3 @@ def encode[Wire, T, V](
             return Pipeline(_RenderingAny(syntax=target))
         case _:
             return Pipeline(_Rendering(render=target.render))
-
-
-text: Final = decode(Utf8)

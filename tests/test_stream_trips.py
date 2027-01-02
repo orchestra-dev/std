@@ -157,7 +157,9 @@ def test_an_empty_collection_makes_no_trip() -> None:
     assert nothing == Err(NoMatch())
 
 
-def _passed_on(text: str, /, *, folder: Path) -> Effect[Path, OSError]:
+def _passed_on(
+    text: str, /, *, folder: Path
+) -> Effect[Path, OSError | Malformed]:
     total = int(text) + 1
     path = folder / f"{total}.txt"
     return str(total) >> File(path) >> partial(_placed, path)

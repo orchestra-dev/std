@@ -5,7 +5,7 @@ from typing import Final, final, override
 from std import blocking
 from std.effect import Effect, settled
 from std.result import Ok
-from std.schema import Located, to_bytes
+from std.schema import Located, Malformed, to_bytes
 from std.stream import Pipeline, Receiving
 
 
@@ -29,9 +29,9 @@ def _kept[T](_: None, /, *, value: T) -> Ok[T]:
 
 def _given(
     value: bytes | str, /, *, error: bool
-) -> Effect[bytes | str, OSError]:
+) -> Effect[bytes | str, OSError | Malformed]:
     return (
-        settled(Ok(to_bytes(value)))
+        settled(to_bytes(value))
         >> partial(_sent, error=error)
         >> partial(_kept, value=value)
     )
@@ -45,7 +45,7 @@ class _Standard(Receiving[OSError]):
     @override
     def receiver(
         self,
-    ) -> Pipeline[bytes | str, bytes | str, OSError]:
+    ) -> Pipeline[bytes | str, bytes | str, OSError | Malformed]:
         return self._receiver
 
 

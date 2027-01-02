@@ -99,6 +99,7 @@ from std.effect import (
 )
 from std.record import record, replace, stateful
 from std.result import Err, Ok, ReflectedShift, Result, outcome
+from std.schema import Malformed
 
 type _Plan[T, E, R] = Stream[T, E, R] | Effect[T, E, R]
 type _Operand[T, E, R] = _Plan[T, E, R] | Result[T, E]
@@ -1068,7 +1069,7 @@ def _giving(source: object, /) -> object:
 
 class Receiving[E = Never](Receives, ABC):
     @abstractmethod
-    def receiver(self) -> Pipeline[bytes | str, bytes | str, E]: ...
+    def receiver(self) -> Pipeline[bytes | str, bytes | str, E | Malformed]: ...
 
     @override
     def received(self, source: object, /) -> object:
@@ -1078,42 +1079,80 @@ class Receiving[E = Never](Receives, ABC):
         raise _ReceivesOnlyError
 
     @overload
-    def __rrshift__[T: bytes | str, F = Never, S = Never](
+    def __rrshift__[T: bytes, F = Never, S = Never](
         self, source: Result[T, F] | Effect[T, F, S], /
     ) -> Effect[T, E | F, S]: ...
 
     @overload
-    def __rrshift__[T: bytes | str, F = Never, S = Never](
+    def __rrshift__[T: str, F = Never, S = Never](
+        self, source: Result[T, F] | Effect[T, F, S], /
+    ) -> Effect[T, E | Malformed | F, S]: ...
+
+    @overload
+    def __rrshift__[T: bytes, F = Never, S = Never](
         self, source: _Items[T] | Stream[T, F, S], /
     ) -> Stream[T, E | F, S]: ...
 
     @overload
-    def __rrshift__[T: bytes | str](self, source: T, /) -> Effect[T, E]: ...
+    def __rrshift__[T: str, F = Never, S = Never](
+        self, source: _Items[T] | Stream[T, F, S], /
+    ) -> Stream[T, E | Malformed | F, S]: ...
 
     @overload
-    def __rrshift__[T: bytes | str, V, H, F, S](
+    def __rrshift__[T: bytes](self, source: T, /) -> Effect[T, E]: ...
+
+    @overload
+    def __rrshift__[T: str](self, source: T, /) -> Effect[T, E | Malformed]: ...
+
+    @overload
+    def __rrshift__[T: bytes, V, H, F, S](
         self, source: Pipeline[V, Stream[T, H, S], F, S, _RequiresRows], /
     ) -> _Rows[V, T, E | H | F, S]: ...
 
     @overload
-    def __rrshift__[T: bytes | str, V, F, S, M: _RequiresRows = Never](
+    def __rrshift__[T: str, V, H, F, S](
+        self, source: Pipeline[V, Stream[T, H, S], F, S, _RequiresRows], /
+    ) -> _Rows[V, T, E | Malformed | H | F, S]: ...
+
+    @overload
+    def __rrshift__[T: bytes, V, F, S, M: _RequiresRows = Never](
         self, source: Pipeline[V, T, F, S, M], /
     ) -> Pipeline[V, T, E | F, S, M]: ...
 
     @overload
-    def __rrshift__[T: bytes | str, V, F, S](
+    def __rrshift__[T: str, V, F, S, M: _RequiresRows = Never](
+        self, source: Pipeline[V, T, F, S, M], /
+    ) -> Pipeline[V, T, E | Malformed | F, S, M]: ...
+
+    @overload
+    def __rrshift__[T: bytes, V, F, S](
         self, source: Callable[[V], Stream[T, F, S]], /
     ) -> _Rows[V, T, E | F, S]: ...
 
     @overload
-    def __rrshift__[T: bytes | str, V, F = Never, S = Never](
+    def __rrshift__[T: str, V, F, S](
+        self, source: Callable[[V], Stream[T, F, S]], /
+    ) -> _Rows[V, T, E | Malformed | F, S]: ...
+
+    @overload
+    def __rrshift__[T: bytes, V, F = Never, S = Never](
         self, source: _Action[V, T, F, S], /
     ) -> Pipeline[V, T, E | F, S]: ...
 
     @overload
-    def __rrshift__[T: bytes | str, V, F, S](
+    def __rrshift__[T: str, V, F = Never, S = Never](
+        self, source: _Action[V, T, F, S], /
+    ) -> Pipeline[V, T, E | Malformed | F, S]: ...
+
+    @overload
+    def __rrshift__[T: bytes, V, F, S](
         self, source: _Producing[V, T, F, S], /
     ) -> Pipeline[V, T, E | F, S, _RequiresRows]: ...
+
+    @overload
+    def __rrshift__[T: str, V, F, S](
+        self, source: _Producing[V, T, F, S], /
+    ) -> Pipeline[V, T, E | Malformed | F, S, _RequiresRows]: ...
 
     def __rrshift__(self, source: object, /) -> object:
         return self.received(source)

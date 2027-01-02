@@ -71,7 +71,7 @@ def test_pure_steps_join_a_lazy_pipeline() -> None:
 def test_a_pure_step_before_a_writer_stays_lazy(tmp_path: Path) -> None:
     target = tmp_path / "contents.md"
     work = TEXT >> titles >> listing >> File(target)
-    _ = assert_type(work, Effect[str, OSError])
+    _ = assert_type(work, Effect[str, OSError | Malformed])
     assert not target.exists()
     assert (work > run) == Ok("- One\n- Two\n")
     assert target.read_text() == "- One\n- Two\n"

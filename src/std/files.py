@@ -350,9 +350,11 @@ def _write_bytes(
 
 def _stored(
     value: bytes | str, /, *, to: Path, mode: _Mode
-) -> Effect[bytes | str, OSError]:
+) -> Effect[bytes | str, OSError | Malformed]:
     return (
-        settled(Ok(to_bytes(value)))
+        settled(
+            to_bytes(value).failing_as(partial(Malformed.at, origin=str(to)))
+        )
         >> partial(_write_bytes, to, mode=mode)
         >> partial(_kept, value=value)
     )
@@ -475,7 +477,7 @@ class _OnDisk(Effect[bytes, OSError], Receiving[OSError]):
     @override
     def receiver(
         self,
-    ) -> Pipeline[bytes | str, bytes | str, OSError]:
+    ) -> Pipeline[bytes | str, bytes | str, OSError | Malformed]:
         return self._receiver
 
 
