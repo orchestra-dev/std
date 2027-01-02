@@ -66,7 +66,7 @@ def at_least_three(total: int) -> int | BelowTarget:
 
 
 ready_total: Final = retry(on=BelowTarget)[Spaced(seconds=1) >> take(2)](
-    locked[shared(wait=False)](read >> decode(Json(int))) >> at_least_three
+    locked[shared()](read >> decode(Json(int))) >> at_least_three
 )
 
 
@@ -125,7 +125,7 @@ def test_prepare_parent_before_locking_and_replacing_a_cache(
     def replace(target: Path) -> Effect[Path, OSError]:
         return b"new" >> File(target) >> located(at=target)
 
-    guard = with_suffix(".lock") >> exclusive(wait=False)
+    guard = with_suffix(".lock") >> exclusive()
     publish = prepare_parent >> locked[guard](replace)
     _ = assert_type(publish, Pipeline[Path, Path, Held | OSError])
     target = tmp_path / "cache" / "timings" / "checks.txt"
@@ -257,7 +257,7 @@ def test_failure_skips_body(tmp_path: Path) -> None:
 @step
 @do
 def held_contents(path: Path) -> Steps[bytes, Held | OSError, Scope]:
-    yield from (path >> shared(wait=False))
+    yield from (path >> shared())
     contents = yield from (path >> read)
     return contents
 
@@ -336,9 +336,7 @@ read_backoff: Final = (
     Linear(seconds=0.002) >> jitter >> cap(seconds=0.004) >> take(2)
 )
 read_with_jitter: Final = retry(on=(Held, FileNotFoundError))[read_backoff](
-    locked[with_suffix(".lock") >> exclusive(wait=False)](
-        read >> decode(Toml(Config))
-    )
+    locked[with_suffix(".lock") >> exclusive()](read >> decode(Toml(Config)))
 )
 
 
@@ -459,7 +457,7 @@ def test_service_requirements_cross_the_scope(tmp_path: Path) -> None:
 
     @do
     def report(path: Path) -> Steps[str, Failure | Unset, Environment | Scope]:
-        yield from (path.with_suffix(".lock") >> shared(wait=False))
+        yield from (path.with_suffix(".lock") >> shared())
         config = yield from (path >> read >> decode(Json(Config)))
         prefix = yield from variable("PREFIX")
         return f"{prefix}/{config.name}"

@@ -50,6 +50,7 @@ from std.files import (
     shared,
     temp_directory,
     text,
+    waiting,
     with_suffix,
 )
 from std.record import record
@@ -86,7 +87,7 @@ def test_two_streams_update_a_total_one_item_at_a_time(tmp_path: Path) -> None:
     _ = total.write_bytes(b"0")
     left_items = (total, total)
     right_items = (total, total)
-    update = locked[exclusive()](increment)
+    update = locked[waiting(exclusive())](increment)
     left = left_items >> update
     right = right_items >> update
     plan = (left + right) ^ FrozenList
@@ -104,7 +105,7 @@ def test_each_counter_is_locked_independently(tmp_path: Path) -> None:
     second = tmp_path / "second"
     _ = first.write_bytes(b"0")
     _ = second.write_bytes(b"0")
-    update = locked[exclusive(wait=False)](partial(increment, amount=2))
+    update = locked[exclusive()](partial(increment, amount=2))
     work = (first, second) >> update ^ FrozenList
 
     assert (locked[second >> exclusive()](work) > run) == Err(Held(path=second))
@@ -114,7 +115,7 @@ def test_each_counter_is_locked_independently(tmp_path: Path) -> None:
 
 two_more: Final = partial(increment, amount=2)
 update_counter: Final = retry(on=Held)[Linear(seconds=0.002) >> take(3)](
-    locked[exclusive(wait=False)](two_more)
+    locked[exclusive()](two_more)
 )
 
 
@@ -174,7 +175,7 @@ def test_item_lock_releases_before_the_next_pipeline_step(
 ) -> None:
     path = lock_file(tmp_path)
     guard = locked[path >> exclusive()]
-    probe = locked[path >> exclusive(wait=False)]
+    probe = locked[path >> exclusive()]
 
     source = (1, 2) >> guard(neg) >> probe(neg)
     assert (source ^ FrozenList > run) == Ok((1, 2))
@@ -202,7 +203,7 @@ def test_competing_stream_skips_its_step_on_contention(tmp_path: Path) -> None:
     inside = Event()
     entered_contender = Event()
     guard = locked[path >> exclusive()]
-    probe = locked[path >> exclusive(wait=False)]
+    probe = locked[path >> exclusive()]
 
     @effect
     async def hold(value: int) -> Result[int, Never]:
@@ -229,12 +230,12 @@ def test_competing_stream_skips_its_step_on_contention(tmp_path: Path) -> None:
 
 def probed(path: Path) -> Effect[None, Held | OSError]:
     nothing = settled(Ok(None))
-    return locked[path >> exclusive(wait=False)](nothing)
+    return locked[path >> exclusive()](nothing)
 
 
 def succeeded(path: Path) -> Effect[None, Held | OSError]:
     nothing = settled(Ok(None))
-    return locked[path >> exclusive()](nothing)
+    return locked[path >> waiting(exclusive())](nothing)
 
 
 def failed(path: Path) -> Effect[None, Held | OSError | str]:
@@ -251,7 +252,7 @@ def holding(path: Path, *, seconds: float) -> Effect[None, Held | OSError]:
 
 
 @do
-def waiting(path: Path) -> Steps[datetime, Held | OSError, Clock]:
+def taken_later(path: Path) -> Steps[datetime, Held | OSError, Clock]:
     yield from delayed(0.5, succeeded(path))
     time = yield from Clock.need() >> now
     return time
@@ -270,7 +271,7 @@ def test_a_held_lock_is_not_taken_without_waiting(tmp_path: Path) -> None:
 
 def test_a_consumed_lock_is_free_at_the_next_step(tmp_path: Path) -> None:
     path = lock_file(tmp_path)
-    lock = path >> exclusive(wait=False)
+    lock = path >> exclusive()
 
     def again(_: object) -> Effect[None, Held | OSError]:
         return probed(path)
@@ -294,7 +295,7 @@ def test_a_completed_acquisition_cannot_guard_another_scope(
 
 def test_two_shared_locks_hold_at_once(tmp_path: Path) -> None:
     path = lock_file(tmp_path)
-    shared_twice = locked[path >> shared()](path >> shared(wait=False))
+    shared_twice = locked[path >> shared()](path >> shared())
     assert isinstance(shared_twice > run, Ok)
 
 
@@ -336,7 +337,7 @@ def test_a_lock_is_free_once_its_scope_ends(
 def test_a_waiting_lock_is_taken_once_the_holder_ends(tmp_path: Path) -> None:
     path = lock_file(tmp_path)
     start = datetime(2026, 1, 1).astimezone()
-    raced = holding(path, seconds=1) & waiting(path)
+    raced = holding(path, seconds=1) & taken_later(path)
     match raced > run(clock=TestClock(start=start)):
         case Ok((None, taken)):
             assert (
@@ -717,7 +718,7 @@ def test_the_reader_retries_a_busy_lock_then_a_missing_config(
     owner = holding(gate, seconds=0.002)
     writer = delayed(
         0.005,
-        locked[gate >> exclusive(wait=False)]('name = "lane"' >> File(path)),
+        locked[gate >> exclusive()]('name = "lane"' >> File(path)),
     )
     target = tmp_path / "tool.json"
     reader = delayed(0.001, path >> export_config(to=target))
@@ -741,9 +742,9 @@ def test_a_lock_pipeline_can_follow_a_link_and_keep_the_input_path(
     gate = actual.with_suffix(".lock")
     alias.symlink_to(actual)
     _ = actual.write_bytes(b"name = 3")
-    load = alias >> locked[
-        resolved_path >> with_suffix(".lock") >> shared(wait=False)
-    ](read >> decode(Toml(Config)))
+    load = alias >> locked[resolved_path >> with_suffix(".lock") >> shared()](
+        read >> decode(Toml(Config))
+    )
     _ = assert_type(load, Effect[Config, Held | OSError | Malformed])
     assert not gate.exists()
     assert (locked[gate >> exclusive()](load) > run(core_limit=1)) == Err(
@@ -956,7 +957,7 @@ def test_a_failed_probe_closes_its_descriptor_before_its_scope_closes(
 
     @do
     def count_while_locked() -> Steps[int, Never, Scope]:
-        _ = yield from (path >> exclusive(wait=False) | Ok(None))
+        _ = yield from (path >> exclusive() | Ok(None))
         return count_opened_at(path)
 
     flow = locked[path >> exclusive()](count_while_locked())
