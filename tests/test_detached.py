@@ -18,7 +18,7 @@ from std.runtime import run
 def test_detached_validates_argv_before_opening_the_log(tmp_path: Path) -> None:
     log = tmp_path / "log"
     with pytest.raises(TypeError, match="nonempty argument vector"):
-        _ = detached((), log=log)
+        _ = Argv.of() >> detached(log=log)
     assert not log.exists()
 
 
@@ -27,7 +27,7 @@ def test_detached_distinguishes_a_missing_worker_from_a_bad_log(
 ) -> None:
     log = tmp_path / "log"
     args = FrozenList((str(tmp_path / "missing"),))
-    launch = detached(args, log=log)
+    launch = Argv.of(*args) >> detached(log=log)
     assert not log.exists()
     result = launch > run
     assert isinstance(result, Err)
@@ -35,7 +35,7 @@ def test_detached_distinguishes_a_missing_worker_from_a_bad_log(
     assert result.error.argv == args
     assert result.error.status != 0
     assert "FileNotFoundError" in log.read_text()
-    invalid = detached(args, log=tmp_path / "missing" / "log")
+    invalid = Argv.of(*args) >> detached(log=tmp_path / "missing" / "log")
     assert run(invalid).failing_as(type) == Err(FileNotFoundError)
 
 

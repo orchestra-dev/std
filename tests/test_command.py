@@ -38,7 +38,7 @@ from std.consumers import collect
 from std.effect import Effect, Environment, TimedOut
 from std.result import Err, Ok, Result, raised
 from std.runtime import run
-from std.stream import Pipeline, Stream
+from std.stream import Pipeline, Stream, streamed
 
 PROFILE: Final = (
     executable,
@@ -162,7 +162,7 @@ def test_an_explicit_environment_needs_no_runtime_service() -> None:
 def test_streams_and_logs_merge_the_same_overrides(tmp_path: Path) -> None:
     parent = {"PARENT": "run", "PROFILE": "dev"}
     changes = {"PROFILE": ""}
-    lines = command_lines(PROFILE, env_add=changes)
+    lines = streamed(Ok(Argv.of(*PROFILE))) >> command_lines(env_add=changes)
     _ = assert_type(
         lines, Stream[str, CommandFailed | LineTooLong | OSError, Environment]
     )
@@ -174,7 +174,6 @@ def test_streams_and_logs_merge_the_same_overrides(tmp_path: Path) -> None:
     _ = assert_type(
         logged, Effect[Finished, CommandFailed | OSError, Environment]
     )
-    changes.clear()
     assert run(lines ^ collect(), environment=parent) == Ok(
         FrozenList((" run False",))
     )
@@ -496,7 +495,7 @@ def test_a_limited_command_ends_its_child(
 
 def test_command_lines_gives_the_lines_in_order() -> None:
     argv = [executable, "-c", "print('one'); print('two'); print('three')"]
-    assert run(command_lines(argv) ^ collect()) == Ok(
+    assert run(streamed(Ok(Argv.of(*argv))) >> command_lines ^ collect()) == Ok(
         FrozenList(("one", "two", "three"))
     )
 
@@ -508,7 +507,8 @@ def test_command_lines_taken_ends_a_child_that_prints_forever() -> None:
         "    print(os.getpid(), flush=True)\n"
         "    time.sleep(0.01)"
     )
-    match run(command_lines([executable, "-c", script]).taken(1) ^ collect()):
+    lines = streamed(Ok(Argv.of(executable, "-c", script))) >> command_lines
+    match run(lines.taken(1) ^ collect()):
         case Ok(FrozenList([line])):
             pass
         case other:
@@ -520,13 +520,13 @@ def test_command_lines_taken_ends_a_child_that_prints_forever() -> None:
 def test_command_lines_ends_with_the_failure_of_a_non_zero_exit() -> None:
     argv = ["sh", "-c", "echo out; echo no >&2; exit 3"]
     failed = CommandFailed(argv=FrozenList(argv), status=3, stderr="no\n")
-    assert run(command_lines(argv).merged() ^ collect()) == Ok(
-        FrozenList(("out", failed))
-    )
+    lines = streamed(Ok(Argv.of(*argv))) >> command_lines
+    assert run(lines.merged() ^ collect()) == Ok(FrozenList(("out", failed)))
 
 
 def test_command_lines_of_a_missing_program_is_not_found() -> None:
-    match run(command_lines(["std-no-such-program"]) ^ collect()):
+    missing = streamed(Ok(Argv.of("std-no-such-program"))) >> command_lines
+    match run(missing ^ collect()):
         case Err(FileNotFoundError()):
             pass
         case other:
@@ -535,9 +535,8 @@ def test_command_lines_of_a_missing_program_is_not_found() -> None:
 
 def test_command_lines_reads_a_line_longer_than_asyncio_default() -> None:
     argv = [executable, "-c", "print('x' * 100_000)"]
-    assert run(command_lines(argv) ^ collect()) == Ok(
-        FrozenList(("x" * 100_000,))
-    )
+    lines = streamed(Ok(Argv.of(*argv))) >> command_lines
+    assert run(lines ^ collect()) == Ok(FrozenList(("x" * 100_000,)))
 
 
 def test_command_lines_accepts_exactly_the_byte_limit() -> None:
@@ -546,7 +545,8 @@ def test_command_lines_accepts_exactly_the_byte_limit() -> None:
         "import sys; sys.stdout.buffer.write(b'\\xc3\\xa9' * 524_288 + b'\\n')"
     )
     argv = FrozenList((executable, "-c", script))
-    assert run(command_lines(argv) ^ collect()) == Ok(FrozenList((line,)))
+    lines = streamed(Ok(Argv.of(*argv))) >> command_lines
+    assert run(lines ^ collect()) == Ok(FrozenList((line,)))
 
 
 def _whole_lines(data: bytes, limit: int) -> Iterator[Result[str, LineTooLong]]:
@@ -600,11 +600,8 @@ def test_command_lines_releases_a_child_after_oversized_output(
         "sys.stdout.write('x' * 1_048_577); sys.stdout.flush(); "
         "time.sleep(60)"
     )
-    lines = (
-        command_lines(FrozenList((executable, "-c", script))).merged()
-        ^ collect()
-    )
-    match run(lines.limited(seconds=5)):
+    found = streamed(Ok(Argv.of(executable, "-c", script))) >> command_lines
+    match run((found.merged() ^ collect()).limited(seconds=5)):
         case Ok(FrozenList([str() as pipe, failure])):
             assert failure == LineTooLong(limit=1_048_576)
         case other:

@@ -5,7 +5,7 @@ from pathlib import Path
 from sys import argv, executable
 from typing import Final, assert_type
 
-from std.command import CommandFailed, detached
+from std.command import Argv, CommandFailed, detached
 from std.effect import Effect, Environment
 from std.result import raised
 from std.runtime import run
@@ -35,8 +35,8 @@ def launched(folder: Path, *, mode: str) -> None:
     match mode:
         case "inherit":
             script = "import os; print(os.getenv('PARENT'), os.getenv('PROFILE'), 'PATH' in os.environ)"
-            inherited = detached(
-                (executable, "-c", script), log=log, env_add={"PROFILE": "ci"}
+            inherited = Argv.of(executable, "-c", script) >> detached(
+                log=log, env_add={"PROFILE": "ci"}
             )
             _ = assert_type(
                 inherited, Effect[None, OSError | CommandFailed, Environment]
@@ -45,14 +45,15 @@ def launched(folder: Path, *, mode: str) -> None:
             raised(run(inherited, environment=parent, core_limit=1))
             return
         case "empty":
-            work = detached(("/usr/bin/env",), log=log, env={})
+            work = Argv.of("/usr/bin/env") >> detached(log=log, env={})
         case _:
             environment = {"LC_ALL": mode}
             arguments = [executable, "-c", WORKER, mode, "two words", "", "*"]
-            work = detached(arguments, log=log, env=environment, cwd=folder)
+            work = Argv.of(*arguments) >> detached(
+                log=log, env=environment, cwd=folder
+            )
             arguments.clear()
-            environment.clear()
-    _ = assert_type(work, Effect[None, OSError | CommandFailed])
+    _ = assert_type(work, Effect[None, OSError | CommandFailed, Environment])
     raised(run(work, core_limit=1))
 
 

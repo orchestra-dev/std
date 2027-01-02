@@ -470,7 +470,7 @@ def check_invalid_schedules(report: str) -> None:
     )
 
 
-WORDS: Final = 4
+WORDS: Final = 5
 
 
 def check_invalid_operators(report: str) -> None:
@@ -507,7 +507,6 @@ def test_type_checker_rejects_invalid_pipelines(tmp_path: Path) -> None:
         for line in checked.stdout.splitlines()
         if not line.startswith("::")
     )
-    assert printed.count('cannot be assigned to parameter "argv"') == 1
     assert printed.count('cannot be assigned to parameter "words"') == WORDS
     assert printed.count("is not callable") == 8
     check_invalid_schedules(printed)
