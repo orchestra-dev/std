@@ -6,7 +6,12 @@ from asyncio import (
     sleep,
 )
 from collections.abc import Mapping
-from contextlib import AbstractAsyncContextManager
+from contextlib import (
+    AbstractAsyncContextManager,
+    closing,
+    contextmanager,
+    suppress,
+)
 from contextvars import ContextVar
 from functools import partial, wraps
 from itertools import chain
@@ -1156,14 +1161,29 @@ def _finishing[T, E](
 async def _done[T, E](steps: Callable[[], Steps[T, E, object]]) -> Result[T, E]:
     value = Future[T]()
     running = _finishing(steps(), value=value)
-    for step in running:
-        match await step:
-            case Err(error):
-                running.close()
-                return Err(error)
-            case _:
-                pass
+    with _unwinding(running):
+        for step in running:
+            match await step:
+                case Err(error):
+                    running.close()
+                    return Err(error)
+                case _:
+                    pass
     return Ok(value.result())
+
+
+@contextmanager
+def _unwinding(running: Generator[object]) -> Generator[None]:
+    try:
+        yield
+    except BaseException as raised:
+        _thrown(running, raised)
+        raise
+
+
+def _thrown(running: Generator[object], raised: BaseException) -> None:
+    with closing(running), suppress(StopIteration):
+        _ = running.throw(raised)
 
 
 def do[**P, T, E, R = Never](
