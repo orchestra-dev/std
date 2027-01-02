@@ -160,7 +160,7 @@ if __name__ == "__main__":
         _ = Argv("git", b"status")
     with pytest.raises(TypeError, match="argument vector of strings"):
         _ = Argv(*deque(argv), None)
-    with pytest.raises(TypeError, match="settings by keyword"):
+    with pytest.raises(TypeError, match="nonempty argument vector"):
         _ = executed(argv)
     with pytest.raises(TypeError, match="nonempty argument vector"):
         _ = FrozenList.of(argv) >> executed ^ drain() > run
@@ -223,8 +223,7 @@ if __name__ == "__main__":
     wrong = Ok(4) >> len
     with pytest.raises(TypeError, match="len"):
         _ = wrong > run
-    with pytest.raises(TypeError, match="settings by keyword"):
-        _ = parse_step("7")
+    assert parse_step("7") == parse("7")
     with pytest.raises(TypeError, match="not callable"):
         _ = each(parse_step)(rows)
     with pytest.raises(TypeError, match="not callable"):
@@ -299,9 +298,9 @@ with pytest.raises(TypeError, match="settings before piping"):
     _ = ("a", "ab") >> pipe >> suffixed
 with pytest.raises(TypeError, match="unsupported operand"):
     _ = "ab" >> suffixed
-with pytest.raises(TypeError, match="settings by keyword"):
-    _ = padded("ab")
-with pytest.raises(TypeError, match="settings by keyword"):
+assert padded("ab") == "ab."
+assert suffixed("ab", suffix="!") == "ab!"
+with pytest.raises(TypeError, match="suffix"):
     _ = suffixed("ab")
 with pytest.raises(TypeError, match="unexpected keyword"):
     _ = "ab" >> padded(widht=4) > run
