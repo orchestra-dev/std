@@ -1151,18 +1151,16 @@ async def _done[T, E](steps: Callable[[], Steps[T, E, object]]) -> Result[T, E]:
 
 @contextmanager
 def _unwinding(running: Generator[object]) -> Generator[None]:
-    """Throw what a step raises into the body, so that it unwinds at once.
-
-    The body's `with` and `finally` blocks then see the exception and finish
-    before the caller does. The body cannot take the exception over: whatever
-    it does next, the exception goes on to the caller.
-    """
     try:
         yield
     except BaseException as raised:
-        with closing(running), suppress(StopIteration):
-            _ = running.throw(raised)
+        _thrown(running, raised)
         raise
+
+
+def _thrown(running: Generator[object], raised: BaseException) -> None:
+    with closing(running), suppress(StopIteration):
+        _ = running.throw(raised)
 
 
 def do[**P, T, E, R = Never](

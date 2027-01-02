@@ -1,9 +1,7 @@
-"""A `@do` body unwinds before its caller hears of what stopped it."""
-
 from asyncio import sleep
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
-from typing import Never
+from typing import Final, Never
 
 import pytest
 
@@ -15,8 +13,11 @@ from std.runtime import run
 type Note = Callable[[str], None]
 
 
+MISSING: Final = "missing"
+
+
 def missing() -> int:
-    raise KeyError("missing")
+    raise KeyError(MISSING)
 
 
 @effect
@@ -26,7 +27,7 @@ async def slept(seconds: float) -> Result[None, Never]:
 
 @effect
 async def refused() -> Result[int, str]:
-    return Err("refused")
+    return await sleep(0, Err("refused"))
 
 
 @contextmanager
@@ -81,23 +82,22 @@ def waiting(note: Note) -> Steps[None, Never]:
 
 
 def test_a_raising_step_unwinds_the_body_before_the_caller() -> None:
-    events: list[str] = []
-    try:
+    events = list[str]()
+    with pytest.raises(KeyError, match="missing"):
         _ = guarded(blocking.call(missing), note=events.append) > run
-    except KeyError:
-        events.append("caller")
+    events.append("caller")
     assert events == ["finally", "caller"]
 
 
 def test_a_with_block_in_the_body_sees_what_the_step_raised() -> None:
-    events: list[str] = []
+    events = list[str]()
     with pytest.raises(KeyError, match="missing"):
         _ = holding(events.append) > run
     assert events == ["released after KeyError"]
 
 
 def test_the_body_cannot_take_over_what_a_step_raised() -> None:
-    events: list[str] = []
+    events = list[str]()
     with pytest.raises(KeyError, match="missing"):
         _ = swallowing(events.append) > run
     with pytest.raises(KeyError, match="missing"):
@@ -106,13 +106,13 @@ def test_the_body_cannot_take_over_what_a_step_raised() -> None:
 
 
 def test_a_failing_step_still_ends_the_body_with_its_error() -> None:
-    events: list[str] = []
+    events = list[str]()
     assert (guarded(refused(), note=events.append) > run) == Err("refused")
     assert events == ["finally"]
 
 
 def test_a_cancelled_body_unwinds_before_its_result_is_known() -> None:
-    events: list[str] = []
+    events = list[str]()
     result = waiting(events.append).limited(seconds=0.01) > run
     events.append("returned")
     assert result == Err(TimedOut(seconds=0.01))
