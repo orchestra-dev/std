@@ -43,6 +43,7 @@ from std._trips import observing
 from std.capabilities import Capability, Derived, Provider, capability, retry
 from std.codec import Utf8, decode
 from std.collections import FrozenList
+from std.consumers import ordered
 from std.effect import (
     Effect,
     Ending,
@@ -60,6 +61,7 @@ from std.stream import (
     Pipeline,
     Resource,
     Stream,
+    kept,
     stream,
     streamed,
 )
@@ -71,7 +73,7 @@ class Held:
     path: Path
 
 
-_wait_for_lock: Final = retry(on=Held)[Spaced(seconds=0.05)]
+waiting: Final = retry(on=Held)[Spaced(seconds=0.05)]
 
 
 def _tried(
@@ -116,35 +118,20 @@ def _lock(
     /,
     *,
     shared: bool,
-    wait: bool,
 ) -> Steps[_Lock, Held | OSError, Scope]:
-    if wait:
-        opened = blocking.call(
-            partial(os.open, path, O_RDWR | O_CREAT, 0o644), catching=OSError
-        )
-        descriptor = yield from opened.released(by=_closed_lock)
-        attempt = Effect(partial(_tried, descriptor, path=path, shared=shared))
-        yield from _wait_for_lock(attempt)
-    else:
-        tried = blocking.call(
-            partial(_opened_lock, path, shared=shared), catching=OSError
-        )
-        yield from tried.released(by=_closed_lock)
+    tried = blocking.call(
+        partial(_opened_lock, path, shared=shared), catching=OSError
+    )
+    yield from tried.released(by=_closed_lock)
     return _Lock(owner=_scope.current_scope.get().identity)
 
 
-def exclusive(
-    *,
-    wait: bool = True,
-) -> Pipeline[Path, _Lock, Held | OSError, Scope]:
-    return Pipeline(partial(_lock, shared=False, wait=wait))
+def exclusive() -> Pipeline[Path, _Lock, Held | OSError, Scope]:
+    return Pipeline(partial(_lock, shared=False))
 
 
-def shared(
-    *,
-    wait: bool = True,
-) -> Pipeline[Path, _Lock, Held | OSError, Scope]:
-    return Pipeline(partial(_lock, shared=True, wait=wait))
+def shared() -> Pipeline[Path, _Lock, Held | OSError, Scope]:
+    return Pipeline(partial(_lock, shared=True))
 
 
 def with_suffix(suffix: str, /) -> Pipeline[Path, Path]:
@@ -571,6 +558,58 @@ async def _walked(folder: Path, /) -> AsyncGenerator[Result[Path, OSError]]:
 
 
 files_under: Final = stream(_walked)
+
+
+@final
+@record
+class _Turn:
+    mine: Path
+    earlier: FrozenList[Path]
+
+
+def _is_ticket(file: Path, /) -> bool:
+    return file.name.isdecimal()
+
+
+def _place_in_queue(ticket: Path, /) -> int:
+    return int(ticket.name)
+
+
+@do
+def _ticket_taken(queue: Path, /) -> Steps[_Turn, OSError]:
+    tickets = files_under(queue) >> kept(_is_ticket)
+    earlier = yield from (tickets ^ ordered(by=_place_in_queue) ^ FrozenList)
+    last = max(map(_place_in_queue, earlier), default=0)
+    mine = queue / str(last + 1)
+    yield from (b"" >> New(mine))
+    return _Turn(mine=mine, earlier=earlier)
+
+
+_cleared: Final = unlinked.on(FileNotFoundError) | Ok(None)
+
+
+def _ticket_returned(turn: _Turn, _: Ending) -> Effect[object]:
+    return (turn.mine >> unlinked) | Ok(None)
+
+
+_take_ticket: Final = retry(on=FileExistsError)[Spaced(seconds=0)](
+    _ticket_taken
+)
+
+
+@do
+def _in_turn(lock: Path, /) -> Steps[Path, Held | OSError, Scope]:
+    queue = lock.with_name(f"{lock.name}.queue")
+    yield from (queue >> ensured_directory)
+    taking = queue >> _take_ticket
+    turn = yield from taking.released(by=_ticket_returned)
+    yield from (turn.mine >> waiting(exclusive()))
+    for ticket in turn.earlier:
+        yield from locked[ticket >> waiting(exclusive())](ticket >> _cleared)
+    return lock
+
+
+in_turn: Final = Pipeline(_in_turn)
 
 
 @overload

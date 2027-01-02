@@ -37,7 +37,7 @@ def _available_count(error: Held | OSError) -> int:
 
 @do
 def _reserved(slot: Path) -> Steps[int, Held | OSError, Scope]:
-    yield from (slot >> exclusive(wait=False))
+    yield from (slot >> exclusive())
     return 1
 
 

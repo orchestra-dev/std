@@ -275,11 +275,11 @@ def test_directory_creators_can_compete_before_locking(tmp_path: Path) -> None:
     @do
     def acquire() -> Steps[None, OSError | Held, Scope]:
         yield from (alias >> ensured_directory)
-        yield from (alias / "lock" >> exclusive(wait=False))
+        yield from (alias / "lock" >> exclusive())
 
     assert isinstance(acquire() > run, Ok)
     assert alias.is_symlink()
-    assert isinstance(folder / "lock" >> exclusive(wait=False) > run, Ok)
+    assert isinstance(folder / "lock" >> exclusive() > run, Ok)
 
 
 def test_failed_preparation_skips_the_next_write(tmp_path: Path) -> None:
