@@ -3,6 +3,9 @@ from functools import partial
 from typing import Annotated, Final, Protocol, Self, TypeIs, final
 lazy from collections.abc import Callable
 
+from std._kinds import Length as Length
+from std._kinds import Pattern as Pattern
+from std._kinds import Range as Range
 from std._pydantic import checked_set_length, configured
 from std._representations import Representation
 from std.collections import CoreSchema, FrozenOrderedSet, SchemaHandler
@@ -119,69 +122,47 @@ def _counts_distinct(schema: CoreSchema, /) -> bool:
             return False
 
 
-@final
-@record
-class Length:
-    least: int = 0
-    most: int | None = None
-
-    def _core_schema(
-        self, source: object, handler: SchemaHandler, /
-    ) -> CoreSchema:
-        schema = _target(source, handler)
-        if _counts_distinct(schema):
-            check = partial(
-                checked_set_length, least=self.least, most=self.most
-            )
-            return {
-                "type": "function-after",
-                "function": {"type": "no-info", "function": check},
-                "schema": schema,
-            }
-        return _constrained(
-            schema,
-            kinds=_LENGTHED,
-            keys=_bounds(
-                least=("min_length", self.least), most=("max_length", self.most)
-            ),
-        )
-
-    __get_pydantic_core_schema__ = _core_schema
+def length_schema(
+    source: object, handler: SchemaHandler, /, *, least: int, most: int | None
+) -> CoreSchema:
+    schema = _target(source, handler)
+    if _counts_distinct(schema):
+        check = partial(checked_set_length, least=least, most=most)
+        return {
+            "type": "function-after",
+            "function": {"type": "no-info", "function": check},
+            "schema": schema,
+        }
+    return _constrained(
+        schema,
+        kinds=_LENGTHED,
+        keys=_bounds(least=("min_length", least), most=("max_length", most)),
+    )
 
 
-@final
-@record
-class Range:
-    least: float | None = None
-    most: float | None = None
-
-    def _core_schema(
-        self, source: object, handler: SchemaHandler, /
-    ) -> CoreSchema:
-        return _constrained(
-            _target(source, handler),
-            kinds=_RANGED,
-            keys=_bounds(least=("ge", self.least), most=("le", self.most)),
-        )
-
-    __get_pydantic_core_schema__ = _core_schema
+def range_schema(
+    source: object,
+    handler: SchemaHandler,
+    /,
+    *,
+    least: float | None,
+    most: float | None,
+) -> CoreSchema:
+    return _constrained(
+        _target(source, handler),
+        kinds=_RANGED,
+        keys=_bounds(least=("ge", least), most=("le", most)),
+    )
 
 
-@final
-@record
-class Pattern:
-    regex: str
-
-    def _core_schema(
-        self, source: object, handler: SchemaHandler, /
-    ) -> CoreSchema:
-        return _constrained(
-            _target(source, handler),
-            kinds=_PATTERNED,
-            keys={"pattern": self.regex},
-        )
-
-    __get_pydantic_core_schema__ = _core_schema
+def pattern_schema(
+    source: object, handler: SchemaHandler, /, *, regex: str
+) -> CoreSchema:
+    return _constrained(
+        _target(source, handler),
+        kinds=_PATTERNED,
+        keys={"pattern": regex},
+    )
 
 
 def _listed(name: str, /, *, names: Mapping[str, str]) -> str:

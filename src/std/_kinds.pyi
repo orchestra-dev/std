@@ -1,0 +1,53 @@
+from collections.abc import Sized
+from typing import Self, final, overload
+
+@final
+class Length[T: Sized = Sized]:
+    least: int
+    most: int | None
+    @overload
+    def __init__(self, *, least: int = 0, most: int | None = None) -> None: ...
+    @overload
+    def __init__(
+        self, *, least: int = 0, most: int | None = None, default: T
+    ) -> None: ...
+    @overload
+    def __get__(self, instance: None, owner: type, /) -> Self: ...
+    @overload
+    def __get__(self, instance: object, owner: type, /) -> T: ...
+    def __set__(self, instance: object, value: T, /) -> None: ...
+
+@final
+class Range[T: float = float]:
+    least: float | None
+    most: float | None
+    @overload
+    def __init__(
+        self, *, least: float | None = None, most: float | None = None
+    ) -> None: ...
+    @overload
+    def __init__(
+        self,
+        *,
+        least: float | None = None,
+        most: float | None = None,
+        default: T,
+    ) -> None: ...
+    @overload
+    def __get__(self, instance: None, owner: type, /) -> Self: ...
+    @overload
+    def __get__(self, instance: object, owner: type, /) -> T: ...
+    def __set__(self, instance: object, value: T, /) -> None: ...
+
+@final
+class Pattern:
+    regex: str
+    @overload
+    def __init__(self, *, regex: str) -> None: ...
+    @overload
+    def __init__(self, *, regex: str, default: str) -> None: ...
+    @overload
+    def __get__(self, instance: None, owner: type, /) -> Self: ...
+    @overload
+    def __get__(self, instance: object, owner: type, /) -> str: ...
+    def __set__(self, instance: object, value: str, /) -> None: ...

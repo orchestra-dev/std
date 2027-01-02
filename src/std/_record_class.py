@@ -1,16 +1,26 @@
-from annotationlib import Format
+from annotationlib import Format, call_annotate_function
 from collections.abc import Iterator, Mapping, Sequence
 from contextvars import ContextVar
-from dataclasses import FrozenInstanceError, dataclass
+from dataclasses import MISSING, FrozenInstanceError, dataclass
+from functools import partial
 from itertools import chain
 from threading import RLock
 from time import thread_time
 from types import CellType, FunctionType
-from typing import Final, Never, Protocol, cast, final, override
+from typing import (
+    Final,
+    Never,
+    Protocol,
+    cast,
+    final,
+    override,
+    runtime_checkable,
+)
 
 HASH: Final = "std_record_hash"
 _FIELDS_HASH: Final = "std_record_fields_hash"
 _NAMES: Final = "std_record_names"
+KINDS: Final = "std_record_kinds"
 _CLASS_SCOPE: Final = "__classdict__"
 _GENERATED: Final = (
     "__init__",
@@ -277,9 +287,74 @@ def _rebind(source: type, built: type, /) -> None:
             cell.cell_contents = built
 
 
+@runtime_checkable
+class Kind(Protocol):
+    def field_default(self) -> object: ...
+    def declared_as(self, declared: object, /) -> object: ...
+
+
+def _declared(
+    format: Format,
+    /,
+    *,
+    original: FunctionType,
+    kinds: Mapping[str, Kind],
+    owner: type,
+) -> dict[str, object]:
+    if format is Format.VALUE_WITH_FAKE_GLOBALS:
+        raise NotImplementedError
+    found = cast(
+        "dict[str, object]",
+        call_annotate_function(original, format, owner=owner),
+    )
+    if format is Format.STRING:
+        return found
+    return {
+        name: kinds[name].declared_as(form) if name in kinds else form
+        for name, form in found.items()
+    }
+
+
+def _own_kinds(cls: type, own: Sequence[str], /) -> Mapping[str, Kind]:
+    body = cast("Mapping[str, object]", vars(cls))
+    kinds = {
+        name: found
+        for name in own
+        if isinstance(found := body.get(name), Kind)
+        and not isinstance(found, type)
+    }
+    for name, kind in kinds.items():
+        default = kind.field_default()
+        if default is MISSING:
+            delattr(cls, name)
+        else:
+            setattr(cls, name, default)
+    return kinds
+
+
+def _inherited_kinds(cls: type, /) -> Mapping[str, Kind]:
+    return {
+        name: kind
+        for base in reversed(cls.__mro__[1:])
+        for name, kind in cast(
+            "Mapping[str, Kind]", vars(base).get(KINDS, {})
+        ).items()
+    }
+
+
+def _with_kinds(cls: type, built: type, kinds: Mapping[str, Kind], /) -> None:
+    original = cast("Mapping[str, object]", vars(cls)).get("__annotate_func__")
+    if not kinds or not isinstance(original, FunctionType):
+        return
+    declared = partial(_declared, original=original, kinds=kinds, owner=built)
+    cls.__annotate__ = declared
+    built.__annotate__ = declared
+
+
 def record_class[T](cls: type[T], /, *, eq: bool) -> type[T]:
     body = cast("Mapping[str, object]", vars(cls))
     own = _own_names(cls)
+    kinds = _own_kinds(cls, own)
     inherited = _inherited_names(cls)
     plan = _Plan(cls, eq=eq)
     frozen = cast("Mapping[str, object]", vars(_Frozen))
@@ -303,8 +378,10 @@ def record_class[T](cls: type[T], /, *, eq: bool) -> type[T]:
             *((HASH,) if hashed else ()),
         ),
         _NAMES: tuple(dict.fromkeys((*inherited, *own))),
+        KINDS: frozendict[str, Kind]() | {**_inherited_kinds(cls), **kinds},
     }
     built = cast("type[T]", type(cls)(cls.__name__, cls.__bases__, namespace))
     plan.built = built
+    _with_kinds(cls, built, kinds)
     _rebind(cls, built)
     return built
