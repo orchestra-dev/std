@@ -152,7 +152,7 @@ def test_virtual_time_follows_the_clock_across_runs() -> None:
 
 def test_a_test_clock_holds_time_while_blocking_work_runs() -> None:
     clock = TestClock()
-    pause = blocking.call(partial(time.sleep, 0.05)).limited(seconds=0.01)
+    pause = blocking.step(time.sleep)(0.05).limited(seconds=0.01)
     assert (pause > run(clock=clock)) == Ok(None)
     assert clock.now() == new_year
 

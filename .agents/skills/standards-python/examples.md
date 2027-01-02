@@ -1346,6 +1346,41 @@ class Page:
         return self.size * number
 ```
 
+## `partial-blocking-call`
+
+Fails:
+
+```python
+def counted(path):
+    return blocking.call(partial(line_count, path, blank=False))
+```
+
+Passes:
+
+```python
+from pathlib import Path
+from typing import Final
+from zlib import compress
+
+from std import blocking
+from std.effect import Effect
+
+resolved: Final = blocking.step(catching=OSError)(Path.resolve)
+
+
+@blocking.step
+def compacted(contents: bytes, *, level: int) -> bytes:
+    return compress(contents, level=level)
+
+
+def smallest(contents: bytes) -> Effect[bytes]:
+    return contents >> compacted(level=9)
+
+
+def required(path: Path) -> Effect[Path, OSError]:
+    return path >> resolved(strict=True)
+```
+
 ## `repeated-validation-calls`
 
 Fails:
@@ -2894,25 +2929,25 @@ parser.add_argument("--depth", type=int)
 Passes:
 
 ```python
-from typing import Annotated, Literal
-lazy from collections.abc import Iterable
-
-from standards_cli.arguments import build
-from standards_cli.schema import Help, Positional
+from std.files import STDOUT
+from std.program import ARGV, Option, Positional, parsed, program
 from std.record import record
-from std.result import catching
+from std.stream import step
 
 
 @record
 class Show:
-    command: Literal["show"]
-    name: Annotated[str, Positional(text="symbol to show")]
-    depth: Annotated[int, Help(text="maximum hops")] = 1
+    name: Positional[str] = Positional(text="symbol to show")
+    depth: Option[int] = Option(default=1, text="maximum hops")
 
 
-@catching(TypeError)
-def parse(words: Iterable[str]) -> Show:
-    return build(Show, program="symbols").parse(words)
+@step
+def shown(given: Show) -> str:
+    return f"{given.name} to depth {given.depth}\n"
+
+
+def main() -> int:
+    return ARGV >> parsed(Show) >> shown >> STDOUT > program
 ```
 
 ## `comprehension-past-a-guard`
