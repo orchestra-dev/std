@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Never, assert_type
 
 from std.collections import FrozenList
-from std.consumers import Digest, digest_of, digested
+from std.digest import Digest, digest_of, digested
 from std.effect import Effect
 from std.files import read
 from std.result import Err, Ok, Result

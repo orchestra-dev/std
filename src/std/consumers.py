@@ -1,16 +1,13 @@
 from collections import Counter
-from hashlib import sha256
 from collections.abc import (
     AsyncIterator,
     Callable,
     Iterable,
     Iterator,
-    Sequence,
 )
 from itertools import islice
-from os import PathLike, fspath
 from types import NoneType
-from typing import Final, Protocol, Self, final, overload
+from typing import Protocol, Self, final, overload
 
 from std import _subscription
 from std._consume import Collect, FindWhere, Sharing
@@ -18,7 +15,7 @@ from std.collections import FrozenList, FrozenOrderedDict, Relation
 from std.effect import Effect
 from std.record import record, stateful
 from std.result import Err, Ok, Result, outcome
-from std.stream import Stream, step, streamed
+from std.stream import Stream, streamed
 
 
 @final
@@ -254,48 +251,3 @@ class Duplicated:
 
 def duplicated(*, at_most: int | None = None) -> Duplicated:
     return Duplicated(at_most=at_most)
-
-
-@final
-class Digest(str):
-    __slots__: Sequence[str] = ()
-
-
-type Part = bytes | str | PathLike[str]
-_SIZE: Final = 8
-
-
-def _framed(part: Part, /) -> bytes:
-    data = part if isinstance(part, bytes) else fspath(part).encode()
-    return len(data).to_bytes(_SIZE) + data
-
-
-def _parts(item: Part | tuple[Part, ...], /) -> tuple[Part, ...]:
-    return item if isinstance(item, tuple) else (item,)
-
-
-@step
-def digest_of(data: bytes) -> Digest:
-    return Digest(sha256(data).hexdigest())
-
-
-@final
-class Digested:
-    def __rxor__(
-        self, source: Iterable[Part | tuple[Part, ...]], /
-    ) -> Digest:
-        return self.reduced(source)
-
-    @staticmethod
-    def reduced(items: Iterable[Part | tuple[Part, ...]], /) -> Digest:
-        whole = sha256()
-        for item in items:
-            parts = _parts(item)
-            whole.update(len(parts).to_bytes(_SIZE))
-            for part in parts:
-                whole.update(_framed(part))
-        return Digest(whole.hexdigest())
-
-
-def digested() -> Digested:
-    return Digested()
