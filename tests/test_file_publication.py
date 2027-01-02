@@ -591,3 +591,12 @@ def test_inventory_sorts_texts_before_decoding_and_publishes_once(
     _ = first.write_text("{")
     assert (publish > run).failing_as(type) == Err(Malformed)
     assert target.read_text() == '[{"id":10},{"id":2}]'
+
+
+def test_published_reads_back_through_an_effect(tmp_path: Path) -> None:
+    out = tmp_path / "config.json"
+    written = encode(Json(Config)) >> File(out)
+    checked = published[written](File(out) >> decode(Json(Config)))
+    _ = assert_type(checked, Pipeline[Config, Config, OSError | Malformed])
+    config = Config(name="lane")
+    assert (config >> checked > run) == Ok(config)

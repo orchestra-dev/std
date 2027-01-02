@@ -1,10 +1,10 @@
 from pathlib import Path
 from typing import assert_type, final
 
-from std.codec import Json, decode, encode
+from std.codec import Json, encode
 from std.collections import FrozenList
 from std.effect import Effect
-from std.files import File, Log, published
+from std.files import File, Log
 from std.record import record
 from std.result import Err, Ok
 from std.runtime import run
@@ -53,12 +53,3 @@ def test_a_side_pipe_runs_once_for_each_stream_item(tmp_path: Path) -> None:
     )
     assert (lengths ^ FrozenList > run) == Ok(FrozenList(4, 6))
     assert log.read_text() == "ONE\nTHREE\n"
-
-
-def test_published_reads_back_through_an_effect(tmp_path: Path) -> None:
-    out = tmp_path / "config.json"
-    written = encode(Json(Config)) >> File(out)
-    checked = published[written](File(out) >> decode(Json(Config)))
-    _ = assert_type(checked, Pipeline[Config, Config, OSError | Malformed])
-    config = Config(name="lane", jobs=9)
-    assert (config >> checked > run) == Ok(config)
