@@ -11,10 +11,10 @@ names = ["record_class"]
 reason = "interpreter-only: A record is one slotted class built from the declared fields. record_class builds it with the declared class's own metaclass and name, so dataclass never has to build a second class for the slots."
 
 [[exception]]
-path = "src/std/_record_class.py"
+path = "src/std/[_s][rc][eh]*.py"
 rule = "declared-class-hooks"
-names = ["_Pending.__get__", "_Frozen.__setattr__", "_Frozen.__delattr__"]
-reason = "interpreter-only: A record's generated methods are made on first use, so a descriptor stands in for each until then. A record refuses assignment and deletion of every name through the two attribute hooks."
+names = ["_Pending.__get__", "_Frozen.__setattr__", "_Frozen.__delattr__", "Text.__init_subclass__", "Whole.__init_subclass__"]
+reason = "interpreter-only: A record's generated methods are made on first use, so a descriptor stands in for each until then. A record refuses assignment and deletion of every name through the two attribute hooks. In std.schema, a named value type states its allowed values in the class line, as in class Frame(Whole, least=0), and Python hands those keywords to __init_subclass__ and nowhere else."
 
 [[exception]]
 path = "src/std/_[er][re][rc]o*.py"
@@ -45,16 +45,16 @@ rule = "RUF067"
 reason = "interpreter-only: The codec initializer defines the pipeline steps and loads the record backend lazily so importing either format for its field annotations needs only core std. The std package initializer installs the lazy shift operator before collections and results bind it."
 
 [[exception]]
-path = "src/std/stream.py"
+path = "**/[st][tce][rhs]*.py"
 rule = "structural-inheritance"
-names = ["Step"]
-reason = "third-party-shape: A step is piped bare and also called with settings. basedpyright treats a ParamSpec as invariant, so Pipeline can't carry the settings' signature without rejecting a configurable step wherever a plain Pipeline is expected. Step derives from Pipeline, adds only the settings call and holds no state of its own."
+names = ["Step", "Text", "Whole", "Revision", "Label", "Frame"]
+reason = "third-party-shape: A step is piped bare and also called with settings. basedpyright treats a ParamSpec as invariant, so Pipeline can't carry the settings' signature without rejecting a configurable step wherever a plain Pipeline is expected. Step derives from Pipeline, adds only the settings call and holds no state of its own. In std.schema, Text and Whole inherit from str and int because a named value type has to be a real str or int, usable as a dict key and wherever a plain value is expected. The value types in tests/test_value_types.py inherit from those two, which std's pinned Standards does not yet know as bases; those three names go when std moves to the newer Standards."
 
 [[exception]]
-path = "src/std/stream.py"
+path = "src/std/s[ct][hr]e*.py"
 rule = "declarations-are-final"
-names = ["Pipeline"]
-reason = "third-party-shape: Step derives from Pipeline to add the settings call, as the structural-inheritance exception for Step explains. Step is final and is the only subclass."
+names = ["Pipeline", "Text", "Whole"]
+reason = "third-party-shape: Step derives from Pipeline to add the settings call, as the structural-inheritance exception for Step explains. Step is final and is the only subclass. In std.schema, Text and Whole exist to be inherited from: each named value type is a subclass that states its allowed values."
 
 [[exception]]
 path = "**/[_t]*record*.py"
@@ -208,3 +208,14 @@ path = "tests/test_files.py"
 rule = "retry-with-schedule"
 names = ["interrupted_once"]
 reason = "interpreter-only: The test gives the event loop one turn at a time until the worker is done, and a schedule would move the test clock it checks."
+
+[[exception]]
+path = "src/std/schema.py"
+rule = "FURB189"
+reason = "interpreter-only: Text inherits from str so that a named value type is a real str, as the structural-inheritance exception explains. UserString is not a str."
+
+[[exception]]
+path = "src/std/schema.py"
+rule = "core-no-raise"
+names = ["Text.__init__", "Whole.__init__"]
+reason = "interpreter-only: A constructor can only refuse a value by raising. Text and Whole raise ValueError for a value outside the type, as int and str do, and the of constructor gives the same refusal as a Result."
