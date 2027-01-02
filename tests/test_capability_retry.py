@@ -221,8 +221,10 @@ def test_skipped_delays_do_not_even_look_up_random() -> None:
     async def skipped() -> None:
         varied = Spaced(seconds=1) >> jitter
         policy = retry(on=NotReady)[varied]
-        assert await policy(polled(iter((Ok(1),)))) == Ok(1)
-        assert await policy(polled(iter((Err(Broken()),)))) == Err(Broken())
+        answers = iter((Ok(1),))
+        assert await policy(polled(answers)) == Ok(1)
+        failures = iter((Err(Broken()),))
+        assert await policy(polled(failures)) == Err(Broken())
         assert await retry[varied & Times(count=0)](refused()) == Err("refused")
 
     asyncio.run(skipped())
@@ -249,9 +251,8 @@ def test_intersection_draws_once_per_shared_delay_in_either_order() -> None:
 def test_retry_exports_one_span_per_attempt() -> None:
     busy = Failed(error_type="str")
     outcomes = iter((Err("busy"), Err("busy"), Ok(1)))
-    result, spans = recorded(
-        retry[Times(count=2)](replayed(outcomes).traced("try"))
-    )
+    tried = replayed(outcomes).traced("try")
+    result, spans = recorded(retry[Times(count=2)](tried))
     assert (result, FrozenList.of(span.ending for span in read(spans))) == (
         Ok(1),
         FrozenList(busy, busy, Succeeded()),
@@ -272,7 +273,8 @@ def test_retry_keeps_the_price_and_starts_a_new_budget_for_each_item() -> None:
     def discount(cents: int) -> Effect[float, BlockingIOError | OverflowError]:
         attempts.put_nowait(cents)
         if next(busy):
-            return settled(Err(BlockingIOError()))
+            blocked = Err(BlockingIOError())
+            return settled(blocked)
         return cents >> apply_discounts
 
     work = (1, 2) >> price >> retry(on=BlockingIOError)[Times(count=1)](
@@ -302,7 +304,8 @@ def test_retry_inherits_the_body_and_schedule_requirements() -> None:
     _ = assert_type(work, Effect[int, str, Registry])
     varied = retry[Linear(seconds=1) >> jitter >> take(2)](sized("uv"))
     _ = assert_type(varied, Effect[int, str, Registry | Random])
-    assert asyncio.run(ran(tools.provide(work))) == Ok(7)
+    program = ran(tools.provide(work))
+    assert asyncio.run(program) == Ok(7)
     assert (tools.provide(varied) > run) == Ok(7)
 
 

@@ -1,23 +1,17 @@
 name: Outcome retention
 
 on:
-  push:
-    branches: [main]
+  workflow_call:
+    outputs:
+      receipt:
+        description: Successful merge group executions verified against main
+        value: ${{ jobs.reconcile.outputs.receipt }}
   workflow_run:
     workflows: [Outcome close signal]
     types: [completed]
   schedule:
     - cron: '17 * * * *'
   workflow_dispatch:
-    inputs:
-      migrate:
-        description: Import legacy notes into the initial bounded snapshot
-        type: boolean
-        default: false
-      retire_legacy:
-        description: Remove the legacy outcome ref after verifying the bounded snapshot
-        type: boolean
-        default: false
 
 permissions: {}
 
@@ -27,30 +21,28 @@ jobs:
       github.ref == 'refs/heads/main' &&
       (github.event_name != 'workflow_run' ||
       (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success')) &&
-      (vars.LIBRARIAN_OUTCOME_RETENTION == 'enabled' ||
-      (github.event_name == 'workflow_dispatch' && (inputs.migrate || inputs.retire_legacy)))
+      vars.LIBRARIAN_OUTCOME_RETENTION == 'enabled'
+    outputs:
+      receipt: ${{ steps.import.outputs.receipt }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
+      actions: read
       contents: write
       pull-requests: read
     env:
       GIT_TERMINAL_PROMPT: "0"
     steps:
-      - name: Require migration and enabled bounded verification before retirement
-        if: inputs.retire_legacy && (!inputs.migrate || vars.LIBRARIAN_OUTCOME_RETENTION != 'enabled')
-        run: exit 2
-
       - id: main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: refs/heads/main
+          ref: ${{ github.event_name == 'push' && github.sha || 'refs/heads/main' }}
           persist-credentials: false
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: orchestra-dev/standards
-          ref: 00887f16658bcd494c22bc512d45a58eec71a1b2
+          ref: 11578a31d2945cf64647d952adda9400f1c6ceeb
           path: .standards
           persist-credentials: false
 
@@ -63,34 +55,10 @@ jobs:
 
       - run: uv sync --frozen
 
-      - name: Plan current main
-        if: github.event_name == 'workflow_dispatch' && inputs.migrate
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REVISION: ${{ steps.main.outputs.commit }}
-        run: >-
-          uv run --frozen -q --all-packages --project .standards/checks python -I -m checks
-          outcome-plan "$REVISION" > "$RUNNER_TEMP/outcome-plan.json"
-
-      - name: Import legacy outcomes
-        if: github.event_name == 'workflow_dispatch' && inputs.migrate && !inputs.retire_legacy
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: >-
-          uv run --frozen -q --all-packages --project .standards/checks python -I -m librarian
-          notes publish "$RUNNER_TEMP/outcome-plan.json" --migrate
-
-      - name: Import outcomes and retire the legacy ref
-        if: github.event_name == 'workflow_dispatch' && inputs.migrate && inputs.retire_legacy
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: >-
-          uv run --frozen -q --all-packages --project .standards/checks python -I -m librarian
-          notes publish "$RUNNER_TEMP/outcome-plan.json" --migrate --retire-legacy
-
       - name: Reconcile outcome refs
-        if: '!inputs.migrate && !inputs.retire_legacy'
+        id: import
         env:
+          STANDARDS_IMPORT_QUEUE: ${{ github.event_name == 'push' && 'enabled' || '' }}
           GH_TOKEN: ${{ github.token }}
         run: >-
           uv run --frozen -q --all-packages --project .standards/checks python -I

@@ -1,4 +1,4 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from typing import Final, Never, NoReturn, get_args
 
 from hypothesis import strategies
@@ -42,12 +42,16 @@ def _ordered_set(items: Iterable[object]) -> FrozenOrderedSet[object]:
     return FrozenOrderedSet.of(filter(_is_hashable, items))
 
 
+def _hashable(
+    entries: Iterable[tuple[object, object]],
+) -> Iterator[tuple[object, object]]:
+    return ((key, value) for key, value in entries if _is_hashable(key))
+
+
 def _ordered_dict(
     entries: Iterable[tuple[object, object]],
 ) -> FrozenOrderedDict[object, object]:
-    return FrozenOrderedDict.of_pairs(
-        (key, value) for key, value in entries if _is_hashable(key)
-    )
+    return FrozenOrderedDict.of_pairs(_hashable(entries))
 
 
 def _sets(

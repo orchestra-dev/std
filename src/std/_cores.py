@@ -28,9 +28,11 @@ def _machine_cores() -> int:
 
 
 def _available_count(error: Held | OSError) -> int:
-    if isinstance(error, Held):
-        return 0
-    raise error
+    match error:
+        case Held():
+            return 0
+        case _:
+            raise error
 
 
 @do
@@ -70,7 +72,8 @@ def _scanned(
     wanted: int,
 ) -> Effect[int, Never, Scope]:
     slots = (folder / str(index) for index in range(size))
-    return reduce(partial(_held, wanted=wanted), slots, settled(Ok(0)))
+    none_held = settled(Ok(0))
+    return reduce(partial(_held, wanted=wanted), slots, none_held)
 
 
 def _nonempty(held: int) -> Result[int, NoMatch]:
@@ -93,9 +96,9 @@ def held_slots(
         folder, size=size, wanted=at_most if at_most is not None else size
     )
     if wait:
-        return (
-            yield from _wait_for_slots(scan >> _nonempty).failing_as(
-                _unbounded_schedule_ended
-            )
+        slots = yield from _wait_for_slots(scan >> _nonempty).failing_as(
+            _unbounded_schedule_ended
         )
-    return (yield from scan)
+        return slots
+    slots = yield from scan
+    return slots

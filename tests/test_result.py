@@ -27,6 +27,7 @@ from std.result import (
 )
 from std.runtime import run
 from std.stream import each
+lazy from std.collections import OrderedSequence
 
 
 def halved(number: int) -> Result[int, str]:
@@ -213,7 +214,8 @@ def test_a_result_shows_what_it_holds() -> None:
 @do
 def checked(number: int) -> Steps[int, str | int]:
     half = yield from halved(number)
-    return (yield from small(half))
+    half_again = yield from small(half)
+    return half_again
 
 
 type CheckedOrText = Result[int | str, str]
@@ -493,7 +495,7 @@ type Journal = Queue[str]
 type Summed = Result[int, Bad | TooBig]
 
 
-def read(journal: Journal) -> FrozenList[str]:
+def read(journal: Journal) -> OrderedSequence[str]:
     return FrozenList.of(journal.get_nowait() for _ in range(journal.qsize()))
 
 
@@ -503,11 +505,13 @@ def summed(left: str, right: str, journal: Journal) -> Steps[int, Bad | TooBig]:
     journal.put_nowait("first")
     second = yield from parsed(right)
     journal.put_nowait("second")
-    return (yield from bounded(first + second))
+    total = yield from bounded(first + second)
+    return total
 
 
 def test_do_chains_result_steps_to_the_returned_value() -> None:
-    assert assert_type(summed("2", "3", Queue()), Summed) == Ok(5)
+    total = summed("2", "3", Queue())
+    assert assert_type(total, Summed) == Ok(5)
 
 
 def test_do_stops_at_the_first_failure() -> None:
@@ -525,7 +529,8 @@ def test_do_closes_the_steps_at_a_failure() -> None:
     @do
     def guarded() -> Steps[int, Bad]:
         try:
-            return (yield from parsed("x"))
+            number = yield from parsed("x")
+            return number
         finally:
             journal.put_nowait("closed")
 

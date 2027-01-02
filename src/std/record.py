@@ -1,5 +1,5 @@
 import dataclasses
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from copyreg import pickle
 from dataclasses import dataclass, is_dataclass
 from functools import partial
@@ -12,9 +12,9 @@ from typing import (
 )
 
 from std._error_parts import by_parts
-from std._plain import plain, rebuilt
+from std._plain import holds_fields, plain, rebuilt
 from std._pydantic import configured
-from std._record_class import record_class
+from std._record_class import fill_record, record_class
 
 field: Final = dataclasses.field
 fields: Final = dataclasses.fields
@@ -25,10 +25,14 @@ to: Final = partial
 
 
 def amend[R](old: R, new: partial[R], /) -> R:
-    if new.args or not is_dataclass(old) or isinstance(old, type):
+    if new.args or not holds_fields(old):
         message = "amend takes a record and to(Record, field=value)"
         raise TypeError(message)
     return rebuilt(old, **new.keywords)
+
+
+def fill(new: object, values: Mapping[str, object], /) -> None:
+    fill_record(new, values)
 
 
 def amended[R](*, by: partial[R]) -> Callable[[R], R]:

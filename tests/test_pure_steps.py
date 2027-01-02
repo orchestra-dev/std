@@ -11,10 +11,11 @@ from std.result import Err, Ok, Result, catching
 from std.runtime import run
 from std.schema import Malformed
 from std.stream import Pipeline, Pure, Stream, each, pipe, step, streamed
+lazy from std.collections import OrderedSequence
 
 
 @step
-def titles(text: str, *, marker: str = "# ") -> FrozenList[str]:
+def titles(text: str, *, marker: str = "# ") -> OrderedSequence[str]:
     return FrozenList.of(
         line.removeprefix(marker)
         for line in text.splitlines()
@@ -29,7 +30,8 @@ def at_least(
     count: int,
 ) -> Result[FrozenList[str], ValueError]:
     if len(found) < count:
-        return Err(ValueError(len(found)))
+        short = len(found)
+        return Err(ValueError(short))
     return Ok(FrozenList.of(found))
 
 

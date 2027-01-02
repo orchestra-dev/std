@@ -160,7 +160,10 @@ def test_an_empty_collection_makes_no_trip() -> None:
 
 
 def _passed_on(
-    text: str, /, *, folder: Path
+    text: str,
+    /,
+    *,
+    folder: Path,
 ) -> Effect[Path, OSError | Malformed]:
     total = int(text) + 1
     path = folder / f"{total}.txt"
@@ -182,7 +185,10 @@ def test_a_step_that_writes_is_seen_by_the_next_read(tmp_path: Path) -> None:
 
 
 def _late(
-    text: str, /, *, folder: Path
+    text: str,
+    /,
+    *,
+    folder: Path,
 ) -> Effect[Path, OSError | Malformed] | None:
     return _passed_on(text, folder=folder) if int(text) >= 3 else None
 
@@ -251,7 +257,8 @@ place: Final = Pipeline(observing(_place, catching=()))
 
 
 def test_each_over_a_collection_shares_trips_for_a_read_step() -> None:
-    found = Ok(FrozenList.of(range(200))) >> each(place) > run
+    numbers = FrozenList.of(range(200))
+    found = Ok(numbers) >> each(place) > run
     assert isinstance(found, Ok)
     assert max(found.value) > 1
 

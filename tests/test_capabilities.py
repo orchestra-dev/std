@@ -80,12 +80,14 @@ def test_derived_capability_wraps_a_composed_pipeline() -> None:
 
 @do
 def stored_price() -> Steps[Price, Never, Prices]:
-    return (yield from prices)
+    price = yield from prices
+    return price
 
 
 @do
 def stored_discount() -> Steps[Discount, Never, Discounts]:
-    return (yield from discounts)
+    discount = yield from discounts
+    return discount
 
 
 def test_fixed_value_handles_effect_and_callable_bodies() -> None:
