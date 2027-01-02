@@ -58,9 +58,9 @@ def single(values: Sequence[object]) -> object:
 def observed(found: Carried[object, object]) -> Observed:
     match found:
         case Effect():
-            return run(found)
+            return found > run
         case Stream():
-            return run((found ^ FrozenList) >> single)
+            return (found ^ FrozenList) >> single > run
         case _:
             return found
 
@@ -252,7 +252,8 @@ carriers: Final[Sequence[Carrier]] = (on_effects, OnStreams())
 @pytest.mark.parametrize("carrier", carriers, ids=["effect", "stream"])
 @pytest.mark.parametrize("case", cases)
 def test_every_carrier_observes_what_a_result_gives(
-    case: Case, carrier: Carrier
+    case: Case,
+    carrier: Carrier,
 ) -> None:
     assert observed(case(carrier)) == observed(case(on_results))
 
@@ -266,7 +267,7 @@ def test_an_effect_pairs_as_a_result_does(
 
 def test_a_stream_union_delivers_both_sides() -> None:
     merged = streamed(Ok(1)) + Ok(2)
-    assert run((merged ^ FrozenList) >> frozenset) == Ok(frozenset((1, 2)))
+    assert ((merged ^ FrozenList) >> frozenset > run) == Ok(frozenset((1, 2)))
 
 
 def three_steps(numbers: Iterator[int]) -> Steps[str, str | int]:
@@ -288,4 +289,6 @@ chained_effect: Final = std.effect.do(three_steps)
 
 @pytest.mark.parametrize("numbers", [(4, 6), (3, 6), (8, 6), (4, 5)])
 def test_do_on_effects_chains_as_do_on_results(numbers: Sequence[int]) -> None:
-    assert run(chained_effect(iter(numbers))) == chained_result(iter(numbers))
+    assert (chained_effect(iter(numbers)) > run) == chained_result(
+        iter(numbers)
+    )

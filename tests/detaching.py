@@ -5,7 +5,7 @@ from pathlib import Path
 from sys import argv, executable
 from typing import Final, assert_type
 
-from std.command import CommandFailed, detached
+from std.command import Argv, CommandFailed, detached
 from std.effect import Effect, Environment
 from std.result import raised
 from std.runtime import run
@@ -35,25 +35,26 @@ def launched(folder: Path, *, mode: str) -> None:
     match mode:
         case "inherit":
             script = "import os; print(os.getenv('PARENT'), os.getenv('PROFILE'), 'PATH' in os.environ)"
-            inherited = detached(
-                (executable, "-c", script), log=log, env_add={"PROFILE": "ci"}
+            inherited = Argv(executable, "-c", script) >> detached(
+                log=log, env_add={"PROFILE": "ci"}
             )
             _ = assert_type(
                 inherited, Effect[None, OSError | CommandFailed, Environment]
             )
             parent = {"PARENT": "run", "PROFILE": "dev"}
-            raised(run(inherited, environment=parent, core_limit=1))
+            raised(inherited > run(environment=parent, core_limit=1))
             return
         case "empty":
-            work = detached(("/usr/bin/env",), log=log, env={})
+            work = Argv("/usr/bin/env") >> detached(log=log, env={})
         case _:
             environment = {"LC_ALL": mode}
             arguments = [executable, "-c", WORKER, mode, "two words", "", "*"]
-            work = detached(arguments, log=log, env=environment, cwd=folder)
+            work = Argv(*arguments) >> detached(
+                log=log, env=environment, cwd=folder
+            )
             arguments.clear()
-            environment.clear()
-    _ = assert_type(work, Effect[None, OSError | CommandFailed])
-    raised(run(work, core_limit=1))
+    _ = assert_type(work, Effect[None, OSError | CommandFailed, Environment])
+    raised(work > run(core_limit=1))
 
 
 def observed(folder: Path, *, mode: str) -> int:
@@ -70,4 +71,5 @@ if __name__ == "__main__":
     if CDLL(None).prctl(SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
         raise SystemExit(2)
     _ = umask(0o002)
-    raise SystemExit(observed(Path(root), mode=action))
+    status = observed(Path(root), mode=action)
+    raise SystemExit(status)

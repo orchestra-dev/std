@@ -78,7 +78,8 @@ class Releases:
         return acquired
 
     async def enter_async_context[T](
-        self, manager: AbstractAsyncContextManager[T]
+        self,
+        manager: AbstractAsyncContextManager[T],
     ) -> T:
         stack = AsyncExitStack()
         _ = stack.enter_context(self.journal)
@@ -97,28 +98,32 @@ class Releases:
 
     def _closed(self, cause: BaseException | None) -> None:
         raised = self.journal.active
-        match failures := tuple(
-            self.journal.failures.get_nowait()
-            for _ in range(self.journal.failures.qsize())
+        match (
+            failures := tuple(
+                self.journal.failures.get_nowait()
+                for _ in range(self.journal.failures.qsize())
+            ),
+            cause,
         ):
-            case ():
-                if raised is not None and not (
-                    raised is cause and isinstance(cause, FailedError)
-                ):
+            case (), FailedError() if raised is cause:
+                return
+            case (), _:
+                if raised is not None:
                     raise raised
-            case _ if isinstance(cause, FailedError):
+            case _, FailedError(error=error):
                 raise _release_failure((
-                    FailureError(error=cause.error),
+                    FailureError(error=error),
                     *failures,
                 )) from None
-            case (only,) if not isinstance(only, StopIteration):
+            case (only,), _ if not isinstance(only, StopIteration):
                 raise only
             case _:
                 raise _release_failure(failures) from None
 
 
 def _sync_ending(
-    stack: ExitStack[bool | None], cause: BaseException | None
+    stack: ExitStack[bool | None],
+    cause: BaseException | None,
 ) -> None:
     with stack:
         if cause is not None:
@@ -126,7 +131,8 @@ def _sync_ending(
 
 
 async def _async_ending(
-    stack: AsyncExitStack[bool | None], cause: BaseException | None
+    stack: AsyncExitStack[bool | None],
+    cause: BaseException | None,
 ) -> None:
     async with stack:
         if cause is not None:
@@ -212,7 +218,10 @@ async def rerun[T, E](
 
 
 async def before_deadline[T, F](
-    work: Awaitable[T], *, seconds: float, otherwise: F
+    work: Awaitable[T],
+    *,
+    seconds: float,
+    otherwise: F,
 ) -> T | F:
     with anyio.move_on_after(seconds) as deadline:
         result = await work
@@ -230,7 +239,9 @@ def _group_error(crashed: BaseExceptionGroup[BaseException]) -> BaseException:
 
 
 async def within[T, E](
-    scope: Opened, *, found: Awaitable[Result[T, E]]
+    scope: Opened,
+    *,
+    found: Awaitable[Result[T, E]],
 ) -> Result[T, E]:
     with current_scope.set(scope):
         return await found
@@ -267,7 +278,9 @@ async def task_group() -> AsyncGenerator[anyio.abc.TaskGroup]:
 
 
 async def _running[T, E](
-    work: Callable[[Opened], Awaitable[Result[T, E]]], *, releases: Releases
+    work: Callable[[Opened], Awaitable[Result[T, E]]],
+    *,
+    releases: Releases,
 ) -> Result[T, E]:
     async with task_group() as forks:
         result = await work(
@@ -293,6 +306,8 @@ async def released_after[T, E](
 
 
 def run_with_clock[T](
-    work: Callable[[], Awaitable[T]], *, loop: Callable[[], AbstractEventLoop]
+    work: Callable[[], Awaitable[T]],
+    *,
+    loop: Callable[[], AbstractEventLoop],
 ) -> T:
     return anyio.run(work, backend_options={"loop_factory": loop})

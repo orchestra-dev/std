@@ -94,7 +94,8 @@ def test_set_keeps_first_occurrence_order(values: Sequence[str]) -> None:
 
 @given(words, words)
 def test_set_operations_keep_left_then_right_order(
-    left: Sequence[str], right: Sequence[str]
+    left: Sequence[str],
+    right: Sequence[str],
 ) -> None:
     a, b = FrozenOrderedSet.of(left), FrozenOrderedSet.of(right)
     only_left = FrozenList.of(item for item in unique(left) if item not in b)
@@ -110,13 +111,15 @@ def test_set_operations_keep_left_then_right_order(
 
 @given(words, words)
 def test_set_equality_ignores_order(
-    left: Sequence[str], right: Sequence[str]
+    left: Sequence[str],
+    right: Sequence[str],
 ) -> None:
     a, b = FrozenOrderedSet.of(left), FrozenOrderedSet.of(right)
     same = set(left) == set(right)
     assert (a == b) is same
     assert (a <= b) is (set(left) <= set(right))
-    assert hash(FrozenOrderedSet.of(reversed(left))) == hash(a)
+    turned = FrozenOrderedSet.of(reversed(left))
+    assert hash(turned) == hash(a)
     assert hash(a) == hash(frozenset(left))
 
 
@@ -139,7 +142,8 @@ def test_a_set_hashes_its_items_once() -> None:
 
 @given(tables, tables)
 def test_dict_keeps_insertion_order_and_last_value(
-    first: Mapping[str, int], later: Mapping[str, int]
+    first: Mapping[str, int],
+    later: Mapping[str, int],
 ) -> None:
     table = FrozenOrderedDict(*first.items(), *later.items())
     expected = {**first, **later}
@@ -147,19 +151,21 @@ def test_dict_keeps_insertion_order_and_last_value(
     assert FrozenList.of(table) == FrozenList.of(expected)
     assert FrozenList.of(table.values()) == FrozenList.of(expected.values())
     assert FrozenList.of(reversed(table)) == FrozenList.of(reversed(expected))
-    assert FrozenList.of(
-        reversed(FrozenList.of(table.items()))
-    ) == FrozenList.of(reversed(expected.items()))
-    assert FrozenList.of(reversed(table.values())) == FrozenList.of(
-        reversed(expected.values())
-    )
+    listed = FrozenList.of(table.items())
+    items = reversed(listed)
+    expected_items = reversed(expected.items())
+    assert FrozenList.of(items) == FrozenList.of(expected_items)
+    values = reversed(table.values())
+    expected_values = reversed(expected.values())
+    assert FrozenList.of(values) == FrozenList.of(expected_values)
     assert table == expected
     assert len(table) == len(expected)
 
 
 @given(tables, tables)
 def test_dict_merge_matches_dict_merge(
-    left: Mapping[str, int], right: Mapping[str, int]
+    left: Mapping[str, int],
+    right: Mapping[str, int],
 ) -> None:
     merged = FrozenOrderedDict.of(left) | right
     expected = {**left, **right}
@@ -169,19 +175,20 @@ def test_dict_merge_matches_dict_merge(
 
 @given(tables, tables)
 def test_dict_hash_ignores_order(
-    first: Mapping[str, int], later: Mapping[str, int]
+    first: Mapping[str, int],
+    later: Mapping[str, int],
 ) -> None:
     table = FrozenOrderedDict(*first.items(), *later.items())
-    backwards = FrozenOrderedDict.of_pairs(
-        reversed(FrozenList.of({**first, **later}.items()))
-    )
+    joined = FrozenList.of({**first, **later}.items())
+    backwards = FrozenOrderedDict.of_pairs(reversed(joined))
     assert table == backwards
     assert hash(table) == hash(backwards)
 
 
 @given(tables, words)
 def test_views_are_ordered_sets(
-    entries: Mapping[str, int], other: Sequence[str]
+    entries: Mapping[str, int],
+    other: Sequence[str],
 ) -> None:
     table = FrozenOrderedDict.of(entries)
     keys = table.keys()
@@ -192,14 +199,14 @@ def test_views_are_ordered_sets(
         *table,
         *other,
     ))
-    assert FrozenList.of(reversed(keys)) == FrozenList.of(
-        reversed(FrozenList.of(table))
-    )
+    listed = FrozenList.of(table)
+    assert FrozenList.of(reversed(keys)) == FrozenList.of(reversed(listed))
 
 
 @given(words, words)
 def test_list_operations_stay_frozen_lists(
-    left: Sequence[str], right: Sequence[str]
+    left: Sequence[str],
+    right: Sequence[str],
 ) -> None:
     a, b = FrozenList.of(left), FrozenList.of(right)
     assert isinstance(a + b, FrozenList)
@@ -331,7 +338,8 @@ def test_totals_infers_int_or_float_totals(values: Sequence[str]) -> None:
     [("abba", ("b", "a")), ("abab", ("a", "b")), ("aaab", ("a",)), ("abc", ())],
 )
 def test_duplicates_reports_each_repeat_once_at_its_second_sight(
-    items: str, repeated: Sequence[str]
+    items: str,
+    repeated: Sequence[str],
 ) -> None:
     assert (iter(items) ^ duplicated()) == FrozenList.of(repeated)
 
@@ -347,7 +355,9 @@ def test_duplicates_reports_each_repeat_once_at_its_second_sight(
     ],
 )
 def test_duplicates_stops_at_the_requested_number_of_distinct_repeats(
-    limit: int | None, repeated: str, tail: str
+    limit: int | None,
+    repeated: str,
+    tail: str,
 ) -> None:
     items = iter("ABBBACA")
     found = items ^ duplicated(at_most=limit)
@@ -491,7 +501,10 @@ def test_a_table_of_names_is_read_as_a_table_of_names_and_numbers() -> None:
     )
 
 
-@given(strategies.lists(strategies.integers()))
+NUMBERS: Final = strategies.lists(strategies.integers())
+
+
+@given(NUMBERS)
 def test_a_copied_set_keeps_its_items_in_order(
     items: Sequence[int],
 ) -> None:
@@ -499,8 +512,11 @@ def test_a_copied_set_keeps_its_items_in_order(
     assert tuple(deepcopy(found)) == tuple(found)
 
 
+edge: Final = strategies.tuples(
+    strategies.text(max_size=1), strategies.integers(0, 3)
+)
 edges: Final = strategies.lists(
-    strategies.tuples(strategies.text(max_size=1), strategies.integers(0, 3)),
+    edge,
     max_size=12,
 )
 type Edge = tuple[str, int]
@@ -551,7 +567,8 @@ def test_inverting_a_relation_twice_keeps_its_pairs(
 
 @given(edges, edges)
 def test_a_relation_adds_and_removes_pairs(
-    kept: Sequence[Edge], other: Sequence[Edge]
+    kept: Sequence[Edge],
+    other: Sequence[Edge],
 ) -> None:
     relation = Relation.of(kept)
     assert (

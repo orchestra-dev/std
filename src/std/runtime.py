@@ -142,8 +142,11 @@ class _ExpectedEffectError(TypeError):
 
 
 def _check_entry(found: object, *, core_limit: int | None) -> None:
-    if not isinstance(found, Effect):
-        raise _ExpectedEffectError
+    match found:
+        case Effect():
+            pass
+        case _:
+            raise _ExpectedEffectError
     _refuse_below_one(core_limit)
     if in_worker.get() or _active.get():
         raise NestedRunError

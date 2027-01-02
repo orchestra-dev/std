@@ -89,7 +89,7 @@ def test_jittered_scales_each_delay_by_eighty_to_a_hundred_twenty_percent() -> (
     sample = jittered ^ FrozenList
     _ = assert_type(sample, Effect[FrozenList[float], Never, Random])
     for drawn, expected in ((0, 8), (0.5, 10), (1, 12)):
-        (delay,) = value(run(sample, random=FixedRandom(drawn=drawn)))
+        [delay] = value(sample > run(random=FixedRandom(drawn=drawn)))
         assert round(delay, 9) == expected
 
 
@@ -110,7 +110,7 @@ def test_grouping_schedule_steps_keeps_the_delays_and_services() -> None:
     _ = assert_type(left, Schedule[Random])
     _ = assert_type(right, Schedule[Random])
     assert inline == left == right
-    assert run(right ^ FrozenList, random=FixedRandom(drawn=0)) == Ok(
+    assert (right ^ FrozenList > run(random=FixedRandom(drawn=0))) == Ok(
         FrozenList(0.8, 1.5, 1.5)
     )
 
@@ -137,7 +137,7 @@ def test_nested_jitter_draws_in_operand_order_before_outer_steps() -> None:
     bounded = (left & right) >> cap(seconds=21) >> jitter >> take(1)
     sample = bounded ^ FrozenList
     draws = scripted(0.0, 1.0, 0.5)
-    assert run(sample, random=draws) == Ok(FrozenList(21.0))
+    assert (sample > run(random=draws)) == Ok(FrozenList(21.0))
     assert draws.samples.empty()
 
 
@@ -148,10 +148,10 @@ def test_only_the_delays_requested_by_the_consumer_draw() -> None:
     draws = scripted(0.5, 0.5, 0.5)
     clock = TestClock()
     start = clock.now()
-    assert run(sample, clock=clock, random=draws) == Ok(2.0)
-    assert run(varied >> take(1) ^ FrozenList, clock=clock, random=draws) == Ok(
-        FrozenList(1.0)
-    )
+    assert (sample > run(clock=clock, random=draws)) == Ok(2.0)
+    assert (
+        varied >> take(1) ^ FrozenList > run(clock=clock, random=draws)
+    ) == Ok(FrozenList(1.0))
     assert draws.samples.empty()
     assert clock.now() == start
 
@@ -167,8 +167,8 @@ def test_stream_consumers_inspect_one_fresh_schedule_each() -> None:
     _ = assert_type(longest, Effect[float, Empty, Random])
     _ = assert_type(discarded, Effect[None, Never, Random])
     draws = scripted(0.5, 0.5, 0.5, 0.5, 0.5, 0.5)
-    assert run(longest, random=draws) == Ok(3.0)
-    assert run(discarded, random=draws) == Ok(None)
+    assert (longest > run(random=draws)) == Ok(3.0)
+    assert (discarded > run(random=draws)) == Ok(None)
     assert draws.samples.empty()
     assert (schedule >> take(0) ^ maximum() > run) == Err(Empty())
 
@@ -187,7 +187,7 @@ def test_the_jitter_requirement_survives_either_operand_order() -> None:
     joined = either >> then(both) >> then(last_pause)
     samples = joined ^ FrozenList
     _ = assert_type(samples, Effect[FrozenList[float], Never, Random])
-    assert run(samples, random=FixedRandom(drawn=0.5)) == Ok(
+    assert (samples > run(random=FixedRandom(drawn=0.5))) == Ok(
         FrozenList(0.0, 10.0, 9.0, 10.0, 12.0)
     )
 

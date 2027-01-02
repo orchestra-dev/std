@@ -25,11 +25,16 @@ def _combined[R](
     *,
     choose: Callable[[float, float], float],
 ) -> _Delay[R]:
-    if isinstance(left, Ok) and isinstance(right, Ok):
-        return Ok(choose(left.value, right.value))
+    match left, right:
+        case Ok(one), Ok(other):
+            return Ok(choose(one, other))
+        case _:
+            pass
 
     async def selected() -> Ok[float]:
-        return Ok(choose(value(await left), value(await right)))
+        first = value(await left)
+        second = value(await right)
+        return Ok(choose(first, second))
 
     return Effect(selected)
 
@@ -39,17 +44,23 @@ class Schedule[R = Never](Protocol):
 
     @overload
     def __xor__(
-        self, finish: type[FrozenList[object]], /
+        self,
+        finish: type[FrozenList[object]],
+        /,
     ) -> Effect[FrozenList[float], Never, R]: ...
 
     @overload
     def __xor__[F](
-        self, finish: FindWhere[float, F], /
+        self,
+        finish: FindWhere[float, F],
+        /,
     ) -> Effect[float, F, R]: ...
 
     @overload
     def __xor__[T](
-        self, finish: Reflected[Stream[float, Never, R], T], /
+        self,
+        finish: Reflected[Stream[float, Never, R], T],
+        /,
     ) -> T: ...
 
     def __xor__[F, T](
@@ -71,7 +82,8 @@ class Schedule[R = Never](Protocol):
         _require_transform(following)
 
         def apply(
-            schedule: Schedule[R | S], step: _Change[S]
+            schedule: Schedule[R | S],
+            step: _Change[S],
         ) -> Schedule[R | S]:
             return step(schedule)
 
@@ -101,7 +113,8 @@ class Linear(Schedule[Never]):
 
     @override
     def steps(self) -> Iterator[Ok[float]]:
-        return map(Ok, map(partial(mul, self.seconds), count(1)))
+        delays = map(partial(mul, self.seconds), count(1))
+        return map(Ok, delays)
 
 
 @final
@@ -112,9 +125,8 @@ class Exponential(Schedule[Never]):
 
     @override
     def steps(self) -> Iterator[Ok[float]]:
-        return map(
-            Ok, accumulate(repeat(self.factor), mul, initial=self.seconds)
-        )
+        delays = accumulate(repeat(self.factor), mul, initial=self.seconds)
+        return map(Ok, delays)
 
 
 @final
@@ -209,13 +221,18 @@ class _ScheduleOperandError(TypeError):
 
 
 def _require_transform(operand: object, /) -> None:
-    if not isinstance(operand, _Transform):
-        raise _ScheduleOperandError
+    match operand:
+        case _Transform():
+            return
+        case _:
+            raise _ScheduleOperandError
 
 
 class _Change[S](Protocol):
     def __call__[R = Never](
-        self, schedule: Schedule[R], /
+        self,
+        schedule: Schedule[R],
+        /,
     ) -> Schedule[R | S]: ...
 
 

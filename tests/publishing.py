@@ -7,7 +7,7 @@ from std.effect import Effect, Scope, Steps, do
 from std.files import FileKind, file_kind, renamed, temp_directory
 from std.result import Err
 
-type Install[E] = Callable[[Path], Effect[None, E]]
+type Install[E] = Callable[[Path], Effect[object, E]]
 
 
 def publish(folder: Path, target: Path) -> Effect[None, OSError]:
@@ -32,7 +32,8 @@ def beside(target: Path) -> Effect[Path, OSError, Scope]:
 
 
 def staged_install[E](
-    target: Path, install: Install[E]
+    target: Path,
+    install: Install[E],
 ) -> Effect[None, E | OSError]:
     @do
     def build(

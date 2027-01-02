@@ -59,7 +59,7 @@ def check(count: int) -> Effect[Finished, CommandFailed | OSError, Environment]:
         "--jobs",
         str(count),
     )
-    return Argv.of(*args) >> executed(stops=Stops.GROUP) >> checked
+    return Argv(*args) >> executed(stops=Stops.GROUP) >> checked
 
 
 @final
@@ -113,7 +113,8 @@ def after_failure_and_cancel() -> Steps[int, Never]:
     _ = yield from _subscription.effect_scope(failed()) | Ok(None)
     cancelled = _subscription.effect_scope(waiting())
     _ = yield from cancelled.limited(seconds=0.1) | Ok(None)
-    return (yield from _subscription.effect_scope(reserved_cores()))
+    slots = yield from _subscription.effect_scope(reserved_cores())
+    return slots
 
 
 @do
@@ -149,19 +150,20 @@ def any_slot() -> Steps[tuple[None, int], TimedOut, Scope]:
     @do
     def wait() -> Steps[int, Never, Scope]:
         yield from after_acquisition(ready)
-        return (yield from reserved_cores(at_most=4, wait=True))
+        slots = yield from reserved_cores(at_most=4, wait=True)
+        return slots
 
     holding = _subscription.effect_scope(hold())
     waiting = _subscription.effect_scope(wait())
-    return (yield from (holding & waiting).limited(seconds=1))
+    acquired = yield from (holding & waiting).limited(seconds=1)
+    return acquired
 
 
 @do
 def blocked_waiter() -> Steps[int, TimedOut, Scope]:
     _ = yield from reserved_cores()
-    return (
-        yield from reserved_cores(at_most=1, wait=True).limited(seconds=0.2)
-    )
+    slots = yield from reserved_cores(at_most=1, wait=True).limited(seconds=0.2)
+    return slots
 
 
 @do
@@ -190,4 +192,4 @@ if __name__ == "__main__":
     _, scenario = argv
     selected = scenarios.get(scenario)
     assert selected is not None
-    _ = stdout.write(repr(run(selected, clock=TestClock())))
+    _ = stdout.write(repr(selected > run(clock=TestClock())))

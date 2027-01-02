@@ -2,7 +2,7 @@ from collections.abc import Callable, Sequence
 from os import getpid
 from pathlib import Path
 from sys import argv, stdout
-from typing import Final, Never, TypeForm, final
+from typing import Final, Literal, Never, TypeForm, final
 
 from std import _subscription
 from std.codec import Json, encode
@@ -69,7 +69,7 @@ class Lost:
 class Raising:
     raised: str
     journal: FrozenList[tuple[int, Place]]
-    workers_kept: bool
+    worker: Literal["kept", "replaced"]
     later: Place
 
 
@@ -92,34 +92,31 @@ def failure_fields(ended: Exit[int, Never]) -> DeclaredFields:
             raise AssertionError(repr(ended))
 
 
+def declared_failure(given: DeclaredCall) -> Effect[DeclaredFields]:
+    ready = settled(Ok(given))
+    return (ready >> generated_declared).exited() >> failure_fields
+
+
 @do
 def generated_observations(
-    expected: Sequence[DeclaredFields], *, journal: Path
+    expected: Sequence[DeclaredFields],
+    *,
+    journal: Path,
 ) -> Steps[FrozenList[DeclaredFields], Never]:
     sample = DeclaredCall(
         call=call(0, journal=journal), fields=DeclaredFields(path="", code=0)
     )
     _ = yield from settled(Ok(sample)) >> generated_declared
-    return (
-        yield from collected(
-            (
-                (
-                    settled(
-                        Ok(
-                            DeclaredCall(
-                                call=call(number, journal=journal),
-                                fields=fields,
-                            )
-                        )
-                    )
-                    >> generated_declared
-                ).exited()
-                >> failure_fields
-                for number, fields in enumerate(expected, start=1)
-            ),
-            at_once=1,
-        )
+    observed = yield from collected(
+        (
+            declared_failure(
+                DeclaredCall(call=call(number, journal=journal), fields=fields)
+            )
+            for number, fields in enumerate(expected, start=1)
+        ),
+        at_once=1,
     )
+    return observed
 
 
 def generated_report(folder: Path) -> str:
@@ -132,20 +129,23 @@ def generated_report(folder: Path) -> str:
     local_journal = folder / "generated-local"
     moved_journal = folder / "generated-moved"
     main = getpid()
-    local = run(
-        generated_observations(expected, journal=local_journal), core_limit=1
+    local = (
+        generated_observations(expected, journal=local_journal)
+        > run(core_limit=1)
     ).value
     flow = warmed(
         generated_observations(expected, journal=moved_journal), main=main
     )
-    moved = raised(run(flow, core_limit=CORE_LIMIT))
+    moved = raised(flow > run(core_limit=CORE_LIMIT))
+    local_call = call(0, journal=local_journal)
+    moved_call = call(0, journal=moved_journal)
     report = GeneratedReport(
         expected=expected,
         local=local,
         moved=moved,
         main=main,
-        local_journal=calls(call(0, journal=local_journal)),
-        moved_journal=calls(call(0, journal=moved_journal)),
+        local_journal=FrozenList.of(calls(local_call)),
+        moved_journal=FrozenList.of(calls(moved_call)),
     )
     return encoded(report, schema=GeneratedReport)
 
@@ -171,7 +171,11 @@ def lost[T, E](
     _ = yield from first
     ended = yield from lost_call.exited()
     later = yield from given.main >> worker_placement
-    return Lost(ended=repr(ended), journal=journal_entries(given), later=later)
+    return Lost(
+        ended=repr(ended),
+        journal=FrozenList.of(journal_entries(given)),
+        later=later,
+    )
 
 
 def stepped[T](step: Callable[[Call], T], *, folder: Path) -> Lost:
@@ -182,19 +186,20 @@ def stepped[T](step: Callable[[Call], T], *, folder: Path) -> Lost:
         first=settled(Ok(first)) >> step,
         given=first,
     )
-    return raised(run(warmed(flow, main=first.main), core_limit=CORE_LIMIT))
+    return raised(warmed(flow, main=first.main) > run(core_limit=CORE_LIMIT))
 
 
 def cancelled(folder: Path) -> tuple[Lost, bool]:
     first = call(0, journal=folder / "held")
     second = call(1, journal=folder / "held")
+    scope = _subscription.effect_scope(cancelled_after_start(second))
     flow = lost(
-        _subscription.effect_scope(cancelled_after_start(second)),
+        scope,
         first=settled(Ok(first)) >> held,
         given=first,
     )
-    result = raised(run(warmed(flow, main=first.main), core_limit=CORE_LIMIT))
-    ((_, worker),) = (
+    result = raised(warmed(flow, main=first.main) > run(core_limit=CORE_LIMIT))
+    [(_, worker)] = (
         (number, pid) for number, pid in calls(first) if number == 1
     )
     return result, lost_steps.ended(worker)
@@ -206,7 +211,7 @@ def each_over_three(folder: Path) -> str:
         call(number, journal=folder / "each") for number in range(INPUTS)
     )
     flow = (Ok(calls) >> each(exiting_after, at_once=INPUTS)).exited()
-    found = run(warmed(flow, main=getpid()), core_limit=CORE_LIMIT)
+    found = warmed(flow, main=getpid()) > run(core_limit=CORE_LIMIT)
     counted = FrozenList.of(number for number, _ in journal_entries(first))
     once = all(counted.count(number) <= 1 for number in range(INPUTS))
     return repr((found, once))
@@ -214,7 +219,7 @@ def each_over_three(folder: Path) -> str:
 
 def described(ended: Exit[int, Never]) -> str:
     match ended:
-        case Defect(exception=RefusedError(path=path, code=code) as refused):
+        case Defect(exception=RefusedError(source=path, code=code) as refused):
             return repr((str(refused), path, code))
         case Defect(exception=RemoteStepError() as remote):
             return str(remote)
@@ -242,22 +247,25 @@ def described(ended: Exit[int, Never]) -> str:
 
 @do
 def raised_after(
-    step: Callable[[Call], int], *, first: Call, second: Call
+    step: Callable[[Call], int],
+    *,
+    first: Call,
+    second: Call,
 ) -> Steps[Raising, NoMatch]:
     _ = yield from settled(Ok(first)) >> step
     before = children(first.main)
     ended = yield from (settled(Ok(second)) >> step).exited()
     after = children(first.main)
     pid = yield from first.main >> worker_process
-    (raised_in,) = (
+    [raised_in] = (
         process for number, process in calls(first) if number == second.number
     )
-    kept = after == before and pid == raised_in
+    worker = "kept" if after == before and pid == raised_in else "replaced"
     later = Place.IN_PLACE if pid == first.main else Place.MOVED
     return Raising(
         raised=described(ended),
-        journal=journal_entries(first),
-        workers_kept=kept,
+        journal=FrozenList.of(journal_entries(first)),
+        worker=worker,
         later=later,
     )
 
@@ -266,14 +274,14 @@ def raising(step: Callable[[Call], int], *, folder: Path) -> str:
     first = call(0, journal=folder / step.__name__)
     second = call(1, journal=folder / step.__name__)
     flow = raised_after(step, first=first, second=second)
-    found = raised(run(warmed(flow, main=first.main), core_limit=CORE_LIMIT))
+    found = raised(warmed(flow, main=first.main) > run(core_limit=CORE_LIMIT))
     return encoded(found, schema=Raising)
 
 
 def raising_in_place(step: Callable[[Call], int], *, folder: Path) -> str:
     second = call(1, journal=folder / step.__name__)
     flow = (settled(Ok(second)) >> step).exited()
-    return described(run(flow, core_limit=1).value)
+    return described((flow > run(core_limit=1)).value)
 
 
 @final
@@ -298,7 +306,9 @@ def missing_module(ended: Exit[int, Never]) -> str:
 
 @do
 def after_missing_module(
-    step: Callable[[int], int], *, main: int
+    step: Callable[[int], int],
+    *,
+    main: int,
 ) -> Steps[MissingModuleRecovery, Never]:
     unavailable = settled(Ok(main)) >> step
     _ = yield from unavailable
@@ -313,7 +323,7 @@ def missing_module_report(folder: Path, *, step: Callable[[int], int]) -> str:
     (folder / "tests" / "parent_only_steps.py").unlink()
     main = getpid()
     flow = warmed(after_missing_module(step, main=main), main=main)
-    return repr(run(flow.exited(), core_limit=CORE_LIMIT).value)
+    return repr((flow.exited() > run(core_limit=CORE_LIMIT)).value)
 
 
 def encoded[T](found: T, *, schema: TypeForm[T]) -> str:
@@ -323,7 +333,9 @@ def encoded[T](found: T, *, schema: TypeForm[T]) -> str:
 
 
 def losing_report(
-    folder: Path, *, parent_only: Callable[[int], int]
+    folder: Path,
+    *,
+    parent_only: Callable[[int], int],
 ) -> FrozenOrderedDict[str, str]:
     cancelled_call, reaped = cancelled(folder)
     return FrozenOrderedDict(

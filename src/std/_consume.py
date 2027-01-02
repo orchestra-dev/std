@@ -47,9 +47,11 @@ async def materialized[T, E](
 ) -> Result[FrozenList[T], E]:
     values = list[T]()
     async for item in items:
-        if isinstance(item, Err):
-            return Err(item.error)
-        values.append(item.value)
+        match item:
+            case Err(error):
+                return Err(error)
+            case _:
+                values.append(item.value)
     return Ok(FrozenList.of(values))
 
 
@@ -58,27 +60,37 @@ class FindWhere[T, F]:
     __slots__: Sequence[str] = ("_accepts", "_missing")
 
     def __init__(
-        self, accepts: Callable[[T], bool], *, missing: Callable[[], F]
+        self,
+        accepts: Callable[[T], bool],
+        *,
+        missing: Callable[[], F],
     ) -> None:
         self._accepts: Final = accepts
         self._missing: Final = missing
 
     async def chosen[U, E](
-        self: FindWhere[U, F], source: Awaitable[Result[U, E]], /
+        self: FindWhere[U, F],
+        source: Awaitable[Result[U, E]],
+        /,
     ) -> Result[U, E | F]:
-        found = await source
-        if isinstance(found, Err) or self._accepts(found.value):
-            return found
-        return Err(self._missing())
+        match await source:
+            case Ok(value) if not self._accepts(value):
+                return Err(self._missing())
+            case found:
+                return found
 
     async def matching[U, E](
-        self: FindWhere[U, F], items: AsyncIterator[Result[U, E]], /
+        self: FindWhere[U, F],
+        items: AsyncIterator[Result[U, E]],
+        /,
     ) -> Result[U, E | F]:
         async for item in items:
-            if isinstance(item, Err):
-                return Err(item.error)
-            if self._accepts(item.value):
-                return Ok(item.value)
+            match item:
+                case Err(error):
+                    return Err(error)
+                case _:
+                    if self._accepts(item.value):
+                        return Ok(item.value)
         return Err(self._missing())
 
 

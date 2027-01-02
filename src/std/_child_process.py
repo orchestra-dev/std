@@ -81,7 +81,8 @@ async def waited(child: Popen[bytes]) -> int:
         with suppress(OSError, ImportError):
             await _exited(pidfd_open(child.pid))
             return child.wait()
-    return raised(await _wait_for_exit(Effect(partial(_polled, child))))
+    poll = Effect(partial(_polled, child))
+    return raised(await _wait_for_exit(poll))
 
 
 def killed(child: Popen[bytes]) -> None:
@@ -93,7 +94,9 @@ def group_killed(child: Popen[bytes]) -> None:
 
 
 async def ended(
-    child: Popen[bytes], *, kill: Callable[[Popen[bytes]], None]
+    child: Popen[bytes],
+    *,
+    kill: Callable[[Popen[bytes]], None],
 ) -> None:
     if child.returncode is not None:
         return

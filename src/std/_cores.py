@@ -28,9 +28,11 @@ def _machine_cores() -> int:
 
 
 def _available_count(error: Held | OSError) -> int:
-    if isinstance(error, Held):
-        return 0
-    raise error
+    match error:
+        case Held():
+            return 0
+        case _:
+            raise error
 
 
 @do
@@ -44,7 +46,10 @@ def _taken(slot: Path) -> Effect[int, Never, Scope]:
 
 
 def _one_more(
-    held: int, *, slot: Path, wanted: int
+    held: int,
+    *,
+    slot: Path,
+    wanted: int,
 ) -> Effect[int, Never, Scope]:
     if held >= wanted:
         return settled(Ok(held))
@@ -52,16 +57,23 @@ def _one_more(
 
 
 def _held(
-    found: Effect[int, Never, Scope], slot: Path, *, wanted: int
+    found: Effect[int, Never, Scope],
+    slot: Path,
+    *,
+    wanted: int,
 ) -> Effect[int, Never, Scope]:
     return found >> partial(_one_more, slot=slot, wanted=wanted)
 
 
 def _scanned(
-    folder: Path, *, size: int, wanted: int
+    folder: Path,
+    *,
+    size: int,
+    wanted: int,
 ) -> Effect[int, Never, Scope]:
     slots = (folder / str(index) for index in range(size))
-    return reduce(partial(_held, wanted=wanted), slots, settled(Ok(0)))
+    none_held = settled(Ok(0))
+    return reduce(partial(_held, wanted=wanted), slots, none_held)
 
 
 def _nonempty(held: int) -> Result[int, NoMatch]:
@@ -74,7 +86,9 @@ def _unbounded_schedule_ended(miss: NoMatch) -> Never:
 
 @do
 def held_slots(
-    *, at_most: int | None, wait: bool = False
+    *,
+    at_most: int | None,
+    wait: bool = False,
 ) -> Steps[int, Never, Scope]:
     folder = yield from blocking.call(_slot_folder)
     size = _machine_cores()
@@ -82,9 +96,9 @@ def held_slots(
         folder, size=size, wanted=at_most if at_most is not None else size
     )
     if wait:
-        return (
-            yield from _wait_for_slots(scan >> _nonempty).failing_as(
-                _unbounded_schedule_ended
-            )
+        slots = yield from _wait_for_slots(scan >> _nonempty).failing_as(
+            _unbounded_schedule_ended
         )
-    return (yield from scan)
+        return slots
+    slots = yield from scan
+    return slots

@@ -40,7 +40,9 @@ class Provider[I, E = Never, R = Never]:
 
     @overload
     def __call__[B, F, Rest = Never](
-        self, body: Effect[B, F, I | Rest], /
+        self,
+        body: Effect[B, F, I | Rest],
+        /,
     ) -> Effect[B, E | F, R | Rest]: ...
 
     @overload
@@ -48,17 +50,23 @@ class Provider[I, E = Never, R = Never]:
 
     @overload
     def __call__[B, F, Rest = Never](
-        self, body: Stream[B, F, I | Rest], /
+        self,
+        body: Stream[B, F, I | Rest],
+        /,
     ) -> Stream[B, E | F, R | Rest]: ...
 
     @overload
     def __call__[A, B, F = Never](
-        self, body: _Body[A, B, F, Never], /
+        self,
+        body: _Body[A, B, F, Never],
+        /,
     ) -> Pipeline[A, B, E | F, R]: ...
 
     @overload
     def __call__[A, B, F = Never, Rest = Never](
-        self, body: _Body[A, B, F, I | Rest], /
+        self,
+        body: _Body[A, B, F, I | Rest],
+        /,
     ) -> Pipeline[A, B, E | F, R | Rest]: ...
 
     def __call__[A, B, F, Rest](
@@ -113,16 +121,22 @@ class Derived[A, I, E, R]:
 
     @overload
     def __call__[B, F = Never](
-        self, body: Callable[[A], Effect[B, F]] | Pipeline[A, B, F], /
+        self,
+        body: Callable[[A], Effect[B, F]] | Pipeline[A, B, F],
+        /,
     ) -> Pipeline[A, B, E | F, R]: ...
 
     @overload
     def __call__[B, F = Never, Rest = Never](
-        self, body: _Body[A, B, F, I | Rest], /
+        self,
+        body: _Body[A, B, F, I | Rest],
+        /,
     ) -> Pipeline[A, B, E | F, R | Rest]: ...
 
     def __call__[B, F = Never, Rest = Never](
-        self, body: _Body[A, B, F, I | Rest], /
+        self,
+        body: _Body[A, B, F, I | Rest],
+        /,
     ) -> Pipeline[A, B, E | F, R | Rest]:
         require_step(body, Pipeline)
         return _segment(self.bind, body)
@@ -141,7 +155,8 @@ class Capability[T, I]:
         return Effect(self._key.requested)
 
     def _built_by[E, Rest = Never](
-        self, build: Effect[T, E, Scope | Rest]
+        self,
+        build: Effect[T, E, Scope | Rest],
     ) -> Provides[Self, E, Rest]:
         return Provides(_bindings.Build(key=self._key, build=build))
 
@@ -149,23 +164,31 @@ class Capability[T, I]:
         return iter(self._effect)
 
     def __rshift__[B, E = Never, R = Never](
-        self, following: _Body[T, B, E, R], /
+        self,
+        following: _Body[T, B, E, R],
+        /,
     ) -> Effect[B, E, Self | R]:
         return self._effect >> following
 
     def _fixed(self, value: T, /) -> Provides[Self]:
-        return self._built_by(settled(Ok(value)))
+        ready = settled(Ok(value))
+        return self._built_by(ready)
 
     def provides(self, value: T, /) -> Provider[Self]:
         return Provider(self._fixed(value))
 
     def built_by[E, R = Never](
-        self, acquire: Effect[T, E, Scope | R], /
+        self,
+        acquire: Effect[T, E, Scope | R],
+        /,
     ) -> Provider[Self, E, R]:
         return Provider(self._built_by(acquire))
 
     def managed[**P](
-        self, acquire: Callable[P, T], release: Callable[[T], object], /
+        self,
+        acquire: Callable[P, T],
+        release: Callable[[T], object],
+        /,
     ) -> Callable[P, Provider[Self]]:
         @contextmanager
         def resource(*args: P.args, **kwargs: P.kwargs) -> Generator[T]:
@@ -184,38 +207,55 @@ class Capability[T, I]:
 
     @overload
     def __call__[B, F](
-        self, body: Pipeline[T, B, F], /
+        self,
+        body: Pipeline[T, B, F],
+        /,
     ) -> Pipeline[T, B, F]: ...
 
     @overload
     def __call__[B, F = Never, Rest = Never](
-        self, body: _Body[T, B, F, Self | Rest], /
+        self,
+        body: _Body[T, B, F, Self | Rest],
+        /,
     ) -> Pipeline[T, B, F, Rest]: ...
 
     def __call__[B, F = Never, Rest = Never](
-        self, body: _Body[T, B, F, Self | Rest], /
+        self,
+        body: _Body[T, B, F, Self | Rest],
+        /,
     ) -> Pipeline[T, B, F, Rest]:
         require_step(body, Pipeline)
         return _segment(self._fixed, body)
 
     @overload
     def __getitem__[A, E = Never](
-        self, derive: _Body[A, T, E, Scope], /
+        self,
+        derive: _Body[A, T, E, Scope],
+        /,
     ) -> Derived[A, Self, E, Never]: ...
 
     @overload
     def __getitem__[A, E = Never, R = Never](
-        self, derive: _Body[A, T, E, Scope | R], /
+        self,
+        derive: _Body[A, T, E, Scope | R],
+        /,
     ) -> Derived[A, Self, E, R]: ...
 
     @overload
     def __getitem__(self, value: T, /) -> Provider[Self]: ...
 
     def __getitem__[A, E, R](
-        self, value: _Body[A, T, E, Scope | R] | T, /
+        self,
+        value: _Body[A, T, E, Scope | R] | T,
+        /,
     ) -> Derived[A, Self, E, R] | Provider[Self]:
-        if not isinstance(value, Pipeline) and not callable(value):
-            return self.provides(value)
+        match value:
+            case Pipeline():
+                pass
+            case _ if not callable(value):
+                return self.provides(value)
+            case _:
+                pass
 
         derive = cast("_Body[A, T, E, Scope | R]", value)
         require_body(derive)
@@ -236,7 +276,9 @@ def capability[T, I](tag: type[I], shape: type[T], /) -> Capability[T, I]: ...
 
 
 def capability[T, I](
-    tag: type[I], shape: type[T] | None = None, /
+    tag: type[I],
+    shape: type[T] | None = None,
+    /,
 ) -> Capability[T, I] | Capability[I, I]:
     if shape is None:
         return Capability(tag, tag)
@@ -265,7 +307,9 @@ class _Retry[S]:
 
     @overload
     def __call__[T, E, R](
-        self, body: Effect[T, E, R], /
+        self,
+        body: Effect[T, E, R],
+        /,
     ) -> Effect[T, E, R | S]: ...
 
     @overload
@@ -283,8 +327,11 @@ class _Retry[S]:
         | Pipeline[A, T, E, R],
         /,
     ) -> Effect[T, E, R | S] | Pipeline[A, T, E, R | S]:
-        if isinstance(body, Effect):
-            return self._applied(body)
+        match body:
+            case Effect():
+                return self._applied(body)
+            case _:
+                pass
 
         require_step(body, Pipeline)
 

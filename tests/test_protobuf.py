@@ -14,6 +14,7 @@ from std.result import Err, Ok, Result, raised
 from std.runtime import run
 from std.schema import Malformed
 from std.stream import Pipeline
+lazy from std.collections import OrderedSequence
 
 _INFO: Final = Protobuf(SourceCodeInfo)
 _UNKNOWN: Final = (
@@ -21,7 +22,7 @@ _UNKNOWN: Final = (
 )
 
 
-def _paths(info: SourceCodeInfo) -> FrozenList[FrozenList[int]]:
+def _paths(info: SourceCodeInfo) -> OrderedSequence[FrozenList[int]]:
     return FrozenList.of(FrozenList.of(item.path) for item in info.location)
 
 
@@ -40,9 +41,10 @@ def test_generated_messages_keep_mixed_packed_and_signed_values_in_order(
     _ = assert_type(found, Result[SourceCodeInfo, Malformed])
     assert isinstance(found, Ok)
     assert _UNKNOWN in found.value.SerializeToString()
-    paths = read(bytes) >> decode(_INFO) >> _paths
+    paths = read >> decode(_INFO) >> _paths
     _ = assert_type(
-        paths, Pipeline[Path, FrozenList[FrozenList[int]], OSError | Malformed]
+        paths,
+        Pipeline[Path, OrderedSequence[FrozenList[int]], OSError | Malformed],
     )
     path = tmp_path / "source.pb"
     assert (path >> paths > run).failing_as(type) == Err(FileNotFoundError)
@@ -92,7 +94,9 @@ def test_field_offsets_preserve_original_tags_lengths_and_unknowns() -> None:
     ],
 )
 def test_wire_failures_locate_the_first_invalid_or_missing_byte(
-    data: bytes, at: int, reason: str
+    data: bytes,
+    at: int,
+    reason: str,
 ) -> None:
     location = f"at byte {at}, {reason}"
     assert fields(data) == Err(
@@ -112,7 +116,8 @@ def test_wire_failures_locate_the_first_invalid_or_missing_byte(
     ],
 )
 def test_nested_and_packed_varints_stop_at_their_own_boundary(
-    data: bytes, at: int
+    data: bytes,
+    at: int,
 ) -> None:
     assert isinstance(fields(data), Ok)
     assert _INFO.parse(data) == Err(

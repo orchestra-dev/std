@@ -12,6 +12,7 @@ from std.result import Err, Ok, Result
 from std.runtime import run
 from std.schema import Malformed
 from std.stream import Pipeline
+lazy from std.collections import OrderedSequence
 
 
 @final
@@ -30,7 +31,7 @@ class Workflow:
 _WORKFLOW: Final = Yaml(Workflow)
 
 
-def _commands(workflow: Workflow) -> FrozenList[str]:
+def _commands(workflow: Workflow) -> OrderedSequence[str]:
     return FrozenList.of(step.run for step in workflow.steps)
 
 
@@ -44,9 +45,9 @@ def test_one_yaml_decoder_handles_text_and_a_lazy_file_pipeline(
         Workflow(on="push", steps=FrozenList(Step(run="first\nsecond\n")))
     )
     assert not isinstance(_WORKFLOW, Codec)
-    commands = read(str) >> decode(_WORKFLOW) >> _commands
+    commands = read >> decode(Utf8) >> decode(_WORKFLOW) >> _commands
     _ = assert_type(
-        commands, Pipeline[Path, FrozenList[str], OSError | Malformed]
+        commands, Pipeline[Path, OrderedSequence[str], OSError | Malformed]
     )
     path = tmp_path / "workflow.yml"
     assert (path >> commands > run).failing_as(type) == Err(FileNotFoundError)
@@ -145,7 +146,8 @@ def test_invalid_yaml_reports_the_location(text: str, where: str) -> None:
     ],
 )
 def test_duplicate_keys_and_aliases_fail_at_the_offending_token(
-    text: str, reason: str
+    text: str,
+    reason: str,
 ) -> None:
     assert _WORKFLOW.parse(text) == Err(
         Malformed(message=f"Invalid YAML at {reason}")

@@ -7,7 +7,7 @@ from std._pydantic import checked_set_length, configured
 from std._representations import Representation
 from std.collections import CoreSchema, FrozenOrderedSet, SchemaHandler
 from std.record import record
-from std.result import Result
+from std.result import Err, Ok, Result
 
 
 class TextRepresentable(Protocol):
@@ -26,6 +26,21 @@ class Malformed:
 
     def at(self, origin: str) -> Malformed:
         return Malformed(message=f"{origin}: {self.message}")
+
+
+def to_bytes(value: bytes | str, /) -> Result[bytes, Malformed]:
+    match value:
+        case bytes():
+            return Ok(value)
+        case _:
+            try:
+                return Ok(value.encode("utf-8"))
+            except UnicodeEncodeError as error:
+                return Err(
+                    Malformed(
+                        message=f"Invalid UTF-8 at character {error.start}"
+                    )
+                )
 
 
 _LENGTHED: Final = FrozenOrderedSet(
@@ -48,7 +63,11 @@ def _target(source: object, handler: SchemaHandler, /) -> CoreSchema:
 
 
 def _constrained(
-    schema: CoreSchema, /, *, kinds: Collection[str], keys: Mapping[str, object]
+    schema: CoreSchema,
+    /,
+    *,
+    kinds: Collection[str],
+    keys: Mapping[str, object],
 ) -> CoreSchema:
     match schema:
         case {"type": "str", "pattern": _} if "pattern" in keys:
@@ -97,7 +116,9 @@ def _combined_bound(key: str, existing: object, *, added: object) -> object:
 
 
 def _bounds(
-    *, least: tuple[str, object], most: tuple[str, object]
+    *,
+    least: tuple[str, object],
+    most: tuple[str, object],
 ) -> Mapping[str, object]:
     return {key: bound for key, bound in (least, most) if bound is not None}
 
@@ -120,7 +141,10 @@ class Length:
     most: int | None = None
 
     def _core_schema(
-        self, source: object, handler: SchemaHandler, /
+        self,
+        source: object,
+        handler: SchemaHandler,
+        /,
     ) -> CoreSchema:
         schema = _target(source, handler)
         if _counts_distinct(schema):
@@ -150,7 +174,10 @@ class Range:
     most: float | None = None
 
     def _core_schema(
-        self, source: object, handler: SchemaHandler, /
+        self,
+        source: object,
+        handler: SchemaHandler,
+        /,
     ) -> CoreSchema:
         return _constrained(
             _target(source, handler),
@@ -167,7 +194,10 @@ class Pattern:
     regex: str
 
     def _core_schema(
-        self, source: object, handler: SchemaHandler, /
+        self,
+        source: object,
+        handler: SchemaHandler,
+        /,
     ) -> CoreSchema:
         return _constrained(
             _target(source, handler),
@@ -183,7 +213,8 @@ def _listed(name: str, /, *, names: Mapping[str, str]) -> str:
 
 
 def keyed[T](
-    convert: Callable[[str], str] | Mapping[str, str], /
+    convert: Callable[[str], str] | Mapping[str, str],
+    /,
 ) -> Callable[[type[T]], type[T]]:
     generator = (
         partial(_listed, names=convert)

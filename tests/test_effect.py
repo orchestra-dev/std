@@ -19,7 +19,7 @@ from contextvars import ContextVar
 from functools import partial, reduce
 from itertools import accumulate
 from traceback import format_exception
-from typing import Final, Never, Protocol, assert_type, final, override
+from typing import Final, Literal, Never, Protocol, assert_type, final, override
 lazy from asyncio import AbstractEventLoop
 lazy from collections.abc import (
     AsyncGenerator,
@@ -60,6 +60,7 @@ from std.record import error, record
 from std.result import Defect, Err, Ok, Partition, Result, outcome
 from std.runtime import TestClock, run
 from std.stream import Pipeline, each
+lazy from std.collections import OrderedSequence
 
 
 @final
@@ -126,7 +127,7 @@ def length(reason: str) -> Effect[int, str]:
 
 
 def test_an_effect_succeeds_with_its_value_or_fails_with_its_error() -> None:
-    assert (run(halved(2)), run(halved(3))) == (Ok(1), Err("3 is odd"))
+    assert (halved(2) > run, halved(3) > run) == (Ok(1), Err("3 is odd"))
 
 
 @final
@@ -142,17 +143,17 @@ class Doubling:
 
 
 def test_a_step_that_cannot_be_hashed_runs_as_a_step() -> None:
-    assert run(settled(Ok(2)) >> Doubling()) == Ok(4)
+    assert (settled(Ok(2)) >> Doubling() > run) == Ok(4)
 
 
 def test_a_partial_of_a_step_that_cannot_be_hashed_runs_as_a_step() -> None:
-    assert run(settled(Ok(2)) >> partial(Doubling())) == Ok(4)
+    assert (settled(Ok(2)) >> partial(Doubling()) > run) == Ok(4)
 
 
 def test_an_effect_does_nothing_until_it_runs() -> None:
     numbers = iter((1, 2, 3))
     taken = blocking.call(partial(next, numbers), catching=StopIteration)
-    assert (run(taken), run(taken), FrozenList.of(numbers)) == (
+    assert (taken > run, taken > run, FrozenList.of(numbers)) == (
         Ok(1),
         Ok(2),
         FrozenList(3),
@@ -163,14 +164,14 @@ def test_a_blocking_call_copies_the_context_of_each_run() -> None:
     label = ContextVar[str]("label")
     work = blocking.call(label.get)
     with label.set("first"):
-        assert run(work, core_limit=1) == Ok("first")
+        assert (work > run(core_limit=1)) == Ok("first")
     with label.set("second"):
-        assert run(work, core_limit=1) == Ok("second")
+        assert (work > run(core_limit=1)) == Ok("second")
 
 
 def test_blocking_call_returns_the_exception_it_declares() -> None:
     parsed = blocking.call(partial(int, "seven"), catching=ValueError)
-    assert reason_of(run(parsed)) == (
+    assert reason_of(parsed > run) == (
         "invalid literal for int() with base 10: 'seven'"
     )
 
@@ -178,7 +179,7 @@ def test_blocking_call_returns_the_exception_it_declares() -> None:
 def test_blocking_call_raises_an_exception_it_does_not_declare() -> None:
     parsed = blocking.call(partial(int, "seven"), catching=KeyError)
     with pytest.raises(ValueError, match="seven"):
-        _ = run(parsed)
+        _ = parsed > run
 
 
 type ParsedOrMissing = Effect[int, KeyError | ValueError]
@@ -189,7 +190,7 @@ def test_blocking_call_with_several_kinds_fails_as_their_union() -> None:
         partial(int, "seven"), catching=(KeyError, ValueError)
     )
     _ = assert_type(parsed, ParsedOrMissing)
-    assert run(parsed).failing_as(type) == Err(ValueError)
+    assert (parsed > run).failing_as(type) == Err(ValueError)
 
 
 def checked_half(number: int) -> Result[int, str]:
@@ -218,19 +219,19 @@ def test_blocking_call_without_a_catch_gives_the_result_the_work_returns() -> (
         partial(checked_half, 4)
     )
     assert (
-        run(halved_on_a_thread),
-        run(blocking.call(partial(checked_half, 3))),
+        halved_on_a_thread > run,
+        blocking.call(partial(checked_half, 3)) > run,
     ) == (Ok(2), Err("3 is odd"))
 
 
 def test_blocking_call_without_a_catch_succeeds_with_a_plain_value() -> None:
     counted: Effect[int, Never] = blocking.call(partial(len, "seven"))
-    assert run(counted) == Ok(5)
+    assert (counted > run) == Ok(5)
 
 
 def test_blocking_call_raises_what_the_work_raises_off_the_event_loop() -> None:
     with pytest.raises(RuntimeError, match="no running event loop"):
-        _ = run(blocking.call(get_running_loop))
+        _ = blocking.call(get_running_loop) > run
 
 
 async def ran[T, E](work: Effect[T, E]) -> Result[T, E]:
@@ -252,23 +253,23 @@ def blocked_worker(
 
 @effect
 async def cancelled_thread(
-    *, problem: Exception | None, continue_after: bool = True
+    *,
+    problem: Exception | None,
+    after: Literal["continue", "end"] = "continue",
 ) -> Result[None, Never]:
     started = asyncio.Event()
-    following = Queue[None]()
-    released = Queue[Ending]()
+    following, released = Queue[None](), Queue[Ending]()
     proceed = concurrent.futures.Future[None]()
 
-    work = blocking.call(
-        partial(
-            blocked_worker,
-            get_running_loop(),
-            started=started,
-            proceed=proceed,
-            problem=problem,
-        )
-    ).released(by=partial(ending_noted, released))
-    plan = work >> following.put_nowait if continue_after else work
+    worker = partial(
+        blocked_worker,
+        get_running_loop(),
+        started=started,
+        proceed=proceed,
+        problem=problem,
+    )
+    work = blocking.call(worker).released(by=partial(ending_noted, released))
+    plan = work if after == "end" else work >> following.put_nowait
     async with create_task_group() as group:
         task = group.start_soon(ran, _subscription.effect_scope(plan))
         try:
@@ -285,20 +286,24 @@ async def cancelled_thread(
     return Ok(None)
 
 
-@pytest.mark.parametrize("continue_after", [True, False])
+@pytest.mark.parametrize("after", ["continue", "end"])
 def test_interrupted_blocking_calls_release_and_skip_the_next_step(
-    *, continue_after: bool
+    *,
+    after: Literal["continue", "end"],
 ) -> None:
-    work = cancelled_thread(problem=None, continue_after=continue_after)
-    assert run(work, core_limit=1) == Ok(None)
+    work = cancelled_thread(problem=None, after=after)
+    assert (work > run(core_limit=1)) == Ok(None)
 
 
 def test_blocking_call_observes_an_undeclared_worker_error_during_cancellation() -> (
     None
 ):
     with pytest.RaisesGroup(RefusedError) as refusal:
-        _ = run(cancelled_thread(problem=RefusedError(reason="worker refused")))
-    (failed,) = refusal.value.exceptions
+        _ = (
+            cancelled_thread(problem=RefusedError(reason="worker refused"))
+            > run
+        )
+    [failed] = refusal.value.exceptions
     assert failed == RefusedError(reason="worker refused")
 
 
@@ -313,7 +318,7 @@ async def rested(text: str) -> str:
 def test_effect_catching_succeeds_with_what_the_coroutine_gives() -> None:
     slept = rested("rested")
     _ = assert_type(slept, RestedOrBroken)
-    assert run(slept) == Ok("rested")
+    assert (slept > run) == Ok("rested")
 
 
 @catching(RefusedError)
@@ -322,7 +327,7 @@ async def refused_on_call() -> int:
 
 
 def test_effect_catching_returns_the_exception_it_declares() -> None:
-    assert run(refused_on_call()) == Err(RefusedError(reason="closed"))
+    assert (refused_on_call() > run) == Err(RefusedError(reason="closed"))
 
 
 @catching(LookupError)
@@ -332,7 +337,7 @@ async def raised_key_error(key: str) -> int:
 
 
 def test_effect_catching_returns_a_subclass_of_a_declared_exception() -> None:
-    assert run(raised_key_error("two")).failing_as(type) == Err(KeyError)
+    assert (raised_key_error("two") > run).failing_as(type) == Err(KeyError)
 
 
 type RefusedOrBroken = Effect[int, OSError | RefusedError]
@@ -345,7 +350,7 @@ async def refused_twice() -> int:
 
 def test_effect_catching_several_kinds_fails_as_their_union() -> None:
     _ = assert_type(refused_twice(), RefusedOrBroken)
-    assert run(refused_twice()) == Err(RefusedError(reason="closed"))
+    assert (refused_twice() > run) == Err(RefusedError(reason="closed"))
 
 
 @catching(OSError)
@@ -355,8 +360,8 @@ async def refused_unlisted() -> int:
 
 def test_effect_catching_ends_as_a_defect_on_an_undeclared_exception() -> None:
     with pytest.raises(RefusedError):
-        _ = run(refused_unlisted())
-    assert run(refused_unlisted().exited()) == Ok(
+        _ = refused_unlisted() > run
+    assert (refused_unlisted().exited() > run) == Ok(
         Defect(exception=RefusedError(reason="closed"))
     )
 
@@ -371,57 +376,57 @@ async def caught_half(number: int) -> Result[int, str]:
 
 def test_effect_catching_keeps_a_failure_the_coroutine_returns() -> None:
     _ = assert_type(caught_half(3), HalfOrBroken)
-    assert (run(caught_half(3)), run(caught_half(8))) == (
+    assert (caught_half(3) > run, caught_half(8) > run) == (
         Err("3 is odd"),
         Ok(4),
     )
 
 
 def test_a_step_runs_the_next_effect_on_a_value() -> None:
-    assert (run(halved(8) >> halved), run(halved(6) >> halved)) == (
+    assert (halved(8) >> halved > run, halved(6) >> halved > run) == (
         Ok(2),
         Err("3 is odd"),
     )
 
 
 def test_a_step_takes_a_result_or_a_plain_value() -> None:
-    assert (run(halved(8) >> halved_now), run(halved(8) >> str)) == (
+    assert (halved(8) >> halved_now > run, halved(8) >> str > run) == (
         Ok(2),
         Ok("4"),
     )
 
 
 def test_a_step_stops_at_the_first_failure() -> None:
-    assert run(halved(5) >> halved >> str) == Err("5 is odd")
+    assert (halved(5) >> halved >> str > run) == Err("5 is odd")
 
 
 def test_a_step_joins_the_failures_of_both_effects() -> None:
     joined: Effect[int, str | int] = halved(8) >> small
-    assert (run(joined), run(halved(3) >> small)) == (Err(4), Err("3 is odd"))
+    assert (joined > run, halved(3) >> small > run) == (Err(4), Err("3 is odd"))
 
 
 def test_a_plain_step_keeps_the_failure_type() -> None:
     named: Effect[str, str] = halved(8) >> str
     kept: Effect[int, str] = halved(8) >> halved_now
-    assert (run(named), run(kept)) == (Ok("4"), Ok(2))
+    assert (named > run, kept > run) == (Ok("4"), Ok(2))
 
 
 def test_a_handler_recovers_a_failure_and_keeps_a_value() -> None:
     assert (
-        run(halved(3) | length),
-        run(halved(11) | length),
-        run(halved(8) | length),
+        halved(3) | length > run,
+        halved(11) | length > run,
+        halved(8) | length > run,
     ) == (Ok(4), Err("9 is odd"), Ok(4))
 
 
 def test_a_handled_failure_leaves_the_type() -> None:
     recovered: Effect[int, str] = small(3) | halved
     measured: Effect[int, Never] = halved(3) | len
-    assert (run(recovered), run(measured)) == (Err("3 is odd"), Ok(8))
+    assert (recovered > run, measured > run) == (Err("3 is odd"), Ok(8))
 
 
 def test_a_handler_may_return_a_result() -> None:
-    assert run(small(4) | halved_now) == Ok(2)
+    assert (small(4) | halved_now > run) == Ok(2)
 
 
 type Fallback = Effect[int, Never]
@@ -438,18 +443,18 @@ def test_step_reads_input_and_fallback_handles_failure() -> None:
     _ = assert_type(replaced, Replaced)
     _ = assert_type(caught, CaughtWithResult)
     assert (
-        run(fallback),
-        run(replaced),
-        run(halved(8) | Ok(0)),
-        run(halved(3) >> str),
-        run(caught),
+        fallback > run,
+        replaced > run,
+        halved(8) | Ok(0) > run,
+        halved(3) >> str > run,
+        caught > run,
     ) == (Ok(0), Ok("4"), Ok(4), Err("3 is odd"), Ok(0))
 
 
 def test_both_takes_a_result() -> None:
     paired = halved(8) & Ok("a")
     _ = assert_type(paired, PairedWithResult)
-    assert (run(paired), run(halved(8) & Err("b"))) == (
+    assert (paired > run, halved(8) & Err("b") > run) == (
         Ok((4, "a")),
         Err("b"),
     )
@@ -457,20 +462,20 @@ def test_both_takes_a_result() -> None:
 
 def test_a_trailing_handler_recovers_the_whole_chain() -> None:
     whole: Effect[int, Never] = halved(12) >> halved >> halved | len
-    assert run(whole) == Ok(8)
+    assert (whole > run) == Ok(8)
 
 
 def test_both_hold_the_values_of_two_different_effects() -> None:
     both: Effect[tuple[int, str], str] = halved(4) & (halved(8) >> str)
-    assert run(both) == Ok((2, "4"))
+    assert (both > run) == Ok((2, "4"))
 
 
 def test_a_step_binds_tighter_than_both() -> None:
-    assert run(halved(4) >> str & halved(8)) == Ok(("2", 4))
+    assert (halved(4) >> str & halved(8) > run) == Ok(("2", 4))
 
 
 def test_both_cancel_the_other_effect_at_a_failure() -> None:
-    assert (run(stalled() & small(3)), run(small(4) & stalled())) == (
+    assert (stalled() & small(3) > run, small(4) & stalled() > run) == (
         Err(3),
         Err(4),
     )
@@ -478,17 +483,17 @@ def test_both_cancel_the_other_effect_at_a_failure() -> None:
 
 def test_both_join_the_failures_of_their_effects() -> None:
     both: Effect[tuple[int, int], str | int] = halved(2) & small(2)
-    assert (run(both), run(halved(2) & small(4))) == (Ok((1, 2)), Err(4))
+    assert (both > run, halved(2) & small(4) > run) == (Ok((1, 2)), Err(4))
 
 
 def test_both_nest_to_hold_more_than_two() -> None:
-    assert run(halved(2) & small(2) & halved(8)) == Ok(((1, 2), 4))
+    assert (halved(2) & small(2) & halved(8) > run) == Ok(((1, 2), 4))
 
 
 def test_both_run_their_effects_together() -> None:
     barrier = Barrier(2)
     waited = catching(BrokenBarrierError)(barrier.wait)()
-    assert run((waited & waited) >> sorted) == Ok([0, 1])
+    assert ((waited & waited) >> sorted > run) == Ok([0, 1])
 
 
 def test_each_runs_a_step_on_every_value_in_order() -> None:
@@ -507,7 +512,7 @@ def test_each_is_a_pipeline_before_it_receives_input() -> None:
 
 def test_each_takes_the_values_of_a_step() -> None:
     summed = blocking.call(partial(range, 2, 9, 2), catching=ValueError)
-    assert run(summed >> each(halved) >> sum) == Ok(10)
+    assert (summed >> each(halved) >> sum > run) == Ok(10)
 
 
 def test_each_cancels_the_rest_at_the_first_failure() -> None:
@@ -525,8 +530,8 @@ async def logged(number: int, *, log: Queue[Event]) -> Result[int, int]:
     return await small(number)
 
 
-def events(log: Queue[Event]) -> tuple[Event, ...]:
-    return tuple(log.get_nowait() for _ in range(log.qsize()))
+def events(log: Queue[Event]) -> OrderedSequence[Event]:
+    return FrozenList.of(log.get_nowait() for _ in range(log.qsize()))
 
 
 def most_at_once(log: Queue[Event]) -> int:
@@ -579,7 +584,7 @@ def test_bounded_each_pulls_only_when_a_worker_is_available() -> None:
         return Ok(number)
 
     work = 3 >> Pipeline(rows) >> each(process, at_once=2)
-    assert run(work.limited(seconds=2)) == Ok(FrozenList(0, 1, 2))
+    assert (work.limited(seconds=2) > run) == Ok(FrozenList(0, 1, 2))
     assert events(log) == (
         ("pulled", 0),
         ("pulled", 1),
@@ -609,7 +614,7 @@ def test_bounded_each_stops_pulling_on_failure_and_joins_workers() -> None:
             journal.put_nowait(str(number))
 
     work = 0 >> Pipeline(two_then_broken) >> each(process, at_once=2)
-    assert run(work) == Err("stop")
+    assert (work > run) == Err("stop")
     assert read(journal) == ("1", "0")
 
 
@@ -617,7 +622,7 @@ def test_bounded_each_reports_an_iterator_error_when_the_row_is_due() -> None:
     log = Queue[Event]()
     mapped = each(partial(logged, log=log), at_once=2)
     with pytest.raises(RefusedError) as raised:
-        _ = run(0 >> Pipeline(two_then_broken) >> mapped)
+        _ = 0 >> Pipeline(two_then_broken) >> mapped > run
     assert raised.value.reason == "third row"
     assert ("ended", 0) in events(log)
 
@@ -632,10 +637,11 @@ def test_cancelling_each_closes_the_iterator_without_pulling_more() -> None:
             journal.put_nowait("closed")
 
     def wait(number: int) -> Effect[int, str]:
-        return stalled().ensuring(noted(journal, str(number)))
+        note = noted(journal, str(number))
+        return stalled().ensuring(note)
 
     work = 0 >> Pipeline(rows) >> each(wait, at_once=2)
-    assert run(work.limited(seconds=1), clock=TestClock()) == Err(
+    assert (work.limited(seconds=1) > run(clock=TestClock())) == Err(
         TimedOut(seconds=1)
     )
     assert sorted(read(journal)) == ["0", "1", "closed"]
@@ -647,8 +653,8 @@ def test_bounded_each_replays_short_iterators() -> None:
 
     plan = each(halved, at_once=3)
     singleton = 1 >> Pipeline(rows) >> plan
-    assert run(0 >> Pipeline(rows) >> plan) == Ok(FrozenList())
-    assert run(singleton) == run(singleton) == Ok(FrozenList(0))
+    assert (0 >> Pipeline(rows) >> plan > run) == Ok(FrozenList())
+    assert (singleton > run) == (singleton > run) == Ok(FrozenList(0))
 
 
 def test_each_starts_no_step_after_the_first_failure() -> None:
@@ -661,14 +667,16 @@ def test_each_starts_no_step_after_the_first_failure() -> None:
 
 @effect
 async def started_then_slept(
-    seconds: int, *, starts: Queue[float]
+    seconds: int,
+    *,
+    starts: Queue[float],
 ) -> Result[int, Never]:
     starts.put_nowait(get_running_loop().time())
     return await sleep(seconds, Ok(seconds))
 
 
-def start_times(starts: Queue[float]) -> tuple[float, ...]:
-    return tuple(starts.get_nowait() for _ in range(starts.qsize()))
+def start_times(starts: Queue[float]) -> OrderedSequence[float]:
+    return FrozenList.of(starts.get_nowait() for _ in range(starts.qsize()))
 
 
 def test_each_spaced_starts_its_steps_that_far_apart() -> None:
@@ -676,7 +684,7 @@ def test_each_spaced_starts_its_steps_that_far_apart() -> None:
     spaced = each(
         partial(started_then_slept, starts=starts), at_once=4, spaced=5
     )
-    assert run(Ok((1, 1, 1, 1)) >> spaced, clock=TestClock()) == Ok(
+    assert (Ok((1, 1, 1, 1)) >> spaced > run(clock=TestClock())) == Ok(
         FrozenList(1, 1, 1, 1)
     )
     assert start_times(starts) == (0, 5, 10, 15)
@@ -691,7 +699,7 @@ def test_each_runs_a_result_step_only_when_the_effect_runs() -> None:
     calls = Queue[int]()
     flow = Ok((1, 2, 3)) >> each(partial(called_with, calls=calls))
     assert calls.empty()
-    assert (run(flow), run(flow)) == (Ok(FrozenList(1, 2, 3)),) * 2
+    assert (flow > run, flow > run) == (Ok(FrozenList(1, 2, 3)),) * 2
     assert tuple(calls.get_nowait() for _ in range(calls.qsize())) == (
         (1, 2, 3) * 2
     )
@@ -705,7 +713,7 @@ def started_now(number: int, *, starts: Queue[float]) -> Result[int, Never]:
 def test_each_spaced_starts_its_result_steps_that_far_apart() -> None:
     starts = Queue[float]()
     spaced = each(partial(started_now, starts=starts), spaced=5)
-    assert run(Ok((1, 2, 3)) >> spaced, clock=TestClock()) == Ok(
+    assert (Ok((1, 2, 3)) >> spaced > run(clock=TestClock())) == Ok(
         FrozenList(1, 2, 3)
     )
     assert start_times(starts) == (0, 5, 10)
@@ -716,7 +724,7 @@ def test_each_spaced_waits_for_a_slot_when_the_bound_is_slower() -> None:
     spaced = each(
         partial(started_then_slept, starts=starts), at_once=1, spaced=5
     )
-    assert run(Ok((10, 10, 10)) >> spaced, clock=TestClock()) == Ok(
+    assert (Ok((10, 10, 10)) >> spaced > run(clock=TestClock())) == Ok(
         FrozenList(10, 10, 10)
     )
     assert start_times(starts) == (0, 10, 20)
@@ -725,7 +733,7 @@ def test_each_spaced_waits_for_a_slot_when_the_bound_is_slower() -> None:
 def test_each_starts_all_steps_together_with_at_once_none() -> None:
     starts = Queue[float]()
     unbounded = each(partial(started_then_slept, starts=starts), at_once=None)
-    assert run(Ok((1, 1, 1)) >> unbounded, clock=TestClock()) == Ok(
+    assert (Ok((1, 1, 1)) >> unbounded > run(clock=TestClock())) == Ok(
         FrozenList(1, 1, 1)
     )
     assert start_times(starts) == (0, 0, 0)
@@ -733,10 +741,9 @@ def test_each_starts_all_steps_together_with_at_once_none() -> None:
 
 def test_partitioned_spaced_starts_its_effects_that_far_apart() -> None:
     starts = Queue[float]()
-    found = partitioned(
-        map(partial(started_then_slept, starts=starts), (1, 1)), spaced=3
-    )
-    assert run(found, clock=TestClock()) == Ok(
+    works = map(partial(started_then_slept, starts=starts), (1, 1))
+    found = partitioned(works, spaced=3)
+    assert (found > run(clock=TestClock())) == Ok(
         Partition(values=FrozenList(1, 1), errors=FrozenList())
     )
     assert start_times(starts) == (0, 3)
@@ -744,25 +751,27 @@ def test_partitioned_spaced_starts_its_effects_that_far_apart() -> None:
 
 def test_gathered_runs_no_more_effects_at_once_than_its_bound() -> None:
     log = Queue[Event]()
-    assert run(
-        collected(map(partial(logged, log=log), (2, 0, 1)), at_once=1)
-    ) == Ok(FrozenList(2, 0, 1))
+    works = map(partial(logged, log=log), (2, 0, 1))
+    assert (collected(works, at_once=1) > run) == Ok(FrozenList(2, 0, 1))
     assert most_at_once(log) == 1
 
 
 @effect
 async def tasks_alive(_: int, *, alive: Queue[int]) -> Result[int, Never]:
-    alive.put_nowait(len(all_tasks()))
+    count = len(all_tasks())
+    alive.put_nowait(count)
     return await sleep(0, Ok(0))
 
 
 def most_tasks_alive(inputs: int, *, at_once: int) -> int:
     alive = Queue[int]()
-    _ = run(
+    works = map(partial(tasks_alive, alive=alive), range(inputs))
+    _ = (
         collected(
-            map(partial(tasks_alive, alive=alive), range(inputs)),
+            works,
             at_once=at_once,
         )
+        > run
     )
     return max(alive.get_nowait() for _ in range(alive.qsize()))
 
@@ -782,26 +791,28 @@ def test_partitioned_refuses_a_bound_below_one() -> None:
 
 
 def test_gathered_holds_every_value_in_order() -> None:
-    assert run(collected(map(halved, (2, 8, 4)))) == Ok(FrozenList(1, 4, 2))
+    assert (collected(map(halved, (2, 8, 4))) > run) == Ok(FrozenList(1, 4, 2))
 
 
 def test_gathered_of_nothing_is_empty() -> None:
     nothing = FrozenList[Effect[int, str]]()
-    assert run(collected(nothing)) == Ok(FrozenList())
+    assert (collected(nothing) > run) == Ok(FrozenList())
 
 
 def test_gathered_runs_its_effects_together() -> None:
     barrier = Barrier(2)
     waited = catching(BrokenBarrierError)(barrier.wait)()
-    assert run(collected((waited, waited)) >> sorted) == Ok([0, 1])
+    assert (collected((waited, waited)) >> sorted > run) == Ok([0, 1])
 
 
 def test_gathered_cancels_the_rest_at_the_first_failure() -> None:
-    assert run(collected((stalled(), halved(3), stalled()))) == Err("3 is odd")
+    assert (collected((stalled(), halved(3), stalled())) > run) == Err(
+        "3 is odd"
+    )
 
 
 def test_gathered_joins_the_failures_of_its_effects() -> None:
-    assert run(collected((halved(4), small(2), small(3)))) == Err(3)
+    assert (collected((halved(4), small(2), small(3))) > run) == Err(3)
 
 
 type Halves = Effect[FrozenList[int], str]
@@ -810,13 +821,13 @@ type Halves = Effect[FrozenList[int], str]
 def test_collected_takes_effects_and_results_together() -> None:
     mixed = collected((halved(2), halved_now(8)))
     _ = assert_type(mixed, Halves)
-    assert run(mixed) == Ok(FrozenList(1, 4))
+    assert (mixed > run) == Ok(FrozenList(1, 4))
 
 
 def test_collected_of_results_is_an_effect() -> None:
     finished = collected((halved_now(2), halved_now(3)))
     _ = assert_type(finished, Halves)
-    assert run(finished) == Err("3 is odd")
+    assert (finished > run) == Err("3 is odd")
 
 
 def test_each_takes_a_step_that_returns_results() -> None:
@@ -829,15 +840,16 @@ type Split = Effect[Partition[int, str | int], Never]
 def test_partitioned_keeps_values_and_failures_in_order() -> None:
     split = partitioned((halved(3), small(2), halved_now(8), small(4)))
     _ = assert_type(split, Split)
-    assert run(split) == Ok(
+    assert (split > run) == Ok(
         Partition(values=FrozenList(2, 4), errors=FrozenList("3 is odd", 4))
     )
 
 
 def test_partitioned_runs_every_effect_past_a_failure() -> None:
     log = Queue[Event]()
-    split = partitioned(map(partial(logged, log=log), (3, 1, 4)), at_once=1)
-    assert run(split) == Ok(
+    works = map(partial(logged, log=log), (3, 1, 4))
+    split = partitioned(works, at_once=1)
+    assert (split > run) == Ok(
         Partition(values=FrozenList(1), errors=FrozenList(3, 4))
     )
     assert events(log) == (
@@ -852,8 +864,9 @@ def test_partitioned_runs_every_effect_past_a_failure() -> None:
 
 def test_partitioned_runs_no_more_effects_at_once_than_its_bound() -> None:
     log = Queue[Event]()
-    split = partitioned(map(partial(logged, log=log), (3, 1, 4, 2)), at_once=2)
-    assert run(split) == Ok(
+    works = map(partial(logged, log=log), (3, 1, 4, 2))
+    split = partitioned(works, at_once=2)
+    assert (split > run) == Ok(
         Partition(values=FrozenList(1, 2), errors=FrozenList(3, 4))
     )
     assert most_at_once(log) == 2
@@ -870,7 +883,7 @@ def crashed(reason: str) -> Effect[int, OSError]:
 
 def test_both_raise_an_undeclared_exception_as_itself() -> None:
     with pytest.raises(RefusedError) as raised:
-        _ = run(halved(2) & crashed("closed"))
+        _ = halved(2) & crashed("closed") > run
     assert raised.value == RefusedError(reason="closed")
 
 
@@ -884,13 +897,13 @@ def test_gathered_cancels_the_rest_at_an_undeclared_exception() -> None:
     journal: Journal = Queue()
     cleanup = noted(journal, "cleaned")
     with pytest.raises(RefusedError):
-        _ = run(collected((stalled().ensuring(cleanup), crashed("closed"))))
+        _ = collected((stalled().ensuring(cleanup), crashed("closed"))) > run
     assert read(journal) == FrozenList("cleaned")
 
 
 def test_gathered_preserves_each_concurrent_defect() -> None:
     with pytest.RaisesGroup(RefusedError, RefusedError) as grouped:
-        _ = run(collected((crashed("first"), crashed("second"))))
+        _ = collected((crashed("first"), crashed("second"))) > run
     assert sorted(
         error.reason
         for error in grouped.value.exceptions
@@ -905,20 +918,22 @@ def test_a_limited_collection_cancels_both_children() -> None:
         stalled().ensuring(cleanup),
         stalled().ensuring(cleanup),
     ))
-    assert (run(waiting.limited(seconds=0.01)), read(journal)) == (
+    assert (waiting.limited(seconds=0.01) > run, read(journal)) == (
         Err(TimedOut(seconds=0.01)),
         FrozenList("cleaned", "cleaned"),
     )
 
 
 def test_limited_fails_an_effect_that_outlasts_its_seconds() -> None:
-    assert run(stalled().limited(seconds=0.01)) == Err(TimedOut(seconds=0.01))
+    assert (stalled().limited(seconds=0.01) > run) == Err(
+        TimedOut(seconds=0.01)
+    )
 
 
 def test_limited_keeps_the_outcome_of_an_effect_that_finishes() -> None:
     assert (
-        run(halved(8).limited(seconds=60)),
-        run(halved(3).limited(seconds=60)),
+        halved(8).limited(seconds=60) > run,
+        halved(3).limited(seconds=60) > run,
     ) == (Ok(4), Err("3 is odd"))
 
 
@@ -931,7 +946,7 @@ async def underlying_timeout(error: TimeoutError) -> Ok[None]:
 def test_limited_preserves_a_timeout_raised_by_the_work() -> None:
     original = TimeoutError("work refused")
     with pytest.raises(TimeoutError) as caught:
-        _ = run(underlying_timeout(original).limited(seconds=1))
+        _ = underlying_timeout(original).limited(seconds=1) > run
     assert caught.value is original
 
 
@@ -944,12 +959,12 @@ def halved_then_small(numbers: Iterator[int]) -> Steps[str, str | int]:
 
 
 def test_do_gives_each_step_the_values_before_it() -> None:
-    assert run(halved_then_small(iter((4, 6)))) == Ok("2 then 3")
+    assert (halved_then_small(iter((4, 6))) > run) == Ok("2 then 3")
 
 
 def test_do_stops_at_the_first_failure() -> None:
     numbers = iter((8, 6))
-    assert (run(halved_then_small(numbers)), FrozenList.of(numbers)) == (
+    assert (halved_then_small(numbers) > run, FrozenList.of(numbers)) == (
         Err(4),
         FrozenList(6),
     )
@@ -958,7 +973,7 @@ def test_do_stops_at_the_first_failure() -> None:
 def test_do_runs_again_from_its_first_step() -> None:
     numbers = iter((4, 6, 3, 8))
     steps = halved_then_small(numbers)
-    assert (run(steps), run(steps), FrozenList.of(numbers)) == (
+    assert (steps > run, steps > run, FrozenList.of(numbers)) == (
         Ok("2 then 3"),
         Err("3 is odd"),
         FrozenList(8),
@@ -968,11 +983,11 @@ def test_do_runs_again_from_its_first_step() -> None:
 def test_settled_gives_the_result_it_was_made_from() -> None:
     found: Effect[int] = settled(Ok(4))
     missing: Effect[Never, str] = settled(Err("missing"))
-    assert (run(found), run(missing)) == (Ok(4), Err("missing"))
+    assert (found > run, missing > run) == (Ok(4), Err("missing"))
 
 
 def test_settled_steps_like_any_effect() -> None:
-    assert run(settled(Ok(4)) >> halved >> small) == Ok(2)
+    assert (settled(Ok(4)) >> halved >> small > run) == Ok(2)
 
 
 type FinishedOne = Ok[int, Never]
@@ -988,7 +1003,7 @@ async def awaited_half(number: int) -> Result[int, str]:
 
 
 def test_awaiting_a_result_gives_it_back() -> None:
-    assert (run(awaited_half(8)), run(awaited_half(3))) == (
+    assert (awaited_half(8) > run, awaited_half(3) > run) == (
         Ok(4),
         Err("3 is odd"),
     )
@@ -1010,12 +1025,12 @@ def checked_then_halved(
 
 
 def test_do_takes_the_value_of_an_ok() -> None:
-    assert run(checked_then_halved(iter((2, 6)))) == Ok(5)
+    assert (checked_then_halved(iter((2, 6))) > run) == Ok(5)
 
 
 def test_do_stops_at_an_err() -> None:
     numbers = iter((8, 6))
-    assert (run(checked_then_halved(numbers)), FrozenList.of(numbers)) == (
+    assert (checked_then_halved(numbers) > run, FrozenList.of(numbers)) == (
         Err(RefusedError(reason="8 is too big")),
         FrozenList(6),
     )
@@ -1033,7 +1048,7 @@ def looked_up(name: str) -> Steps[int, RefusedError]:
 
 
 def test_do_takes_an_optional_value_with_a_failure_for_none() -> None:
-    assert (run(looked_up("uv")), run(looked_up("pip"))) == (
+    assert (looked_up("uv") > run, looked_up("pip") > run) == (
         Ok(6),
         Err(RefusedError(reason="pip")),
     )
@@ -1054,9 +1069,9 @@ class TextLength:
 def test_an_effect_step_reads_the_preceding_value() -> None:
     joined: Effect[int, str | int] = halved(4) >> small
     assert (
-        run(joined),
-        run(halved(3) >> small),
-        run(halved(6) >> small),
+        joined > run,
+        halved(3) >> small > run,
+        halved(6) >> small > run,
     ) == (Ok(2), Err("3 is odd"), Err(3))
 
 
@@ -1064,14 +1079,14 @@ type HalvedTwice = Result[int, str]
 
 
 def test_run_joins_a_step_that_returns_an_effect() -> None:
-    halved_twice = run(halved(4) >> halved)
+    halved_twice = halved(4) >> halved > run
     _ = assert_type(halved_twice, HalvedTwice)
-    assert (halved_twice, run(halved(6) >> halved)) == (Ok(1), Err("3 is odd"))
+    assert (halved_twice, halved(6) >> halved > run) == (Ok(1), Err("3 is odd"))
 
 
 def test_run_joins_a_handler_that_returns_an_effect() -> None:
-    recovered = run(halved(3) | length)
-    caught = run(halved(3).on(str) | length)
+    recovered = halved(3) | length > run
+    caught = halved(3).on(str) | length > run
     _ = assert_type(recovered, HalvedTwice)
     _ = assert_type(caught, HalvedTwice)
     assert (recovered, caught) == (Ok(4), Ok(4))
@@ -1084,19 +1099,19 @@ def test_an_effect_step_joins_its_requirements() -> None:
 
     joined = sized("uv") >> timed
     _ = assert_type(joined, Effect[tuple[int, float], str, Registry | Clock])
-    assert run(both_services.provide(joined)) == Ok((7, 1.5))
+    assert (both_services.provide(joined) > run) == Ok((7, 1.5))
 
 
 def test_a_step_must_take_the_value_before_it() -> None:
     fits: Effect[int, str] = halved(4) >> str >> TextLength()
     _ = assert_type(halved(4) >> TextLength(), TextLength)
-    assert run(fits) == Ok(1)
+    assert (fits > run) == Ok(1)
 
 
 def test_a_handler_must_take_the_failure_it_handles() -> None:
     fits: Effect[int, Never] = halved(3) | TextLength()
     _ = assert_type(small(4) | TextLength(), TextLength)
-    assert run(fits) == Ok(8)
+    assert (fits > run) == Ok(8)
 
 
 type HalfOrText = Effect[int | str, str]
@@ -1109,18 +1124,18 @@ def test_on_recovers_one_failure_and_keeps_the_others() -> None:
     _ = assert_type(caught_size, HalfOrText)
     _ = assert_type(caught_reason, HalfOrSize)
     assert (
-        run(caught_size),
-        run((halved(3) >> small).on(int) | str),
-        run(caught_reason),
-        run((halved(8) >> small).on(str) | len),
+        caught_size > run,
+        (halved(3) >> small).on(int) | str > run,
+        caught_reason > run,
+        (halved(8) >> small).on(str) | len > run,
     ) == (Ok("4"), Err("3 is odd"), Ok(8), Err(4))
 
 
 def test_on_recovers_with_an_effect_or_a_result() -> None:
     assert (
-        run((halved(8) >> small).on(int) | halved),
-        run((halved(8) >> small).on(int) | halved_now),
-        run((halved(8) >> small).on(int) | halved(2)),
+        (halved(8) >> small).on(int) | halved > run,
+        (halved(8) >> small).on(int) | halved_now > run,
+        (halved(8) >> small).on(int) | halved(2) > run,
     ) == (Ok(2), Ok(2), Ok(1))
 
 
@@ -1130,7 +1145,7 @@ type HalfNeverFailing = Effect[int, Never]
 def test_on_the_only_failure_leaves_none() -> None:
     measured = halved(3).on(str) | len
     _ = assert_type(measured, HalfNeverFailing)
-    assert run(measured) == Ok(8)
+    assert (measured > run) == Ok(8)
 
 
 def test_on_needs_a_handler_of_the_caught_failure() -> None:
@@ -1141,7 +1156,7 @@ def test_on_joins_the_requirements_of_its_handler() -> None:
     recovered: Effect[int | str, Never, Registry | Clock] = (
         sized("pip").on(str) | stamped_empty
     )
-    assert run(both_services.provide(recovered)) == Ok("0 at 1.5")
+    assert (both_services.provide(recovered) > run) == Ok("0 at 1.5")
 
 
 def test_a_fallback_effect_runs_only_on_a_failure() -> None:
@@ -1149,8 +1164,8 @@ def test_a_fallback_effect_runs_only_on_a_failure() -> None:
     fallback = blocking.call(partial(next, numbers), catching=StopIteration)
     recovered: Effect[int, StopIteration] = halved(3) | fallback
     assert (
-        run(recovered),
-        run(halved(8) | fallback),
+        recovered > run,
+        halved(8) | fallback > run,
         FrozenList.of(numbers),
     ) == (
         Ok(7),
@@ -1161,7 +1176,7 @@ def test_a_fallback_effect_runs_only_on_a_failure() -> None:
 
 def test_failing_as_converts_the_failure_and_keeps_a_value() -> None:
     sized_reason: Effect[int, int] = halved(3).failing_as(len)
-    assert (run(sized_reason), run(halved(8).failing_as(len))) == (
+    assert (sized_reason > run, halved(8).failing_as(len) > run) == (
         Err(8),
         Ok(4),
     )
@@ -1170,18 +1185,18 @@ def test_failing_as_converts_the_failure_and_keeps_a_value() -> None:
 def test_on_success_runs_a_step_on_a_value_and_keeps_the_value() -> None:
     watched: Effect[int, str | int] = halved(8).on_success(small)
     assert (
-        run(halved(4).on_success(halved)),
-        run(watched),
-        run(halved(3).on_success(small)),
+        halved(4).on_success(halved) > run,
+        watched > run,
+        halved(3).on_success(small) > run,
     ) == (Ok(2), Err(4), Err("3 is odd"))
 
 
 def test_on_failure_runs_a_step_on_a_failure_and_keeps_it() -> None:
     watched: Effect[int, int | str] = small(4).on_failure(halved)
     assert (
-        run(watched),
-        run(small(3).on_failure(halved)),
-        run(small(2).on_failure(halved)),
+        watched > run,
+        small(3).on_failure(halved) > run,
+        small(2).on_failure(halved) > run,
     ) == (Err(4), Err("3 is odd"), Ok(2))
 
 
@@ -1191,7 +1206,7 @@ type HalfOrReason = Effect[int | str, Never]
 def test_merged_gives_the_value_or_the_failure_as_the_value() -> None:
     merged = halved(3).merged()
     _ = assert_type(merged, HalfOrReason)
-    assert (run(merged), run(halved(8).merged())) == (Ok("3 is odd"), Ok(4))
+    assert (merged > run, halved(8).merged() > run) == (Ok("3 is odd"), Ok(4))
 
 
 class ClockPort(Protocol):
@@ -1292,39 +1307,39 @@ both_services: Final = tools & at(1.5)
 
 
 def test_need_gives_the_provided_service() -> None:
-    assert run(at(2.5).provide(Clock.need() >> now)) == Ok(2.5)
+    assert (at(2.5).provide(Clock.need() >> now) > run) == Ok(2.5)
 
 
 def test_a_step_joins_the_requirements_of_both_effects() -> None:
     joined: Effect[str, str, Registry | Clock] = sized("ruff") >> stamped
     assert (
-        run(both_services.provide(joined)),
-        run(both_services.provide(sized("pip") >> stamped)),
+        both_services.provide(joined) > run,
+        both_services.provide(sized("pip") >> stamped) > run,
     ) == (Ok("41 at 1.5"), Err("no pip"))
 
 
 def test_services_that_cover_more_fit_a_requirement_of_less() -> None:
     covered: Provides[Clock] = both_services
-    assert run(covered.provide(Clock.need() >> now)) == Ok(1.5)
+    assert (covered.provide(Clock.need() >> now) > run) == Ok(1.5)
 
 
 def test_an_effect_that_needs_less_fits_a_requirement_of_more() -> None:
     needing: Effect[ClockPort, Never, Clock | Registry] = Clock.need()
-    assert run(both_services.provide(needing >> now)) == Ok(1.5)
+    assert (both_services.provide(needing >> now) > run) == Ok(1.5)
 
 
 def test_a_handler_joins_its_requirements() -> None:
     recovered: Effect[int | str, Never, Registry | Clock] = (
         sized("pip") | stamped_empty
     )
-    assert run(both_services.provide(recovered)) == Ok("0 at 1.5")
+    assert (both_services.provide(recovered) > run) == Ok("0 at 1.5")
 
 
 def test_both_join_their_requirements_and_see_the_services() -> None:
     joined: Effect[tuple[int, float], str, Registry | Clock] = sized("uv") & (
         Clock.need() >> now
     )
-    assert run(both_services.provide(joined)) == Ok((7, 1.5))
+    assert (both_services.provide(joined) > run) == Ok((7, 1.5))
 
 
 def test_each_and_gathered_see_the_services_in_their_tasks() -> None:
@@ -1337,8 +1352,8 @@ def test_each_and_gathered_see_the_services_in_their_tasks() -> None:
         Clock.need() >> now,
     ))
     assert (
-        run(tools.provide(each_sized)),
-        run(at(3).provide(collected_times)),
+        tools.provide(each_sized) > run,
+        at(3).provide(collected_times) > run,
     ) == (Ok(FrozenList(41, 7)), Ok(FrozenList(3, 3)))
 
 
@@ -1346,7 +1361,7 @@ def test_limited_keeps_the_requirements() -> None:
     limited: Effect[int, str | TimedOut, Registry] = sized("uv").limited(
         seconds=60
     )
-    assert run(tools.provide(limited)) == Ok(7)
+    assert (tools.provide(limited) > run) == Ok(7)
 
 
 @do
@@ -1358,7 +1373,7 @@ def stamped_size(name: str) -> Steps[str, str, Registry | Clock]:
 
 def test_do_joins_the_requirements_of_its_steps() -> None:
     made: Effect[str, str, Registry | Clock] = stamped_size("ruff")
-    assert run(both_services.provide(made)) == Ok("41 at 1.5")
+    assert (both_services.provide(made) > run) == Ok("41 at 1.5")
 
 
 type NeedingAll = Effect[str, str, Registry | Clock | Label]
@@ -1378,7 +1393,7 @@ def test_providing_takes_one_requirement_at_a_time() -> None:
     _ = assert_type(without_clock, NeedingRegistryAndLabel)
     _ = assert_type(without_label, NeedingRegistry)
     _ = assert_type(ready, NeedingNothing)
-    assert run(ready) == Ok("[7 at 2]")
+    assert (ready > run) == Ok("[7 at 2]")
 
 
 def test_combined_services_take_both_requirements() -> None:
@@ -1389,7 +1404,7 @@ def test_combined_services_take_both_requirements() -> None:
 def test_providing_an_unneeded_service_keeps_the_requirements() -> None:
     unneeded = at(1).provide(sized("uv"))
     _ = assert_type(unneeded, SizeNeedingRegistry)
-    assert run(tools.provide(unneeded)) == Ok(7)
+    assert (tools.provide(unneeded) > run) == Ok(7)
 
 
 @do
@@ -1401,7 +1416,7 @@ def inner_clock_then_outer() -> Steps[FrozenList[float], Never, Clock]:
 
 
 def test_an_inner_service_holds_only_until_its_effect_ends() -> None:
-    assert run(at(1).provide(inner_clock_then_outer())) == Ok(
+    assert (at(1).provide(inner_clock_then_outer()) > run) == Ok(
         FrozenList(1, 9, 1)
     )
 
@@ -1418,19 +1433,20 @@ def test_services_hold_the_tags_they_provide() -> None:
 def test_a_missing_service_fails_with_a_lookup_error() -> None:
     unprovided = Provides[Clock]()
     with pytest.raises(LookupError):
-        _ = run(unprovided.provide(Clock.need()))
+        _ = unprovided.provide(Clock.need()) > run
 
 
 type Journal = Queue[str]
 
 
-def read[T](journal: Queue[T]) -> FrozenList[T]:
+def read[T](journal: Queue[T]) -> OrderedSequence[T]:
     return FrozenList.of(journal.get_nowait() for _ in range(journal.qsize()))
 
 
 @effect
 async def noted(journal: Journal, entry: str) -> Result[None, Never]:
-    return await sleep(0, Ok(journal.put_nowait(entry)))
+    written = Ok(journal.put_nowait(entry))
+    return await sleep(0, written)
 
 
 @effect
@@ -1467,8 +1483,8 @@ def test_ensuring_runs_the_cleanup_after_a_success_or_a_failure() -> None:
     journal: Journal = Queue()
     cleanup = noted(journal, "cleaned")
     assert (
-        run(halved(4).ensuring(cleanup)),
-        run(halved(3).ensuring(cleanup)),
+        halved(4).ensuring(cleanup) > run,
+        halved(3).ensuring(cleanup) > run,
         read(journal),
     ) == (Ok(2), Err("3 is odd"), FrozenList("cleaned", "cleaned"))
 
@@ -1476,7 +1492,7 @@ def test_ensuring_runs_the_cleanup_after_a_success_or_a_failure() -> None:
 def test_ensuring_runs_the_cleanup_when_a_sibling_cancels_it() -> None:
     journal: Journal = Queue()
     cleanup = noted(journal, "cleaned")
-    assert (run(stalled().ensuring(cleanup) & small(3)), read(journal)) == (
+    assert (stalled().ensuring(cleanup) & small(3) > run, read(journal)) == (
         Err(3),
         FrozenList("cleaned"),
     )
@@ -1485,7 +1501,7 @@ def test_ensuring_runs_the_cleanup_when_a_sibling_cancels_it() -> None:
 def test_ensuring_runs_the_cleanup_when_a_limit_cancels_it() -> None:
     journal: Journal = Queue()
     limited = stalled().ensuring(noted(journal, "cleaned"))
-    assert (run(limited.limited(seconds=0.01)), read(journal)) == (
+    assert (limited.limited(seconds=0.01) > run, read(journal)) == (
         Err(TimedOut(seconds=0.01)),
         FrozenList("cleaned"),
     )
@@ -1495,7 +1511,7 @@ def test_ensuring_joins_the_requirements_of_the_cleanup() -> None:
     journal: Journal = Queue()
     cleanup = Clock.need() >> now >> str >> partial(noted, journal)
     joined: Effect[int, str, Registry | Clock] = sized("uv").ensuring(cleanup)
-    assert (run(both_services.provide(joined)), read(journal)) == (
+    assert (both_services.provide(joined) > run, read(journal)) == (
         Ok(7),
         FrozenList("1.5"),
     )
@@ -1506,7 +1522,9 @@ def stalling(_: str) -> Effect[int, str]:
 
 
 def timed_release(
-    journal: Journal, _value: int, _ending: Ending
+    journal: Journal,
+    _value: int,
+    _ending: Ending,
 ) -> Effect[None, Never, Clock]:
     return Clock.need() >> now >> str >> partial(noted, journal)
 
@@ -1515,12 +1533,13 @@ def timed_release(
 def two_resources(journal: Journal) -> Steps[str, str, Scope]:
     first = yield from resource(journal, "first")
     second = yield from resource(journal, "second")
-    return (yield from used(journal, f"{first} and {second}"))
+    used_both = yield from used(journal, f"{first} and {second}")
+    return used_both
 
 
 def test_scoped_releases_in_reverse_order_once_the_work_succeeds() -> None:
     journal: Journal = Queue()
-    assert (run(two_resources(journal)), read(journal)) == (
+    assert (two_resources(journal) > run, read(journal)) == (
         Ok("first and second"),
         FrozenList(
             "open first",
@@ -1535,7 +1554,7 @@ def test_scoped_releases_in_reverse_order_once_the_work_succeeds() -> None:
 def test_scoped_releases_what_it_acquired_when_a_step_fails() -> None:
     journal: Journal = Queue()
     failing = resource(journal, "first") >> partial(broken, journal)
-    assert (run(failing), read(journal)) == (
+    assert (failing > run, read(journal)) == (
         Err("broken would not open"),
         FrozenList("open first", "close first"),
     )
@@ -1550,7 +1569,7 @@ def test_scoped_joins_a_step_that_returns_an_effect() -> None:
         resource(journal, "first") >> partial(used, journal)
     )
     _ = assert_type(held, UsedInScope)
-    assert (run(held), read(journal)) == (
+    assert (held > run, read(journal)) == (
         Ok("first"),
         FrozenList("open first", "use first", "close first"),
     )
@@ -1559,7 +1578,7 @@ def test_scoped_joins_a_step_that_returns_an_effect() -> None:
 def test_scoped_releases_when_a_sibling_cancels_the_work() -> None:
     journal: Journal = Queue()
     holding = resource(journal, "first") >> stalling
-    assert (run(holding & (halved(6) >> small)), read(journal)) == (
+    assert (holding & (halved(6) >> small) > run, read(journal)) == (
         Err(3),
         FrozenList("open first", "close first"),
     )
@@ -1569,7 +1588,7 @@ def test_scoped_releases_when_a_limit_cancels_the_work() -> None:
     journal: Journal = Queue()
     holding = resource(journal, "first") >> stalling
     assert (
-        run(_subscription.effect_scope(holding).limited(seconds=0.01)),
+        _subscription.effect_scope(holding).limited(seconds=0.01) > run,
         read(journal),
     ) == (
         Err(TimedOut(seconds=0.01)),
@@ -1588,7 +1607,7 @@ def inner_then_outer(journal: Journal) -> Steps[str, str, Scope]:
 
 def test_a_nested_scope_releases_when_it_ends() -> None:
     journal: Journal = Queue()
-    assert (run(inner_then_outer(journal)), read(journal)) == (
+    assert (inner_then_outer(journal) > run, read(journal)) == (
         Ok("outer after inner"),
         FrozenList(
             "open outer",
@@ -1604,17 +1623,16 @@ def test_scoped_takes_the_scope_out_of_the_requirements() -> None:
     journal: Journal = Queue()
     needing = resource(journal, "first") >> sized
     _ = assert_type(_subscription.effect_scope(needing), SizeNeedingRegistry)
-    assert run(tools.provide(_subscription.effect_scope(needing))) == Err(
+    assert (tools.provide(_subscription.effect_scope(needing)) > run) == Err(
         "no first"
     )
 
 
 def test_a_release_sees_the_services_of_its_acquire() -> None:
     journal: Journal = Queue()
-    acquired = at(4).provide(
-        halved(8).released(by=partial(timed_release, journal))
-    )
-    assert (run(acquired), read(journal)) == (Ok(4), FrozenList("4"))
+    work = halved(8).released(by=partial(timed_release, journal))
+    acquired = at(4).provide(work)
+    assert (acquired > run, read(journal)) == (Ok(4), FrozenList("4"))
 
 
 @asynccontextmanager
@@ -1650,16 +1668,16 @@ def connected(journal: Journal) -> Steps[str, OSError, Scope]:
 
 def test_entered_exits_context_managers_in_reverse_order() -> None:
     journal: Journal = Queue()
-    assert (run(connected(journal)), read(journal)) == (
+    assert (connected(journal) > run, read(journal)) == (
         Ok("db with table"),
         FrozenList("lock table", "connect db", "disconnect db", "unlock table"),
     )
 
 
 def test_entered_returns_the_exception_it_declares() -> None:
-    assert run(entered(partial(refused, "busy"), catching=RefusedError)) == Err(
-        RefusedError(reason="busy")
-    )
+    assert (
+        entered(partial(refused, "busy"), catching=RefusedError) > run
+    ) == Err(RefusedError(reason="busy"))
 
 
 type HeldOrRefused = Effect[str, OSError | RefusedError, Scope]
@@ -1668,7 +1686,7 @@ type HeldOrRefused = Effect[str, OSError | RefusedError, Scope]
 def test_entered_with_several_kinds_fails_as_their_union() -> None:
     held = entered(partial(refused, "busy"), catching=(OSError, RefusedError))
     _ = assert_type(held, HeldOrRefused)
-    assert run(held) == Err(RefusedError(reason="busy"))
+    assert (held > run) == Err(RefusedError(reason="busy"))
 
 
 def test_entered_exits_when_a_sibling_cancels_the_work() -> None:
@@ -1677,7 +1695,7 @@ def test_entered_exits_when_a_sibling_cancels_the_work() -> None:
         entered(partial(connection, journal, "db"), catching=OSError)
         >> stalling
     )
-    assert (run(holding & small(3)), read(journal)) == (
+    assert (holding & small(3) > run, read(journal)) == (
         Err(3),
         FrozenList("connect db", "disconnect db"),
     )
@@ -1688,9 +1706,12 @@ type Endings = Queue[Ending]
 
 @effect
 async def ending_noted(
-    endings: Endings, _: object, ending: Ending
+    endings: Endings,
+    _: object,
+    ending: Ending,
 ) -> Result[None, Never]:
-    return await sleep(0, Ok(endings.put_nowait(ending)))
+    written = Ok(endings.put_nowait(ending))
+    return await sleep(0, written)
 
 
 def watched(endings: Endings) -> Effect[int, str, Scope]:
@@ -1700,11 +1721,12 @@ def watched(endings: Endings) -> Effect[int, str, Scope]:
 def test_a_release_sees_how_the_work_ended() -> None:
     endings: Endings = Queue()
     results = (
-        run(watched(endings)),
-        run(watched(endings) >> small),
-        run(
+        watched(endings) > run,
+        watched(endings) >> small > run,
+        (
             _subscription.effect_scope(watched(endings) >> stalling_number)
             & (halved(6) >> small)
+            > run
         ),
     )
     assert (results, read(endings)) == (
@@ -1723,8 +1745,9 @@ def crashing_number(_: int) -> Effect[int, OSError]:
 
 def test_a_release_sees_a_defect_when_the_scope_crashes() -> None:
     endings: Endings = Queue()
-    ended = run(
+    ended = (
         _subscription.effect_scope(watched(endings) >> crashing_number).exited()
+        > run
     ).value
     assert (ended, read(endings)) == (
         Defect(exception=RefusedError(reason="closed")),
@@ -1738,14 +1761,14 @@ type HalfExit = Effect[Exit[int, str], Never]
 def test_exited_gives_a_value_or_a_declared_failure() -> None:
     succeeded = halved(8).exited()
     _ = assert_type(succeeded, HalfExit)
-    assert (run(succeeded), run(halved(3).exited())) == (
+    assert (succeeded > run, halved(3).exited() > run) == (
         Ok(Ok(4)),
         Ok(Err("3 is odd")),
     )
 
 
 def test_exited_keeps_a_defect_with_its_traceback() -> None:
-    match run(crashed("closed").exited()).value:
+    match (crashed("closed").exited() > run).value:
         case Defect(exception=exception):
             trace = "".join(format_exception(exception))
             assert (exception, "refuse_with" in trace) == (
@@ -1764,11 +1787,11 @@ async def cancelled_elsewhere() -> int:
 
 def test_exited_gives_cancelled_when_an_awaited_future_is_cancelled() -> None:
     abandoned = catching(OSError)(cancelled_elsewhere)().exited()
-    assert run(abandoned).value == Cancelled()
+    assert (abandoned > run).value == Cancelled()
 
 
 def test_limited_still_times_out_over_exited() -> None:
-    assert run(stalled().exited().limited(seconds=0.01)) == Err(
+    assert (stalled().exited().limited(seconds=0.01) > run) == Err(
         TimedOut(seconds=0.01)
     )
 
@@ -1782,7 +1805,7 @@ def test_a_failing_sibling_still_cancels_an_exited_side() -> None:
         yield from noted(journal, "continued")
 
     watched_side = continued()
-    assert (run(watched_side & small(3)), read(journal)) == (
+    assert (watched_side & small(3) > run, read(journal)) == (
         Err(3),
         FrozenList(),
     )
@@ -1813,7 +1836,7 @@ def stalling_in(_: str) -> Effect[int, str]:
 
 def test_a_transaction_commits_when_the_work_succeeds() -> None:
     journal: Journal = Queue()
-    assert (run(transacted(journal)), read(journal)) == (
+    assert (transacted(journal) > run, read(journal)) == (
         Ok("transaction"),
         FrozenList("begin", "commit"),
     )
@@ -1821,7 +1844,7 @@ def test_a_transaction_commits_when_the_work_succeeds() -> None:
 
 def test_a_transaction_rolls_back_when_the_work_fails() -> None:
     journal: Journal = Queue()
-    assert (run(transacted(journal) >> failing_in), read(journal)) == (
+    assert (transacted(journal) >> failing_in > run, read(journal)) == (
         Err(3),
         FrozenList("begin", "roll back"),
     )
@@ -1830,9 +1853,10 @@ def test_a_transaction_rolls_back_when_the_work_fails() -> None:
 def test_a_transaction_rolls_back_when_the_work_is_cancelled() -> None:
     journal: Journal = Queue()
     assert (
-        run(
+        (
             _subscription.effect_scope(transacted(journal) >> stalling_in)
             & small(3)
+            > run
         ),
         read(journal),
     ) == (Err(3), FrozenList("begin", "roll back"))
@@ -1875,7 +1899,7 @@ def test_a_built_service_is_built_once_however_often_it_is_needed() -> None:
     journal: Journal = Queue()
     needing = (Ok(("ruff", "uv", "ruff")) >> each(sized)) & sized("uv")
     built = Registry.built_by(opened_registry(journal))
-    assert (run(built.provide(needing)), read(journal)) == (
+    assert (built.provide(needing) > run, read(journal)) == (
         Ok((FrozenList(41, 7, 41), 7)),
         FrozenList("open registry", "close registry"),
     )
@@ -1886,7 +1910,7 @@ def test_built_services_release_in_reverse_order_once_the_work_succeeds() -> (
 ):
     journal: Journal = Queue()
     needing = sized("uv") >> str >> labelled >> partial(used, journal)
-    assert (run(both_built(journal).provide(needing)), read(journal)) == (
+    assert (both_built(journal).provide(needing) > run, read(journal)) == (
         Ok("<7]"),
         FrozenList(
             "open registry",
@@ -1901,7 +1925,7 @@ def test_built_services_release_in_reverse_order_once_the_work_succeeds() -> (
 def test_built_services_release_in_reverse_order_when_the_work_fails() -> None:
     journal: Journal = Queue()
     needing = labelled("x") >> partial(used, journal) >> sized
-    assert (run(both_built(journal).provide(needing)), read(journal)) == (
+    assert (both_built(journal).provide(needing) > run, read(journal)) == (
         Err("no <x]"),
         FrozenList(
             "open registry",
@@ -1917,7 +1941,7 @@ def test_built_services_release_in_reverse_order_when_cancelled() -> None:
     journal: Journal = Queue()
     stalling_work = both_built(journal).provide(sized("uv") >> stalling_number)
     cancelled = stalling_work.limited(seconds=1)
-    assert (run(cancelled, clock=TestClock()), read(journal)) == (
+    assert (cancelled > run(clock=TestClock()), read(journal)) == (
         Err(TimedOut(seconds=1)),
         FrozenList(
             "open registry", "open label", "close label", "close registry"
@@ -1931,7 +1955,7 @@ def test_a_failed_build_fails_and_releases_what_was_built() -> None:
         resource(journal, "broken") >> tool_registry
     )
     needing = sized("uv") >> str >> partial(used, journal)
-    assert (run(built.provide(needing)), read(journal)) == (
+    assert (built.provide(needing) > run, read(journal)) == (
         Err("broken would not open"),
         FrozenList("open label", "close label"),
     )
@@ -1940,9 +1964,10 @@ def test_a_failed_build_fails_and_releases_what_was_built() -> None:
 def test_a_build_and_its_release_see_the_services_outside() -> None:
     journal: Journal = Queue()
     built = Registry.built_by(timed_registry(journal))
+    work = built.provide(sized("uv"))
     assert (
-        run(at(2).provide(built.provide(sized("uv")))),
-        run(at(3).provide(built.provide(sized("uv")))),
+        at(2).provide(work) > run,
+        at(3).provide(work) > run,
         read(journal),
     ) == (Ok(2), Err(3), FrozenList("2"))
 
@@ -1951,7 +1976,7 @@ def test_the_work_acquires_into_its_own_scope_not_the_builds() -> None:
     journal: Journal = Queue()
     built = Registry.built_by(opened_registry(journal))
     holding = built.provide(resource(journal, "file")) >> partial(used, journal)
-    assert (run(holding), read(journal)) == (
+    assert (holding > run, read(journal)) == (
         Ok("file"),
         FrozenList(
             "open registry",
@@ -1987,7 +2012,7 @@ def test_providing_a_build_trades_its_tag_for_its_needs_and_failures() -> None:
     _ = assert_type((both >> at(1)).provide(needing), NeedingClock)
     _ = assert_type((at(1) >> both).provide(needing), NeedingNothingFailingBoth)
     _ = assert_type((at(1) & both).provide(needing), NeedingClock)
-    assert (run(ready), run((at(1) >> both).provide(needing))) == (
+    assert (ready > run, (at(1) >> both).provide(needing) > run) == (
         Ok("<2 at 2]"),
         Ok("<1 at 1]"),
     )
@@ -1996,18 +2021,20 @@ def test_providing_a_build_trades_its_tag_for_its_needs_and_failures() -> None:
 def test_joined_builds_see_only_the_services_outside() -> None:
     journal: Journal = Queue()
     building = Registry.built_by(timed_registry(journal))
+    work = sized("uv")
     assert (
-        run(at(2).provide((at(1) & building).provide(sized("uv")))),
-        run(at(2).provide((building & at(1)).provide(sized("uv")))),
-        run(at(2).provide((at(1) >> building).provide(sized("uv")))),
+        at(2).provide((at(1) & building).provide(work)) > run,
+        at(2).provide((building & at(1)).provide(work)) > run,
+        at(2).provide((at(1) >> building).provide(work)) > run,
     ) == (Ok(2), Ok(2), Ok(1))
 
 
 def test_a_build_fed_by_services_needs_nothing() -> None:
     journal: Journal = Queue()
-    fed = Registry.built_by(at(1).provide(timed_registry(journal)))
+    timed = at(1).provide(timed_registry(journal))
+    fed = Registry.built_by(timed)
     _ = assert_type(fed, FedRegistry)
-    assert run(fed.provide(sized("uv"))) == Ok(1)
+    assert (fed.provide(sized("uv")) > run) == Ok(1)
 
 
 type ForkedHalf = Effect[Fork[int, str], Never, Scope]
@@ -2031,11 +2058,11 @@ async def signal_seen(ready: Ready) -> Result[int, Never]:
 
 def test_forked_needs_a_scope() -> None:
     _ = assert_type(halved(4).forked(), ForkedHalf)
-    assert run(halved(4).forked() >> joined_fork) == Ok(2)
+    assert (halved(4).forked() >> joined_fork > run) == Ok(2)
 
 
 def test_a_joined_fork_gives_its_failure() -> None:
-    assert run(halved(3).forked() >> joined_fork) == Err("3 is odd")
+    assert (halved(3).forked() >> joined_fork > run) == Err("3 is odd")
 
 
 @do
@@ -2050,7 +2077,7 @@ def left_running(endings: Endings, ready: Ready) -> Steps[str, str, Scope]:
 def test_a_fork_left_running_is_interrupted_when_its_scope_ends() -> None:
     endings: Endings = Queue()
     ready: Ready = Queue()
-    assert (run(left_running(endings, ready)), read(endings)) == (
+    assert (left_running(endings, ready) > run, read(endings)) == (
         Ok("left at 4"),
         FrozenList(Cancelled()),
     )
@@ -2067,13 +2094,14 @@ def interrupting(journal: Journal, ready: Ready) -> Steps[None, str, Scope]:
     ).forked()
     _ = yield from signal_seen(ready)
     yield from fork.interrupted()
-    return (yield from noted(journal, "next"))
+    written = yield from noted(journal, "next")
+    return written
 
 
 def test_an_interrupted_fork_releases_before_the_next_step() -> None:
     journal: Journal = Queue()
     ready: Ready = Queue()
-    assert (run(interrupting(journal, ready)), read(journal)) == (
+    assert (interrupting(journal, ready) > run, read(journal)) == (
         Ok(None),
         FrozenList("open held", "close held", "next"),
     )
@@ -2088,26 +2116,27 @@ def joined_twice() -> Steps[int, str | Cancelled, Scope]:
 
 
 def test_interrupting_a_finished_fork_does_nothing() -> None:
-    assert run(joined_twice()) == Ok(4)
+    assert (joined_twice() > run) == Ok(4)
 
 
 @do
 def joined_after_interrupting() -> Steps[int, str | Cancelled, Scope]:
     fork = yield from stalled().forked()
     yield from fork.interrupted()
-    return (yield from fork.joined())
+    joined = yield from fork.joined()
+    return joined
 
 
 def test_joining_an_interrupted_fork_returns_a_typed_failure() -> None:
     interrupted = _subscription.effect_scope(joined_after_interrupting())
-    assert run(interrupted) == Err(Cancelled())
-    assert run(interrupted | Ok(1)) == Ok(1)
+    assert (interrupted > run) == Err(Cancelled())
+    assert (interrupted | Ok(1) > run) == Ok(1)
 
 
 def test_collection_propagates_cancellation_during_a_child_call() -> None:
     interrupted = catching(OSError)(cancelled_elsewhere)()
     with pytest.raises(CancelledError):
-        _ = run(collected((interrupted,)))
+        _ = collected((interrupted,)) > run
 
 
 def test_child_cancellation_ends_its_scope_with_cancellation() -> None:
@@ -2116,10 +2145,11 @@ def test_child_cancellation_ends_its_scope_with_cancellation() -> None:
     @do
     def wait_for_child() -> Steps[int, str, Scope]:
         yield from interrupted
-        return (yield from stalled())
+        never_reached = yield from stalled()
+        return never_reached
 
     with pytest.raises(CancelledError):
-        _ = run(wait_for_child())
+        _ = wait_for_child() > run
 
 
 def exploding(ready: Ready, _: int) -> Effect[int, Never]:
@@ -2130,13 +2160,14 @@ def exploding(ready: Ready, _: int) -> Effect[int, Never]:
 @do
 def unjoined(ready: Ready) -> Steps[int, Never, Scope]:
     _ = yield from (settled(Ok(4)) >> partial(exploding, ready)).forked()
-    return (yield from signal_seen(ready))
+    signal = yield from signal_seen(ready)
+    return signal
 
 
 def test_a_fork_that_raised_unjoined_raises_when_its_scope_ends() -> None:
     ready: Ready = Queue()
     with pytest.raises(RefusedError) as raised:
-        _ = run(unjoined(ready))
+        _ = unjoined(ready) > run
     assert raised.value == RefusedError(reason="forked")
 
 
@@ -2144,12 +2175,12 @@ def test_a_fork_sees_the_provided_services() -> None:
     forked = (
         _subscription.effect_scope(Clock.need().forked() >> joined_fork) >> now
     )
-    assert run(at(2.5).provide(forked)) == Ok(2.5)
+    assert (at(2.5).provide(forked) > run) == Ok(2.5)
 
 
 def test_a_scope_raises_an_undeclared_exception_as_itself() -> None:
     with pytest.raises(RefusedError) as raised:
-        _ = run(crashed("closed"))
+        _ = crashed("closed") > run
     assert raised.value == RefusedError(reason="closed")
 
 
@@ -2159,7 +2190,7 @@ type HalvingOrOdd = Effect[int, Odd]
 def test_effect_failing_makes_a_failure_an_err_and_anything_else_ok() -> None:
     halved_even = halving(8)
     _ = assert_type(halved_even, HalvingOrOdd)
-    assert (run(halved_even), run(halving(3))) == (Ok(4), Err(Odd(number=3)))
+    assert (halved_even > run, halving(3) > run) == (Ok(4), Err(Odd(number=3)))
 
 
 def test_effect_failing_keeps_the_name_of_the_function() -> None:
@@ -2173,12 +2204,12 @@ def test_variable_reads_the_provided_environment() -> None:
     home = variable("HOME")
     _ = assert_type(home, Variable)
     found = Environment.provides({"HOME": "/x"}).provide(home)
-    assert run(found) == Ok("/x")
+    assert (found > run) == Ok("/x")
 
 
 def test_variable_fails_with_unset_when_the_name_is_missing() -> None:
     found = Environment.provides({}).provide(variable("MISSING"))
-    assert run(found) == Err(Unset(name="MISSING"))
+    assert (found > run) == Err(Unset(name="MISSING"))
 
 
 def failed_past(number: int) -> Result[int, int]:
@@ -2232,8 +2263,9 @@ def test_a_chain_of_twenty_thousand_steps_runs(
     link: Callable[[Effect[int, int], int], Effect[int, int]],
     ended: Result[int, int],
 ) -> None:
-    chain = reduce(link, range(20_000), settled(Ok(0)))
-    assert run(chain) == ended
+    start = settled(Ok(0))
+    chain = reduce(link, range(20_000), start)
+    assert (chain > run) == ended
 
 
 @effect
@@ -2245,11 +2277,12 @@ def noted_now(journal: Journal, entry: str) -> Result[str, Never]:
 @do
 def noted_twice(journal: Journal, name: str) -> Steps[str, Never]:
     yield from noted_now(journal, f"{name} once")
-    return (yield from noted_now(journal, f"{name} twice"))
+    second_note = yield from noted_now(journal, f"{name} twice")
+    return second_note
 
 
 def test_an_effect_that_never_waits_still_yields_to_the_event_loop() -> None:
     journal: Journal = Queue()
     both = collected((noted_twice(journal, "a"), noted_twice(journal, "b")))
-    _ = run(both, core_limit=1)
+    _ = both > run(core_limit=1)
     assert read(journal) == FrozenList("a once", "b once", "a twice", "b twice")

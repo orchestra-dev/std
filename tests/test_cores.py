@@ -29,7 +29,7 @@ def reported(scenario: str, *, temporary: Path, cache: str = "") -> str:
         "XDG_CACHE_HOME": cache,
     }
     ran = (
-        Argv.of(*argv, scenario) >> executed(cwd=ROOT, env=env) >> checked
+        Argv(*argv, scenario) >> executed(cwd=ROOT, env=env) >> checked
     ) > run
     assert isinstance(ran, Ok)
     return ran.value.stdout
@@ -41,17 +41,21 @@ def test_two_leases_of_twelve_on_sixteen_slots_get_twelve_and_four(
     assert reported("two-leases", temporary=tmp_path) == repr(Ok((12, 4)))
 
 
-@pytest.mark.parametrize("xdg", [True, False])
+@pytest.mark.parametrize("folder", ["cache", ".cache"])
 def test_a_slot_locked_by_standards_is_unavailable_to_std(
-    tmp_path: Path, *, xdg: bool
+    tmp_path: Path,
+    *,
+    folder: str,
 ) -> None:
-    cache = tmp_path / ("cache" if xdg else ".cache")
+    cache = tmp_path / folder
     slots = cache / "standards" / "slots"
     slots.mkdir(parents=True)
     with (slots / "15").open("a+b") as slot:
         flock(slot, LOCK_EX | LOCK_NB)
         found = reported(
-            "two-leases", temporary=tmp_path, cache=str(cache) if xdg else ""
+            "two-leases",
+            temporary=tmp_path,
+            cache=str(cache) if folder == "cache" else "",
         )
     assert found == repr(Ok((12, 3)))
 
@@ -97,7 +101,8 @@ def test_reserved_cores_refuses_a_bound_below_one(at_most: int) -> None:
 
 @pytest.mark.parametrize("number", [EEXIST, EISDIR])
 def test_core_reservations_surface_filesystem_errors(
-    tmp_path: Path, number: int
+    tmp_path: Path,
+    number: int,
 ) -> None:
     slots = tmp_path / ".cache" / "standards" / "slots"
     if number == EISDIR:
@@ -106,5 +111,6 @@ def test_core_reservations_surface_filesystem_errors(
         slots.parent.mkdir(parents=True)
         slots.touch()
 
-    expected = Ok(Defect(exception=OSError(number, strerror(number))))
+    error = OSError(number, strerror(number))
+    expected = Ok(Defect(exception=error))
     assert reported("reservation-defect", temporary=tmp_path) == repr(expected)

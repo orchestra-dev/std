@@ -26,7 +26,11 @@ CHILD_SECONDS: Final = 120
 
 
 def reported(
-    *, temporary: Path, cores: int, program: Sequence[str], root: Path = ROOT
+    *,
+    temporary: Path,
+    cores: int,
+    program: Sequence[str],
+    root: Path = ROOT,
 ) -> str:
     argv = [executable, "-X", f"cpu_count={cores}", *program]
     environment = {
@@ -34,17 +38,17 @@ def reported(
         "HOME": str(temporary),
         "PYTHONPATH": str(root),
     }
-    ran = run(
-        (
-            Argv.of(*argv) >> executed(cwd=root, env=environment) >> checked
-        ).limited(seconds=CHILD_SECONDS)
-    )
+    ran = (
+        Argv(*argv) >> executed(cwd=root, env=environment) >> checked
+    ).limited(seconds=CHILD_SECONDS) > run
     assert isinstance(ran, Ok), ran
     return ran.value.stdout
 
 
 def worker_report(
-    factory: pytest.TempPathFactory, *, group: str
+    factory: pytest.TempPathFactory,
+    *,
+    group: str,
 ) -> Mapping[str, str]:
     temporary = factory.mktemp(group)
     _ = copytree(
@@ -98,7 +102,8 @@ def report(where: Place) -> Report:
     "name", ["returns a plain value", "defined in the main module"]
 )
 def test_a_slow_step_crosses_to_a_worker(
-    name: str, placed: Mapping[str, str]
+    name: str,
+    placed: Mapping[str, str],
 ) -> None:
     assert placed.get(name) == repr(Ok(Place.MOVED))
 
@@ -119,20 +124,24 @@ def test_a_value_that_cannot_cross_stays_in_place(
     ],
 )
 def test_observation_keeps_an_eligible_step_in_the_caller(
-    mode: str, where: Place, tmp_path: Path
+    mode: str,
+    where: Place,
+    tmp_path: Path,
 ) -> None:
     found = reported(
         temporary=tmp_path, cores=4, program=("-m", "tests.placing", mode)
     )
-    assert found == repr(Ok(Ok(where)))
+    expected = Ok(Ok(where))
+    assert found == repr(expected)
 
 
 def test_ok_and_err_records_come_back_equal_from_a_moved_step(
     placed: Mapping[str, str],
 ) -> None:
+    moved = report(Place.MOVED)
     assert (placed.get("ok record"), placed.get("err record")) == (
-        repr(Ok(report(Place.MOVED))),
-        repr(Err(report(Place.MOVED))),
+        repr(Ok(moved)),
+        repr(Err(moved)),
     )
 
 
@@ -159,9 +168,8 @@ def test_a_step_whose_first_value_cannot_cross_moves_for_the_next_value(
 
 
 def test_stream_mapping_moves_a_slow_step(placed: Mapping[str, str]) -> None:
-    assert placed.get("stream mapping") == repr(
-        Ok(FrozenList.of((Place.MOVED,) * 2))
-    )
+    both = FrozenList.of((Place.MOVED,) * 2)
+    assert placed.get("stream mapping") == repr(Ok(both))
 
 
 def test_each_can_move_work_and_preserves_results(
@@ -180,13 +188,15 @@ def test_no_worker_outlives_run(placed: Mapping[str, str]) -> None:
 def test_a_core_limit_of_one_runs_every_step_in_place(
     placed: Mapping[str, str],
 ) -> None:
-    assert placed.get("core limit 1") == repr(Ok(Ok(Place.IN_PLACE)))
+    expected = Ok(Ok(Place.IN_PLACE))
+    assert placed.get("core limit 1") == repr(expected)
 
 
 def test_a_moved_step_counts_as_running_work_under_test_clock(
     placed: Mapping[str, str],
 ) -> None:
-    assert placed.get("limited under TestClock") == repr(Ok(Ok(Place.MOVED)))
+    expected = Ok(Ok(Place.MOVED))
+    assert placed.get("limited under TestClock") == repr(expected)
 
 
 def test_a_worker_killed_while_idle_is_replaced_and_later_calls_move(
@@ -198,7 +208,7 @@ def test_a_worker_killed_while_idle_is_replaced_and_later_calls_move(
     assert isinstance(decoded, Ok)
     found = decoded.value
     assert found.later is Place.MOVED
-    assert found.killed_gone
+    assert found.killed == "gone"
 
 
 def test_a_pool_under_a_core_limit_holds_that_many_slots_with_its_own(
@@ -214,9 +224,8 @@ def test_a_call_waiting_long_for_a_busy_worker_moves_when_it_frees(
     placed: Mapping[str, str],
 ) -> None:
     queued = (Place.IN_PLACE, *(Place.MOVED,) * (QUEUED - 1))
-    assert placed.get("waited for a busy worker") == repr(
-        Ok(FrozenList.of(queued))
-    )
+    waited = FrozenList.of(queued)
+    assert placed.get("waited for a busy worker") == repr(Ok(waited))
 
 
 def test_one_cancelled_consumer_does_not_lose_the_shared_core_grant(
@@ -239,10 +248,12 @@ def test_a_call_waiting_for_a_worker_counts_as_running_work_under_test_clock(
     placed: Mapping[str, str],
 ) -> None:
     worked = sum(number * number for number in range(SLOW_WORK))
+    finished = Ok(Ok(worked))
+    expected = repr(finished)
     assert (
         placed.get("slow step under TestClock"),
         placed.get("slow step under TestClock in place"),
-    ) == (repr(Ok(Ok(worked))), repr(Ok(Ok(worked))))
+    ) == (expected, expected)
 
 
 def lost_in(step: str) -> str:
@@ -300,7 +311,9 @@ def test_a_worker_lost_during_each_never_replays_its_call(
     ],
 )
 def test_a_moved_step_ends_in_the_exception_it_raises_as_in_place(
-    step: str, raised: str, raised_reports: Mapping[str, str]
+    step: str,
+    raised: str,
+    raised_reports: Mapping[str, str],
 ) -> None:
     decoded = (
         raised_reports.get(f"raising {step}", "") >> decode(Json(Raising)) > run
@@ -311,9 +324,9 @@ def test_a_moved_step_ends_in_the_exception_it_raises_as_in_place(
         found.raised,
         raised_reports.get(f"raising {step} in place"),
         found.journal,
-        found.workers_kept,
+        found.worker,
         found.later,
-    ) == (raised, raised, RAN_IN_A_WORKER, True, Place.MOVED)
+    ) == (raised, raised, RAN_IN_A_WORKER, "kept", Place.MOVED)
 
 
 def test_a_missing_worker_module_leaves_healthy_steps_movable(
@@ -389,9 +402,9 @@ def test_unsupported_worker_exceptions_keep_diagnostics_and_the_worker(
     assert "Traceback (most recent call last)" in found.raised
     if cause is not None:
         assert cause in found.raised
-    assert (found.journal, found.workers_kept, found.later) == (
+    assert (found.journal, found.worker, found.later) == (
         RAN_IN_A_WORKER,
-        True,
+        "kept",
         Place.MOVED,
     )
 
@@ -411,7 +424,7 @@ def test_generated_declared_exception_fields_match_local_and_moved_observations(
     assert found.local_journal == FrozenList.of(
         (number, found.main) for number in range(len(found.expected) + 1)
     )
-    (worker,) = frozenset(pid for number, pid in found.moved_journal if number)
+    [worker] = frozenset(pid for number, pid in found.moved_journal if number)
     assert worker != found.main
     assert found.moved_journal == FrozenList(
         (0, found.main),

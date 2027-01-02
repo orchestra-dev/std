@@ -72,14 +72,16 @@ def _related_shape(arguments: Sequence[object], /) -> object:
 
 
 def _relation_of(
-    mapping: Mapping[object, Iterable[object]], /
+    mapping: Mapping[object, Iterable[object]],
+    /,
 ) -> Relation[object, object]:
     return Relation(source=_related(mapping))
 
 
 def _relation_schema(source: object, handler: SchemaHandler, /) -> CoreSchema:
+    related = _related_shape(get_args(source))
     return _schema(
-        _related_shape(get_args(source)),
+        related,
         handler=handler,
         read=_relation_of,
         shape=dict,
@@ -100,7 +102,8 @@ def _schema(
     read: Callable[[Never], object],
     shape: Shape,
 ) -> CoreSchema:
-    inner = handler(_parameterized(shape, arguments=get_args(source)))
+    declared = _parameterized(shape, arguments=get_args(source))
+    inner = handler(declared)
     return {
         "type": "function-after",
         "function": {"type": "no-info", "function": read},
@@ -131,33 +134,34 @@ class OrderedSet[T](
 
     @override
     def __and__(
-        self, other: collections.abc.Set[object]
+        self,
+        other: collections.abc.Set[object],
     ) -> FrozenOrderedSet[T]:
-        return FrozenOrderedSet.of(filter(partial(contains, other), self))
+        shared = filter(partial(contains, other), self)
+        return FrozenOrderedSet.of(shared)
 
     @override
     def __or__[S](
-        self, other: collections.abc.Set[S]
+        self,
+        other: collections.abc.Set[S],
     ) -> FrozenOrderedSet[T | S]:
         return FrozenOrderedSet.of(chain(self, other))
 
     @override
     def __sub__(
-        self, other: collections.abc.Set[object]
+        self,
+        other: collections.abc.Set[object],
     ) -> FrozenOrderedSet[T]:
-        return FrozenOrderedSet.of(filterfalse(partial(contains, other), self))
+        left = filterfalse(partial(contains, other), self)
+        return FrozenOrderedSet.of(left)
 
     @override
     def __xor__[S](
-        self, other: collections.abc.Set[S]
+        self,
+        other: collections.abc.Set[S],
     ) -> FrozenOrderedSet[T | S]:
         return (
-            FrozenOrderedSet.of(
-                chain(
-                    filterfalse(partial(contains, other), self),
-                    filterfalse(partial(contains, self), other),
-                )
-            )
+            FrozenOrderedSet.of(_in_one(self, other))
             if _is_set(other)
             else NotImplemented
         )
@@ -255,9 +259,11 @@ class FrozenList[T](tuple[T, ...], OrderedSequence[T]):
     def __getitem__(self, index: slice) -> FrozenList[T]: ...
     @override
     def __getitem__(self, index: SupportsIndex | slice) -> T | FrozenList[T]:
-        if isinstance(index, slice):
-            return FrozenList.of(super().__getitem__(index))
-        return super().__getitem__(index)
+        match index:
+            case slice():
+                return FrozenList.of(super().__getitem__(index))
+            case _:
+                return super().__getitem__(index)
 
     @override
     def __repr__(self) -> str:
@@ -300,9 +306,11 @@ class FrozenOrderedSet[T](OrderedSet[T]):
 
     @override
     def __le__(self, other: collections.abc.Set[object]) -> bool:
-        if isinstance(other, FrozenOrderedSet):
-            return self._items <= other._items
-        return super().__le__(other)
+        match other:
+            case FrozenOrderedSet():
+                return self._items <= other._items
+            case _:
+                return super().__le__(other)
 
     @override
     def isdisjoint(self, other: Iterable[object]) -> bool:
@@ -322,28 +330,29 @@ class FrozenOrderedSet[T](OrderedSet[T]):
 
     @override
     def __and__(
-        self, other: collections.abc.Set[object]
+        self,
+        other: collections.abc.Set[object],
     ) -> FrozenOrderedSet[T]:
         held = other._items if isinstance(other, FrozenOrderedSet) else other
-        return FrozenOrderedSet.of(filter(partial(contains, held), self._items))
+        shared = filter(partial(contains, held), self._items)
+        return FrozenOrderedSet.of(shared)
 
     @override
     def __sub__(
-        self, other: collections.abc.Set[object]
+        self,
+        other: collections.abc.Set[object],
     ) -> FrozenOrderedSet[T]:
         held = other._items if isinstance(other, FrozenOrderedSet) else other
-        return FrozenOrderedSet.of(
-            filterfalse(partial(contains, held), self._items)
-        )
+        left = filterfalse(partial(contains, held), self._items)
+        return FrozenOrderedSet.of(left)
 
     @override
     def __hash__(self) -> int:
         kept = self._hashed
-        return (
-            kept
-            if kept is not None
-            else self._kept(hash(frozenset(self._items)))
-        )
+        if kept is not None:
+            return kept
+        found = hash(frozenset(self._items))
+        return self._kept(found)
 
     def _kept(self, found: int) -> int:
         self._hashed = found
@@ -354,6 +363,14 @@ class FrozenOrderedSet[T](OrderedSet[T]):
         return f"FrozenOrderedSet({', '.join(map(repr, self._items))})"
 
     __get_pydantic_core_schema__: Final = staticmethod(_set_schema)
+
+
+def _in_one[T, S](
+    left: collections.abc.Set[T],
+    right: collections.abc.Set[S],
+) -> Iterator[T | S]:
+    yield from filterfalse(partial(contains, right), left)
+    yield from filterfalse(partial(contains, left), right)
 
 
 def _is_set(value: object, /) -> TypeIs[collections.abc.Set[object]]:
@@ -391,7 +408,8 @@ class FrozenOrderedDict[K, V](OrderedMapping[K, V]):
 
     @staticmethod
     def of_pairs[L, W](
-        pairs: Iterable[tuple[L, W]], /
+        pairs: Iterable[tuple[L, W]],
+        /,
     ) -> FrozenOrderedDict[L, W]:
         return FrozenOrderedDict(source=pairs)
 
@@ -448,7 +466,8 @@ class FrozenOrderedDict[K, V](OrderedMapping[K, V]):
         return hash(self._items)
 
     def __or__[L, W](
-        self, other: Mapping[L, W]
+        self,
+        other: Mapping[L, W],
     ) -> FrozenOrderedDict[K | L, V | W]:
         added = other._items if isinstance(other, FrozenOrderedDict) else other
         return FrozenOrderedDict.of({**self._items, **added})
@@ -461,13 +480,15 @@ class FrozenOrderedDict[K, V](OrderedMapping[K, V]):
 
 
 def _is_frozen[K, V](
-    mapping: Mapping[K, V], /
+    mapping: Mapping[K, V],
+    /,
 ) -> TypeIs[FrozenOrderedDict[K, V]]:
     return type(mapping) is FrozenOrderedDict
 
 
 def _related[K, V](
-    mapping: Mapping[K, Iterable[V]], /
+    mapping: Mapping[K, Iterable[V]],
+    /,
 ) -> Iterator[tuple[K, V]]:
     return ((key, value) for key, values in mapping.items() for value in values)
 
@@ -477,7 +498,9 @@ class Relation[K, V](OrderedMapping[K, FrozenOrderedSet[V]]):
     __slots__: Sequence[str] = ("_items",)
 
     def __init__(
-        self, *pairs: tuple[K, V], source: Iterable[tuple[K, V]] = ()
+        self,
+        *pairs: tuple[K, V],
+        source: Iterable[tuple[K, V]] = (),
     ) -> None:
         groups = dict[K, list[V]]()
         for key, value in pairs or source:
@@ -535,19 +558,25 @@ class Relation[K, V](OrderedMapping[K, FrozenOrderedSet[V]]):
         return hash(self._items)
 
     def including[L, W](
-        self, pairs: Iterable[tuple[L, W]], /
+        self,
+        pairs: Iterable[tuple[L, W]],
+        /,
     ) -> Relation[K | L, V | W]:
-        return Relation.of(chain(self.pairs(), pairs))
+        joined = chain(self.pairs(), pairs)
+        return Relation.of(joined)
 
     def without(
-        self, pairs: Iterable[tuple[object, object]], /
+        self,
+        pairs: Iterable[tuple[object, object]],
+        /,
     ) -> Relation[K, V]:
         removed = frozenset(pairs)
         return Relation.of(pair for pair in self.pairs() if pair not in removed)
 
     @override
     def __repr__(self) -> str:
-        return f"Relation({', '.join(map(repr, self.pairs()))})"
+        shown = map(repr, self.pairs())
+        return f"Relation({', '.join(shown)})"
 
     __get_pydantic_core_schema__: Final = staticmethod(_relation_schema)
 
@@ -564,12 +593,17 @@ def inverted[K, V](relation: Mapping[K, Iterable[V]], /) -> Relation[V, K]:
 
 
 def _is_frozen_dict(
-    value: object, /
+    value: object,
+    /,
 ) -> TypeIs[FrozenOrderedDict[object, object]]:
     return isinstance(value, FrozenOrderedDict)
 
 
 def scanned[T, A](
-    items: Iterable[T], /, *, start: A, step: Callable[[A, T], A]
+    items: Iterable[T],
+    /,
+    *,
+    start: A,
+    step: Callable[[A, T], A],
 ) -> FrozenList[A]:
     return FrozenList.of(accumulate(items, step, initial=start))

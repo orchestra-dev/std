@@ -1,4 +1,3 @@
-from asyncio import create_subprocess_exec
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from math import inf
@@ -8,7 +7,6 @@ from typing import (
     Annotated,
     Final,
     Literal,
-    Never,
     TypedDict,
     TypeForm,
     assert_type,
@@ -35,7 +33,7 @@ from std.codec import (
     validated,
 )
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.effect import effect
+from std.command import Argv, shown, status_of
 from std.record import record
 from std.result import Err, Ok, Result, raised
 from std.runtime import run
@@ -50,6 +48,8 @@ from std.schema import (
     pascal,
 )
 from tests.core_records import Case
+from tests.launching import HELPERS
+lazy from std.effect import Effect, Environment
 
 TABLE: Final = '{"a": 1}'
 A_IS_ONE: Final = Ok(FrozenOrderedDict.of({"a": 1}))
@@ -337,7 +337,8 @@ class Manifest:
     ],
 )
 def test_toml_arrays_keep_their_field_type_beside_dates(
-    field: str, expected: date | str | None
+    field: str,
+    expected: date | str | None,
 ) -> None:
     batch = Batch(ids=frozenset((1, 2)), day=expected)
     for text in (f"ids = [1, 2, 1]\n{field}", f"{field}\nids = [1, 2, 1]"):
@@ -372,9 +373,8 @@ def test_toml_wire_scalars_keep_their_conversions_beside_native_dates() -> None:
             Invoice(file=Path("total"), amount=Decimal("2.5"), due=due)
         )
         assert Toml(Invoice).parse(text) == expected
-        assert (
-            Json(toml.Text[Invoice]).parse(value(Json.render(text))) == expected
-        )
+        rendered = value(Json.render(text))
+        assert Json(toml.Text[Invoice]).parse(rendered) == expected
 
 
 @pytest.mark.parametrize("item", ['"1"', "true", "1.0"])
@@ -402,7 +402,8 @@ def test_native_values_cannot_turn_into_wire_arrays_or_text() -> None:
 )
 @pytest.mark.parametrize("extra", FrozenList("", "\nother = 2026-11-30"))
 def test_quoted_toml_values_survive_validation_and_rewriting(
-    schema: TypeForm[object], extra: str
+    schema: TypeForm[object],
+    extra: str,
 ) -> None:
     text = (
         'msrv = "1.90"\nrelease = "2026-11-30"'
@@ -415,7 +416,8 @@ def test_quoted_toml_values_survive_validation_and_rewriting(
     assert parsed == expected
     assert (text >> decode(Toml) >> decode(schema) > run) == expected
     assert validated(value(expected), schema) == expected
-    rendered = value(codec.render(value(parsed)))
+    invoice = value(parsed)
+    rendered = value(codec.render(invoice))
     assert codec.parse(rendered) == expected
 
 
@@ -430,7 +432,8 @@ def test_unquoted_toml_dates_and_times_keep_their_native_types() -> None:
         "start": time(12, 0, 1),
         "stamp": datetime(2026, 11, 30, 12, 0, 1, tzinfo=UTC),
     })
-    rendered = value(codec.render(value(parsed)))
+    invoice = value(parsed)
+    rendered = value(codec.render(invoice))
     assert codec.parse(rendered) == parsed
     assert isinstance(codec.parse("release = 42"), Err)
 
@@ -519,7 +522,9 @@ def test_a_schema_that_fails_to_build_is_malformed(
     ids=FrozenList("int", "bool", "mixed"),
 )
 def test_a_literal_accepts_its_exact_value(
-    text: str, schema: TypeForm[object], expected: object
+    text: str,
+    schema: TypeForm[object],
+    expected: object,
 ) -> None:
     assert (text >> decode(Json(schema)) > run) == Ok(expected)
     assert (Ok(expected) >> decode(schema) > run) == Ok(expected)
@@ -537,7 +542,9 @@ def test_a_literal_accepts_its_exact_value(
     ids=FrozenList("float", "bool", "int for bool", "float one", "mixed"),
 )
 def test_a_literal_refuses_an_equal_value_of_another_type(
-    text: str, data: object, schema: TypeForm[object]
+    text: str,
+    data: object,
+    schema: TypeForm[object],
 ) -> None:
     assert message(text >> decode(Json) >> decode(schema) > run).startswith(
         "Invalid data for "
@@ -623,7 +630,7 @@ def test_a_refusal_names_each_path_and_kind() -> None:
 
 
 def test_a_refusal_names_a_wrong_type_by_its_full_path() -> None:
-    (only,) = value(
+    [only] = value(
         '[[fault]]\ncase = "a"' >> decode(Toml) >> decode(Faults) > run
     ).fault
     assert only.case == "a"
@@ -1012,7 +1019,8 @@ def test_a_renamed_record_refuses_its_python_names() -> None:
     ],
 )
 def test_a_constraint_refuses_a_value_outside_it(
-    text: str, refused: str
+    text: str,
+    refused: str,
 ) -> None:
     assert message(text >> decode(Toml) >> decode(Case) > run) == (
         f"Invalid data for Case: {refused}"
@@ -1039,7 +1047,8 @@ def test_a_length_and_a_pattern_bound_a_string() -> None:
     ],
 )
 def test_repeated_lengths_keep_both_stricter_bounds(
-    first: Length, second: Length
+    first: Length,
+    second: Length,
 ) -> None:
     @final
     @record
@@ -1083,7 +1092,8 @@ def test_length_counts_distinct_items_only_for_sets() -> None:
     for text, expected in (("[]", ()), ("[1,1]", (1,))):
         ids = value(single.parse(text))
         assert tuple(ids) == expected
-        assert single.parse(value(single.render(ids))) == Ok(ids)
+        rendered = value(single.render(ids))
+        assert single.parse(rendered) == Ok(ids)
         assert isinstance(Json(PairOfIds).parse(text), Err)
     repeated = Json(Annotated[FrozenList[int], Length(least=2)])
     assert repeated.parse("[1,1]") == Ok(FrozenList(1, 1))
@@ -1096,7 +1106,8 @@ def test_separate_length_bounds_both_count_distinct_items() -> None:
     assert isinstance(codec.parse("[1,1]"), Err)
     ids = value(codec.parse("[2,1,2]"))
     assert tuple(ids) == (2, 1)
-    assert codec.parse(value(codec.render(ids))) == Ok(ids)
+    rendered = value(codec.render(ids))
+    assert codec.parse(rendered) == Ok(ids)
     assert isinstance(codec.parse("[1,2,3]"), Err)
 
 
@@ -1104,7 +1115,8 @@ def test_set_length_preserves_item_diagnostics_and_first_seen_order() -> None:
     codec = Json(Selection)
     found = value(codec.parse('{"ids":[2,1,2]}'))
     assert tuple(found.ids) == (2, 1)
-    assert codec.parse(value(codec.render(found))) == Ok(found)
+    rendered = value(codec.render(found))
+    assert codec.parse(rendered) == Ok(found)
     assert validated({"ids": [2, 1, 2]}, Selection) == Ok(found)
     assert Toml(Selection).parse("ids = [2,1,2]") == Ok(found)
     for items in ([1, 1], [1, 2, 3]):
@@ -1147,13 +1159,13 @@ def test_pattern_on_an_alias_keeps_both_rules_local_to_the_field() -> None:
     for name in ("a", "z", "zebra"):
         data = {"name": name, "prefix": "z"}
         assert "name:" in message(validated(data, Identifier))
-        assert "name:" in message(
-            Json(Identifier).parse(value(Json.render(data)))
-        )
+        rendered = value(Json.render(data))
+        assert "name:" in message(Json(Identifier).parse(rendered))
     accepted = {"name": "za", "prefix": "z"}
+    rendered = value(Json.render(accepted))
     assert (
         validated(accepted, Identifier)
-        == Json(Identifier).parse(value(Json.render(accepted)))
+        == Json(Identifier).parse(rendered)
         == Ok(Identifier(name="za", prefix="z"))
     )
 
@@ -1241,7 +1253,8 @@ def test_keyed_preserves_strict_records_in_either_decorator_order() -> None:
     [(kebab, "kind-name"), (camel, "kindName"), (pascal, "KindName")],
 )
 def test_a_case_converter_renames_a_python_name(
-    convert: Callable[[str], str], wire: str
+    convert: Callable[[str], str],
+    wire: str,
 ) -> None:
     assert convert("kind_name") == wire
 
@@ -1275,16 +1288,15 @@ DECODING: Final = (
 )
 
 
-@effect
-async def exit_code(script: str) -> Result[int, Never]:
-    process = await create_subprocess_exec(executable, "-c", script)
-    return Ok(await process.wait())
+def exit_code(script: str) -> Effect[int, OSError, Environment]:
+    launched = Argv(executable, "-c", script) >> shown(env_add=HELPERS)
+    return launched >> status_of
 
 
 def test_only_record_conversion_needs_pydantic() -> None:
     core = "".join(f"import std.{name}\n" for name in CORE.split())
-    assert run(exit_code(BLOCKED + core)) == Ok(0)
-    assert run(exit_code(BLOCKED + DECODING)) == Ok(0)
+    assert (exit_code(BLOCKED + core) > run) == Ok(0)
+    assert (exit_code(BLOCKED + DECODING) > run) == Ok(0)
 
 
 FIELD_DECLARATIONS: Final = (
@@ -1310,7 +1322,7 @@ FIELD_DECLARATIONS: Final = (
 
 
 def test_codec_field_declarations_work_with_only_core_std() -> None:
-    assert run(exit_code(BLOCKED + FIELD_DECLARATIONS)) == Ok(0)
+    assert (exit_code(BLOCKED + FIELD_DECLARATIONS) > run) == Ok(0)
 
 
 @given(TREES)
@@ -1389,7 +1401,8 @@ def test_toml_refuses_a_list_at_the_top_level() -> None:
     ),
 )
 def test_toml_refuses_what_it_cannot_write(
-    contents: object, schema: TypeForm[object]
+    contents: object,
+    schema: TypeForm[object],
 ) -> None:
     assert message(Ok(contents) >> encode(Toml(schema)) > run) == (
         "Invalid TOML value in FrozenOrderedDict"

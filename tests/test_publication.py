@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import assert_type
 
 from std.effect import Effect, Steps, catching, do, settled
-from std.files import file_kind, write
+from std.files import File, file_kind
 from std.result import Err, Ok
 from std.runtime import run
 from tests.publishing import publish, staged_install
@@ -17,10 +17,12 @@ def test_competing_installs_keep_one_complete_tool(tmp_path: Path) -> None:
 
     @do
     def install(
-        folder: Path, *, version: bytes
+        folder: Path,
+        *,
+        version: bytes,
     ) -> Steps[None, OSError | BrokenBarrierError]:
-        yield from version >> write(bytes) >> folder / "indexer"
-        yield from version >> write(bytes) >> folder / "manifest"
+        yield from version >> File(folder / "indexer")
+        yield from version >> File(folder / "manifest")
         _ = yield from ready
 
     first = staged_install(target, partial(install, version=b"first"))
@@ -42,8 +44,8 @@ def test_a_failed_rename_keeps_its_paths(tmp_path: Path) -> None:
     assert str(target) in str(result.error)
 
 
-def installed(folder: Path) -> Effect[None, OSError]:
-    return b"tool" >> write(bytes) >> folder / "indexer"
+def installed(folder: Path) -> Effect[bytes, OSError]:
+    return b"tool" >> File(folder / "indexer")
 
 
 def refused(_: Path) -> Effect[None, str]:

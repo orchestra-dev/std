@@ -60,7 +60,10 @@ class Build[E]:
     __slots__: Sequence[str] = ("_build", "_key")
 
     def __init__[T](
-        self, *, key: Key[T], build: Awaitable[Result[T, E]]
+        self,
+        *,
+        key: Key[T],
+        build: Awaitable[Result[T, E]],
     ) -> None:
         self._key: Final[Key[object]] = key
         self._build: Final[Awaitable[Result[object, E]]] = build

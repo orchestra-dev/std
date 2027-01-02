@@ -29,6 +29,7 @@ from std.result import Defect, Err, Ok, Result
 from std.runtime import TestClock, run
 from std.stream import streamed
 from std.telemetry import exported_to
+lazy from std.collections import OrderedSequence
 
 type Spans = Queue[Span]
 
@@ -45,7 +46,7 @@ class BrokenError(Exception):
     reason: str
 
 
-def read(spans: Spans) -> FrozenList[Span]:
+def read(spans: Spans) -> OrderedSequence[Span]:
     return FrozenList.of(spans.get_nowait() for _ in range(spans.qsize()))
 
 
@@ -53,9 +54,9 @@ def recorded[T, E](
     found: Effect[T, E, Tracer],
 ) -> tuple[Result[T, E], Spans]:
     spans: Spans = Queue()
-    return run(
-        Tracer.provides(partial(queued, spans=spans)).provide(found)
-    ), spans
+    return Tracer.provides(partial(queued, spans=spans)).provide(
+        found
+    ) > run, spans
 
 
 @effect
@@ -113,7 +114,7 @@ def test_an_exception_ends_its_span_as_a_defect_and_raises() -> None:
         broken().traced("break")
     )
     with pytest.raises(BrokenError):
-        _ = run(traced)
+        _ = traced > run
     [span] = read(spans)
     assert (span.ending, span.attributes) == (
         Defect(exception=BrokenError(reason="closed")),
@@ -155,7 +156,8 @@ def reported(
 
 @effect
 async def observing_exports[T, E](
-    work: Effect[T, E], failures: ExportFailures
+    work: Effect[T, E],
+    failures: ExportFailures,
 ) -> Result[T, E]:
     loop = get_running_loop()
     original = loop.get_exception_handler()
@@ -171,7 +173,7 @@ def test_exporter_factory_failure_preserves_a_success() -> None:
     work = Tracer.provides(failed_export_factory).provide(
         halved(4).traced("halve")
     )
-    assert run(observing_exports(work, failures)) == Ok(2)
+    assert (observing_exports(work, failures) > run) == Ok(2)
     span, exception = failures.get_nowait()
     assert isinstance(span, Span)
     assert (span.name, span.ending, exception) == (
@@ -196,7 +198,7 @@ def test_exporters_receive_the_same_span_in_order_across_failures() -> None:
         partial(received, name="last"),
     )
     work = Tracer.provides(ports).provide(halved(3).traced("halve"))
-    assert run(observing_exports(work, events)) == Err("3 is odd")
+    assert (observing_exports(work, events) > run) == Err("3 is odd")
     span, name = events.get_nowait()
     assert isinstance(span, Span)
     assert (span.ending, name) == (Failed(error_type="str"), "first")
@@ -217,7 +219,7 @@ def test_direct_composite_export_reports_failures_and_finishes() -> None:
     [span] = read(sent)
     failures: ExportFailures = Queue()
     ports = exported_to(failed_export, partial(queued, spans=sent))
-    assert run(observing_exports(ports(span), failures)) == Ok(None)
+    assert (observing_exports(ports(span), failures) > run) == Ok(None)
     assert failures.get_nowait() == (span, BrokenError(reason="halve"))
     assert failures.empty()
     assert read(sent) == (span,)
@@ -228,7 +230,7 @@ def test_exporter_failure_preserves_a_stream_result() -> None:
     work = Tracer.provides(failed_export).provide(
         (streamed((4,)) >> halved).traced("numbers") ^ FrozenList
     )
-    assert run(observing_exports(work, failures)) == Ok(FrozenList(2))
+    assert (observing_exports(work, failures) > run) == Ok(FrozenList(2))
     span, exception = failures.get_nowait()
     assert isinstance(span, Span)
     assert (span.name, span.ending, exception) == (
@@ -243,7 +245,7 @@ def test_exporter_failure_preserves_a_stream_typed_error() -> None:
     work = Tracer.provides(failed_export).provide(
         (streamed((3,)) >> halved).traced("numbers") ^ FrozenList
     )
-    assert run(observing_exports(work, failures)) == Err("3 is odd")
+    assert (observing_exports(work, failures) > run) == Err("3 is odd")
     span, exception = failures.get_nowait()
     assert isinstance(span, Span)
     assert (span.ending, exception) == (
@@ -258,7 +260,7 @@ def test_exporter_failure_preserves_the_body_exception_and_traceback() -> None:
     ports = exported_to(failed_export, partial(queued, spans=spans))
     work = Tracer.provides(ports).provide(broken().traced("break"))
     with pytest.raises(BrokenError) as raised:
-        _ = run(observing_exports(work, failures))
+        _ = observing_exports(work, failures) > run
     span, exception = failures.get_nowait()
     assert isinstance(span, Span)
     assert (span.ending, raised.value, exception) == (
@@ -278,7 +280,7 @@ def test_exporter_failure_preserves_host_cancellation() -> None:
         streamed(stalled()).traced("stall") ^ FrozenList
     )
     limited = observing_exports(work, failures).limited(seconds=1)
-    assert run(limited, clock=TestClock()) == Err(TimedOut(seconds=1))
+    assert (limited > run(clock=TestClock())) == Err(TimedOut(seconds=1))
     span, exception = failures.get_nowait()
     assert isinstance(span, Span)
     assert (span.ending, exception) == (
@@ -292,7 +294,8 @@ def test_exporter_failure_preserves_host_cancellation() -> None:
 def quartered(number: int) -> Steps[int, str, Tracer]:
     half = yield from halved(number).traced("first")
     yield from annotated({"half": half})
-    return (yield from halved(half).traced("second"))
+    quarter = yield from halved(half).traced("second")
+    return quarter
 
 
 def test_spans_in_a_do_block_nest_under_the_enclosing_span() -> None:
@@ -326,7 +329,8 @@ def test_spans_on_both_sides_of_and_nest_under_the_enclosing_span() -> None:
     @do
     def right() -> Steps[int, str, Tracer]:
         yield from annotated({"side": "right"})
-        return (yield from halved(6).traced("right"))
+        half = yield from halved(6).traced("right")
+        return half
 
     both = halved(4).traced("left") & right()
     result, spans = recorded(both.traced("both"))
@@ -352,13 +356,13 @@ def test_gathered_spans_nest_under_the_enclosing_span() -> None:
 @do
 def forked_halving(number: int) -> Steps[int, str | Cancelled, Tracer | Scope]:
     fork = yield from halved(number).traced("forked").forked()
-    return (yield from fork.joined())
+    joined = yield from fork.joined()
+    return joined
 
 
 def test_a_forked_span_nests_under_the_span_that_forked_it() -> None:
-    result, spans = recorded(
-        _subscription.effect_scope(forked_halving(4).traced("forking"))
-    )
+    traced = forked_halving(4).traced("forking")
+    result, spans = recorded(_subscription.effect_scope(traced))
     forked, forking = read(spans)
     assert (result, forked.name, forking.name) == (Ok(2), "forked", "forking")
     assert (forked.parent_id, forked.trace_id) == (

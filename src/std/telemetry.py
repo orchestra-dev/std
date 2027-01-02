@@ -33,13 +33,13 @@ from std.effect import (
     entered,
     variable,
 )
-from std.files import ensured_directory, write
+from std.files import Log, ensured_directory
 from std.record import record, stateful
 from std.result import Err, Ok, Result, collected
 from std.schema import Malformed
 lazy from std.stream import Stream
 
-TELEMETRY: Final = Path("~", ".local", "share", "telemetry")
+TELEMETRY: Final = Path("~/.local/share/telemetry")
 
 _EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
 _MICROSECOND: Final = timedelta(microseconds=1)
@@ -90,7 +90,10 @@ def _root(root: Path) -> Steps[Path, Unset, Environment]:
 
 @do
 def _directory(
-    service: str, /, *, root: Path
+    service: str,
+    /,
+    *,
+    root: Path,
 ) -> Steps[Path, OSError | Unset, Environment]:
     if (
         not service
@@ -155,7 +158,10 @@ def _wrote(text: str, *, file: TextIO | None) -> Result[None, Never]:
 
 
 def _line_written(
-    span: Span, *, file: TextIO, service: str
+    span: Span,
+    *,
+    file: TextIO,
+    service: str,
 ) -> Effect[None, Never]:
     return _wrote(_line(span, service=service), file=file)
 
@@ -166,7 +172,10 @@ def _exporter(file: TextIO, *, service: str) -> TracerPort:
 
 @do
 def written(
-    service: str, /, *, root: Path = TELEMETRY
+    service: str,
+    /,
+    *,
+    root: Path = TELEMETRY,
 ) -> Steps[TracerPort, OSError | Unset, Scope | Environment]:
     directory = yield from _directory(service, root=root)
     path = directory / f"traces-{getpid()}.jsonl"
@@ -201,7 +210,9 @@ def printed(file: TextIO | None = None, /) -> TracerPort:
 
 @effect
 async def _fanned(
-    span: Span, *, ports: Sequence[TracerPort]
+    span: Span,
+    *,
+    ports: Sequence[TracerPort],
 ) -> Result[None, Never]:
     for port in ports:
         await Tracer.export(port, span)
@@ -257,13 +268,17 @@ def _fits_int64(value: Attribute) -> bool:
 
 def _valid(reading: Metric) -> bool:
     value = reading.value
-    if isinstance(value, bool) or (reading.kind == "counter" and value < 0):
-        return False
-    if isinstance(value, float) and not isfinite(value):
-        return False
-    return _fits_int64(value) and all(
-        map(_fits_int64, reading.attributes.values())
-    )
+    match value:
+        case bool():
+            return False
+        case float() if not isfinite(value):
+            return False
+        case _ if reading.kind == "counter" and value < 0:
+            return False
+        case _:
+            pass
+    values = reading.attributes.values()
+    return _fits_int64(value) and all(map(_fits_int64, values))
 
 
 def _point(reading: Metric, *, at: str) -> JsonValue:
@@ -279,7 +294,9 @@ def _point(reading: Metric, *, at: str) -> JsonValue:
 
 
 def _metric(
-    readings: Sequence[Metric], *, at: str
+    readings: Sequence[Metric],
+    *,
+    at: str,
 ) -> Result[JsonValue, Malformed]:
     first = next(iter(readings))
     if any(reading.kind != first.kind for reading in readings):
@@ -307,7 +324,11 @@ def _name(reading: Metric) -> str:
 
 @do
 def _batch(
-    readings: Sequence[Metric], /, *, service: str, root: Path
+    readings: Sequence[Metric],
+    /,
+    *,
+    service: str,
+    root: Path,
 ) -> Steps[None, Malformed | OSError | Unset, Environment | Clock]:
     if not readings:
         return
@@ -324,7 +345,7 @@ def _batch(
     text = yield from Json.render({"resourceMetrics": [batch]})
     directory = yield from _directory(service, root=root)
     path = directory / f"metrics-{getpid()}.jsonl"
-    yield from (text + "\n") >> write(str, mode="append") >> path
+    _ = yield from (text + "\n") >> Log(path)
 
 
 @final
@@ -334,7 +355,9 @@ class WriteMetrics:
     root: Path
 
     def __rxor__[E, R](
-        self, source: Stream[Metric, E, R] | Effect[Metric, E, R], /
+        self,
+        source: Stream[Metric, E, R] | Effect[Metric, E, R],
+        /,
     ) -> Effect[None, E | Malformed | OSError | Unset, R | Environment | Clock]:
         return (source ^ FrozenList) >> partial(
             _batch, service=self.service, root=self.root

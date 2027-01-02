@@ -16,6 +16,7 @@ from std.stream import (
     Stream,
     step,
 )
+lazy from std.collections import OrderedSequence
 
 
 @step
@@ -44,7 +45,7 @@ def names_in(folder: Path) -> FrozenList[str]:
 
 
 @blocking.step(catching=OSError)
-def names_ending(folder: Path, *, suffix: str) -> FrozenList[str]:
+def names_ending(folder: Path, *, suffix: str) -> OrderedSequence[str]:
     return FrozenList.of(
         name
         for name in sorted(entry.name for entry in folder.iterdir())

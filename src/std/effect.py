@@ -52,7 +52,13 @@ from std._scope import (
     ran,
     released_after,
 )
-from std._steps import Fuses, TakesSettings, require_body
+from std._steps import (
+    Declared,
+    Extends,
+    Fuses,
+    require_body,
+    takes_settings,
+)
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 from std.record import record, stateful
 from std.result import (
@@ -112,22 +118,26 @@ class Provides[R, E = Never, S = Never]:
         self._builds: Final[_Builds[E]] = builds
 
     def __and__[O, F, Q](
-        self, other: Provides[O, F, Q]
+        self,
+        other: Provides[O, F, Q],
     ) -> Provides[R | O, E | F, S | Q]:
         return Provides(_Parts((self._builds, other._builds), fed=False))
 
     @overload
     def __rshift__[O, F](
-        self, other: Provides[O, F]
+        self,
+        other: Provides[O, F],
     ) -> Provides[R | O, E | F, S]: ...
 
     @overload
     def __rshift__[O, F, Rest = Never](
-        self, other: Provides[O, F, R | Rest]
+        self,
+        other: Provides[O, F, R | Rest],
     ) -> Provides[R | O, E | F, S | Rest]: ...
 
     def __rshift__[O, F, Rest](
-        self, other: Provides[O, F, R | Rest]
+        self,
+        other: Provides[O, F, R | Rest],
     ) -> Provides[R | O, E | F, S | Rest]:
         return Provides(_Parts((self._builds, other._builds), fed=True))
 
@@ -139,28 +149,56 @@ class Provides[R, E = Never, S = Never]:
 
     @overload
     def provide[T, F, Rest = Never](
-        self, found: Effect[T, F, R | Rest]
+        self,
+        found: Effect[T, F, R | Rest],
     ) -> Effect[T, E | F, S | Rest]: ...
 
     def provide[T, F, Rest](
-        self, found: Effect[T, F, R | Rest]
+        self,
+        found: Effect[T, F, R | Rest],
     ) -> Effect[T, E | F, S | Rest]:
+        built = partial(_built, found=found, builds=self._builds)
         return Effect(
             partial(
                 released_after,
-                partial(_built, found=found, builds=self._builds),
+                built,
             )
         )
 
 
 class _Fusing[T, U, F](Protocol):
     def after[E](
-        self, work: Callable[[], Awaitable[Result[T, E]]], /
+        self,
+        work: Callable[[], Awaitable[Result[T, E]]],
+        /,
     ) -> Callable[[], Awaitable[Result[U, E | F]]]: ...
 
 
+class _Extending[T, E](Protocol):
+    def extended[U, F](
+        self,
+        step: Callable[[T], Result[U, F] | U],
+        /,
+    ) -> Callable[[], Awaitable[Result[U, E | F]]]: ...
+
+
+def _extends[T, E](
+    work: Callable[[], Awaitable[Result[T, E]]],
+    /,
+) -> TypeGuard[_Extending[T, E]]:
+    return isinstance(work, Extends)
+
+
+def _declared[T, U, F, S](
+    step: Callable[[T], Effect[U, F, S] | Result[U, F] | U],
+    /,
+) -> TypeGuard[Callable[[T], Result[U, F] | U]]:
+    return isinstance(step, Declared)
+
+
 def _fuses[T, U, F, S](
-    step: Callable[[T], Effect[U, F, S] | Result[U, F] | U], /
+    step: Callable[[T], Effect[U, F, S] | Result[U, F] | U],
+    /,
 ) -> TypeGuard[_Fusing[T, U, F]]:
     return isinstance(step, Fuses)
 
@@ -174,7 +212,8 @@ class Effect[T, E = Never, R = Never]:
 
     def __await__(self) -> Generator[object, None, Result[T, E]]:
         yield from sleep(0).__await__()
-        return (yield from self._work().__await__())
+        result = yield from self._work().__await__()
+        return result
 
     def __iter__(self) -> Generator[Effect[T, E, R], None, T]:
         value = Future[T]()
@@ -183,7 +222,9 @@ class Effect[T, E = Never, R = Never]:
 
     @overload
     def __xor__(
-        self, finish: type[FrozenList[object]], /
+        self,
+        finish: type[FrozenList[object]],
+        /,
     ) -> Effect[FrozenList[T], E, R]: ...
 
     @overload
@@ -191,7 +232,9 @@ class Effect[T, E = Never, R = Never]:
 
     @overload
     def __xor__[Out](
-        self, finish: Reduction[T, Out], /
+        self,
+        finish: Reduction[T, Out],
+        /,
     ) -> Effect[Out, E, R]: ...
 
     def __xor__[F](
@@ -215,7 +258,8 @@ class Effect[T, E = Never, R = Never]:
 
     @overload
     def __rshift__[U, F = Never, S = Never](
-        self, step: Callable[[T], Effect[U, F, S] | Result[U, F]]
+        self,
+        step: Callable[[T], Effect[U, F, S] | Result[U, F]],
     ) -> Effect[U, E | F, R | S]: ...
 
     @overload
@@ -230,15 +274,19 @@ class Effect[T, E = Never, R = Never]:
         | ReflectedShift,
     ) -> NotImplementedType | Effect[U, E | F, R | S]:
         require_body(step)
-        if not callable(step) or isinstance(step, TakesSettings):
+        if not callable(step) or takes_settings(step):
             return NotImplemented
         if _fuses(step):
             return Effect(step.after(self._work))
-        return Effect(_Chain(self._work, partial(_next, step)))
+        if _declared(step) and _extends(self._work):
+            return Effect(self._work.extended(step))
+        following = partial(_next, step)
+        return Effect(_Chain(self._work, following))
 
     @overload
     def __or__[U, F = Never, S = Never](
-        self, handle: Callable[[E], Effect[U, F, S] | Result[U, F]]
+        self,
+        handle: Callable[[E], Effect[U, F, S] | Result[U, F]],
     ) -> Effect[T | U, F, R | S]: ...
 
     @overload
@@ -255,10 +303,12 @@ class Effect[T, E = Never, R = Never]:
         | Effect[U, F, S]
         | Result[U, F],
     ) -> Effect[T | U, F, R | S]:
-        return Effect(_Chain(self._work, partial(_recovered, _as_step(handle))))
+        recovering = partial(_recovered, _as_step(handle))
+        return Effect(_Chain(self._work, recovering))
 
     def __and__[U, F, S = Never](
-        self, other: Effect[U, F, S] | Result[U, F]
+        self,
+        other: Effect[U, F, S] | Result[U, F],
     ) -> Effect[tuple[T, U], E | F, R | S]:
         return collected((self >> _left, _operand(other) >> _right)) >> _pair
 
@@ -269,17 +319,22 @@ class Effect[T, E = Never, R = Never]:
         return Effect(_Chain(self._work, _merged))
 
     def failing_as[F](self, convert: Callable[[E], F]) -> Effect[T, F, R]:
-        return Effect(_Chain(self._work, partial(_failing_as, convert=convert)))
+        converting = partial(_failing_as, convert=convert)
+        return Effect(_Chain(self._work, converting))
 
     def on_success[F = Never, S = Never](
-        self, step: Callable[[T], Effect[object, F, S] | Result[object, F]]
+        self,
+        step: Callable[[T], Effect[object, F, S] | Result[object, F]],
     ) -> Effect[T, E | F, R | S]:
-        return Effect(_Chain(self._work, partial(_on_success, step=step)))
+        following = partial(_on_success, step=step)
+        return Effect(_Chain(self._work, following))
 
     def on_failure[F = Never, S = Never](
-        self, step: Callable[[E], Effect[object, F, S] | Result[object, F]]
+        self,
+        step: Callable[[E], Effect[object, F, S] | Result[object, F]],
     ) -> Effect[T, E | F, R | S]:
-        return Effect(_Chain(self._work, partial(_on_failure, step=step)))
+        following = partial(_on_failure, step=step)
+        return Effect(_Chain(self._work, following))
 
     def exited(self) -> Effect[Exit[T, E], Never, R]:
         return Effect(partial(_exited, self))
@@ -288,12 +343,15 @@ class Effect[T, E = Never, R = Never]:
         return Effect(partial(_limited, self, seconds=seconds))
 
     def ensuring[S = Never](
-        self, cleanup: Effect[object, Never, S]
+        self,
+        cleanup: Effect[object, Never, S],
     ) -> Effect[T, E, R | S]:
         return Effect(partial(_ensured, self, cleanup=cleanup))
 
     def released[S = Never](
-        self, *, by: Callable[[T, Ending], Effect[object, Never, S]]
+        self,
+        *,
+        by: Callable[[T, Ending], Effect[object, Never, S]],
     ) -> Effect[T, E, R | S | Scope]:
         return Effect(partial(_released_on_close, self, release=by))
 
@@ -307,12 +365,13 @@ class Effect[T, E = Never, R = Never]:
         *,
         attributes: Mapping[str, Attribute] = no_attributes,
     ) -> Effect[T, E, R | Tracer]:
+        frozen = FrozenOrderedDict.of(attributes)
         return Effect(
             partial(
                 _traced,
                 self,
                 name=name,
-                attributes=FrozenOrderedDict.of(attributes),
+                attributes=frozen,
             )
         )
 
@@ -322,7 +381,11 @@ class _On[T, E, R, X]:
     __slots__: Sequence[str] = ("_kind", "_work")
 
     def __init__(
-        self, work: Callable[[], Awaitable[Result[T, E]]], /, *, kind: type[X]
+        self,
+        work: Callable[[], Awaitable[Result[T, E]]],
+        /,
+        *,
+        kind: type[X],
     ) -> None:
         self._work: Final[Callable[[], Awaitable[Result[T, E]]]] = work
         self._kind: Final[type[X]] = kind
@@ -372,15 +435,16 @@ class Service[S](Protocol):
 
     @classmethod
     def provides(cls, implementation: S) -> Provides[Self]:
-        return cls.built_by(settled(Ok(implementation)))
+        ready = settled(Ok(implementation))
+        return cls.built_by(ready)
 
     @classmethod
     def built_by[E, Rest = Never](
-        cls, build: Effect[S, E, Scope | Rest]
+        cls,
+        build: Effect[S, E, Scope | Rest],
     ) -> Provides[Self, E, Rest]:
-        return Provides(
-            _bindings.Build(key=_bindings.Key[S](tag=cls), build=build)
-        )
+        key = _bindings.Key[S](tag=cls)
+        return Provides(_bindings.Build(key=key, build=build))
 
 
 class ClockPort(Protocol):
@@ -457,12 +521,15 @@ class Tracer(Service[TracerPort]):
         async def send() -> None:
             await finalized(exporter(span))
 
-        if isinstance(sent := await _awaited(send, catching=Exception), Err):
-            get_running_loop().call_exception_handler({
-                "message": "Span exporter failed",
-                "exception": sent.error,
-                "span": span,
-            })
+        match await _awaited(send, catching=Exception):
+            case Err(error):
+                get_running_loop().call_exception_handler({
+                    "message": "Span exporter failed",
+                    "exception": error,
+                    "span": span,
+                })
+            case _:
+                pass
 
 
 @final
@@ -561,11 +628,12 @@ async def _traced[T, E](
         with _open_span.set(opened):
             result = await found
     except BaseException as raised:
-        await Tracer.export(
-            exporter, opened.ended(_span_ending(_ending(raised)))
-        )
+        ending = _span_ending(_ending(raised))
+        failed = opened.ended(ending)
+        await Tracer.export(exporter, failed)
         raise
-    await Tracer.export(exporter, opened.ended(_span_ending(result)))
+    ended = opened.ended(_span_ending(result))
+    await Tracer.export(exporter, ended)
     return result
 
 
@@ -578,9 +646,11 @@ def _annotated(
 
 
 def annotated(
-    attributes: Mapping[str, Attribute], /
+    attributes: Mapping[str, Attribute],
+    /,
 ) -> Effect[None, Never, Tracer]:
-    return Effect(partial(_annotated, FrozenOrderedDict.of(attributes)))
+    frozen = FrozenOrderedDict.of(attributes)
+    return Effect(partial(_annotated, frozen))
 
 
 def _operand[T, E, R](found: Effect[T, E, R] | Result[T, E]) -> Effect[T, E, R]:
@@ -599,7 +669,9 @@ def settled[T = Never, E = Never](result: Result[T, E]) -> Effect[T, E]:
 
 
 async def _provided[T, E](
-    found: Awaitable[Result[T, E]], *, services: _bindings.Services
+    found: Awaitable[Result[T, E]],
+    *,
+    services: _bindings.Services,
 ) -> Result[T, E]:
     token = _bindings.current.set(_bindings.current.get() | services)
     try:
@@ -632,7 +704,10 @@ async def _built_in_turn[E](
 
 
 async def _built[T, E, F](
-    scope: Opened, *, found: Effect[T, F, object], builds: _Builds[E]
+    scope: Opened,
+    *,
+    found: Effect[T, F, object],
+    builds: _Builds[E],
 ) -> Result[T, E | F]:
     match await builds.services(scope):
         case Ok(services):
@@ -647,7 +722,9 @@ type Steps[T, E, R = Never] = Generator[
 
 
 async def _split_by[T, X: DataclassInstance](
-    work: Callable[[], Awaitable[T | X]], *, kind: type[X]
+    work: Callable[[], Awaitable[T | X]],
+    *,
+    kind: type[X],
 ) -> Result[T, X]:
     found = await work()
 
@@ -659,7 +736,8 @@ async def _split_by[T, X: DataclassInstance](
 
 class _Effecting[X](Protocol):
     def __call__[**P, T](
-        self, work: Callable[P, Awaitable[T | X]]
+        self,
+        work: Callable[P, Awaitable[T | X]],
     ) -> Callable[P, Effect[T, X]]: ...
 
 
@@ -669,9 +747,8 @@ def _failing_effects[X: DataclassInstance](kind: type[X]) -> _Effecting[X]:
     ) -> Callable[P, Effect[T, X]]:
         @wraps(work)
         def made(*args: P.args, **kwargs: P.kwargs) -> Effect[T, X]:
-            return Effect(
-                partial(_split_by, partial(work, *args, **kwargs), kind=kind)
-            )
+            call = partial(work, *args, **kwargs)
+            return Effect(partial(_split_by, call, kind=kind))
 
         return made
 
@@ -689,7 +766,9 @@ def _effects[**P, T, E](
 
 
 async def _caught_by[T, E, X: Exception](
-    work: Callable[[], Awaitable[Result[T, E] | T]], *, catching: Catch[X]
+    work: Callable[[], Awaitable[Result[T, E] | T]],
+    *,
+    catching: Catch[X],
 ) -> Result[T, E | X]:
     match await _awaited(work, catching=catching):
         case Ok(found):
@@ -700,7 +779,8 @@ async def _caught_by[T, E, X: Exception](
 
 class Catching[X](Protocol):
     def __call__[**P, T, E = Never](
-        self, work: Callable[P, Awaitable[Result[T, E] | T]]
+        self,
+        work: Callable[P, Awaitable[Result[T, E] | T]],
     ) -> Callable[P, Effect[T, E | X]]: ...
 
 
@@ -710,11 +790,8 @@ def catching[X: Exception](*kinds: type[X]) -> Catching[X]:
     ) -> Callable[P, Effect[T, E | X]]:
         @wraps(work)
         def made(*args: P.args, **kwargs: P.kwargs) -> Effect[T, E | X]:
-            return Effect(
-                partial(
-                    _caught_by, partial(work, *args, **kwargs), catching=kinds
-                )
-            )
+            call = partial(work, *args, **kwargs)
+            return Effect(partial(_caught_by, call, catching=kinds))
 
         return made
 
@@ -723,7 +800,8 @@ def catching[X: Exception](*kinds: type[X]) -> Catching[X]:
 
 @overload
 def effect[**P, T, E](
-    work: Callable[P, Awaitable[Result[T, E]]], /
+    work: Callable[P, Awaitable[Result[T, E]]],
+    /,
 ) -> Callable[P, Effect[T, E]]: ...
 
 
@@ -757,7 +835,9 @@ def _awaitable[U, F](
 
 
 def _applied[A, U, F](
-    given: A, *, step: Callable[[A], Effect[U, F, object] | Result[U, F] | U]
+    given: A,
+    *,
+    step: Callable[[A], Effect[U, F, object] | Result[U, F] | U],
 ) -> Awaitable[Result[U, F]]:
     placed = placed_call(given, step=step)
     if placed is not None:
@@ -772,7 +852,9 @@ async def _settled_after[U, F](
 
 
 def _applying[A, U, F](
-    given: A, *, step: Callable[[A], Effect[U, F, object] | Result[U, F] | U]
+    given: A,
+    *,
+    step: Callable[[A], Effect[U, F, object] | Result[U, F] | U],
 ) -> Effect[U, F]:
     return Effect(partial(_applied, given, step=step))
 
@@ -828,7 +910,9 @@ class _Fed[T, E](Protocol):
 
 
 async def _delivered[T, E](
-    awaiting: Awaitable[Result[T, E]], to: _Fed[T, E], /
+    awaiting: Awaitable[Result[T, E]],
+    to: _Fed[T, E],
+    /,
 ) -> _Pending | None:
     return to.set_result(await awaiting)
 
@@ -857,7 +941,8 @@ class _Then[T, E, U, F]:
         previous = self._link.previous
         if _chained(previous):
             return _Then(previous, self)
-        return _Begun(_delivered(previous(), self))
+        earlier = previous()
+        return _Begun(_delivered(earlier, self))
 
 
 @final
@@ -932,7 +1017,9 @@ async def _exited[T, E](found: Effect[T, E, object]) -> Ok[Exit[T, E]]:
 
 
 async def _failing_as[T, E, F](
-    first: Result[T, E], *, convert: Callable[[E], F]
+    first: Result[T, E],
+    *,
+    convert: Callable[[E], F],
 ) -> Result[T, F]:
     match first:
         case Err(error):
@@ -969,7 +1056,9 @@ async def _on_failure[T, E, F](
 
 
 async def _awaited[T, X: BaseException](
-    work: Callable[[], Awaitable[T]], *, catching: Catch[X]
+    work: Callable[[], Awaitable[T]],
+    *,
+    catching: Catch[X],
 ) -> Result[T, X]:
     try:
         return Ok(await work())
@@ -984,11 +1073,13 @@ def collected[T, E, R = Never](
     at_once: int | None = None,
     spaced: float = 0,
 ) -> Effect[FrozenList[T], E, R]:
+    works = FrozenList.of(found)
+    limit = _batch.bounded(at_once)
     return Effect(
         partial(
             _batch.collected,
-            FrozenList.of(found),
-            at_once=_batch.bounded(at_once),
+            works,
+            at_once=limit,
             spaced=spaced,
         )
     )
@@ -1001,11 +1092,13 @@ def partitioned[T, E, R = Never](
     at_once: int | None = None,
     spaced: float = 0,
 ) -> Effect[Partition[T, E], Never, R]:
+    works = FrozenList.of(found)
+    limit = _batch.bounded(at_once)
     return Effect(
         partial(
             _batch.partitioned,
-            FrozenList.of(found),
-            at_once=_batch.bounded(at_once),
+            works,
+            at_once=limit,
             spaced=spaced,
         )
     )
@@ -1039,16 +1132,23 @@ def _pair[T, U](values: Sequence[_Left[T] | _Right[U]]) -> tuple[T, U]:
 
 
 async def _kept[T, E](
-    found: Effect[T, E, object], *, value: Future[T]
+    found: Effect[T, E, object],
+    *,
+    value: Future[T],
 ) -> Result[T, E]:
     result = await found
-    if isinstance(result, Ok):
-        value.set_result(result.value)
+    match result:
+        case Ok():
+            value.set_result(result.value)
+        case _:
+            pass
     return result
 
 
 def _finishing[T, E](
-    steps: Steps[T, E, object], *, value: Future[T]
+    steps: Steps[T, E, object],
+    *,
+    value: Future[T],
 ) -> Generator[Effect[object, E, object] | Err[E, object]]:
     value.set_result((yield from steps))
 
@@ -1057,10 +1157,12 @@ async def _done[T, E](steps: Callable[[], Steps[T, E, object]]) -> Result[T, E]:
     value = Future[T]()
     running = _finishing(steps(), value=value)
     for step in running:
-        result = await step
-        if isinstance(result, Err):
-            running.close()
-            return Err(result.error)
+        match await step:
+            case Err(error):
+                running.close()
+                return Err(error)
+            case _:
+                pass
     return Ok(value.result())
 
 
@@ -1069,13 +1171,16 @@ def do[**P, T, E, R = Never](
 ) -> Callable[P, Effect[T, E, R]]:
     @wraps(steps)
     def made(*args: P.args, **kwargs: P.kwargs) -> Effect[T, E, R]:
-        return Effect(partial(_done, partial(steps, *args, **kwargs)))
+        call = partial(steps, *args, **kwargs)
+        return Effect(partial(_done, call))
 
     return made
 
 
 async def _limited[T, E](
-    found: Effect[T, E, object], *, seconds: float
+    found: Effect[T, E, object],
+    *,
+    seconds: float,
 ) -> Result[T, E | TimedOut]:
     return await before_deadline(
         found, seconds=seconds, otherwise=Err(TimedOut(seconds=seconds))
@@ -1083,7 +1188,9 @@ async def _limited[T, E](
 
 
 async def _ensured[T, E](
-    found: Effect[T, E, object], *, cleanup: Effect[object, Never, object]
+    found: Effect[T, E, object],
+    *,
+    cleanup: Effect[object, Never, object],
 ) -> Result[T, E]:
     try:
         return await found
@@ -1122,9 +1229,8 @@ class _Release:
         raised: BaseException | None,
         _trace: TracebackType | None,
     ) -> None:
-        _ = await _provided(
-            self.release(_ending(raised)), services=self.services
-        )
+        released = self.release(_ending(raised))
+        _ = await _provided(released, services=self.services)
 
 
 async def _released_on_close[T, E](
@@ -1133,13 +1239,16 @@ async def _released_on_close[T, E](
     release: Callable[[T, Ending], Effect[object, Never, object]],
 ) -> Result[T, E]:
     result = await found
-    if isinstance(result, Ok):
-        _ = await current_scope.get().releases.enter_async_context(
-            _Release(
-                release=partial(release, result.value),
-                services=_bindings.current.get(),
+    match result:
+        case Ok(value):
+            _ = await current_scope.get().releases.enter_async_context(
+                _Release(
+                    release=partial(release, value),
+                    services=_bindings.current.get(),
+                )
             )
-        )
+        case _:
+            pass
     return result
 
 
@@ -1163,9 +1272,8 @@ def entered[A, X: Exception](
     *,
     catching: Catch[X],
 ) -> Effect[A, X, Scope]:
-    return Effect(
-        partial(_awaited, partial(_entered, manager), catching=catching)
-    )
+    entering = partial(_entered, manager)
+    return Effect(partial(_awaited, entering, catching=catching))
 
 
 @final
@@ -1198,10 +1306,6 @@ async def _interrupted(task: TaskHandle[object]) -> Result[None, Never]:
 
 
 def _forked[T, E](found: Effect[T, E, object]) -> Result[Fork[T, E], Never]:
-    return Ok(
-        Fork(
-            current_scope.get().forks.start_soon(
-                ran, Effect(_scope.scope_work(found))
-            )
-        )
-    )
+    work = Effect(_scope.scope_work(found))
+    started = current_scope.get().forks.start_soon(ran, work)
+    return Ok(Fork(started))

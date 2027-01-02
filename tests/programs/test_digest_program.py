@@ -21,11 +21,11 @@ def test_digest_of_is_the_sha256_of_the_bytes() -> None:
 def test_a_file_pipes_into_its_digest(tmp_path: Path) -> None:
     source = tmp_path / "source"
     _ = source.write_bytes(b"text")
-    assert (source >> read(bytes) >> digest_of > run) == (b"text" >> digest_of)
+    assert (source >> read >> digest_of > run) == (b"text" >> digest_of)
 
 
 def tree(paths: Sequence[Path]) -> Effect[Digest, OSError]:
-    return streamed(paths) >> keyed(read(bytes) >> digest_of) ^ digested()
+    return streamed(paths) >> keyed(read >> digest_of) ^ digested()
 
 
 def test_digested_closes_a_stream_with_one_digest(tmp_path: Path) -> None:
@@ -47,8 +47,8 @@ def test_a_missing_file_fails_the_whole_digest(tmp_path: Path) -> None:
 
 
 def test_parts_are_framed_so_that_regrouping_changes_the_digest() -> None:
-    joined = run(streamed((b"ab", b"c")) ^ digested())
-    split = run(streamed((b"a", b"bc")) ^ digested())
-    paired = run(streamed(((b"ab", b"c"),)) ^ digested())
+    joined = streamed((b"ab", b"c")) ^ digested() > run
+    split = streamed((b"a", b"bc")) ^ digested() > run
+    paired = streamed(((b"ab", b"c"),)) ^ digested() > run
     assert len({joined, split, paired}) == len((joined, split, paired))
     assert Ok(FrozenList(b"ab", b"c") ^ digested()) == joined

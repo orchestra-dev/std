@@ -4,6 +4,7 @@ from collections.abc import (
     Callable,
     Iterable,
     Iterator,
+    Mapping,
 )
 from itertools import islice
 from types import NoneType
@@ -45,24 +46,35 @@ class Empty: ...
 class Maximum:
     @overload
     def __rxor__[T: Comparable, E, R](
-        self, source: Effect[T, E, R], /
+        self,
+        source: Effect[T, E, R],
+        /,
     ) -> Effect[T, E, R]: ...
 
     @overload
     def __rxor__[T: Comparable, E, R](
-        self, source: Stream[T, E, R], /
+        self,
+        source: Stream[T, E, R],
+        /,
     ) -> Effect[T, E | Empty, R]: ...
 
     def __rxor__[T: Comparable, E, R](
-        self, source: Stream[T, E, R] | Effect[T, E, R], /
+        self,
+        source: Stream[T, E, R] | Effect[T, E, R],
+        /,
     ) -> Effect[T, E | Empty, R]:
-        if isinstance(source, Effect):
-            return _subscription.effect_scope(source)
+        match source:
+            case Effect():
+                return _subscription.effect_scope(source)
+            case _:
+                pass
 
         def larger(best: Result[T, Empty], value: T) -> Result[T, Empty]:
-            if isinstance(best, Err) or best.value < value:
-                return Ok(value)
-            return best
+            match best:
+                case Ok() if not best.value < value:
+                    return best
+                case _:
+                    return Ok(value)
 
         def initial() -> Result[T, Empty]:
             return Err(Empty())
@@ -85,7 +97,9 @@ class Fold[A, T]:
     step: Callable[[A, T], A]
 
     def __rxor__[E, R](
-        self, source: Stream[T, E, R] | Effect[T, E, R], /
+        self,
+        source: Stream[T, E, R] | Effect[T, E, R],
+        /,
     ) -> Effect[A, E, R]:
         return _subscription.consumed(
             streamed(source).subscribed,
@@ -94,18 +108,24 @@ class Fold[A, T]:
         )
 
     async def _reduce[E](
-        self, items: AsyncIterator[Result[T, E]], /
+        self,
+        items: AsyncIterator[Result[T, E]],
+        /,
     ) -> Result[A, E]:
         held = self.initial()
         async for item in items:
-            if isinstance(item, Err):
-                return Err(item.error)
-            held = self.step(held, item.value)
+            match item:
+                case Err(error):
+                    return Err(error)
+                case _:
+                    held = self.step(held, item.value)
         return Ok(held)
 
 
 def fold[A, T](
-    initial: Callable[[], A], *, step: Callable[[A, T], A]
+    initial: Callable[[], A],
+    *,
+    step: Callable[[A, T], A],
 ) -> Fold[A, T]:
     return Fold(initial=initial, step=step)
 
@@ -113,7 +133,9 @@ def fold[A, T](
 @final
 class Drain:
     def __rxor__[T, E, R](
-        self, source: Stream[T, E, R] | Effect[T, E, R], /
+        self,
+        source: Stream[T, E, R] | Effect[T, E, R],
+        /,
     ) -> Effect[None, E, R]:
         def discarded(_held: None, _item: T) -> None:
             return None
@@ -128,7 +150,9 @@ def drain() -> Drain:
 @final
 class Related:
     def __rxor__[K, V](
-        self, source: Iterable[tuple[K, V]], /
+        self,
+        source: Iterable[tuple[K, V]],
+        /,
     ) -> Relation[K, V]:
         return Relation.of(source)
 
@@ -165,19 +189,27 @@ class Grouped[T, K]:
     by: Callable[[T], K]
 
     def __rxor__[S](
-        self: Grouped[S, K], source: Iterable[S], /
+        self: Grouped[S, K],
+        source: Iterable[S],
+        /,
     ) -> FrozenOrderedDict[K, FrozenList[S]]:
         return self.reduced(source)
 
     def reduced[S](
-        self: Grouped[S, K], items: Iterable[S], /
+        self: Grouped[S, K],
+        items: Iterable[S],
+        /,
     ) -> FrozenOrderedDict[K, FrozenList[S]]:
         groups = dict[K, list[S]]()
         for item in items:
             groups.setdefault(self.by(item), []).append(item)
-        return FrozenOrderedDict.of_pairs(
-            (key, FrozenList.of(members)) for key, members in groups.items()
-        )
+        return FrozenOrderedDict.of_pairs(_frozen(groups))
+
+
+def _frozen[K, S](
+    groups: Mapping[K, Iterable[S]],
+) -> Iterator[tuple[K, FrozenList[S]]]:
+    return ((key, FrozenList.of(members)) for key, members in groups.items())
 
 
 def grouped[T, K](*, by: Callable[[T], K]) -> Grouped[T, K]:
@@ -191,12 +223,16 @@ class Totalled[T, K, N: (int, float)]:
     of: Callable[[T], N]
 
     def __rxor__[S](
-        self: Totalled[S, K, N], source: Iterable[S], /
+        self: Totalled[S, K, N],
+        source: Iterable[S],
+        /,
     ) -> FrozenOrderedDict[K, N]:
         return self.reduced(source)
 
     def reduced[S](
-        self: Totalled[S, K, N], items: Iterable[S], /
+        self: Totalled[S, K, N],
+        items: Iterable[S],
+        /,
     ) -> FrozenOrderedDict[K, N]:
         sums = dict[K, N]()
         for item in items:
@@ -206,7 +242,9 @@ class Totalled[T, K, N: (int, float)]:
 
 
 def totalled[T, K, N: (int, float)](
-    *, by: Callable[[T], K], of: Callable[[T], N]
+    *,
+    by: Callable[[T], K],
+    of: Callable[[T], N],
 ) -> Totalled[T, K, N]:
     return Totalled(by=by, of=of)
 
@@ -231,7 +269,8 @@ class Duplicated:
         return self.reduced(source)
 
     def reduced[T](self, items: Iterable[T], /) -> FrozenList[T]:
-        return FrozenList.of(islice(_repeats(items), self.at_most))
+        repeats = islice(_repeats(items), self.at_most)
+        return FrozenList.of(repeats)
 
 
 def duplicated(*, at_most: int | None = None) -> Duplicated:

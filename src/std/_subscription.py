@@ -32,7 +32,9 @@ def effect_scope[T, E, Rest = Never](
 
 @asynccontextmanager
 async def wanting[T, E](
-    subscription: Subscription[T, E], *, sharing: Sharing | None
+    subscription: Subscription[T, E],
+    *,
+    sharing: Sharing | None,
 ) -> AsyncGenerator[AsyncIterator[Result[T, E]]]:
     async with AsyncExitStack() as opened:
         wanted = shared.set(sharing)
@@ -67,10 +69,12 @@ async def _supply[T, E](
     async with subscription() as items:
         async for item in items:
             await supply.send(item)
-            if isinstance(item, Err):
-                return Err(item.error)
-            if await anext(requests, _ended) is _ended:
-                break
+            match item:
+                case Err(error):
+                    return Err(error)
+                case _:
+                    if await anext(requests, _ended) is _ended:
+                        break
     return Ok(None)
 
 
@@ -92,12 +96,22 @@ async def _serve[T, E](
             _ = await work()
         else:
             result = await around(Effect(work))
-            if (
-                isinstance(result, Err)
-                and not started.is_set()
-                and await anext(requests, _ended) is not _ended
-            ):
-                await supply.send(Err(result.error))
+            match result:
+                case Err(error) if (
+                    not started.is_set()
+                    and await anext(requests, _ended) is not _ended
+                ):
+                    await supply.send(Err(error))
+                case _:
+                    pass
+
+
+def _ends(item: Result[object, object], /) -> bool:
+    match item:
+        case Err():
+            return True
+        case _:
+            return False
 
 
 async def _requested[T, E](
@@ -111,7 +125,7 @@ async def _requested[T, E](
             await request.send(None)
             item = await supply.receive()
             yield item
-            if isinstance(item, Err):
+            if _ends(item):
                 return
     except BrokenResourceError, EndOfStream:
         return
@@ -122,7 +136,9 @@ async def _requested[T, E](
 
 @asynccontextmanager
 async def managed[T, E](
-    subscription: Subscription[T, E], *, around: _Around[E] | None = None
+    subscription: Subscription[T, E],
+    *,
+    around: _Around[E] | None = None,
 ) -> AsyncGenerator[AsyncIterator[Result[T, E]]]:
     request_channel: tuple[
         MemoryObjectSendStream[None], MemoryObjectReceiveStream[None]

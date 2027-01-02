@@ -12,6 +12,7 @@ from asyncio import (
 )
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
+from enum import Enum
 from functools import partial
 from gc import collect
 from os import close, environ, pipe
@@ -60,13 +61,15 @@ type Parsed = Result[int, str]
 
 @effect
 async def counted(text: str) -> Result[int, Never]:
-    return await sleep(0, Ok(len(text)))
+    size = len(text)
+    return await sleep(0, Ok(size))
 
 
 @effect
 async def parsed(text: str) -> Result[int, str]:
     if text.isdigit():
-        return await sleep(0, Ok(int(text)))
+        number = int(text)
+        return await sleep(0, Ok(number))
     return await sleep(0, Err(f"{text} is no number"))
 
 
@@ -79,7 +82,7 @@ def test_an_effect_that_cannot_fail_gives_its_value() -> None:
 def test_an_effect_that_can_fail_gives_a_result() -> None:
     found = parsed("x") > run(core_limit=1)
     _ = assert_type(found, Parsed)
-    assert (found, run(parsed("12"))) == (Err("x is no number"), Ok(12))
+    assert (found, parsed("12") > run) == (Err("x is no number"), Ok(12))
 
 
 @final
@@ -115,7 +118,7 @@ type Defaults = Ok[tuple[ClockPort, RandomPort]]
 
 
 def test_run_provides_the_system_clock_and_random_by_default() -> None:
-    found = run(Clock.need() & Random.need())
+    found = Clock.need() & Random.need() > run
     _ = assert_type(found, Defaults)
     clock, numbers = found.value
     assert (type(clock), type(numbers)) == (SystemClock, SystemRandom)
@@ -132,7 +135,7 @@ async def stalled() -> Result[int, str]:
 
 def test_a_test_clock_runs_timers_on_virtual_time() -> None:
     clock = TestClock()
-    assert run(stalled().limited(seconds=3600), clock=clock) == Err(
+    assert (stalled().limited(seconds=3600) > run(clock=clock)) == Err(
         TimedOut(seconds=3600)
     )
     assert clock.now() == new_year + timedelta(hours=1)
@@ -151,7 +154,7 @@ def test_virtual_time_follows_the_clock_across_runs() -> None:
 def test_a_test_clock_holds_time_while_blocking_work_runs() -> None:
     clock = TestClock()
     pause = blocking.call(partial(time.sleep, 0.05)).limited(seconds=0.01)
-    assert run(pause, clock=clock) == Ok(None)
+    assert (pause > run(clock=clock)) == Ok(None)
     assert clock.now() == new_year
 
 
@@ -176,16 +179,16 @@ async def read_from_a_silent_pipe() -> Result[None, Never]:
 
 def test_a_test_clock_runs_timers_while_a_reader_waits() -> None:
     waiting = read_from_a_silent_pipe().limited(seconds=1)
-    assert run(waiting, clock=TestClock()) == Err(TimedOut(seconds=1))
+    assert (waiting > run(clock=TestClock())) == Err(TimedOut(seconds=1))
 
 
 def nested(_: int) -> Ok[int]:
-    return run(settled(Ok(2)))
+    return settled(Ok(2)) > run
 
 
 def test_run_under_a_running_loop_points_to_the_outer_run() -> None:
     with pytest.raises(NestedRunError, match="already running") as raised:
-        _ = run(settled(Ok(1)) >> nested)
+        _ = settled(Ok(1)) >> nested > run
     assert "outer run" in str(raised.value)
 
 
@@ -193,7 +196,7 @@ def test_run_under_a_running_loop_leaves_no_coroutine_unawaited() -> None:
     with catch_warnings(record=True) as caught:
         simplefilter("always")
         with suppress(NestedRunError):
-            _ = run(settled(Ok(1)) >> nested)
+            _ = settled(Ok(1)) >> nested > run
         _ = collect()
     assert [str(warning.message) for warning in caught] == []
 
@@ -208,7 +211,7 @@ def test_run_with_a_core_limit_of_one_gives_the_default_results(
 ) -> None:
     flow = Ok(range(8)) >> each(squared, at_once=8)
     squares = Ok((0, 1, 4, 9, 16, 25, 36, 49))
-    assert (flow > run(clock=clock, core_limit=1), run(flow, clock=clock)) == (
+    assert (flow > run(clock=clock, core_limit=1), flow > run(clock=clock)) == (
         squares,
         squares,
     )
@@ -226,17 +229,17 @@ def test_run_provides_the_environment_it_is_given() -> None:
 
 
 def test_run_fails_with_unset_for_a_name_missing_from_the_environment() -> None:
-    found = run(variable("MISSING"), environment={})
+    found = variable("MISSING") > run(environment={})
     assert found == Err(Unset(name="MISSING"))
 
 
 def test_run_reads_the_process_environment_by_default() -> None:
-    assert run(variable("PATH")) == Ok(environ.get("PATH"))
+    assert (variable("PATH") > run) == Ok(environ.get("PATH"))
 
 
 def test_an_inner_environment_wins_over_the_one_run_provides() -> None:
     inner = Environment.provides({"X": "inner"}).provide(variable("X"))
-    assert run(inner, environment={"X": "outer"}) == Ok("inner")
+    assert (inner > run(environment={"X": "outer"})) == Ok("inner")
 
 
 def test_a_server_started_by_run_awaits_work_in_its_handlers() -> None:
@@ -249,13 +252,14 @@ def test_a_server_started_by_run_awaits_work_in_its_handlers() -> None:
     async def handler() -> Result[str, Unset]:
         return await variable("PROFILE")
 
-    assert run(serve(), environment={"PROFILE": "lint"}) == Ok("lint")
+    assert (serve() > run(environment={"PROFILE": "lint"})) == Ok("lint")
 
 
 def test_an_external_host_keeps_its_loop_and_gets_runtime_services() -> None:
     @effect
     async def loop() -> Ok[AbstractEventLoop]:
-        return await sleep(0, Ok(get_running_loop()))
+        loop = get_running_loop()
+        return await sleep(0, Ok(loop))
 
     async def request(profile: str) -> None:
         work = (variable("PROFILE") & loop()) & (Random.need() >> drawn)
@@ -311,7 +315,7 @@ def test_the_async_entry_rejects_a_nested_runtime_and_invalid_limits() -> None:
         with pytest.raises(NestedRunError):
             _ = await (nested_entry() > run_async)
         with pytest.raises(NestedRunError):
-            _ = run(counted("test"))
+            _ = counted("test") > run
         with pytest.raises(ValueError, match=r"^0$"):
             _ = await (counted("test") > run_async(core_limit=0))
 
@@ -363,34 +367,38 @@ def blocked_request(
     return blocking.call(start).released(by=release) >> hold
 
 
-async def cancel_request(*, during_acquisition: bool) -> Ending:
+class During(Enum):
+    ACQUISITION = "the resource is being acquired"
+    HOLD = "the resource is held"
+
+
+async def cancel_request(during: During) -> Ending:
     acquiring, acquired = Event(), Event()
     proceed = concurrent.futures.Future[None]()
     released = Future[Ending]()
     work = blocked_request(
         acquiring, acquired=acquired, proceed=proceed, released=released
     )
-    if not during_acquisition:
+    if during is During.HOLD:
         proceed.set_result(None)
     async with TaskGroup() as requests:
         task = requests.create_task(work > run_async)
-        _ = await (acquiring if during_acquisition else acquired).wait()
+        _ = await (
+            acquiring if during is During.ACQUISITION else acquired
+        ).wait()
         _ = task.cancel()
         await sleep(0)
-        if during_acquisition:
+        if during is During.ACQUISITION:
             proceed.set_result(None)
         with pytest.raises(CancelledError):
             _ = await task
-    assert acquired.is_set() != during_acquisition
+    assert acquired.is_set() is (during is During.HOLD)
     return released.result()
 
 
-@pytest.mark.parametrize("during_acquisition", [True, False])
-def test_host_cancellation_waits_for_release(
-    *,
-    during_acquisition: bool,
-) -> None:
-    request = cancel_request(during_acquisition=during_acquisition)
+@pytest.mark.parametrize("during", During)
+def test_host_cancellation_waits_for_release(during: During) -> None:
+    request = cancel_request(during)
     assert asyncio.run(wait_for(request, timeout=10)) == Cancelled()
 
 
@@ -418,4 +426,5 @@ def test_exit_status_of_an_unlisted_failure_is_otherwise_when_given() -> None:
 
 def test_exit_status_takes_the_first_kind_in_order_that_matches() -> None:
     codes = {OSError: 3, FileNotFoundError: 4}
-    assert exit_status(Err(FileNotFoundError("x")), codes=codes) == 3
+    missing = FileNotFoundError("x")
+    assert exit_status(Err(missing), codes=codes) == 3
