@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from hashlib import sha256
 from pathlib import Path
 from typing import Never, assert_type
@@ -23,8 +24,8 @@ def test_a_file_pipes_into_its_digest(tmp_path: Path) -> None:
     assert (source >> read(bytes) >> digest_of > run) == (b"text" >> digest_of)
 
 
-def tree(paths: FrozenList[Path]) -> Effect[Digest, OSError]:
-    return paths >> keyed(read(bytes) >> digest_of) ^ digested()
+def tree(paths: Sequence[Path]) -> Effect[Digest, OSError]:
+    return streamed(paths) >> keyed(read(bytes) >> digest_of) ^ digested()
 
 
 def test_digested_closes_a_stream_with_one_digest(tmp_path: Path) -> None:
