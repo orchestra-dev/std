@@ -382,12 +382,11 @@ class _Choice:
         given: OrderedSequence[_Given],
         /,
     ) -> Steps[FrozenList[_Filled], str]:
-        used = FrozenList.of(
+        match used := FrozenList.of(
             (variant, label)
             for variant in self.variants
             for label in islice(variant.used(given), 1)
-        )
-        match used:
+        ):
             case [] if self.default is MISSING:
                 leading = " or ".join(
                     variant.leading for variant in self.variants
@@ -412,7 +411,7 @@ def _part_words(part: _Part, /) -> Iterator[_Word]:
     match part:
         case _Word():
             yield part
-        case _Choice():
+        case _:
             yield from part.words
 
 
@@ -442,10 +441,8 @@ class _Command:
     parts: FrozenList[_Part]
 
     @property
-    def words(self) -> FrozenList[_Word]:
-        return FrozenList.of(
-            word for part in self.parts for word in _part_words(part)
-        )
+    def words(self) -> Iterator[_Word]:
+        return (word for part in self.parts for word in _part_words(part))
 
     @property
     def usage(self) -> str:

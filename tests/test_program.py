@@ -272,6 +272,21 @@ def test_a_choice_without_a_default_has_to_be_made() -> None:
     assert refusal(Argv("x") >> parsed(Select)) == "x: missing --pr or --case"
 
 
+def test_the_chosen_record_reads_as_plain_values() -> None:
+    line = Argv("x", "plan", "--promote", "7", "--merge-plan", "m")
+    match raised(line >> parsed(Publish)).scope:
+        case Promoted() as scope:
+            assert scope.promote == int("7")
+            assert scope.merge_plan == Path("m")
+        case _:
+            pytest.fail("the options name a promotion")
+    match raised(Argv("x", "--pr", "7") >> parsed(Select)).selection:
+        case Pull() as selection:
+            assert selection.pr == int("7")
+        case _:
+            pytest.fail("the options name a pull request")
+
+
 def test_the_help_shows_which_options_exclude_each_other() -> None:
     shown = Argv("publish", "-h") >> parsed(Publish)
     assert isinstance(shown, Err)
