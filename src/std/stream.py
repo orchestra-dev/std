@@ -2158,3 +2158,18 @@ def timed[K, V, F = Never, S = Never](
         return timed(_lazy(step.work))
     require_step(step, Pipeline)
     return Pipeline(partial(_clocked, step=step))
+
+
+@stateful
+class Kept[T]:
+    keeps: Callable[[T], bool]
+
+    def __rrshift__[U, E, R](
+        self: Kept[U], source: Stream[U, E, R], /
+    ) -> Stream[U, E, R]:
+        return source.kept(self.keeps)
+
+
+def kept[T](keeps: Callable[[T], bool], /) -> Kept[T]:
+    require_callable(keeps)
+    return Kept(keeps=keeps)
