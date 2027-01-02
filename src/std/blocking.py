@@ -70,7 +70,9 @@ class _Configurable[A, **P, T, E, X: Exception]:
         *args: P.args,
         **kwargs: P.kwargs,
     ) -> Effect[T, E | X]:
-        return self.bound(*args, **kwargs)(value)
+        return call(
+            partial(self.work, value, *args, **kwargs), catching=self.catching
+        )
 
     def bound(self, *args: P.args, **kwargs: P.kwargs) -> _Stage[A, T, E, X]:
         return _Stage(
