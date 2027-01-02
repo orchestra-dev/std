@@ -1,6 +1,6 @@
 from collections.abc import Collection, Mapping
 from functools import partial
-from re import compile as compiled
+from re import fullmatch
 from typing import Annotated, ClassVar, Final, Protocol, Self, TypeIs, final
 lazy from collections.abc import Callable
 
@@ -34,9 +34,7 @@ def _outside(size: int, /, *, least: int | None, most: int | None) -> bool:
     return below or (most is not None and size > most)
 
 
-def _value_schema[T: Text | Whole](
-    kind: type[T], _source: object, _handler: object, /
-) -> CoreSchema:
+def _value_schema(kind: type[Text | Whole], _handler: object, /) -> CoreSchema:
     return {
         "type": "function-after",
         "function": {"type": "no-info", "function": kind},
@@ -66,9 +64,7 @@ class Text(str):
         if _outside(len(raw), least=self.least, most=self.most):
             message = f"{raw!r} has {len(raw)} characters"
             raise ValueError(message)
-        if self.pattern is not None and not compiled(self.pattern).fullmatch(
-            raw
-        ):
+        if self.pattern is not None and not fullmatch(self.pattern, raw):
             message = f"{raw!r} does not match {self.pattern}"
             raise ValueError(message)
 
@@ -79,7 +75,7 @@ class Text(str):
         except ValueError as error:
             return Err(Malformed(message=str(error)))
 
-    __get_pydantic_core_schema__: Final = classmethod(_value_schema)
+    __get_pydantic_core_schema__: Final = staticmethod(_value_schema)
 
 
 class Whole(int):
@@ -106,7 +102,7 @@ class Whole(int):
         except ValueError as error:
             return Err(Malformed(message=str(error)))
 
-    __get_pydantic_core_schema__: Final = classmethod(_value_schema)
+    __get_pydantic_core_schema__: Final = staticmethod(_value_schema)
 
 
 _LENGTHED: Final = FrozenOrderedSet(
