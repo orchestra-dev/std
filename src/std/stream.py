@@ -65,7 +65,7 @@ from std._consume import (
     materialized,
     shared,
 )
-from std._memo import remembered
+from std._memo import Memo, composed, remembered
 from std._placement import placed_as, step_key
 from std._scope import (
     StartGate,
@@ -1298,6 +1298,26 @@ def _chained[A, B, E](
     return isinstance(cast("object", work), _Then)
 
 
+def _unremembered(work: object, /) -> object:
+    match work:
+        case Memo():
+            return work.work
+        case _:
+            return work
+
+
+def _joined_pure[A, T, B, E, F](
+    previous: Callable[[A], Result[T, E] | T],
+    following: Callable[[T], Result[B, F] | B],
+    /,
+) -> Callable[[A], Result[B, E | F]]:
+    return composed(
+        _Then(previous=previous, following=following),
+        previous=previous,
+        following=following,
+    )
+
+
 @Declared.register
 @final
 @stateful
@@ -1311,8 +1331,9 @@ class _Declared[A, B, E]:
 def _lazy[A, B, E](
     work: Callable[[A], Result[B, E] | B], /
 ) -> Pipeline[A, B, E]:
-    if _chained(work):
-        return work.lazy()
+    inner = cast("Callable[[A], Result[B, E] | B]", _unremembered(work))
+    if _chained(inner):
+        return inner.lazy()
     return Pipeline(_Declared(work=work))
 
 
@@ -1458,7 +1479,7 @@ class Pure[A, B, E = Never]:
         /,
     ) -> object:
         if _pure(following):
-            return Pure(_Then(previous=self.work, following=following.work))
+            return Pure(_joined_pure(self.work, following.work))
         if _writer(following):
             return _before_writer(self.work, following)
         if _can_follow(following):
@@ -1567,7 +1588,7 @@ class PureStep[A, **P, B, E = Never]:
         /,
     ) -> object:
         if _pure(following):
-            return Pure(_Then(previous=self.work, following=following.work))
+            return Pure(_joined_pure(self.work, following.work))
         if _writer(following):
             return _before_writer(self.work, following)
         if _can_follow(following):
