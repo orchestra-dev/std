@@ -12,7 +12,6 @@ from typing import (
     Final,
     Literal,
     Never,
-    TypeIs,
     assert_never,
     cast,
     final,
@@ -33,7 +32,7 @@ from std import _file_publication, _scope, _subscription, blocking
 from std._steps import NeedsBody, require_step
 from std._trips import observing
 from std.capabilities import Capability, Derived, Provider, capability, retry
-from std.codec import Codec, Utf8
+from std.codec import Utf8
 from std.effect import (
     Effect,
     Ending,
@@ -44,11 +43,10 @@ from std.effect import (
     entered,
     settled,
 )
-from std.places import Sink, Source
 from std.record import record, stateful
 from std.result import Err, Ok, Result
 from std.schedule import Spaced
-from std.schema import Malformed
+from std.schema import Located, Malformed, to_bytes
 from std.stream import (
     Pipeline,
     Receiving,
@@ -316,17 +314,7 @@ file_size: Final = file_stat >> _size
 
 
 def _read_bytes(path: Path, /) -> bytes:
-    return path.read_bytes()
-
-
-def _read_converted[T](
-    path: Path, /, *, convert: Callable[[bytes], Result[T, Malformed]]
-) -> Result[T, Malformed]:
-    return _converted(path.read_bytes(), origin=str(path), convert=convert)
-
-
-def _truncate(path: Path, data: bytes) -> None:
-    _ = path.write_bytes(data)
+    return Located(path.read_bytes(), origin=str(path))
 
 
 def _append(path: Path, data: bytes) -> None:
@@ -335,17 +323,13 @@ def _append(path: Path, data: bytes) -> None:
             raise OSError(EIO, "short append", path)
 
 
-type WriteMode = Literal["truncate", "append", "exclusive", "replace"]
+type _Mode = Literal["append", "exclusive", "replace"]
 
 
 def _write_bytes(
-    target: Path, data: bytes, /, *, mode: WriteMode
+    target: Path, data: bytes, /, *, mode: _Mode
 ) -> Effect[None, OSError]:
     match mode:
-        case "truncate":
-            return blocking.call(
-                partial(_truncate, target, data), catching=OSError
-            )
         case "append":
             return blocking.call(
                 partial(_append, target, data), catching=OSError
@@ -364,65 +348,18 @@ def _write_bytes(
             assert_never(mode)
 
 
-def _sent(
-    data: bytes, /, *, to: Path | Sink, mode: WriteMode
-) -> Effect[None, OSError]:
-    match to:
-        case Sink():
-            return to.give(data)
-        case _:
-            return _write_bytes(to, data, mode=mode)
+def _stored(
+    value: bytes | str, /, *, to: Path, mode: _Mode
+) -> Effect[bytes | str, OSError | Malformed]:
+    return (
+        settled(to_bytes(value))
+        >> partial(_write_bytes, to, mode=mode)
+        >> partial(_kept, value=value)
+    )
 
 
 def _kept[T](_: None, /, *, value: T) -> Ok[T]:
     return Ok(value)
-
-
-def _named(place: Path | Sink, /) -> str:
-    return place.name if isinstance(place, Sink) else str(place)
-
-
-def _bytes(target: object) -> TypeIs[type[bytes]]:
-    return isinstance(target, type) and issubclass(target, bytes)
-
-
-def _text(target: object) -> TypeIs[type[str]]:
-    return isinstance(target, type) and issubclass(target, str)
-
-
-@final
-@stateful
-class _DocumentBytes[T]:
-    text: Codec[str, T]
-
-    def parse(self, data: bytes, /) -> Result[T, Malformed]:
-        match Utf8.parse(data):
-            case Ok(text):
-                return self.text.parse(text)
-            case failure:
-                return Err(failure.error)
-
-    def render(self, value: T, /) -> Result[bytes, Malformed]:
-        match self.text.render(value):
-            case Ok(text):
-                return Utf8.render(text)
-            case failure:
-                return Err(failure.error)
-
-
-def _is_text_codec(target: object) -> bool:
-    return (
-        target is not Utf8
-        and not isinstance(target, type)
-        and isinstance(target, Codec)
-    )
-
-
-def _file_codec[T](target: Codec[str, T], /) -> _DocumentBytes[T]:
-    if not _is_text_codec(target):
-        message = "Select bytes, str or a text codec."
-        raise TypeError(message)
-    return _DocumentBytes(text=target)
 
 
 def _converted[A, T](
@@ -503,252 +440,63 @@ def file_lines(
     return Stream(_subscription.in_scope(lines.subscribed))
 
 
-def _reader[T](
-    convert: Callable[[bytes], Result[T, Malformed]],
-) -> Pipeline[Path, T, OSError | Malformed]:
-    at = partial(_read_converted, convert=convert)
-    return Pipeline(observing(at, catching=OSError))
+read: Final = Pipeline(observing(_read_bytes, catching=OSError))
 
 
-@overload
-def read(source: type[bytes], /) -> Pipeline[Path, bytes, OSError]: ...
-
-
-@overload
-def read(source: type[str], /) -> Pipeline[Path, str, OSError | Malformed]: ...
-
-
-@overload
-def read[T](
-    source: Codec[str, T], /
-) -> Pipeline[Path, T, OSError | Malformed]: ...
-
-
-def read[T](
-    source: type[bytes | str] | Codec[str, T], /
-) -> Pipeline[Path, bytes | str | T, OSError | Malformed]:
-    if _bytes(source):
-        return Pipeline(observing(_read_bytes, catching=OSError))
-    return _reader(_parser(source))
-
-
-def _parser[T](
-    source: type[str] | Codec[str, T], /
-) -> Callable[[bytes], Result[str | T, Malformed]]:
-    if _text(source):
-        return Utf8.parse
-    return _file_codec(source).parse
-
-
-def _renderer[T](
-    content: type[bytes | str] | Codec[str, T], /
-) -> Callable[[T], Result[bytes, Malformed]]:
-    if _bytes(content):
-        return cast("Callable[[T], Result[bytes, Malformed]]", Ok)
-    if _text(content):
-        return cast("Callable[[T], Result[bytes, Malformed]]", Utf8.render)
-    return _file_codec(content).render
-
-
-def _stored[T](
-    value: T,
-    /,
-    *,
-    render: Callable[[T], Result[bytes, Malformed]],
-    to: Path | Sink,
-    mode: WriteMode,
-) -> Effect[T, OSError | Malformed]:
-    data = _converted(value, origin=_named(to), convert=render)
-    return (
-        settled(data)
-        >> partial(_sent, to=to, mode=mode)
-        >> partial(_kept, value=value)
-    )
-
-
-def _loaded[T](
-    path: Path, content: type[bytes | str] | Codec[str, T], /
-) -> Effect[T, OSError | Malformed]:
-    return cast("Effect[T, OSError | Malformed]", path >> read(content))
-
-
-def _drawn[T](
-    source: Source, content: type[bytes | str] | Codec[str, T], /
-) -> Effect[T, OSError | Malformed]:
-    if _bytes(content):
-        return cast("Effect[T, OSError | Malformed]", source.take())
-    return cast(
-        "Effect[T, OSError | Malformed]",
-        source.take()
-        >> partial(_converted, origin=source.name, convert=_parser(content)),
-    )
+def _loaded(path: Path, /) -> Effect[bytes, OSError]:
+    return path >> read
 
 
 @final
-class _ExpectedPlaceError(TypeError):
-    def __init__(self, resource: str, place: str, /) -> None:
-        super().__init__(resource, place)
+class _ExpectedPathError(TypeError):
+    def __init__(self, resource: str, /) -> None:
+        super().__init__(resource)
         self._resource: Final = resource
-        self._place: Final = place
 
     @override
     def __str__(self) -> str:
-        return f"{self._resource} requires a {self._place} as its place."
+        return f"{self._resource} requires a Path."
 
 
-def _file_place(place: object, /) -> Path:
+def _file_place(place: object, /, *, resource: str) -> Path:
     match place:
         case Path():
             return place
         case _:
-            raise _ExpectedPlaceError("File", "Path")
+            raise _ExpectedPathError(resource)
 
 
-def _source_place(place: object, /) -> Source:
-    match place:
-        case Source():
-            return place
-        case _:
-            raise _ExpectedPlaceError("In", "Source")
+class _OnDisk(
+    Effect[bytes, OSError], Receiving[bytes | str, OSError | Malformed]
+):
+    def __init__(self, path: Path, /, *, mode: _Mode, resource: str) -> None:
+        place = _file_place(path, resource=resource)
+        super().__init__(partial(_loaded, place))
+        self._receiver: Final = Pipeline(partial(_stored, to=place, mode=mode))
 
-
-def _sink_place(place: object, /) -> Sink:
-    match place:
-        case Sink():
-            return place
-        case _:
-            raise _ExpectedPlaceError("Out", "Sink")
-
-
-@final
-class File[T, X = OSError | Malformed](Effect[T, X], Receiving[T, X]):
-    @overload
-    def __init__(
-        self: File[bytes, OSError],
-        path: Path,
-        content: type[bytes],
-        /,
-        *,
-        mode: WriteMode = "truncate",
-    ) -> None: ...
-
-    @overload
-    def __init__(
-        self: File[str, OSError | Malformed],
-        path: Path,
-        content: type[str],
-        /,
-        *,
-        mode: WriteMode = "truncate",
-    ) -> None: ...
-
-    @overload
-    def __init__[V](
-        self: File[V, OSError | Malformed],
-        path: Path,
-        content: Codec[str, V],
-        /,
-        *,
-        mode: WriteMode = "truncate",
-    ) -> None: ...
-
-    def __init__(
+    @override
+    def receiver(
         self,
-        path: Path,
-        content: type[bytes | str] | Codec[str, T],
-        /,
-        *,
-        mode: WriteMode = "truncate",
-    ) -> None:
-        place = _file_place(path)
-        super().__init__(
-            cast("Callable[[], Effect[T, X]]", partial(_loaded, place, content))
-        )
-        self._receiver: Final = Pipeline(
-            cast(
-                "Callable[[T], Effect[T, X]]",
-                partial(
-                    _stored, render=_renderer(content), to=place, mode=mode
-                ),
-            )
-        )
-
-    @override
-    def receiver(self) -> Pipeline[T, T, X]:
+    ) -> Pipeline[bytes | str, bytes | str, OSError | Malformed]:
         return self._receiver
 
 
 @final
-class In[T, X = OSError | Malformed](Effect[T, X]):
-    @overload
-    def __init__(
-        self: In[bytes, OSError], source: Source, content: type[bytes], /
-    ) -> None: ...
-
-    @overload
-    def __init__(
-        self: In[str, OSError | Malformed],
-        source: Source,
-        content: type[str],
-        /,
-    ) -> None: ...
-
-    @overload
-    def __init__[V](
-        self: In[V, OSError | Malformed],
-        source: Source,
-        content: Codec[str, V],
-        /,
-    ) -> None: ...
-
-    def __init__(
-        self, source: Source, content: type[bytes | str] | Codec[str, T], /
-    ) -> None:
-        place = _source_place(source)
-        super().__init__(
-            cast("Callable[[], Effect[T, X]]", partial(_drawn, place, content))
-        )
+class File(_OnDisk):
+    def __init__(self, path: Path, /) -> None:
+        super().__init__(path, mode="replace", resource="File")
 
 
 @final
-class Out[T, X = OSError | Malformed](Receiving[T, X]):
-    @overload
-    def __init__(
-        self: Out[bytes, OSError], sink: Sink, content: type[bytes], /
-    ) -> None: ...
+class Log(_OnDisk):
+    def __init__(self, path: Path, /) -> None:
+        super().__init__(path, mode="append", resource="Log")
 
-    @overload
-    def __init__(
-        self: Out[str, OSError | Malformed], sink: Sink, content: type[str], /
-    ) -> None: ...
 
-    @overload
-    def __init__[V](
-        self: Out[V, OSError | Malformed],
-        sink: Sink,
-        content: Codec[str, V],
-        /,
-    ) -> None: ...
-
-    def __init__(
-        self, sink: Sink, content: type[bytes | str] | Codec[str, T], /
-    ) -> None:
-        place = _sink_place(sink)
-        self._receiver: Final = Pipeline(
-            cast(
-                "Callable[[T], Effect[T, X]]",
-                partial(
-                    _stored,
-                    render=_renderer(content),
-                    to=place,
-                    mode="truncate",
-                ),
-            )
-        )
-
-    @override
-    def receiver(self) -> Pipeline[T, T, X]:
-        return self._receiver
+@final
+class New(_OnDisk):
+    def __init__(self, path: Path, /) -> None:
+        super().__init__(path, mode="exclusive", resource="New")
 
 
 @overload
@@ -819,7 +567,7 @@ def _writer[A, T, E, R](writer: object, /) -> Pipeline[A, T, E, R]:
     match writer:
         case Pipeline():
             return cast("Pipeline[A, T, E, R]", writer)
-        case File():
+        case _OnDisk():
             return cast("Pipeline[A, T, E, R]", writer.receiver())
         case _:
             raise _ExpectedWriterError
@@ -828,9 +576,9 @@ def _writer[A, T, E, R](writer: object, /) -> Pipeline[A, T, E, R]:
 @final
 class _Published:
     @overload
-    def __getitem__[T, X](
-        self, writer: File[T, X], /
-    ) -> _Publication[T, T, X, Never]: ...
+    def __getitem__(
+        self, writer: File | Log | New, /
+    ) -> _Publication[bytes | str, bytes | str, OSError | Malformed, Never]: ...
 
     @overload
     def __getitem__[A, T, E](
@@ -843,7 +591,7 @@ class _Published:
     ) -> _Publication[A, T, E, R]: ...
 
     def __getitem__[A, T, E, R](
-        self, writer: Pipeline[A, T, E, Scope | R] | File[T, E], /
+        self, writer: Pipeline[A, T, E, Scope | R] | File | Log | New, /
     ) -> _Publication[A, T, E, R]:
         return _Publication(writer=_writer(writer))
 
