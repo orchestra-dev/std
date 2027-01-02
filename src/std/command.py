@@ -38,11 +38,11 @@ from std.effect import (
 )
 from std.record import record
 from std.result import Err, Ok, Result, failing
-from std.stream import Pipeline, Stream, stream, streamed
+from std.stream import Pipeline, Stream, step, stream, streamed
 
 _line_limit: Final = 1 << 20
 
-type Argv[S: str = str] = tuple[S, ...] | list[S] | OrderedSequence[S]
+type _Words[S: str = str] = tuple[S, ...] | list[S] | OrderedSequence[S]
 
 
 @final
@@ -288,49 +288,56 @@ async def _executed(
     )
 
 
-@overload
-def executed[S: str](
-    argv: Argv[S],
+@final
+@record
+class Argv:
+    words: FrozenList[str]
+
+    def __init__(self, *words: str) -> None:
+        object.__setattr__(self, "words", _arguments(words))
+
+
+def _words(given: object, /) -> FrozenList[str]:
+    match given:
+        case Argv():
+            return given.words
+        case _:
+            raise _ExpectedArgumentsError
+
+
+@step
+def executed(
+    given: Argv,
     /,
     *,
     cwd: Path | None = None,
-    stops: Stops = Stops.COMMAND,
-    env: Mapping[str, str],
-    env_add: None = None,
-    stdin: _Input = None,
-    stdout: _Output = CAPTURE,
-    stderr: _Errors = CAPTURE,
-) -> Effect[Exited, OSError]: ...
-
-
-@overload
-def executed[S: str](
-    argv: Argv[S],
-    /,
-    *,
-    cwd: Path | None = None,
-    stops: Stops = Stops.COMMAND,
-    env: None = None,
+    env: Mapping[str, str] | None = None,
     env_add: Mapping[str, str] | None = None,
     stdin: _Input = None,
     stdout: _Output = CAPTURE,
     stderr: _Errors = CAPTURE,
-) -> Effect[Exited, OSError, Environment]: ...
-
-
-def executed[S: str](
-    argv: Argv[S],
-    /,
-    *,
-    stdin: _Input = None,
-    stdout: _Output = CAPTURE,
-    stderr: _Errors = CAPTURE,
     stops: Stops = Stops.COMMAND,
-    **options: Unpack[_Options],
 ) -> Effect[Exited, OSError, Environment]:
-    planned = _planned(argv, **options)
+    planned = _planned(_words(given), cwd=cwd, env=env, env_add=env_add)
     return planned >> partial(
         _executed, stdin=stdin, stdout=stdout, stderr=stderr, stops=stops
+    )
+
+
+@step
+def shown(
+    given: Argv,
+    /,
+    *,
+    cwd: Path | None = None,
+    env: Mapping[str, str] | None = None,
+    env_add: Mapping[str, str] | None = None,
+    stdin: bytes | str | None = None,
+    stops: Stops = Stops.COMMAND,
+) -> Effect[Exited, OSError, Environment]:
+    planned = _planned(_words(given), cwd=cwd, env=env, env_add=env_add)
+    return planned >> partial(
+        _executed, stdin=stdin, stdout=INHERIT, stderr=INHERIT, stops=stops
     )
 
 
@@ -339,6 +346,7 @@ def _status(exited: Exited) -> int:
 
 
 status_of: Final = Pipeline(_status)
+command_status: Final = shown >> status_of
 
 
 @failing(CommandFailed)
@@ -352,6 +360,9 @@ def _ok_on_zero(exited: Exited) -> Finished | CommandFailed:
 
 
 checked: Final = Pipeline(_ok_on_zero)
+
+
+command: Final = executed >> checked
 
 
 def _failed(
@@ -405,7 +416,7 @@ class _ErrorOutput(Service[IO[bytes]]): ...
 
 @overload
 def command_lines[S: str](
-    argv: Argv[S],
+    argv: _Words[S],
     /,
     *,
     cwd: Path | None = None,
@@ -417,7 +428,7 @@ def command_lines[S: str](
 
 @overload
 def command_lines[S: str](
-    argv: Argv[S],
+    argv: _Words[S],
     /,
     *,
     cwd: Path | None = None,
@@ -428,7 +439,7 @@ def command_lines[S: str](
 
 
 def command_lines[S: str](
-    argv: Argv[S],
+    argv: _Words[S],
     /,
     *,
     stops: Stops = Stops.COMMAND,
@@ -517,7 +528,7 @@ async def _spawn(
 
 @overload
 def detached[S: str](
-    argv: Argv[S],
+    argv: _Words[S],
     /,
     *,
     log: Path,
@@ -529,7 +540,7 @@ def detached[S: str](
 
 @overload
 def detached[S: str](
-    argv: Argv[S],
+    argv: _Words[S],
     /,
     *,
     log: Path,
@@ -540,7 +551,7 @@ def detached[S: str](
 
 
 def detached[S: str](
-    argv: Argv[S],
+    argv: _Words[S],
     /,
     *,
     log: Path,

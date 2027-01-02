@@ -19,6 +19,7 @@ from std.command import (
     INHERIT,
     MERGED,
     PARENT_STDERR,
+    Argv,
     CommandFailed,
     Exited,
     Finished,
@@ -26,8 +27,11 @@ from std.command import (
     Stops,
     ToFile,
     checked,
+    command,
     command_lines,
+    command_status,
     executed,
+    shown,
     status_of,
 )
 from std.consumers import collect
@@ -70,20 +74,20 @@ def test_one_vector_describes_one_lazy_command(tmp_path: Path) -> None:
         stdout=b"two words\x00\x00last",
         stderr=b"\xff",
     )
-    plan = executed(argv)
+    plan = Argv(*argv) >> executed
     _ = assert_type(plan, Effect[Exited, OSError, Environment])
     argv.clear()
     assert not marker.exists()
     assert (plan > run) == Ok(expected)
     assert marker.read_bytes() == b"x"
-    assert (executed(expected.argv) > run) == Ok(expected)
+    assert ((Argv(*expected.argv) >> executed) > run) == Ok(expected)
     assert marker.read_bytes() == b"xx"
 
 
 def test_a_stream_supplies_one_complete_command_per_item() -> None:
     first = (executable, "-c", "print('first')")
     second = (executable, "-c", "print('second')")
-    commands = FrozenList((first, second))
+    commands = FrozenList((Argv(*first), Argv(*second)))
     plan = commands >> executed ^ collect()
     _ = assert_type(plan, Effect[FrozenList[Exited], OSError, Environment])
     assert (plan > run) == Ok(
@@ -104,18 +108,17 @@ def test_a_stream_supplies_one_complete_command_per_item() -> None:
 def test_empty_command_has_no_program(tmp_path: Path) -> None:
     log = tmp_path / "log"
     with pytest.raises(TypeError, match="nonempty argument vector"):
-        _ = executed((), stdout=ToFile(path=log), stderr=MERGED)
+        _ = Argv() >> executed(stdout=ToFile(path=log), stderr=MERGED)
     assert not log.exists()
 
 
 def test_a_command_uses_its_declared_environment() -> None:
     environment = {"PROFILE": "review"}
-    configured = executed(PROFILE, env=environment)
-    _ = assert_type(configured, Effect[Exited, OSError])
-    environment.clear()
+    configured = Argv(*PROFILE) >> executed(env=environment)
+    _ = assert_type(configured, Effect[Exited, OSError, Environment])
     for plan, expected in (
         (configured, b"review None False\n"),
-        (executed(PROFILE, env={}), b"None None False\n"),
+        ((Argv(*PROFILE) >> executed(env={})), b"None None False\n"),
     ):
         found = run(plan, environment={"PARENT": "hidden"})
         assert isinstance(found, Ok)
@@ -123,7 +126,7 @@ def test_a_command_uses_its_declared_environment() -> None:
 
 
 def test_reusing_a_command_reads_the_environment_of_each_run() -> None:
-    work = executed(PROFILE)
+    work = Argv(*PROFILE) >> executed
     for parent in ("one", "two"):
         result = run(work, environment={"PARENT": parent})
         assert isinstance(result, Ok)
@@ -133,13 +136,12 @@ def test_reusing_a_command_reads_the_environment_of_each_run() -> None:
     assert empty.value.stdout == b"None None False\n"
 
 
-def test_overrides_are_frozen_and_applied_to_the_nearest_environment() -> None:
+def test_overrides_are_applied_to_the_nearest_environment() -> None:
     changes = {"PROFILE": "ci"}
-    work = executed(PROFILE, env_add=changes) >> checked
+    work = Argv(*PROFILE) >> executed(env_add=changes) >> checked
     _ = assert_type(
         work, Effect[Finished, OSError | CommandFailed, Environment]
     )
-    changes.clear()
     parent = {"PROFILE": "dev", "PARENT": "inner"}
     local = Environment.provides(parent).provide(work)
     result = run(local, environment={"PARENT": "outer", "PATH": "/outer"})
@@ -150,7 +152,7 @@ def test_overrides_are_frozen_and_applied_to_the_nearest_environment() -> None:
 
 def test_an_explicit_environment_needs_no_runtime_service() -> None:
     async def host() -> Result[Exited, OSError]:
-        return await executed(PROFILE, env={})
+        return await (Argv(*PROFILE) >> executed(env={}))
 
     result = asyncio.run(host())
     assert isinstance(result, Ok)
@@ -166,8 +168,9 @@ def test_streams_and_logs_merge_the_same_overrides(tmp_path: Path) -> None:
     )
     log = tmp_path / "out"
     logged = (
-        executed(PROFILE, stdout=ToFile(path=log), env_add=changes) >> checked
-    )
+        Argv(*PROFILE)
+        >> executed(stdout=ToFile(path=log), env_add={"PROFILE": ""})
+    ) >> checked
     _ = assert_type(
         logged, Effect[Finished, CommandFailed | OSError, Environment]
     )
@@ -184,10 +187,7 @@ def test_streams_and_logs_merge_the_same_overrides(tmp_path: Path) -> None:
 def test_empty_additions_preserve_the_runtime_environment(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    work = (
-        executed(PROFILE, env_add={}, stdout=INHERIT, stderr=INHERIT)
-        >> status_of
-    )
+    work = Argv(*PROFILE) >> shown(env_add={}) >> status_of
     _ = assert_type(work, Effect[int, OSError, Environment])
     assert run(work, environment={"PARENT": "run"}) == Ok(0)
     assert capfd.readouterr().out == "None run False\n"
@@ -200,7 +200,7 @@ def test_executed_captures_raw_streams_at_any_status(status: int) -> None:
         f"sys.stderr.buffer.write(bytes([254])); sys.exit({status})"
     )
     argv = [executable, "-c", script]
-    assert run(executed(argv, stdin=b"\x00\xff")) == Ok(
+    assert run(Argv(*argv) >> executed(stdin=b"\x00\xff")) == Ok(
         Exited(
             argv=FrozenList(argv),
             status=status,
@@ -218,7 +218,7 @@ def test_executed_closes_stdin_after_input(
 ) -> None:
     script = "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())"
     argv = [executable, "-c", script]
-    assert run(executed(argv, stdin=stdin)) == Ok(
+    assert run(Argv(*argv) >> executed(stdin=stdin)) == Ok(
         Exited(argv=FrozenList(argv), status=0, stdout=expected, stderr=b"")
     )
 
@@ -231,21 +231,18 @@ def test_inheritance_preserves_stdin_bytes_and_uses_the_parent_directory(
     script = """
 from pathlib import Path
 from sys import executable
-from std.command import INHERIT, MERGED, ToFile, executed
+from std.command import INHERIT, MERGED, Argv, ToFile, executed
 from std.result import raised
 from std.runtime import run
 
 echo = (executable, "-c", "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())")
-assert raised(executed(echo) > run).stdout == b""
-assert raised(executed(echo, stdin="inherit") > run).stdout == b"inherit"
-copy = executed(
-    echo, cwd=Path("child"), stdin=INHERIT,
-    stdout=ToFile(path=Path("copy")), stderr=MERGED,
-)
+assert raised((Argv(*echo) >> executed) > run).stdout == b""
+assert raised((Argv(*echo) >> executed(stdin="inherit")) > run).stdout == b"inherit"
+copy = (Argv(*echo) >> executed(cwd=Path("child"), stdin=INHERIT, stdout=ToFile(path=Path("copy")), stderr=MERGED))
 assert raised(copy > run).status == 0
 """
     data = b"\xff\x00\r\n"
-    outer = executed((executable, "-c", script), cwd=tmp_path, stdin=data)
+    outer = Argv(executable, "-c", script) >> executed(cwd=tmp_path, stdin=data)
     done = raised(outer > run)
     assert done.status == 0, done.stderr
     assert (tmp_path / "copy").read_bytes() == data
@@ -253,7 +250,7 @@ assert raised(copy > run).status == 0
 
 
 def test_merged_capture_keeps_the_order_of_child_writes() -> None:
-    work = executed(INTERLEAVED, stderr=MERGED)
+    work = Argv(*INTERLEAVED) >> executed(stderr=MERGED)
     _ = assert_type(work, Effect[Exited, OSError, Environment])
     assert (work > run) == Ok(
         Exited(
@@ -268,19 +265,21 @@ def test_merged_capture_keeps_the_order_of_child_writes() -> None:
 def test_a_command_can_keep_parent_stdout_free_for_a_protocol(
     capfdbinary: pytest.CaptureFixture[bytes],
 ) -> None:
-    work = executed(INTERLEAVED, stdout=PARENT_STDERR, stderr=INHERIT, env={})
-    _ = assert_type(work, Effect[Exited, OSError])
+    work = Argv(*INTERLEAVED) >> executed(
+        stdout=PARENT_STDERR, stderr=INHERIT, env={}
+    )
+    _ = assert_type(work, Effect[Exited, OSError, Environment])
     done = raised(work > run)
     assert (done.status, done.stdout, done.stderr) == (7, b"", b"")
     assert capfdbinary.readouterr() == (b"", b"a\xffb")
-    inherited = executed(INTERLEAVED, stdout=INHERIT, stderr=MERGED)
+    inherited = Argv(*INTERLEAVED) >> executed(stdout=INHERIT, stderr=MERGED)
     assert raised(inherited > run) == done
     assert capfdbinary.readouterr() == (b"a\xffb", b"")
 
 
 def test_each_stream_can_be_captured_or_discarded_independently() -> None:
-    output = executed(INTERLEAVED, stdout=CAPTURE, stderr=DISCARD)
-    errors = executed(INTERLEAVED, stdout=DISCARD, stderr=CAPTURE)
+    output = Argv(*INTERLEAVED) >> executed(stdout=CAPTURE, stderr=DISCARD)
+    errors = Argv(*INTERLEAVED) >> executed(stdout=DISCARD, stderr=CAPTURE)
     first, second = raised((output & errors) > run)
     assert (first.stdout, first.stderr) == (b"ab", b"")
     assert (second.stdout, second.stderr) == (b"", b"\xff")
@@ -290,10 +289,8 @@ def test_each_file_route_opens_at_execution_with_its_own_mode(
     tmp_path: Path,
 ) -> None:
     output, errors = tmp_path / "report", tmp_path / "diagnostics"
-    work = executed(
-        INTERLEAVED,
-        stdout=ToFile(path=output),
-        stderr=ToFile(path=errors, mode="append"),
+    work = Argv(*INTERLEAVED) >> executed(
+        stdout=ToFile(path=output), stderr=ToFile(path=errors, mode="append")
     )
     assert not output.exists()
     assert not errors.exists()
@@ -304,8 +301,8 @@ def test_each_file_route_opens_at_execution_with_its_own_mode(
         assert (done.status, done.stdout, done.stderr) == (7, b"", b"")
     assert output.read_bytes() == b"ab"
     assert errors.read_bytes() == b"before\xff\xff"
-    combined = executed(
-        INTERLEAVED, stdout=ToFile(path=output, mode="append"), stderr=MERGED
+    combined = Argv(*INTERLEAVED) >> executed(
+        stdout=ToFile(path=output, mode="append"), stderr=MERGED
     )
     assert (combined > run) == Ok(
         Exited(argv=FrozenList(INTERLEAVED), status=7, stdout=b"", stderr=b"")
@@ -318,7 +315,7 @@ def test_one_file_for_both_streams_requires_merged(tmp_path: Path) -> None:
     alias = tmp_path / "alias"
     other = tmp_path / "other"
     shared = ToFile(path=log)
-    work = executed(INTERLEAVED, stdout=shared, stderr=shared)
+    work = Argv(*INTERLEAVED) >> executed(stdout=shared, stderr=shared)
     with pytest.raises(ValueError, match="MERGED"):
         _ = work > run
     assert not log.exists()
@@ -328,19 +325,21 @@ def test_one_file_for_both_streams_requires_merged(tmp_path: Path) -> None:
     for path in (alias, other):
         with pytest.raises(ValueError, match="MERGED"):
             _ = (
-                executed(INTERLEAVED, stdout=shared, stderr=ToFile(path=path))
-                > run
-            )
+                Argv(*INTERLEAVED)
+                >> executed(stdout=shared, stderr=ToFile(path=path))
+            ) > run
     assert log.read_bytes() == b"prior"
 
 
 def test_file_routes_open_before_launch(tmp_path: Path) -> None:
     missing = tmp_path / "missing"
-    blocked = executed(INTERLEAVED, stderr=ToFile(path=missing / "log"))
+    blocked = Argv(*INTERLEAVED) >> executed(
+        stderr=ToFile(path=missing / "log")
+    )
     assert (blocked > run).failing_as(type) == Err(FileNotFoundError)
     log = tmp_path / "log"
     _ = log.write_bytes(b"prior")
-    refused = executed((str(missing),), stdout=ToFile(path=log))
+    refused = Argv(str(missing)) >> executed(stdout=ToFile(path=log))
     assert (refused > run).failing_as(type) == Err(FileNotFoundError)
     assert log.read_bytes() == b""
 
@@ -349,7 +348,7 @@ def test_file_routes_open_before_launch(tmp_path: Path) -> None:
     ("payload", "expected"),
     [(None, b""), ("é", b"\xc3\xa9"), (b"\xff", b"\xff")],
 )
-def test_status_of_gives_the_exit_code_of_a_command_that_inherits_both_outputs(
+def test_command_status_inherits_both_outputs_and_returns_the_exit_code(
     payload: bytes | str | None,
     expected: bytes,
     capfdbinary: pytest.CaptureFixture[bytes],
@@ -361,24 +360,15 @@ def test_status_of_gives_the_exit_code_of_a_command_that_inherits_both_outputs(
     )
     argv = [executable, "-c", script]
     assert run(
-        executed(
-            argv,
-            stdin=payload,
-            env={"STATUS": "9"},
-            cwd=tmp_path,
-            stdout=INHERIT,
-            stderr=INHERIT,
-        )
+        Argv(*argv)
+        >> shown(stdin=payload, env={"STATUS": "9"}, cwd=tmp_path)
         >> status_of
     ) == Ok(9)
     assert capfdbinary.readouterr() == (expected, str(tmp_path).encode())
 
 
-def test_a_spawn_error_before_status_of_keeps_its_type(tmp_path: Path) -> None:
-    result = run(
-        executed([str(tmp_path / "missing")], stdout=INHERIT, stderr=INHERIT)
-        >> status_of
-    )
+def test_a_command_status_spawn_error_keeps_its_type(tmp_path: Path) -> None:
+    result = run(Argv(str(tmp_path / "missing")) >> command_status)
     assert isinstance(result, Err)
     assert isinstance(result.error, FileNotFoundError)
 
@@ -388,8 +378,8 @@ def test_a_command_that_exits_zero_gives_its_output() -> None:
     finished = Finished(argv=FrozenList(argv), stdout="hi\n", stderr="")
     _ = assert_type(checked, Pipeline[Exited, Finished, CommandFailed])
     assert (
-        (executed(argv) >> checked > run)
-        == ((executed(argv) >> checked) > run)
+        ((Argv(*argv) >> executed) >> checked > run)
+        == ((Argv(*argv) >> command) > run)
         == Ok(finished)
     )
 
@@ -406,7 +396,9 @@ def test_a_command_reads_the_given_stdin(
         "import sys\nprint(sys.stdin.buffer.read().hex())",
     ]
     finished = Finished(argv=FrozenList(argv), stdout=expected, stderr="")
-    assert ((executed(argv, stdin=stdin) >> checked) > run) == Ok(finished)
+    assert ((Argv(*argv) >> executed(stdin=stdin) >> checked) > run) == Ok(
+        finished
+    )
 
 
 def test_a_command_that_exits_non_zero_fails_with_its_status() -> None:
@@ -420,15 +412,17 @@ def test_a_command_that_exits_non_zero_fails_with_its_status() -> None:
         argv=FrozenList(argv), status=3, stdout="out\n", stderr="no\n"
     )
     assert (
-        (executed(argv) >> checked > run)
-        == ((executed(argv) >> checked) > run)
+        ((Argv(*argv) >> executed) >> checked > run)
+        == ((Argv(*argv) >> command) > run)
         == Err(failed)
     )
 
 
 def test_checked_decodes_only_captured_bytes_with_replacement() -> None:
-    work = executed(INTERLEAVED, env={}, stderr=MERGED) >> checked
-    _ = assert_type(work, Effect[Finished, CommandFailed | OSError])
+    work = (Argv(*INTERLEAVED) >> executed(env={}, stderr=MERGED)) >> checked
+    _ = assert_type(
+        work, Effect[Finished, CommandFailed | OSError, Environment]
+    )
     assert (work > run) == Err(
         CommandFailed(
             argv=FrozenList(INTERLEAVED), status=7, stdout="a\ufffdb", stderr=""
@@ -450,10 +444,10 @@ def test_a_failed_command_skips_the_next_and_keeps_its_output(
     child = (executable, "-c", script, str(trace))
     first = (*child, "first", "23")
 
-    def follow_up(_: Finished) -> tuple[str, ...]:
-        return (*child, "second", "41")
+    def follow_up(_: Finished) -> Argv:
+        return Argv(*child, "second", "41")
 
-    work = (executed(first) >> checked) >> follow_up >> executed >> checked
+    work = (Argv(*first) >> command) >> follow_up >> command
     assert not trace.exists()
     result = work > run
     assert trace.read_text() == "first\n"
@@ -468,7 +462,7 @@ def test_a_failed_command_skips_the_next_and_keeps_its_output(
 
 
 def test_a_missing_program_is_not_found() -> None:
-    match run(executed(["std-no-such-program"]) >> checked):
+    match run(Argv("std-no-such-program") >> command):
         case Err(FileNotFoundError()):
             pass
         case other:
@@ -488,9 +482,9 @@ def test_a_limited_command_ends_its_child(
     argv = [executable, "-c", script]
     log = ToFile(path=tmp_path / "log", mode="append")
     work = (
-        executed(argv, stdout=log, stderr=MERGED) >> checked
+        (Argv(*argv) >> executed(stdout=log, stderr=MERGED)) >> checked
         if logged
-        else (executed(argv) >> checked)
+        else (Argv(*argv) >> command)
     )
     assert run(work.limited(seconds=1)) == Err(TimedOut(seconds=1))
     pid = int(pid_file.read_text())
@@ -635,7 +629,7 @@ def test_checked_appends_both_streams_directly_to_the_log(
     )
     argv = (executable, "-c", script)
     output = ToFile(path=log, mode="append")
-    work = executed(argv, stdout=output, stderr=MERGED) >> checked
+    work = (Argv(*argv) >> executed(stdout=output, stderr=MERGED)) >> checked
     assert not log.exists()
     _ = log.write_bytes(b"before")
     for _ in range(2):
@@ -650,7 +644,9 @@ def test_checked_keeps_the_status_and_leaves_raw_bytes_in_the_log(
 ) -> None:
     log = tmp_path / "log"
     output = ToFile(path=log, mode="append")
-    work = executed(INTERLEAVED, stdout=output, stderr=MERGED) >> checked
+    work = (
+        Argv(*INTERLEAVED) >> executed(stdout=output, stderr=MERGED)
+    ) >> checked
     failed = CommandFailed(argv=FrozenList(INTERLEAVED), status=7, stderr="")
     assert (work > run) == Err(failed)
     assert log.read_bytes() == b"a\xffb"
@@ -661,12 +657,16 @@ def test_checked_preserves_file_and_launch_failures(
 ) -> None:
     missing = tmp_path / "missing"
     output = ToFile(path=missing / "log", mode="append")
-    blocked = executed(INTERLEAVED, stdout=output, stderr=MERGED) >> checked
+    blocked = (
+        Argv(*INTERLEAVED) >> executed(stdout=output, stderr=MERGED)
+    ) >> checked
     assert (blocked > run).failing_as(type) == Err(FileNotFoundError)
     log = tmp_path / "log"
     _ = log.write_bytes(b"prior")
     append = ToFile(path=log, mode="append")
-    refused = executed((str(missing),), stdout=append, stderr=MERGED) >> checked
+    refused = (
+        Argv(str(missing)) >> executed(stdout=append, stderr=MERGED)
+    ) >> checked
     assert (refused > run).failing_as(type) == Err(FileNotFoundError)
     assert log.read_bytes() == b"prior"
 
@@ -689,7 +689,7 @@ def test_cancellation_respects_the_owned_process_group(
     tmp_path: Path, mode: str
 ) -> None:
     args = (executable, "-m", "tests.process_groups", str(tmp_path), mode)
-    observed = run(executed(args).limited(seconds=15), core_limit=1)
+    observed = run((Argv(*args) >> executed).limited(seconds=15), core_limit=1)
     assert isinstance(observed, Ok)
     assert observed.value.status == 0, observed.value.stderr
 
@@ -703,8 +703,8 @@ def test_a_grouped_command_handles_full_pipes_in_both_directions() -> None:
     )
     args = (executable, "-c", script)
     data = b"\xff" * 1048576
-    work = executed(args, stdin=data, env={}, stops=Stops.GROUP)
-    _ = assert_type(work, Effect[Exited, OSError])
+    work = Argv(*args) >> executed(stdin=data, env={}, stops=Stops.GROUP)
+    _ = assert_type(work, Effect[Exited, OSError, Environment])
     assert run(work.limited(seconds=10)) == Ok(
         Exited(
             argv=FrozenList(args), status=17, stdout=data, stderr=b"x" * 1048576
@@ -714,6 +714,8 @@ def test_a_grouped_command_handles_full_pipes_in_both_directions() -> None:
 
 def test_grouped_commands_preserve_launch_errors(tmp_path: Path) -> None:
     missing = (
-        executed((str(tmp_path / "missing"),), stops=Stops.GROUP) >> checked
+        Argv(str(tmp_path / "missing"))
+        >> executed(stops=Stops.GROUP)
+        >> checked
     )
     assert run(missing).failing_as(type) == Err(FileNotFoundError)

@@ -10,6 +10,7 @@ import pytest
 from std.codec import Json, decode
 from std.collections import FrozenList, FrozenOrderedDict
 from std.command import (
+    Argv,
     checked,
     executed,
 )
@@ -34,7 +35,7 @@ def reported(
         "PYTHONPATH": str(root),
     }
     ran = run(
-        (executed(argv, cwd=root, env=environment) >> checked).limited(
+        (Argv(*argv) >> executed(cwd=root, env=environment) >> checked).limited(
             seconds=CHILD_SECONDS
         )
     )

@@ -9,6 +9,7 @@ import pytest
 
 from std.collections import FrozenList
 from std.command import (
+    Argv,
     checked,
     executed,
 )
@@ -27,7 +28,9 @@ def reported(scenario: str, *, temporary: Path, cache: str = "") -> str:
         "HOME": str(temporary),
         "XDG_CACHE_HOME": cache,
     }
-    ran = (executed([*argv, scenario], cwd=ROOT, env=env) >> checked) > run
+    ran = (
+        Argv(*argv, scenario) >> executed(cwd=ROOT, env=env) >> checked
+    ) > run
     assert isinstance(ran, Ok)
     return ran.value.stdout
 

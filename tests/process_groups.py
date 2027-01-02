@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from contextlib import suppress
 from ctypes import CDLL
 from fcntl import LOCK_EX, flock
@@ -9,7 +10,6 @@ from typing import Final
 
 from std.capabilities import retry
 from std.command import (
-    INHERIT,
     MERGED,
     Argv,
     Stops,
@@ -17,6 +17,7 @@ from std.command import (
     checked,
     command_lines,
     executed,
+    shown,
     status_of,
 )
 from std.consumers import collect
@@ -66,12 +67,12 @@ def interrupted(
     yield from running.interrupted()
 
 
-def check_log(args: Argv, *, folder: Path, append: bool) -> None:
+def check_log(args: Sequence[str], *, folder: Path, append: bool) -> None:
     log = folder / "log"
     _ = log.write_bytes(b"prior\n")
     output = ToFile(path=log, mode="append" if append else "truncate")
-    routed = executed(
-        args, cwd=folder, stops=Stops.GROUP, stdout=output, stderr=MERGED
+    routed = Argv(*args) >> executed(
+        cwd=folder, stops=Stops.GROUP, stdout=output, stderr=MERGED
     )
     work = routed >> checked if append else routed
     assert run(interrupted(work, folder=folder)) == Ok(None)
@@ -89,22 +90,16 @@ def exercised(folder: Path, *, mode: str) -> None:
             check_log(args, folder=folder, append=mode == "logged")
         case "status":
             status = (
-                executed(
-                    args,
-                    cwd=folder,
-                    stops=Stops.GROUP,
-                    env={},
-                    stdout=INHERIT,
-                    stderr=INHERIT,
-                )
+                Argv(*args)
+                >> shown(cwd=folder, stops=Stops.GROUP, env={})
                 >> status_of
             )
             assert run(interrupted(status, folder=folder)) == Ok(None)
         case "direct":
-            direct = executed(args, cwd=folder) >> checked
+            direct = Argv(*args) >> executed(cwd=folder) >> checked
             assert run(interrupted(direct, folder=folder)) == Ok(None)
         case _:
-            captured = executed(args, cwd=folder, stops=Stops.GROUP)
+            captured = Argv(*args) >> executed(cwd=folder, stops=Stops.GROUP)
             assert run(captured.limited(seconds=1)) == Err(TimedOut(seconds=1))
 
 

@@ -7,6 +7,7 @@ from std import _subscription
 from std.capabilities import capability
 from std.collections import FrozenList
 from std.command import (
+    Argv,
     CommandFailed,
     Finished,
     Stops,
@@ -58,7 +59,7 @@ def check(count: int) -> Effect[Finished, CommandFailed | OSError, Environment]:
         "--jobs",
         str(count),
     )
-    return executed(args, stops=Stops.GROUP) >> checked
+    return Argv(*args) >> executed(stops=Stops.GROUP) >> checked
 
 
 @final

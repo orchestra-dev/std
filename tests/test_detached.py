@@ -5,7 +5,12 @@ from sys import executable, platform
 import pytest
 
 from std.collections import FrozenList
-from std.command import CommandFailed, detached, executed
+from std.command import (
+    Argv,
+    CommandFailed,
+    detached,
+    executed,
+)
 from std.result import Err, Ok
 from std.runtime import run
 
@@ -36,7 +41,7 @@ def test_detached_distinguishes_a_missing_worker_from_a_bad_log(
 
 def worker_status(folder: Path, mode: str) -> int:
     args = (executable, "-m", "tests.detaching", str(folder), mode)
-    observed = run(executed(args).limited(seconds=10), core_limit=1)
+    observed = run((Argv(*args) >> executed).limited(seconds=10), core_limit=1)
     assert isinstance(observed, Ok)
     assert observed.value.stderr == b""
     return observed.value.status
