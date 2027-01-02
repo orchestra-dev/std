@@ -55,7 +55,7 @@ def test_whole_numbers_are_bounded() -> None:
 def test_the_constructor_refuses_what_of_refuses() -> None:
     with pytest.raises(ValueError, match="does not match"):
         _ = Revision("nope")
-    with pytest.raises(ValueError, match="is outside 0 to 9999"):
+    with pytest.raises(ValueError, match="is not between 0 and 9999"):
         _ = Frame(-1)
 
 

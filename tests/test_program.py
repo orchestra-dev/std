@@ -1,0 +1,213 @@
+from pathlib import Path
+from sys import executable
+from typing import Literal, final
+
+import pytest
+
+from std.codec import Variables, decode
+from std.collections import FrozenList, FrozenOrderedDict
+from std.command import Argv, executed
+from std.effect import Environment
+from std.program import (
+    ARGV,
+    Flag,
+    Option,
+    Positional,
+    Usage,
+    about,
+    parsed,
+    program,
+)
+from std.record import record
+from std.result import Err, Ok, Result, raised
+from std.runtime import run
+from std.schema import Malformed, Whole
+from std.stream import step
+from tests.launching import HELPERS
+
+
+@final
+class Port(Whole, least=1, most=65535): ...
+
+
+@final
+@about("copy files")
+@record
+class CopyFiles:
+    target: Positional[Path] = Positional()
+    sources: Positional[FrozenList[Path]] = Positional(metavar="SOURCE")
+    style: Option[Literal["fast", "safe"]] = Option(default="safe")
+    chosen: Option[FrozenList[int]] = Option(default=FrozenList[int]())
+    loud: Flag[Literal["yes", "no"]] = Flag(on="yes", default="no")
+
+
+@final
+@record
+class Show:
+    name: Option[str] = Option(short="-n")
+
+
+@final
+@record
+class Undeclared:
+    name: str
+
+
+@final
+@record
+class Settings:
+    home: Path
+    library_port: Port = Port(8080)
+
+
+def refusal(found: Result[object, Usage], /) -> str:
+    assert isinstance(found, Err)
+    assert not found.error.asked
+    return found.error.message.partition("\n")[0]
+
+
+def test_positionals_options_and_flags_mix_in_any_order() -> None:
+    line = Argv("cp", "--loud", "to", "a", "--chosen", "1", "b", "--chosen=-2")
+    assert line >> parsed(CopyFiles) == Ok(
+        CopyFiles(
+            target=Path("to"),
+            sources=FrozenList(Path("a"), Path("b")),
+            style="safe",
+            chosen=FrozenList(1, -2),
+            loud="yes",
+        )
+    )
+
+
+def test_words_after_the_double_dash_are_positional() -> None:
+    line = Argv("cp", "to", "--", "--loud", "--", "-h")
+    found = raised(line >> parsed(CopyFiles))
+    assert found.sources == FrozenList(Path("--loud"), Path("--"), Path("-h"))
+    assert found.loud == "no"
+
+
+@pytest.mark.parametrize(
+    ("words", "reason"),
+    [
+        (("to",), "cp: missing SOURCE"),
+        (("to", "a", "--odd"), "cp: unknown option --odd"),
+        (("to", "a", "--loud=yes"), "cp: --loud takes no value"),
+        (("to", "a", "--style"), "cp: --style needs a value"),
+        (("to", "a", "--style", "--loud"), "cp: --style needs a value"),
+        (
+            ("to", "a", "--style=fast", "--style=safe"),
+            "cp: --style is given twice",
+        ),
+        (
+            ("to", "a", "--style=odd"),
+            "cp: --style: input should be 'fast' or 'safe', got 'odd'",
+        ),
+    ],
+)
+def test_a_wrong_command_line_is_refused(
+    words: tuple[str, ...], reason: str
+) -> None:
+    assert refusal(Argv("cp", *words) >> parsed(CopyFiles)) == reason
+
+
+@pytest.mark.parametrize(
+    "words", [("-n", "x"), ("-nx",), ("-n=x",), ("--name", "x"), ("--name=x",)]
+)
+def test_an_option_takes_its_value_in_every_form(
+    words: tuple[str, ...],
+) -> None:
+    assert Argv("show", *words) >> parsed(Show) == Ok(Show(name="x"))
+
+
+def test_an_unexpected_argument_is_refused() -> None:
+    line = Argv("show", "-nx", "more")
+    assert refusal(line >> parsed(Show)) == "show: unexpected argument 'more'"
+
+
+def test_a_union_of_records_gives_named_commands() -> None:
+    either = parsed(CopyFiles | Show)
+    assert Argv("do", "show", "-nx") >> either == Ok(Show(name="x"))
+    assert raised(Argv("do", "copy-files", "to", "a") >> either) == CopyFiles(
+        target=Path("to"), sources=FrozenList(Path("a"))
+    )
+    assert refusal(Argv("do") >> either) == "do: missing a command"
+    assert refusal(Argv("do", "x") >> either) == "do: unknown command 'x'"
+    assert refusal(Argv("do", "show") >> either) == "do show: missing --name"
+    listed = Argv("do", "-h") >> either
+    assert isinstance(listed, Err)
+    assert listed.error.asked
+    assert "  copy-files  copy files\n  show\n" in listed.error.message
+
+
+def test_a_module_run_as_a_package_is_named_after_it() -> None:
+    line = Argv("/srv/checks/__main__.py", "x")
+    assert refusal(line >> parsed(Show)).startswith("checks: ")
+
+
+def test_a_field_without_a_kind_cannot_be_an_argument() -> None:
+    with pytest.raises(TypeError, match="Declare name as"):
+        _ = Argv("x") >> parsed(Undeclared)
+
+
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        (
+            FrozenOrderedDict(("HOME", "/a")),
+            Ok(Settings(home=Path("/a"), library_port=Port(8080))),
+        ),
+        (
+            FrozenOrderedDict(("HOME", "/a"), ("LIBRARY_PORT", "90")),
+            Ok(Settings(home=Path("/a"), library_port=Port(90))),
+        ),
+        (
+            FrozenOrderedDict(("LIBRARY_PORT", "90")),
+            Err(Malformed(message="HOME is not set")),
+        ),
+        (
+            FrozenOrderedDict(("HOME", "/a"), ("LIBRARY_PORT", "0")),
+            Err(
+                Malformed(message="LIBRARY_PORT: 0 is not between 1 and 65535")
+            ),
+        ),
+    ],
+)
+def test_settings_come_from_the_environment(
+    given: FrozenOrderedDict[str, str], expected: Result[Settings, Malformed]
+) -> None:
+    settings = Environment.need() >> decode(Variables(Settings))
+    assert (settings > run(environment=given)) == expected
+
+
+@step
+def checked_name(given: Show) -> Result[str, Malformed]:
+    match given.name:
+        case "bad":
+            return Err(Malformed(message="a bad name"))
+        case name:
+            return Ok(name)
+
+
+@pytest.mark.parametrize(
+    ("words", "status", "output", "errors"),
+    [
+        (("-n", "good"), 0, "", ""),
+        (("-n", "bad"), 65, "", "a bad name\n"),
+        (("--help",), 0, "usage: test_program.py --name NAME\n", ""),
+        ((), 2, "", "test_program.py: missing --name\n"),
+    ],
+)
+def test_a_program_ends_with_a_status(
+    words: tuple[str, ...], status: int, output: str, errors: str
+) -> None:
+    line = Argv(executable, "-m", "tests.test_program", *words)
+    ended = raised(line >> executed(env_add=HELPERS) > run)
+    assert ended.status == status
+    assert ended.stdout.decode().startswith(output)
+    assert ended.stderr.decode().startswith(errors)
+
+
+if __name__ == "__main__":
+    raise SystemExit(
+        ARGV >> parsed(Show) >> checked_name > program(codes={Malformed: 65})
+    )

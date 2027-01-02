@@ -9,7 +9,7 @@ from typing import (
     overload,
     runtime_checkable,
 )
-lazy from collections.abc import Callable
+lazy from collections.abc import Callable, Mapping
 
 from std._formats import _values
 from std._formats.syntax import JSON, TOML, Syntax
@@ -20,6 +20,7 @@ from std.record import is_record, stateful
 from std.result import Err, Ok, Result
 from std.schema import Malformed
 lazy from std import _decode
+lazy from std._arguments import read_variables
 lazy from std._formats import yaml
 lazy from std.codec._model import rendered, rendered_plain, typed_value
 lazy from std.stream import Pipeline
@@ -127,10 +128,30 @@ class _Format[V]:
         return Document(syntax=self.syntax, schema=schema, tags=tags)
 
 
+@final
+@stateful
+class _FromVariables[T]:
+    schema: type[T]
+
+    def parse(self, given: Mapping[str, str], /) -> Result[T, Malformed]:
+        match read_variables(given, schema=self.schema):
+            case Ok(value):
+                return Ok(cast("T", value))
+            case Err(reason):
+                return Err(Malformed(message=reason))
+
+
+@final
+class _Variables:
+    def __call__[T](self, schema: type[T], /) -> Decoder[Mapping[str, str], T]:
+        return _FromVariables(schema=schema)
+
+
 Protobuf: Final = protobuf.Protobuf
 Json: Final = _Format[JsonValue](syntax=JSON)
 Toml: Final = _Format[TomlTable](syntax=TOML)
 Yaml: Final = _Yaml()
+Variables: Final = _Variables()
 Utf8: Final = Utf8Codec()
 
 
