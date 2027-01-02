@@ -1,4 +1,4 @@
-from typing import Annotated, final
+from typing import final
 
 from std.codec import validated
 from std.record import record
@@ -10,9 +10,9 @@ from std.schema import Length, Malformed, Pattern, Range, kebab, keyed
 @keyed(kebab)
 @record
 class Package:
-    package_name: Annotated[str, Pattern(regex="^[a-z]+$")]
-    keywords: Annotated[tuple[str, ...], Length(most=2)] = ()
-    python_minor: Annotated[int, Range(least=13)] = 15
+    package_name: Pattern = Pattern(regex="^[a-z]+$")
+    keywords: Length[tuple[str, ...]] = Length(most=2, default=())
+    python_minor: Range[int] = Range(least=13, default=15)
 
 
 def test_a_record_states_the_shape_of_valid_data() -> None:
