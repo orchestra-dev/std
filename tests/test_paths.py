@@ -10,7 +10,7 @@ import pytest
 
 from std import blocking
 from std.collections import FrozenList
-from std.command import Exited, executed
+from std.command import Argv, Exited, executed
 from std.effect import Effect, Environment, Scope, Steps, do
 from std.files import (
     FileKind,
@@ -192,9 +192,9 @@ def clear_report(report: Path) -> Steps[Path, OSError]:
     return report
 
 
-def tool_args(report: Path) -> FrozenList[str]:
+def tool_args(report: Path) -> Argv:
     script = "import os, sys\nprint(os.path.lexists(sys.argv[1]))\nsys.exit(23)"
-    return FrozenList((executable, "-c", script, str(report)))
+    return Argv.of(executable, "-c", script, str(report))
 
 
 def test_a_failing_tool_starts_without_a_stale_report(tmp_path: Path) -> None:
@@ -217,8 +217,8 @@ def test_a_failing_tool_starts_without_a_stale_report(tmp_path: Path) -> None:
 def test_an_absent_report_is_allowed_but_a_missing_tool_fails(
     tmp_path: Path,
 ) -> None:
-    def missing_tool(report: Path) -> FrozenList[str]:
-        return FrozenList((str(tmp_path / "missing-tool"), str(report)))
+    def missing_tool(report: Path) -> Argv:
+        return Argv.of(str(tmp_path / "missing-tool"), str(report))
 
     attempt = clear_report >> missing_tool >> executed
     result = tmp_path / "report.json" >> attempt > run
