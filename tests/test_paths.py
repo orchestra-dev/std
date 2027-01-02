@@ -159,10 +159,10 @@ def test_resolving_dependencies_preserves_input_order(tmp_path: Path) -> None:
     alias = tmp_path / "alias"
     alias.symlink_to(file)
     pending = tmp_path / "missing"
-    dependencies = FrozenList((pending, alias))
+    dependencies = FrozenList(pending, alias)
     places = dependencies >> resolved_path ^ FrozenList
     _ = assert_type(places, Effect[FrozenList[Path], OSError])
-    assert (places > run) == Ok(FrozenList((pending, file)))
+    assert (places > run) == Ok(FrozenList(pending, file))
     contents = alias >> resolved_path >> read(bytes)
     assert (b"ready" >> write(bytes) >> file > run) == Ok(None)
     assert (contents > run) == Ok(b"ready")

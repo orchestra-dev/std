@@ -87,7 +87,7 @@ def invalid_bindings() -> None:
 
 def invalid_step() -> None:
     _ = (1, 2) >> pipe >> parse
-    _ = FrozenList((1, 2)) >> parse
+    _ = FrozenList(1, 2) >> parse
     copy = read(bytes) >> write(bytes, mode="replace")
     _ = "source" >> copy >> Path("target")
 
@@ -151,7 +151,7 @@ if __name__ == "__main__":
     with pytest.raises(TypeError, match="nonempty argument vector"):
         _ = executed(argv)
     with pytest.raises(TypeError, match="nonempty argument vector"):
-        _ = FrozenList(argv) >> executed ^ drain() > run
+        _ = FrozenList.of(argv) >> executed ^ drain() > run
     with pytest.raises(TypeError, match="nonempty argument vector"):
         _ = argv >> pipe >> executed ^ drain() > run
     rows = ("4", "7")

@@ -48,7 +48,7 @@ type Journal = Queue[str]
 
 
 def read(journal: Journal) -> FrozenList[str]:
-    return FrozenList(journal.get_nowait() for _ in range(journal.qsize()))
+    return FrozenList.of(journal.get_nowait() for _ in range(journal.qsize()))
 
 
 @final
@@ -216,8 +216,8 @@ def test_streamed_takes_values_effects_results_and_streams() -> None:
         run(streamed(parsed("5")) ^ FrozenList),
         run(streamed(()) ^ FrozenList),
     ) == (
-        Ok(FrozenList((1, 2))),
-        Ok(FrozenList((2,))),
+        Ok(FrozenList(1, 2)),
+        Ok(FrozenList(2)),
         Err("five"),
         Ok(FrozenList()),
     )
@@ -226,10 +226,9 @@ def test_streamed_takes_values_effects_results_and_streams() -> None:
 def test_a_stream_ends_at_its_first_failure_and_closes_its_source() -> None:
     journal: Journal = Queue()
     assert run((lines(journal, 10) >> parsed) ^ FrozenList) == Err("five")
-    assert read(journal) == FrozenList((
-        *(f"read {n}" for n in range(6)),
-        "closed",
-    ))
+    assert read(journal) == FrozenList(
+        *(f"read {n}" for n in range(6)), "closed"
+    )
 
 
 async def bad_in_the_middle(
@@ -277,7 +276,7 @@ type Ending = Callable[[TextFailing], Stream[object]]
         (handled, (1, 0)),
         (handled_on, (1, 0)),
         (kept_merged, (1, "bad")),
-        (chunked_merged, (FrozenList((1,)), "bad")),
+        (chunked_merged, (FrozenList(1), "bad")),
         (mapped_merged, (2, "bad")),
     ],
 )
@@ -286,14 +285,14 @@ def test_every_stream_ends_at_its_first_failure_and_closes_its_source(
 ) -> None:
     journal: Journal = Queue()
     found = stream(bad_in_the_middle)(journal)
-    assert run(ending(found) ^ FrozenList) == Ok(FrozenList(expected))
-    assert read(journal) == FrozenList(("closed",))
+    assert run(ending(found) ^ FrozenList) == Ok(FrozenList.of(expected))
+    assert read(journal) == FrozenList("closed")
 
 
 def test_each_run_starts_the_stream_again() -> None:
     journal: Journal = Queue()
     flow = (lines(journal, 3) >> parsed) ^ FrozenList
-    assert (run(flow), run(flow)) == (Ok(FrozenList((0, 1, 2))),) * 2
+    assert (run(flow), run(flow)) == (Ok(FrozenList(0, 1, 2)),) * 2
 
 
 def test_a_step_may_return_a_value_a_result_an_effect_or_a_stream() -> None:
@@ -305,22 +304,22 @@ def test_a_step_may_return_a_value_a_result_an_effect_or_a_stream() -> None:
         run((flow >> twice) ^ FrozenList),
         run((flow >> doubled) ^ FrozenList),
     ) == (
-        Ok(FrozenList(("0", "1", "2"))),
+        Ok(FrozenList("0", "1", "2")),
         Err("1 is odd"),
-        Ok(FrozenList((0, 0, 1, 1, 2, 2))),
-        Ok(FrozenList((0, 2, 4))),
+        Ok(FrozenList(0, 0, 1, 1, 2, 2)),
+        Ok(FrozenList(0, 2, 4)),
     )
 
 
 def test_grouping_steps_preserves_the_rows_of_an_inner_stream() -> None:
-    rows = FrozenList((1, 2))
+    rows = FrozenList(1, 2)
     expand = step(twice)
     _ = assert_type(rows >> expand, Stream[int])
     _ = assert_type(range(2) >> expand, Stream[int])
     inline = rows >> twice >> str
     named = rows >> (expand >> str)
     _ = assert_type(named, Stream[str])
-    expected = Ok(FrozenList(("1", "1", "2", "2")))
+    expected = Ok(FrozenList("1", "1", "2", "2"))
     assert (inline ^ FrozenList > run) == (named ^ FrozenList > run) == expected
 
 
@@ -330,7 +329,7 @@ def odd_dropped(number: int) -> Stream[int]:
 
 def test_a_step_that_returns_no_values_drops_the_value() -> None:
     assert run((streamed(range(5)) >> odd_dropped) ^ FrozenList) == Ok(
-        FrozenList((0, 2, 4))
+        FrozenList(0, 2, 4)
     )
 
 
@@ -338,14 +337,14 @@ def test_a_step_that_returns_a_stream_flattens_inside_scoped() -> None:
     journal: Journal = Queue()
     held = stream_scope(streamed((2,)) >> partial(_resource_lines, journal))
     _ = assert_type(held, Held)
-    assert run(held ^ FrozenList) == Ok(FrozenList(("held 0", "held 1")))
-    assert read(journal) == FrozenList(("open held", "close held"))
+    assert run(held ^ FrozenList) == Ok(FrozenList("held 0", "held 1"))
+    assert read(journal) == FrozenList("open held", "close held")
 
 
 def test_or_carries_on_with_the_handler_stream_after_a_failure() -> None:
     journal: Journal = Queue()
     assert run((lines(journal, 10) >> parsed | none_left) ^ FrozenList) == Ok(
-        FrozenList((0, 1, 2, 3, 4, -1))
+        FrozenList(0, 1, 2, 3, 4, -1)
     )
 
 
@@ -355,20 +354,20 @@ def test_on_handles_only_its_kind_of_failure() -> None:
     assert (
         run((flow.on(str) | zero) ^ FrozenList),
         run((flow.on(Unreadable) | none_left) ^ FrozenList),
-    ) == (Ok(FrozenList((0, 1, 2, 3, 4, 0))), Err("five"))
+    ) == (Ok(FrozenList(0, 1, 2, 3, 4, 0)), Err("five"))
 
 
 def test_or_takes_a_value_as_the_rest_of_the_stream() -> None:
     journal: Journal = Queue()
     assert run((lines(journal, 10) | repr) ^ FrozenList) == Ok(
-        FrozenList((*(f"{n}" for n in range(7)), "Unreadable(line=7)"))
+        FrozenList(*(f"{n}" for n in range(7)), "Unreadable(line=7)")
     )
 
 
 def test_merged_ends_with_the_failure_as_a_value() -> None:
     journal: Journal = Queue()
     assert run((lines(journal, 10) >> parsed).merged() ^ FrozenList) == Ok(
-        FrozenList((0, 1, 2, 3, 4, "five"))
+        FrozenList(0, 1, 2, 3, 4, "five")
     )
 
 
@@ -389,10 +388,10 @@ def test_on_success_and_on_failure_see_each_value_and_the_failure() -> None:
     seen: Journal = Queue()
     noted = partial(_noted, seen)
     flow = (lines(journal, 3) >> parsed).on_success(noted).on_failure(noted)
-    assert run(flow ^ FrozenList) == Ok(FrozenList((0, 1, 2)))
+    assert run(flow ^ FrozenList) == Ok(FrozenList(0, 1, 2))
     failing = (lines(journal, 10) >> parsed).on_failure(noted)
     assert run(failing ^ FrozenList) == Err("five")
-    assert read(seen) == FrozenList(("0", "1", "2", "five"))
+    assert read(seen) == FrozenList("0", "1", "2", "five")
 
 
 def test_on_success_fails_with_the_failure_of_its_step() -> None:
@@ -412,7 +411,7 @@ def test_union_gives_each_value_as_soon_as_either_side_produces_it() -> None:
         journal, "b", every=1.4, total=2
     )
     assert run((merged ^ FrozenList), clock=TestClock()) == Ok(
-        FrozenList(("a0", "b0", "a1", "b1", "a2"))
+        FrozenList("a0", "b0", "a1", "b1", "a2")
     )
 
 
@@ -620,9 +619,9 @@ def test_limited_ends_with_timed_out_after_its_total_pull_time() -> None:
         TimedOut(seconds=2.5)
     )
     assert run((flow ^ taken(2) ^ FrozenList), clock=TestClock()) == Ok(
-        FrozenList(("t0", "t1"))
+        FrozenList("t0", "t1")
     )
-    assert read(journal) == FrozenList(("closed t",) * 2)
+    assert read(journal) == FrozenList.of(("closed t",) * 2)
 
 
 def test_ensuring_runs_the_cleanup_at_the_end_and_at_an_early_stop() -> None:
@@ -630,18 +629,18 @@ def test_ensuring_runs_the_cleanup_at_the_end_and_at_an_early_stop() -> None:
     cleanup = settled(Ok(None)).on_success(partial(_noted, journal))
     flow = streamed((1, 2, 3)).ensuring(cleanup)
     assert (run(flow ^ FrozenList), run(flow ^ taken(1) ^ FrozenList)) == (
-        Ok(FrozenList((1, 2, 3))),
-        Ok(FrozenList((1,))),
+        Ok(FrozenList(1, 2, 3)),
+        Ok(FrozenList(1)),
     )
-    assert read(journal) == FrozenList(("None", "None"))
+    assert read(journal) == FrozenList("None", "None")
 
 
 def test_taken_stops_after_its_count_and_closes_the_source() -> None:
     journal: Journal = Queue()
     assert run(lines(journal, 10) ^ taken(2) ^ FrozenList) == Ok(
-        FrozenList(("0", "1"))
+        FrozenList("0", "1")
     )
-    assert read(journal) == FrozenList(("read 0", "read 1", "closed"))
+    assert read(journal) == FrozenList("read 0", "read 1", "closed")
     assert run(lines(journal, 10) ^ taken(0) ^ FrozenList) == Ok(FrozenList())
 
 
@@ -651,17 +650,17 @@ def is_even(number: int) -> bool:
 
 def test_kept_drops_the_values_its_test_refuses() -> None:
     assert run(streamed(range(6)) >> kept(is_even) ^ FrozenList) == Ok(
-        FrozenList((0, 2, 4))
+        FrozenList(0, 2, 4)
     )
 
 
 def test_until_stops_at_the_first_match_and_keeps_it() -> None:
     journal: Journal = Queue()
     assert run(endless(journal, "n") ^ until(is_even) ^ FrozenList) == Ok(
-        FrozenList((0,))
+        FrozenList(0)
     )
     assert run(streamed((1, 3, 4, 5)) ^ until(is_even) ^ FrozenList) == Ok(
-        FrozenList((1, 3, 4))
+        FrozenList(1, 3, 4)
     )
 
 
@@ -670,21 +669,21 @@ def test_chunked_groups_values_and_keeps_a_partial_chunk_before_a_failure() -> (
 ):
     journal: Journal = Queue()
     assert run(streamed(range(5)).chunked(2) ^ FrozenList) == Ok(
-        FrozenList((FrozenList((0, 1)), FrozenList((2, 3)), FrozenList((4,))))
+        FrozenList(FrozenList(0, 1), FrozenList(2, 3), FrozenList(4))
     )
     chunks = (lines(journal, 10) >> parsed).chunked(4)
     assert run(chunks ^ fold(FrozenList[Sequence[int]], step=_appended)) == Err(
         "five"
     )
     assert run((chunks | str) ^ FrozenList) == Ok(
-        FrozenList((FrozenList((0, 1, 2, 3)), FrozenList((4,)), "five"))
+        FrozenList(FrozenList(0, 1, 2, 3), FrozenList(4), "five")
     )
 
 
 def _appended(
     held: Sequence[Sequence[int]], chunk: Sequence[int]
 ) -> FrozenList[Sequence[int]]:
-    return FrozenList((*held, chunk))
+    return FrozenList(*held, chunk)
 
 
 def test_folded_and_drained_end_a_stream_in_an_effect() -> None:
@@ -712,21 +711,21 @@ def test_folded_steps_each_value_as_it_is_produced() -> None:
     journal: Journal = Queue()
     step = partial(logged_sum, journal=journal)
     assert run(produced(journal) ^ fold(int, step=step)) == Ok(3)
-    assert read(journal) == FrozenList((
+    assert read(journal) == FrozenList(
         "produced 0",
         "folded 0",
         "produced 1",
         "folded 1",
         "produced 2",
         "folded 2",
-    ))
+    )
 
 
 def test_folded_is_the_failure_that_ends_the_stream_midway() -> None:
     journal: Journal = Queue()
     numbers = lines(journal, 10) >> parsed
     assert run(numbers ^ fold(int, step=add)) == Err("five")
-    assert read(journal)[-2:] == FrozenList(("read 5", "closed"))
+    assert read(journal)[-2:] == FrozenList("read 5", "closed")
 
 
 def exploding(_: int) -> Stream[int]:
@@ -770,18 +769,18 @@ def _resource_lines(
 
 
 def _numbered(name: str, *, total: int) -> Stream[str]:
-    return streamed(FrozenList(f"{name} {n}" for n in range(total)))
+    return streamed(FrozenList.of(f"{name} {n}" for n in range(total)))
 
 
 def test_scoped_releases_when_the_stream_ends_or_stops_early() -> None:
     journal: Journal = Queue()
     held = stream_scope(_resource_lines(journal, 3))
-    assert run(held ^ taken(1) ^ FrozenList) == Ok(FrozenList(("held 0",)))
-    assert read(journal) == FrozenList(("open held", "close held"))
+    assert run(held ^ taken(1) ^ FrozenList) == Ok(FrozenList("held 0"))
+    assert read(journal) == FrozenList("open held", "close held")
     assert run(held ^ FrozenList) == Ok(
-        FrozenList(("held 0", "held 1", "held 2"))
+        FrozenList("held 0", "held 1", "held 2")
     )
-    assert read(journal) == FrozenList(("open held", "close held"))
+    assert read(journal) == FrozenList("open held", "close held")
 
 
 def test_scoped_releases_when_its_consumer_is_cancelled() -> None:
@@ -792,17 +791,15 @@ def test_scoped_releases_when_its_consumer_is_cancelled() -> None:
     )
     limited = (held ^ FrozenList).limited(seconds=1)
     assert run(limited, clock=TestClock()) == Err(TimedOut(seconds=1))
-    assert read(journal) == FrozenList((
-        "open held",
-        "closed held 0",
-        "close held",
-    ))
+    assert read(journal) == FrozenList(
+        "open held", "closed held 0", "close held"
+    )
 
 
 def test_run_releases_a_resource_at_exit() -> None:
     journal: Journal = Queue()
     assert run(opened(journal, "one")) == Ok("one")
-    assert read(journal) == FrozenList(("open one", "close one"))
+    assert read(journal) == FrozenList("open one", "close one")
 
 
 def _joined_fork(fork: Fork[int, str]) -> Effect[int, str | Cancelled]:
@@ -816,7 +813,7 @@ def _forked_half(number: int) -> Effect[int, str | Cancelled, Scope]:
 def test_forked_works_inside_a_scoped_stream() -> None:
     flow = stream_scope(streamed((2, 4)) >> _forked_half)
     _ = assert_type(flow, ScopedHalf)
-    assert run(flow ^ FrozenList) == Ok(FrozenList((1, 2)))
+    assert run(flow ^ FrozenList) == Ok(FrozenList(1, 2))
 
 
 type Spans = Queue[Span]
@@ -837,11 +834,13 @@ def recorded[T, E](
             found.traced("outer")
         )
     )
-    return result, FrozenList(spans.get_nowait() for _ in range(spans.qsize()))
+    return result, FrozenList.of(
+        spans.get_nowait() for _ in range(spans.qsize())
+    )
 
 
 def named(spans: Sequence[Span], name: str) -> FrozenList[Span]:
-    return FrozenList(span for span in spans if span.name == name)
+    return FrozenList.of(span for span in spans if span.name == name)
 
 
 def step_doubled(number: int) -> Effect[int, Never, Tracer]:
@@ -853,14 +852,14 @@ def test_traced_is_the_parent_of_the_effects_inside_it() -> None:
     result, spans = recorded(flow ^ FrozenList)
     (outer,), (traced,) = named(spans, "outer"), named(spans, "stream")
     steps = named(spans, "step")
-    assert result == Ok(FrozenList((0, 2, 4)))
+    assert result == Ok(FrozenList(0, 2, 4))
     assert {step.parent_id for step in steps} == {traced.span_id}
     assert len(steps) == 3
     assert traced.parent_id == outer.span_id
     assert len({span.trace_id for span in spans}) == 1
     assert traced.ending == Succeeded()
-    assert FrozenList(span.name for span in spans) == (
-        FrozenList(("step", "step", "step", "stream", "outer"))
+    assert FrozenList.of(span.name for span in spans) == (
+        FrozenList("step", "step", "step", "stream", "outer")
     )
     assert (
         outer.started_ns
@@ -873,7 +872,7 @@ def test_traced_is_exported_once_with_success_at_an_early_stop() -> None:
     flow = (streamed(range(3)) >> step_doubled).traced("stream")
     result, spans = recorded(flow ^ taken(1) ^ FrozenList)
     (traced,), (outer,) = named(spans, "stream"), named(spans, "outer")
-    assert result == Ok(FrozenList((0,)))
+    assert result == Ok(FrozenList(0))
     assert traced.ending == Succeeded()
     assert "error.type" not in traced.attributes
     assert traced.ended_ns <= outer.ended_ns
@@ -897,7 +896,7 @@ def test_traced_ends_with_a_defect_when_the_stream_crashes() -> None:
     )
     with pytest.raises(BrokenError):
         _ = run(flow)
-    (traced,) = named(FrozenList((spans.get_nowait(),)), "stream")
+    (traced,) = named(FrozenList(spans.get_nowait()), "stream")
     assert traced.ending == Defect(exception=BrokenError(reason="crashed"))
 
 
@@ -972,7 +971,7 @@ def test_traced_ends_cancelled_when_its_consumer_is_cancelled() -> None:
         .limited(seconds=1)
     )
     assert run(limited, clock=TestClock()) == Err(TimedOut(seconds=1))
-    (traced,) = named(FrozenList((spans.get_nowait(),)), "stream")
+    (traced,) = named(FrozenList(spans.get_nowait()), "stream")
     assert traced.attributes.get("std.cancelled") is True
 
 
@@ -987,7 +986,7 @@ def test_file_lines_joins_lines_that_span_blocks(tmp_path: Path) -> None:
     flow = file_lines(path, block_size=4)
     _ = assert_type(flow, FileLines)
     assert run(flow ^ FrozenList) == Ok(
-        FrozenList(("first line", "", "second", "last"))
+        FrozenList("first line", "", "second", "last")
     )
 
 
@@ -998,7 +997,7 @@ def test_file_lines_preserves_utf8_and_universal_newlines(
     path = tmp_path / "lines"
     _ = path.write_bytes("å\r\n日\r\r\n🌍\nlast".encode())
     assert run(file_lines(path, block_size=block_size) ^ FrozenList) == Ok(
-        FrozenList(("å", "日", "", "🌍", "last"))
+        FrozenList("å", "日", "", "🌍", "last")
     )
 
 
@@ -1021,10 +1020,10 @@ def test_file_lines_recovers_after_the_valid_prefix(
     path = tmp_path / "malformed"
     _ = path.write_bytes(b"good\r\n\xc3\xa5\xff")
     lines = file_lines(path, block_size=block_size)
-    assert run(lines ^ taken(1) ^ FrozenList) == Ok(FrozenList(("good",)))
+    assert run(lines ^ taken(1) ^ FrozenList) == Ok(FrozenList("good"))
     recovered = lines.on(Malformed) | Ok("bad")
     _ = assert_type(recovered, Stream[str, OSError])
-    assert run(recovered ^ FrozenList) == Ok(FrozenList(("good", "bad")))
+    assert run(recovered ^ FrozenList) == Ok(FrozenList("good", "bad"))
     assert run(lines ^ FrozenList) == Err(
         Malformed(message=f"{path}: Invalid UTF-8 at byte 8")
     )
@@ -1089,7 +1088,7 @@ def test_file_lines_closes_the_file_when_stopped_early(tmp_path: Path) -> None:
     lines = file_lines(path, block_size=2)
     assert run(
         (lines >> partial(_held_while_reading, path)) ^ taken(1) ^ FrozenList
-    ) == Ok(FrozenList((True,)))
+    ) == Ok(FrozenList.of((True,)))
     assert not run(_held(path)).value
 
 
@@ -1103,7 +1102,7 @@ def test_each_item_of_a_source_yields_to_the_event_loop() -> None:
     letters = streamed(("a", "b")) >> partial(noted_item, journal) ^ drain()
     digits = streamed(("1", "2")) >> partial(noted_item, journal) ^ drain()
     _ = run(collected((letters, digits)), core_limit=1)
-    assert read(journal) == FrozenList(("a", "1", "b", "2"))
+    assert read(journal) == FrozenList("a", "1", "b", "2")
 
 
 def test_a_stream_of_streams_keeps_its_items_until_a_step_joins_them() -> None:
@@ -1112,7 +1111,7 @@ def test_a_stream_of_streams_keeps_its_items_until_a_step_joins_them() -> None:
     assert (
         run(kept >> counted ^ FrozenList),
         run(kept >> first_of ^ FrozenList),
-    ) == (Ok(FrozenList((1, 1))), Ok(FrozenList((1, 3))))
+    ) == (Ok(FrozenList(1, 1)), Ok(FrozenList(1, 3)))
 
 
 def counted(_: Stream[int]) -> int:
@@ -1133,7 +1132,7 @@ def with_increment(numbers: Stream[int], _: int) -> Stream[int]:
 
 def test_a_stream_of_five_thousand_steps_runs() -> None:
     chain = reduce(with_increment, range(5_000), streamed((0, 1)))
-    assert run(chain ^ FrozenList) == Ok(FrozenList((5_000, 5_001)))
+    assert run(chain ^ FrozenList) == Ok(FrozenList(5_000, 5_001))
 
 
 def stopped_at(journal: Journal, limit: CancelScope, item: str) -> str:
@@ -1154,7 +1153,7 @@ async def stopped_between_steps(journal: Journal) -> Ok[None]:
 def test_an_interrupted_item_skips_its_remaining_steps() -> None:
     journal: Journal = Queue()
     assert run(stopped_between_steps(journal), core_limit=1) == Ok(None)
-    assert read(journal) == FrozenList(("stopped at a",))
+    assert read(journal) == FrozenList("stopped at a")
 
 
 def test_the_steps_of_one_item_run_before_another_stream_continues() -> None:
@@ -1163,4 +1162,4 @@ def test_the_steps_of_one_item_run_before_another_stream_continues() -> None:
     letters = streamed(("a", "b")) >> noted >> str.upper >> noted ^ drain()
     digits = streamed(("1", "2")) >> noted ^ drain()
     _ = run(collected((letters, digits)), core_limit=1)
-    assert read(journal) == FrozenList(("a", "A", "1", "b", "B", "2"))
+    assert read(journal) == FrozenList("a", "A", "1", "b", "B", "2")

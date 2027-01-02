@@ -78,7 +78,7 @@ class Mover:
         return getpid() != main
 
 
-DECLARED: Final = FrozenOrderedDict[str, Callable[[int], object]]((
+DECLARED: Final = FrozenOrderedDict[str, Callable[[int], object]](
     ("plain", moved),
     ("result", as_result),
     ("union", optional),
@@ -90,4 +90,4 @@ DECLARED: Final = FrozenOrderedDict[str, Callable[[int], object]]((
     ("result or effect", as_result_or_effect),
     ("unresolved return", refusing),
     ("return that raises while resolving", raising),
-))
+)

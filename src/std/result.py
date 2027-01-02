@@ -399,13 +399,15 @@ def _through_failure[T, E](
 
 
 def collected[T, E](found: Iterable[Result[T, E]]) -> Result[FrozenList[T], E]:
-    items = FrozenList(_through_failure(found))
+    items = FrozenList.of(_through_failure(found))
     match next(reversed(items), None):
         case Err(error):
             return Err(error)
         case _:
             return Ok(
-                FrozenList(item.value for item in items if isinstance(item, Ok))
+                FrozenList.of(
+                    item.value for item in items if isinstance(item, Ok)
+                )
             )
 
 
@@ -417,10 +419,12 @@ class Partition[T, E]:
 
 
 def partitioned[T, E](found: Iterable[Result[T, E]]) -> Partition[T, E]:
-    items = FrozenList(found)
+    items = FrozenList.of(found)
     return Partition(
-        values=FrozenList(item.value for item in items if isinstance(item, Ok)),
-        errors=FrozenList(
+        values=FrozenList.of(
+            item.value for item in items if isinstance(item, Ok)
+        ),
+        errors=FrozenList.of(
             item.error for item in items if isinstance(item, Err)
         ),
     )

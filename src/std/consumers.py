@@ -130,11 +130,11 @@ class Related:
     def __rxor__[K, V](
         self, source: Iterable[tuple[K, V]], /
     ) -> Relation[K, V]:
-        return Relation(source)
+        return Relation.of(source)
 
     @staticmethod
     def reduced[K, V](items: Iterable[tuple[K, V]], /) -> Relation[K, V]:
-        return Relation(items)
+        return Relation.of(items)
 
 
 def related() -> Related:
@@ -175,8 +175,8 @@ class Grouped[T, K]:
         groups = dict[K, list[S]]()
         for item in items:
             groups.setdefault(self.by(item), []).append(item)
-        return FrozenOrderedDict(
-            (key, FrozenList(members)) for key, members in groups.items()
+        return FrozenOrderedDict.of_pairs(
+            (key, FrozenList.of(members)) for key, members in groups.items()
         )
 
 
@@ -231,7 +231,7 @@ class Duplicated:
         return self.reduced(source)
 
     def reduced[T](self, items: Iterable[T], /) -> FrozenList[T]:
-        return FrozenList(islice(_repeats(items), self.at_most))
+        return FrozenList.of(islice(_repeats(items), self.at_most))
 
 
 def duplicated(*, at_most: int | None = None) -> Duplicated:

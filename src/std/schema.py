@@ -28,17 +28,11 @@ class Malformed:
         return Malformed(message=f"{origin}: {self.message}")
 
 
-_LENGTHED: Final = FrozenOrderedSet((
-    "str",
-    "bytes",
-    "list",
-    "tuple",
-    "set",
-    "frozenset",
-    "dict",
-))
-_RANGED: Final = FrozenOrderedSet(("int", "float", "decimal"))
-_PATTERNED: Final = FrozenOrderedSet(("str",))
+_LENGTHED: Final = FrozenOrderedSet(
+    "str", "bytes", "list", "tuple", "set", "frozenset", "dict"
+)
+_RANGED: Final = FrozenOrderedSet("int", "float", "decimal")
+_PATTERNED: Final = FrozenOrderedSet("str")
 
 
 def _is_schema(value: object) -> TypeIs[CoreSchema]:
@@ -113,7 +107,7 @@ def _counts_distinct(schema: CoreSchema, /) -> bool:
         case {"type": "function-after", "function": check, "schema": inner} if (
             _is_schema(check) and _is_schema(inner)
         ):
-            normalizes = check.get("function") is FrozenOrderedSet
+            normalizes = check.get("function") is FrozenOrderedSet.of
             return normalizes or _counts_distinct(inner)
         case _:
             return False

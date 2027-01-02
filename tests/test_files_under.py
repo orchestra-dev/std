@@ -41,11 +41,11 @@ def test_a_folder_program_reads_in_one_pipe(tmp_path: Path) -> None:
         ^ FrozenOrderedDict
     )
     assert (texts > run) == Ok(
-        FrozenOrderedDict((
+        FrozenOrderedDict(
             (root / "pkg" / "a.py", "a"),
             (root / "pkg" / "b.py", "b"),
             (root / "pkg" / "sub" / "c.py", "c"),
-        ))
+        )
     )
 
 

@@ -32,16 +32,16 @@ def test_digested_closes_a_stream_with_one_digest(tmp_path: Path) -> None:
     first, second = tmp_path / "a", tmp_path / "b"
     _ = first.write_bytes(b"one")
     _ = second.write_bytes(b"two")
-    both = tree(FrozenList((first, second))) > run
+    both = tree(FrozenList(first, second)) > run
     assert isinstance(both, Ok)
-    assert both == (tree(FrozenList((first, second))) > run)
-    assert both != (tree(FrozenList((second, first))) > run)
+    assert both == (tree(FrozenList(first, second)) > run)
+    assert both != (tree(FrozenList(second, first)) > run)
     _ = second.write_bytes(b"changed")
-    assert both != (tree(FrozenList((first, second))) > run)
+    assert both != (tree(FrozenList(first, second)) > run)
 
 
 def test_a_missing_file_fails_the_whole_digest(tmp_path: Path) -> None:
-    found = tree(FrozenList((tmp_path / "absent",))) > run
+    found = tree(FrozenList(tmp_path / "absent")) > run
     assert isinstance(found, Err)
     assert isinstance(found.error, FileNotFoundError)
 
@@ -51,4 +51,4 @@ def test_parts_are_framed_so_that_regrouping_changes_the_digest() -> None:
     split = run(streamed((b"a", b"bc")) ^ digested())
     paired = run(streamed(((b"ab", b"c"),)) ^ digested())
     assert len({joined, split, paired}) == len((joined, split, paired))
-    assert Ok(FrozenList((b"ab", b"c")) ^ digested()) == joined
+    assert Ok(FrozenList(b"ab", b"c") ^ digested()) == joined

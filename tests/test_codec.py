@@ -204,7 +204,7 @@ class History:
 
 def test_external_tags_are_local_to_the_declared_field() -> None:
     history = History(
-        previous=FrozenList((Created(id=1), Deleted(id=2))),
+        previous=FrozenList(Created(id=1), Deleted(id=2)),
         current=Deleted(id=3),
     )
     wire = Json(History)
@@ -302,9 +302,9 @@ def test_nested_record_unions_keep_their_own_order() -> None:
     text = '[{"id":1}]'
     first = Json(FrozenList[Created | Deleted])
     second = Json(FrozenList[Deleted | Created])
-    assert first.parse(text) == Ok(FrozenList((Created(id=1),)))
-    assert second.parse(text) == Ok(FrozenList((Deleted(id=1),)))
-    assert first.parse(text) == Ok(FrozenList((Created(id=1),)))
+    assert first.parse(text) == Ok(FrozenList(Created(id=1)))
+    assert second.parse(text) == Ok(FrozenList(Deleted(id=1)))
+    assert first.parse(text) == Ok(FrozenList(Created(id=1)))
 
 
 @final
@@ -460,7 +460,7 @@ def test_invalid_toml_text_reports_its_field_path() -> None:
 
 
 def test_raw_json_pair_preserves_a_document_value() -> None:
-    document = FrozenOrderedDict.of({"ids": FrozenList((1, 2))})
+    document = FrozenOrderedDict.of({"ids": FrozenList(1, 2)})
     wire = Ok(document) >> encode(Json) > run
     _ = assert_type(wire, Result[str, Malformed])
     decoded = wire >> decode(Json) > run

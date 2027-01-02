@@ -173,7 +173,7 @@ class Observing[A, T, E]:
     async def over(
         self, values: Iterable[A], /, *, sharing: Sharing | None
     ) -> AsyncGenerator[Result[T, E]]:
-        items = FrozenList(values)
+        items = FrozenList.of(values)
         waiting = iter(items)
         while left := length_hint(waiting):
             carried = list[Result[T, E]]()

@@ -105,7 +105,7 @@ from std.effect import (
     do,
     settled,
 )
-from std.record import record, replace, stateful
+from std.record import amend, record, stateful, to
 from std.result import Err, Ok, ReflectedShift, Result, outcome
 
 type _Plan[T, E, R] = Stream[T, E, R] | Effect[T, E, R]
@@ -216,9 +216,7 @@ class Stream[T, E = Never, R = Never]:
                     by=materialized,
                     sharing=Sharing(every=True),
                 )
-                return gathered >> cast(
-                    "Callable[[FrozenList[T]], object]", finish
-                )
+                return gathered >> _closing(finish)
             case Reduction():
                 collected: Effect[FrozenList[T], E, R] = _subscription.consumed(
                     self._subscription,
@@ -645,23 +643,23 @@ def _mapped[T, E, U, F, S](
             fused: Pipeline[object, U, E | F, object] = source.fused >> step
             return _Mapped[object, U, E | F](
                 source=source.source,
-                advances=FrozenList((_fused(fused),)),
+                advances=FrozenList(_fused(fused)),
                 fused=fused,
             )
         following = _stepping(step)
         return _Mapped[object, U, E | F](
             source=source.source,
-            advances=FrozenList((*source.advances, following)),
+            advances=FrozenList(*source.advances, following),
             fused=None,
         )
     if _fuses(step):
         first = Pipeline[T, U, E | F, object](step)
         return _Mapped[T, U, E | F](
-            source=source, advances=FrozenList((_fused(first),)), fused=first
+            source=source, advances=FrozenList(_fused(first)), fused=first
         )
     return _Mapped[T, U, E | F](
         source=source,
-        advances=FrozenList((_stepping(step),)),
+        advances=FrozenList(_stepping(step)),
         fused=None,
     )
 
@@ -749,7 +747,11 @@ async def _some[T, E](
     subscription: Subscription[T, E],
 ) -> AsyncGenerator[AsyncIterator[Result[T, E]]]:
     granted = shared.get()
-    sharing = replace(granted, every=False) if granted is not None else None
+    sharing = (
+        amend(granted, to(Sharing, every=False))
+        if granted is not None
+        else None
+    )
     async with _subscription.wanting(subscription, sharing=sharing) as items:
         yield items
 
@@ -1805,7 +1807,7 @@ def _lazy_kind(declared: object, /) -> bool:
     origin: object = get_origin(declared) or declared
     if origin is UnionType:
         members = cast("tuple[object, ...]", get_args(declared))
-        kinds = FrozenList(_lazy_kind(member) for member in members)
+        kinds = FrozenList.of(_lazy_kind(member) for member in members)
         if any(kinds) and not all(kinds):
             raise TypeError(_ONE_KIND)
         return any(kinds)
@@ -2161,7 +2163,7 @@ async def _up_to[T, E](
 def _grouped[T, E](
     chunk: Sequence[Result[T, E]],
 ) -> Iterator[Result[FrozenList[T], E]]:
-    if values := FrozenList(
+    if values := FrozenList.of(
         item.value for item in chunk if isinstance(item, Ok)
     ):
         yield Ok(values)
@@ -2387,10 +2389,24 @@ class _NoCollectionError(TypeError):
         )
 
 
+_READERS: Final[Mapping[type[object], Callable[[Iterable[object]], object]]] = (
+    FrozenOrderedDict.of({
+        FrozenList: FrozenList[object].of,
+        FrozenOrderedSet: FrozenOrderedSet[object].of,
+        FrozenOrderedDict: cast(
+            "Callable[[Iterable[object]], object]",
+            FrozenOrderedDict[object, object].of_pairs,
+        ),
+    })
+)
+
+
 def _closing(found: type[object], /) -> Callable[[Iterable[object]], object]:
-    if found not in {FrozenList, FrozenOrderedSet, FrozenOrderedDict}:
-        raise _NoCollectionError
-    return cast("Callable[[Iterable[object]], object]", found)
+    match _READERS.get(found):
+        case None:
+            raise _NoCollectionError
+        case reader:
+            return reader
 
 
 @final

@@ -27,7 +27,7 @@ def _payloads(
 
 def _lists(requested: object) -> strategies.SearchStrategy[FrozenList[object]]:
     item, *_ = _payloads(requested)
-    return strategies.lists(item).map(FrozenList)
+    return strategies.lists(item).map(FrozenList.of)
 
 
 def _is_hashable(item: object) -> bool:
@@ -39,13 +39,13 @@ def _is_hashable(item: object) -> bool:
 
 
 def _ordered_set(items: Iterable[object]) -> FrozenOrderedSet[object]:
-    return FrozenOrderedSet(filter(_is_hashable, items))
+    return FrozenOrderedSet.of(filter(_is_hashable, items))
 
 
 def _ordered_dict(
     entries: Iterable[tuple[object, object]],
 ) -> FrozenOrderedDict[object, object]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (key, value) for key, value in entries if _is_hashable(key)
     )
 

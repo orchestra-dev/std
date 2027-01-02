@@ -123,7 +123,7 @@ def generated_observations(
 
 
 def generated_report(folder: Path) -> str:
-    expected = FrozenList(
+    expected = FrozenList.of(
         DeclaredFields(
             path=f"input-{number * number}.csv", code=100 - number * 31
         )
@@ -202,12 +202,12 @@ def cancelled(folder: Path) -> tuple[Lost, bool]:
 
 def each_over_three(folder: Path) -> str:
     first = call(0, journal=folder / "each")
-    calls = FrozenList(
+    calls = FrozenList.of(
         call(number, journal=folder / "each") for number in range(INPUTS)
     )
     flow = (Ok(calls) >> each(exiting_after, at_once=INPUTS)).exited()
     found = run(warmed(flow, main=getpid()), core_limit=CORE_LIMIT)
-    counted = FrozenList(number for number, _ in journal_entries(first))
+    counted = FrozenList.of(number for number, _ in journal_entries(first))
     once = all(counted.count(number) <= 1 for number in range(INPUTS))
     return repr((found, once))
 
@@ -326,7 +326,7 @@ def losing_report(
     folder: Path, *, parent_only: Callable[[int], int]
 ) -> FrozenOrderedDict[str, str]:
     cancelled_call, reaped = cancelled(folder)
-    return FrozenOrderedDict((
+    return FrozenOrderedDict(
         *(
             (step.__name__, encoded(stepped(step, folder=folder), schema=Lost))
             for step in (exiting_before, exiting_after, unencodable, malformed)
@@ -335,11 +335,11 @@ def losing_report(
         ("cancelled worker reaped", repr(reaped)),
         ("missing module", missing_module_report(folder, step=parent_only)),
         ("each", each_over_three(folder)),
-    ))
+    )
 
 
 def raising_report(folder: Path) -> FrozenOrderedDict[str, str]:
-    return FrozenOrderedDict((
+    return FrozenOrderedDict(
         ("generated declared fields", generated_report(folder)),
         *(
             entry
@@ -362,7 +362,7 @@ def raising_report(folder: Path) -> FrozenOrderedDict[str, str]:
                 ),
             )
         ),
-    ))
+    )
 
 
 if __name__ == "__main__":

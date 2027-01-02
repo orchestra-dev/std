@@ -39,7 +39,7 @@ def test_a_recovering_step_composes_and_streams() -> None:
     assert ("4" >> described > run) == Ok("4")
     rows = ("1", "missing", "3") >> lenient
     _ = assert_type(rows, Stream[int, ValueError])
-    assert (rows ^ FrozenList > run) == Ok(FrozenList((1, 0, 3)))
+    assert (rows ^ FrozenList > run) == Ok(FrozenList(1, 0, 3))
 
 
 def test_an_optional_read_gives_none_for_an_absent_file(

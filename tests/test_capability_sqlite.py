@@ -133,9 +133,9 @@ def test_one_connection_per_subscription(tmp_path: Path) -> None:
     rows = during(streamed((1, 3)) >> exists)
     _ = assert_type(rows, Stream[bool, Error])
     assert opened.empty()
-    assert (rows ^ FrozenList > run) == Ok(FrozenList((True, False)))
+    assert (rows ^ FrozenList > run) == Ok(FrozenList.of((True, False)))
     assert_closed(opened)
-    assert (rows ^ taken(1) ^ FrozenList > run) == Ok(FrozenList((True,)))
+    assert (rows ^ taken(1) ^ FrozenList > run) == Ok(FrozenList.of((True,)))
     assert_closed(opened)
     waiting = during(delayed_ids() >> exists) ^ FrozenList
     assert run(waiting.limited(seconds=1), clock=TestClock()) == Err(

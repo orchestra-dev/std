@@ -105,7 +105,7 @@ def warmed_unpicklable(main: int) -> Steps[Place, Never]:
 
 def flows(main: int) -> FrozenOrderedDict[str, Effect[object, object]]:
     start = settled(Ok(main))
-    return FrozenOrderedDict((
+    return FrozenOrderedDict(
         ("returns a plain value", start >> where),
         ("ok record", start >> reported_ok),
         ("err record", start >> reported_err),
@@ -119,9 +119,9 @@ def flows(main: int) -> FrozenOrderedDict[str, Effect[object, object]]:
         ),
         (
             "stream mapping",
-            (streamed(FrozenList((main, main))) >> where ^ FrozenList),
+            (streamed(FrozenList(main, main)) >> where ^ FrozenList),
         ),
-    ))
+    )
 
 
 def gone(pid: int) -> bool:
@@ -302,7 +302,7 @@ def placement_report() -> str:
     )
     limited = run(twice(settled(Ok(main)) >> where), core_limit=1)
     assert isinstance(ran, Ok), ran
-    found = FrozenOrderedDict(ran.value) | FrozenOrderedDict((
+    found = FrozenOrderedDict.of_pairs(ran.value) | FrozenOrderedDict(
         ("worker gone", repr(worker_gone(main))),
         ("each over slow inputs", repr(batch)),
         ("core limit 1", repr(limited)),
@@ -333,7 +333,7 @@ def placement_report() -> str:
             "slots left beside the default",
             repr(slots_left_beside_a_pool(core_limit=None)),
         ),
-    ))
+    )
     encoded = Ok(found) >> encode(Json) > run
     assert isinstance(encoded, Ok)
     return encoded.value

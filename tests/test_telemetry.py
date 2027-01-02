@@ -59,7 +59,7 @@ def span(
     )
 
 
-SPANS: Final = FrozenList((
+SPANS: Final = FrozenList(
     span(
         2,
         name="select",
@@ -94,7 +94,7 @@ SPANS: Final = FrozenList((
         ending=Defect(exception=OSError()),
         attributes=FrozenOrderedDict.of({"error.type": "OSError"}),
     ),
-))
+)
 
 
 @effect
