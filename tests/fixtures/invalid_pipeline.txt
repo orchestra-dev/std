@@ -148,7 +148,7 @@ if __name__ == "__main__":
         _ = Argv.of("git", b"status")
     with pytest.raises(TypeError, match="argument vector of strings"):
         _ = Argv.of(*deque(argv), None)
-    with pytest.raises(TypeError, match="settings by keyword"):
+    with pytest.raises(TypeError, match="nonempty argument vector"):
         _ = executed(argv)
     with pytest.raises(TypeError, match="nonempty argument vector"):
         _ = FrozenList(argv) >> executed ^ drain() > run
