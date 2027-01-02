@@ -62,7 +62,7 @@ source = ["src"]
 
 [tool.standards]
 role = "runtime"
-pure = ["std.record", "std._pydantic", "std._representations", "std.fields"]
+pure = ["std.record", "std._pydantic", "std._representations"]
 interfaces = ["std.capabilities", "std.testing", "std.consumers", "std.digest", "std.result", "std.record", "std.collections", "std.schema", "std.fields", "std.codec", "std.codec.json", "std.codec.protobuf", "std.codec.toml", "std.effect", "std.blocking", "std.runtime", "std.schedule", "std.telemetry", "std.stream", "std.files", "std.command"]
 
 [tool.basedpyright]
