@@ -742,9 +742,9 @@ def test_a_lock_pipeline_can_follow_a_link_and_keep_the_input_path(
     gate = actual.with_suffix(".lock")
     alias.symlink_to(actual)
     _ = actual.write_bytes(b"name = 3")
-    load = alias >> locked[
-        resolved_path >> with_suffix(".lock") >> shared()
-    ](read >> decode(Toml(Config)))
+    load = alias >> locked[resolved_path >> with_suffix(".lock") >> shared()](
+        read >> decode(Toml(Config))
+    )
     _ = assert_type(load, Effect[Config, Held | OSError | Malformed])
     assert not gate.exists()
     assert (locked[gate >> exclusive()](load) > run(core_limit=1)) == Err(

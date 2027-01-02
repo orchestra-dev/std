@@ -30,11 +30,7 @@ type Failure = Held | OSError | Malformed
 
 locked_config: Final = retry(on=(Held, FileNotFoundError))[
     Linear(seconds=0.002) >> take(2)
-](
-    locked[with_suffix(".lock") >> exclusive()](
-        read >> decode(Toml(Config))
-    )
-)
+](locked[with_suffix(".lock") >> exclusive()](read >> decode(Toml(Config))))
 
 
 @step

@@ -336,9 +336,7 @@ read_backoff: Final = (
     Linear(seconds=0.002) >> jitter >> cap(seconds=0.004) >> take(2)
 )
 read_with_jitter: Final = retry(on=(Held, FileNotFoundError))[read_backoff](
-    locked[with_suffix(".lock") >> exclusive()](
-        read >> decode(Toml(Config))
-    )
+    locked[with_suffix(".lock") >> exclusive()](read >> decode(Toml(Config)))
 )
 
 
