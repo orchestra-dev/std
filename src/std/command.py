@@ -365,10 +365,9 @@ def _failed(
     status: int,
 ) -> Err[CommandFailed]:
     _ = errors.seek(0)
+    stderr = _text(errors.read())
     return Err(
-        CommandFailed(
-            argv=invocation.argv, status=status, stderr=_text(errors.read())
-        )
+        CommandFailed(argv=invocation.argv, status=status, stderr=stderr)
     )
 
 

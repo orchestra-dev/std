@@ -2,7 +2,7 @@ from collections.abc import Callable, Sequence
 from os import getpid
 from pathlib import Path
 from sys import argv, stdout
-from typing import Final, Never, TypeForm, final
+from typing import Final, Literal, Never, TypeForm, final
 
 from std import _subscription
 from std.codec import Json, encode
@@ -69,7 +69,7 @@ class Lost:
 class Raising:
     raised: str
     journal: FrozenList[tuple[int, Place]]
-    workers_kept: bool
+    worker: Literal["kept", "replaced"]
     later: Place
 
 
@@ -92,6 +92,11 @@ def failure_fields(ended: Exit[int, Never]) -> DeclaredFields:
             raise AssertionError(repr(ended))
 
 
+def declared_failure(given: DeclaredCall) -> Effect[DeclaredFields]:
+    ready = settled(Ok(given))
+    return (ready >> generated_declared).exited() >> failure_fields
+
+
 @do
 def generated_observations(
     expected: Sequence[DeclaredFields],
@@ -102,26 +107,16 @@ def generated_observations(
         call=call(0, journal=journal), fields=DeclaredFields(path="", code=0)
     )
     _ = yield from settled(Ok(sample)) >> generated_declared
-    return (
-        yield from collected(
-            (
-                (
-                    settled(
-                        Ok(
-                            DeclaredCall(
-                                call=call(number, journal=journal),
-                                fields=fields,
-                            )
-                        )
-                    )
-                    >> generated_declared
-                ).exited()
-                >> failure_fields
-                for number, fields in enumerate(expected, start=1)
-            ),
-            at_once=1,
-        )
+    observed = yield from collected(
+        (
+            declared_failure(
+                DeclaredCall(call=call(number, journal=journal), fields=fields)
+            )
+            for number, fields in enumerate(expected, start=1)
+        ),
+        at_once=1,
     )
+    return observed
 
 
 def generated_report(folder: Path) -> str:
@@ -142,13 +137,15 @@ def generated_report(folder: Path) -> str:
         generated_observations(expected, journal=moved_journal), main=main
     )
     moved = raised(flow > run(core_limit=CORE_LIMIT))
+    local_call = call(0, journal=local_journal)
+    moved_call = call(0, journal=moved_journal)
     report = GeneratedReport(
         expected=expected,
         local=local,
         moved=moved,
         main=main,
-        local_journal=calls(call(0, journal=local_journal)),
-        moved_journal=calls(call(0, journal=moved_journal)),
+        local_journal=FrozenList.of(calls(local_call)),
+        moved_journal=FrozenList.of(calls(moved_call)),
     )
     return encoded(report, schema=GeneratedReport)
 
@@ -174,7 +171,11 @@ def lost[T, E](
     _ = yield from first
     ended = yield from lost_call.exited()
     later = yield from given.main >> worker_placement
-    return Lost(ended=repr(ended), journal=journal_entries(given), later=later)
+    return Lost(
+        ended=repr(ended),
+        journal=FrozenList.of(journal_entries(given)),
+        later=later,
+    )
 
 
 def stepped[T](step: Callable[[Call], T], *, folder: Path) -> Lost:
@@ -191,8 +192,9 @@ def stepped[T](step: Callable[[Call], T], *, folder: Path) -> Lost:
 def cancelled(folder: Path) -> tuple[Lost, bool]:
     first = call(0, journal=folder / "held")
     second = call(1, journal=folder / "held")
+    scope = _subscription.effect_scope(cancelled_after_start(second))
     flow = lost(
-        _subscription.effect_scope(cancelled_after_start(second)),
+        scope,
         first=settled(Ok(first)) >> held,
         given=first,
     )
@@ -217,7 +219,7 @@ def each_over_three(folder: Path) -> str:
 
 def described(ended: Exit[int, Never]) -> str:
     match ended:
-        case Defect(exception=RefusedError(path=path, code=code) as refused):
+        case Defect(exception=RefusedError(source=path, code=code) as refused):
             return repr((str(refused), path, code))
         case Defect(exception=RemoteStepError() as remote):
             return str(remote)
@@ -258,12 +260,12 @@ def raised_after(
     [raised_in] = (
         process for number, process in calls(first) if number == second.number
     )
-    kept = after == before and pid == raised_in
+    worker = "kept" if after == before and pid == raised_in else "replaced"
     later = Place.IN_PLACE if pid == first.main else Place.MOVED
     return Raising(
         raised=described(ended),
-        journal=journal_entries(first),
-        workers_kept=kept,
+        journal=FrozenList.of(journal_entries(first)),
+        worker=worker,
         later=later,
     )
 

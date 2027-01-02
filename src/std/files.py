@@ -123,9 +123,8 @@ def _lock(
             partial(os.open, path, O_RDWR | O_CREAT, 0o644), catching=OSError
         )
         descriptor = yield from opened.released(by=_closed_lock)
-        yield from _wait_for_lock(
-            Effect(partial(_tried, descriptor, path=path, shared=shared))
-        )
+        attempt = Effect(partial(_tried, descriptor, path=path, shared=shared))
+        yield from _wait_for_lock(attempt)
     else:
         tried = blocking.call(
             partial(_opened_lock, path, shared=shared), catching=OSError
@@ -358,7 +357,11 @@ type _Mode = Literal["append", "exclusive", "replace"]
 
 
 def _write_bytes(
-    target: Path, data: bytes, /, *, mode: _Mode
+    target: Path,
+    data: bytes,
+    /,
+    *,
+    mode: _Mode,
 ) -> Effect[None, OSError]:
     match mode:
         case "append":
@@ -386,7 +389,8 @@ def _converted[A, T](
     origin: str,
     convert: Callable[[A], Result[T, Malformed]],
 ) -> Result[T, Malformed]:
-    return convert(data).failing_as(partial(Malformed.at, origin=origin))
+    located = partial(Malformed.at, origin=origin)
+    return convert(data).failing_as(located)
 
 
 _block_size: Final = 1 << 16
@@ -570,12 +574,14 @@ def optional[B, E, R](step: Effect[B, E, R], /) -> Effect[B | None, E, R]: ...
 
 @overload
 def optional[A, B, E, R](
-    step: Pipeline[A, B, E, R], /
+    step: Pipeline[A, B, E, R],
+    /,
 ) -> Pipeline[A, B | None, E, R]: ...
 
 
 def optional[A, B, E, R](
-    step: Pipeline[A, B, E, R] | Effect[B, E, R], /
+    step: Pipeline[A, B, E, R] | Effect[B, E, R],
+    /,
 ) -> Pipeline[A, B | None, E, R] | Effect[B | None, E, R]:
     return step.on(FileNotFoundError) | Ok(None)
 
@@ -603,7 +609,9 @@ class _Publication[A, T, E, R]:
 
     @overload
     def __call__[B, F = Never](
-        self, body: Callable[[T], Result[B, F] | B], /
+        self,
+        body: Callable[[T], Result[B, F] | B],
+        /,
     ) -> Pipeline[A, B, E | F, R]: ...
 
     def __call__[B, F = Never, S = Never](
@@ -642,21 +650,29 @@ def _writer[A, T, E, R](writer: object, /) -> Pipeline[A, T, E, R]:
 class _Published:
     @overload
     def __getitem__[E](
-        self, writer: Resource[E, object], /
+        self,
+        writer: Resource[E, object],
+        /,
     ) -> _Publication[bytes | str, bytes | str, E | Malformed, Never]: ...
 
     @overload
     def __getitem__[A, T, E](
-        self, writer: Pipeline[A, T, E, Scope], /
+        self,
+        writer: Pipeline[A, T, E, Scope],
+        /,
     ) -> _Publication[A, T, E, Never]: ...
 
     @overload
     def __getitem__[A, T, E, R](
-        self, writer: Pipeline[A, T, E, Scope | R], /
+        self,
+        writer: Pipeline[A, T, E, Scope | R],
+        /,
     ) -> _Publication[A, T, E, R]: ...
 
     def __getitem__[A, T, E, R](
-        self, writer: object, /
+        self,
+        writer: object,
+        /,
     ) -> _Publication[A, T, E, R]:
         return _Publication(writer=_writer(writer))
 

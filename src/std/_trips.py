@@ -113,7 +113,9 @@ class Trip[A, E, T, F]:
     origin: Callable[[A], str] | None = None
 
     def extended[U, G](
-        self, step: Callable[[T], Result[U, G] | U], /
+        self,
+        step: Callable[[T], Result[U, G] | U],
+        /,
     ) -> Trip[A, E, U, F | G]:
         later = Settling(work=step)
         return Trip(
@@ -206,7 +208,8 @@ class Observing[A, T, E]:
     origin: Callable[[A], str] | None = None
 
     def __call__(self, value: A, /) -> Effect[T, E]:
-        return Effect(partial(run, partial(self.ran, value), catching=()))
+        work = partial(self.ran, value)
+        return Effect(partial(run, work, catching=()))
 
     def after[F](
         self,

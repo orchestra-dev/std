@@ -79,8 +79,9 @@ def _relation_of(
 
 
 def _relation_schema(source: object, handler: SchemaHandler, /) -> CoreSchema:
+    related = _related_shape(get_args(source))
     return _schema(
-        _related_shape(get_args(source)),
+        related,
         handler=handler,
         read=_relation_of,
         shape=dict,
@@ -101,7 +102,8 @@ def _schema(
     read: Callable[[Never], object],
     shape: Shape,
 ) -> CoreSchema:
-    inner = handler(_parameterized(shape, arguments=get_args(source)))
+    declared = _parameterized(shape, arguments=get_args(source))
+    inner = handler(declared)
     return {
         "type": "function-after",
         "function": {"type": "no-info", "function": read},
@@ -135,7 +137,8 @@ class OrderedSet[T](
         self,
         other: collections.abc.Set[object],
     ) -> FrozenOrderedSet[T]:
-        return FrozenOrderedSet.of(filter(partial(contains, other), self))
+        shared = filter(partial(contains, other), self)
+        return FrozenOrderedSet.of(shared)
 
     @override
     def __or__[S](
@@ -149,7 +152,8 @@ class OrderedSet[T](
         self,
         other: collections.abc.Set[object],
     ) -> FrozenOrderedSet[T]:
-        return FrozenOrderedSet.of(filterfalse(partial(contains, other), self))
+        left = filterfalse(partial(contains, other), self)
+        return FrozenOrderedSet.of(left)
 
     @override
     def __xor__[S](
@@ -157,12 +161,7 @@ class OrderedSet[T](
         other: collections.abc.Set[S],
     ) -> FrozenOrderedSet[T | S]:
         return (
-            FrozenOrderedSet.of(
-                chain(
-                    filterfalse(partial(contains, other), self),
-                    filterfalse(partial(contains, self), other),
-                )
-            )
+            FrozenOrderedSet.of(_in_one(self, other))
             if _is_set(other)
             else NotImplemented
         )
@@ -331,7 +330,8 @@ class FrozenOrderedSet[T](OrderedSet[T]):
         other: collections.abc.Set[object],
     ) -> FrozenOrderedSet[T]:
         held = other._items if isinstance(other, FrozenOrderedSet) else other
-        return FrozenOrderedSet.of(filter(partial(contains, held), self._items))
+        shared = filter(partial(contains, held), self._items)
+        return FrozenOrderedSet.of(shared)
 
     @override
     def __sub__(
@@ -339,18 +339,16 @@ class FrozenOrderedSet[T](OrderedSet[T]):
         other: collections.abc.Set[object],
     ) -> FrozenOrderedSet[T]:
         held = other._items if isinstance(other, FrozenOrderedSet) else other
-        return FrozenOrderedSet.of(
-            filterfalse(partial(contains, held), self._items)
-        )
+        left = filterfalse(partial(contains, held), self._items)
+        return FrozenOrderedSet.of(left)
 
     @override
     def __hash__(self) -> int:
         kept = self._hashed
-        return (
-            kept
-            if kept is not None
-            else self._kept(hash(frozenset(self._items)))
-        )
+        if kept is not None:
+            return kept
+        found = hash(frozenset(self._items))
+        return self._kept(found)
 
     def _kept(self, found: int) -> int:
         self._hashed = found
@@ -361,6 +359,14 @@ class FrozenOrderedSet[T](OrderedSet[T]):
         return f"FrozenOrderedSet({', '.join(map(repr, self._items))})"
 
     __get_pydantic_core_schema__: Final = staticmethod(_set_schema)
+
+
+def _in_one[T, S](
+    left: collections.abc.Set[T],
+    right: collections.abc.Set[S],
+) -> Iterator[T | S]:
+    yield from filterfalse(partial(contains, right), left)
+    yield from filterfalse(partial(contains, left), right)
 
 
 def _is_set(value: object, /) -> TypeIs[collections.abc.Set[object]]:
@@ -552,7 +558,8 @@ class Relation[K, V](OrderedMapping[K, FrozenOrderedSet[V]]):
         pairs: Iterable[tuple[L, W]],
         /,
     ) -> Relation[K | L, V | W]:
-        return Relation.of(chain(self.pairs(), pairs))
+        joined = chain(self.pairs(), pairs)
+        return Relation.of(joined)
 
     def without(
         self,
@@ -564,7 +571,8 @@ class Relation[K, V](OrderedMapping[K, FrozenOrderedSet[V]]):
 
     @override
     def __repr__(self) -> str:
-        return f"Relation({', '.join(map(repr, self.pairs()))})"
+        shown = map(repr, self.pairs())
+        return f"Relation({', '.join(shown)})"
 
     __get_pydantic_core_schema__: Final = staticmethod(_relation_schema)
 

@@ -83,10 +83,7 @@ async def partitioned[T, E](
     at_once: int | None,
     spaced: float,
 ) -> Ok[Partition[T, E]]:
-    return Ok(
-        std.result.partitioned(
-            await _finished(
-                found, at_once=at_once, spaced=spaced, stop_on_failure=False
-            )
-        )
+    results = await _finished(
+        found, at_once=at_once, spaced=spaced, stop_on_failure=False
     )
+    return Ok(std.result.partitioned(results))

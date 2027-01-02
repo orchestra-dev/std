@@ -313,11 +313,13 @@ class Stream[T, E = Never, R = Never]:
         self,
         other: _Operand[U, F, S],
     ) -> Stream[T | U, E | F, R | S]:
+        first = _alone(self._subscription)
+        second = _alone(streamed(other)._subscription)
         return self._next(
             partial(
                 _union,
-                _alone(self._subscription),
-                other=_alone(streamed(other)._subscription),
+                first,
+                other=second,
             )
         )
 
@@ -404,11 +406,13 @@ class Stream[T, E = Never, R = Never]:
         return partial(_some, self._subscription)
 
     def _taken(self, count: int, /) -> Stream[T, E, R]:
+        source = self._partly()
+        transform = partial(_up_to, count=count)
         return self._next(
             partial(
                 _filtered,
-                self._partly(),
-                transform=partial(_up_to, count=count),
+                source,
+                transform=transform,
             )
         )
 
@@ -419,11 +423,13 @@ class Stream[T, E = Never, R = Never]:
         return self._filtered(partial(_chunked, size=size))
 
     def _until(self, stops: Callable[[T], bool], /) -> Stream[T, E, R]:
+        source = self._partly()
+        transform = partial(_until, stops=stops)
         return self._next(
             partial(
                 _filtered,
-                self._partly(),
-                transform=partial(_until, stops=stops),
+                source,
+                transform=transform,
             )
         )
 
@@ -610,7 +616,8 @@ class _Given[T]:
     def __call__(
         self,
     ) -> AbstractAsyncContextManager[AsyncIterator[Result[T, Never]]]:
-        return _source(partial(_read_from, partial(_ok_inputs, self.values)))
+        inputs = partial(_ok_inputs, self.values)
+        return _source(partial(_read_from, inputs))
 
 
 @final
@@ -622,9 +629,8 @@ class _Carrying[A, T, E]:
     def __call__(
         self,
     ) -> AbstractAsyncContextManager[AsyncIterator[Result[T, E]]]:
-        return _source(
-            partial(self.stage.over, self.values, sharing=shared.get())
-        )
+        sharing = shared.get()
+        return _source(partial(self.stage.over, self.values, sharing=sharing))
 
 
 def _given[T, E](
@@ -835,9 +841,11 @@ def streamed[T, E, R](
         case Stream():
             return found
         case Effect():
-            return Stream(_reading(partial(iter, (found,))))
+            single = partial(iter, (found,))
+            return Stream(_reading(single))
         case Ok() | Err():
-            return Stream(_reading(partial(iter, (settled(found),))))
+            single = partial(iter, (settled(found),))
+            return Stream(_reading(single))
         case _:
             _require_reusable(found)
             return Stream(
@@ -1151,7 +1159,9 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
 
     @overload
     def __rrshift__[X: _Scalar, T, H, Q](
-        self: Pipeline[X, Stream[T, H, Q], E, R, Needs], source: X, /
+        self: Pipeline[X, Stream[T, H, Q], E, R, Needs],
+        source: X,
+        /,
     ) -> Stream[T, E | H, R | Q]: ...
 
     @overload
@@ -1209,7 +1219,8 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
         started = _started(source)
         if _is_operand(source) or not _gives_stream(self._apply):
             return self._applied(started)
-        return self._applied(streamed(cast("Effect[X]", started)))
+        given = cast("Effect[X]", started)
+        return self._applied(streamed(given))
 
     def _beside[K, V, F, S, M: _RequiresRows](
         self: Pipeline[K, V, F, S, M],
@@ -1257,7 +1268,9 @@ class _Writing[E]:
     give: Callable[[bytes], Effect[object, E]]
 
     def __call__(
-        self, value: bytes | str, /
+        self,
+        value: bytes | str,
+        /,
     ) -> Effect[bytes | str, E | Malformed]:
         return settled(to_bytes(value)) >> self.give >> partial(_written, value)
 
@@ -1304,12 +1317,16 @@ class Resource[E = Never, Source = _Gives]:
 
     @overload
     def __rshift__[F](
-        self: Resource[E, _Gives], step: Resource[F, object], /
+        self: Resource[E, _Gives],
+        step: Resource[F, object],
+        /,
     ) -> Effect[bytes, E | F]: ...
 
     @overload
     def __rshift__[U, F = Never, S = Never](
-        self: Resource[E, _Gives], step: Pipeline[bytes, U, F, S], /
+        self: Resource[E, _Gives],
+        step: Pipeline[bytes, U, F, S],
+        /,
     ) -> Effect[U, E | F, S]: ...
 
     @overload
@@ -1345,22 +1362,30 @@ class Resource[E = Never, Source = _Gives]:
 
     @overload
     def __rrshift__[T: bytes, F = Never, S = Never](
-        self, source: Result[T, F] | Effect[T, F, S], /
+        self,
+        source: Result[T, F] | Effect[T, F, S],
+        /,
     ) -> Effect[T, E | F, S]: ...
 
     @overload
     def __rrshift__[T: str, F = Never, S = Never](
-        self, source: Result[T, F] | Effect[T, F, S], /
+        self,
+        source: Result[T, F] | Effect[T, F, S],
+        /,
     ) -> Effect[T, E | Malformed | F, S]: ...
 
     @overload
     def __rrshift__[T: bytes, F = Never, S = Never](
-        self, source: _Items[T] | Stream[T, F, S], /
+        self,
+        source: _Items[T] | Stream[T, F, S],
+        /,
     ) -> Stream[T, E | F, S]: ...
 
     @overload
     def __rrshift__[T: str, F = Never, S = Never](
-        self, source: _Items[T] | Stream[T, F, S], /
+        self,
+        source: _Items[T] | Stream[T, F, S],
+        /,
     ) -> Stream[T, E | Malformed | F, S]: ...
 
     @overload
@@ -1371,52 +1396,72 @@ class Resource[E = Never, Source = _Gives]:
 
     @overload
     def __rrshift__[T: bytes, V, H, F, S](
-        self, source: Pipeline[V, Stream[T, H, S], F, S, _RequiresRows], /
+        self,
+        source: Pipeline[V, Stream[T, H, S], F, S, _RequiresRows],
+        /,
     ) -> _Rows[V, T, E | H | F, S]: ...
 
     @overload
     def __rrshift__[T: str, V, H, F, S](
-        self, source: Pipeline[V, Stream[T, H, S], F, S, _RequiresRows], /
+        self,
+        source: Pipeline[V, Stream[T, H, S], F, S, _RequiresRows],
+        /,
     ) -> _Rows[V, T, E | Malformed | H | F, S]: ...
 
     @overload
     def __rrshift__[T: bytes, V, F, S, M: _RequiresRows = Never](
-        self, source: Pipeline[V, T, F, S, M], /
+        self,
+        source: Pipeline[V, T, F, S, M],
+        /,
     ) -> Pipeline[V, T, E | F, S, M]: ...
 
     @overload
     def __rrshift__[T: str, V, F, S, M: _RequiresRows = Never](
-        self, source: Pipeline[V, T, F, S, M], /
+        self,
+        source: Pipeline[V, T, F, S, M],
+        /,
     ) -> Pipeline[V, T, E | Malformed | F, S, M]: ...
 
     @overload
     def __rrshift__[T: bytes, V, F, S](
-        self, source: Callable[[V], Stream[T, F, S]], /
+        self,
+        source: Callable[[V], Stream[T, F, S]],
+        /,
     ) -> _Rows[V, T, E | F, S]: ...
 
     @overload
     def __rrshift__[T: str, V, F, S](
-        self, source: Callable[[V], Stream[T, F, S]], /
+        self,
+        source: Callable[[V], Stream[T, F, S]],
+        /,
     ) -> _Rows[V, T, E | Malformed | F, S]: ...
 
     @overload
     def __rrshift__[T: bytes, V, F = Never, S = Never](
-        self, source: _Action[V, T, F, S], /
+        self,
+        source: _Action[V, T, F, S],
+        /,
     ) -> Pipeline[V, T, E | F, S]: ...
 
     @overload
     def __rrshift__[T: str, V, F = Never, S = Never](
-        self, source: _Action[V, T, F, S], /
+        self,
+        source: _Action[V, T, F, S],
+        /,
     ) -> Pipeline[V, T, E | Malformed | F, S]: ...
 
     @overload
     def __rrshift__[T: bytes, V, F, S](
-        self, source: _Producing[V, T, F, S], /
+        self,
+        source: _Producing[V, T, F, S],
+        /,
     ) -> Pipeline[V, T, E | F, S, _RequiresRows]: ...
 
     @overload
     def __rrshift__[T: str, V, F, S](
-        self, source: _Producing[V, T, F, S], /
+        self,
+        source: _Producing[V, T, F, S],
+        /,
     ) -> Pipeline[V, T, E | Malformed | F, S, _RequiresRows]: ...
 
     def __rrshift__(self, source: object, /) -> object:
@@ -2145,7 +2190,8 @@ def stream[**P, T, E](
 ) -> Callable[P, Stream[T, E]]:
     @wraps(work)
     def made(*args: P.args, **kwargs: P.kwargs) -> Stream[T, E]:
-        return Stream(partial(_source, partial(work, *args, **kwargs)))
+        call = partial(work, *args, **kwargs)
+        return Stream(partial(_source, call))
 
     return made
 
@@ -2314,14 +2360,15 @@ async def _limited[T, E](
     seconds: float,
 ) -> AsyncGenerator[Result[T, E | TimedOut]]:
     deadline = get_running_loop().time() + seconds
-    while not isinstance(
-        item := await before_deadline(
+    late = Err(TimedOut(seconds=seconds))
+    while True:
+        item = await before_deadline(
             anext(items, _ended),
             seconds=deadline - get_running_loop().time(),
-            otherwise=Err(TimedOut(seconds=seconds)),
-        ),
-        _Ended,
-    ):
+            otherwise=late,
+        )
+        if isinstance(item, _Ended):
+            return
         yield item
         if isinstance(item, Err):
             return
@@ -2351,10 +2398,9 @@ async def _union[T, E](
     send, receive = channel
     with send, receive:
         async with task_group() as group:
-            _ = group.start_soon(
-                partial(_offer, subscription, supply=send.clone())
-            )
-            _ = group.start_soon(partial(_offer, other, supply=send.clone()))
+            mine, theirs = send.clone(), send.clone()
+            _ = group.start_soon(partial(_offer, subscription, supply=mine))
+            _ = group.start_soon(partial(_offer, other, supply=theirs))
             send.close()
             async with aclosing(_through_failure(receive)) as items:
                 try:

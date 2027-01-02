@@ -1,20 +1,27 @@
 name: Standards
 
 on:
-  pull_request:
   merge_group:
   push:
     branches: [main]
 
 permissions: {}
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
+  retain:
+    if: github.event_name == 'push' && vars.LIBRARIAN_OUTCOME_RETENTION == 'enabled'
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: read
+    uses: ./.github/workflows/outcome-retention.yml
+
   verify:
     name: gate / verdict
+    needs: retain
+    if: >-
+      !cancelled() &&
+      (github.event_name == 'merge_group' || vars.LIBRARIAN_OUTCOME_RETENTION == 'enabled')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -23,6 +30,10 @@ jobs:
     env:
       GIT_TERMINAL_PROMPT: "0"
     steps:
+      - name: Require the trusted import before verifying main
+        if: github.event_name == 'push' && needs.retain.result != 'success'
+        run: exit 2
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: ${{ vars.LIBRARIAN_OUTCOME_RETENTION == 'enabled' && '6' || '2' }}
@@ -31,7 +42,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: orchestra-dev/standards
-          ref: 00887f16658bcd494c22bc512d45a58eec71a1b2
+          ref: 83c9fc0e8257fc318cbc2e2e86963eb9c332d696
           path: .standards
           persist-credentials: false
 
@@ -44,26 +55,51 @@ jobs:
 
       - run: uv sync --frozen
 
+      - id: outcomes
+        name: Resolve pull requests whose outcomes apply
+        if: vars.LIBRARIAN_OUTCOME_RETENTION == 'enabled'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          uv run --frozen -q --all-packages --project .standards/checks python -I
+          -m checks.runtime.merge_group_outcomes
+
+      - name: Require resolved merge queue outcomes
+        if: >-
+          github.event_name == 'merge_group' &&
+          vars.LIBRARIAN_OUTCOME_RETENTION == 'enabled' &&
+          !startsWith(steps.outcomes.outputs.scope, 'merge/')
+        run: exit 2
+
       - name: Install scc at the version Standards pins
+        if: github.event_name == 'merge_group'
         env:
           GOBIN: ${{ runner.temp }}/standards-tools
         run: |
           go install github.com/boyter/scc/v4@v4.1.0
           echo "$RUNNER_TEMP/standards-tools" >> "$GITHUB_PATH"
 
-      - name: Hide stored passes so every check runs
-        run: |
-          git init --quiet --bare "$RUNNER_TEMP/no-passes.git"
-          git remote set-url origin "$RUNNER_TEMP/no-passes.git"
-          git remote set-url --push origin no-push
-
-      - name: Run every check
-        run: uv run --frozen -q --all-packages --project .standards/checks python -I -m checks run
-
-      - name: Point origin back at the repository, for reading only
-        run: git remote set-url origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
-
-      - name: Verify from the passes this run made
+      - name: Verify the merge group and run checks missing evidence
+        if: github.event_name == 'merge_group'
         env:
           GH_TOKEN: ${{ github.token }}
+          LIBRARIAN_OUTCOME_SCOPE: ${{ steps.outcomes.outputs.scope }}
+          STANDARDS_QUEUE_EVIDENCE: ${{ vars.LIBRARIAN_OUTCOME_RETENTION == 'enabled' && runner.temp || '' }}
+        run: uv run --frozen -q --all-packages --project .standards/checks python -I -m checks verify --reuse-proof
+
+      - name: Save queue passes for the trusted main workflow
+        if: github.event_name == 'merge_group' && vars.LIBRARIAN_OUTCOME_RETENTION == 'enabled'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: ${{ runner.temp }}/queue-*.json
+          if-no-files-found: error
+          archive: false
+          retention-days: 7
+
+      - name: Verify the main push
+        if: github.event_name == 'push'
+        env:
+          STANDARDS_VERIFIED_RECEIPT: ${{ needs.retain.outputs.receipt }}
+          GH_TOKEN: ${{ github.token }}
+          LIBRARIAN_OUTCOME_SCOPE: main
         run: uv run --frozen -q --all-packages --project .standards/checks python -I -m checks verify

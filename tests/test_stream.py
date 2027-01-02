@@ -36,6 +36,7 @@ from std.result import Defect, Err, Ok, Result
 from std.runtime import TestClock, run
 from std.schema import Malformed
 from std.stream import Stream, each, kept, step, stream, streamed
+lazy from std.collections import OrderedSequence
 
 
 def stream_scope[T, E, Rest = Never](
@@ -47,7 +48,7 @@ def stream_scope[T, E, Rest = Never](
 type Journal = Queue[str]
 
 
-def read(journal: Journal) -> FrozenList[str]:
+def read(journal: Journal) -> OrderedSequence[str]:
     return FrozenList.of(journal.get_nowait() for _ in range(journal.qsize()))
 
 
@@ -196,7 +197,8 @@ def test_shared_methods_join_failures_and_services_as_effects_do() -> None:
     _ = assert_type(flow.on_success(clocked), Clocked)
     _ = assert_type(flow.on_failure(refused), Refused)
     _ = assert_type(flow.limited(seconds=1), Limited)
-    _ = assert_type(flow.ensuring(Clock.need()), Clocked)
+    timed = flow.ensuring(Clock.need())
+    _ = assert_type(timed, Clocked)
     _ = assert_type(flow.traced("flow"), TracedNumbers)
 
 
@@ -212,10 +214,15 @@ def test_shaping_and_endings_keep_failures_and_services() -> None:
 
 
 def test_streamed_takes_values_effects_results_and_streams() -> None:
-    _ = assert_type(streamed(range(2)), Values)
-    _ = assert_type(streamed(halved(2)), TextFailing)
-    _ = assert_type(streamed(parsed("1")), TextFailing)
-    _ = assert_type(streamed(streamed(range(1))), Values)
+    numbers = streamed(range(2))
+    _ = assert_type(numbers, Values)
+    halves = streamed(halved(2))
+    _ = assert_type(halves, TextFailing)
+    texts = streamed(parsed("1"))
+    _ = assert_type(texts, TextFailing)
+    single = streamed(range(1))
+    again = streamed(single)
+    _ = assert_type(again, Values)
     assert (
         streamed((1, 2)) ^ FrozenList > run,
         streamed(halved(4)) ^ FrozenList > run,
@@ -482,7 +489,7 @@ def test_paused_union_keeps_at_most_one_undelivered_item_per_source() -> None:
     journal: Journal = Queue()
 
     @effect
-    async def paused() -> Result[FrozenList[str], Never]:
+    async def paused() -> Result[OrderedSequence[str], Never]:
         merged = endless(journal, "left") + endless(journal, "right")
         async with merged.subscribed() as items:
             _ = await anext(items)
@@ -612,9 +619,11 @@ def test_union_preserves_both_producer_defects() -> None:
 
     left, right = failures
     merged = waiting().ensuring(fail(left)) + later().ensuring(fail(right))
+    from_left = partial(contains_defect, left)
+    from_right = partial(contains_defect, right)
     with pytest.RaisesGroup(
-        pytest.RaisesExc(BrokenError, check=partial(contains_defect, left)),
-        pytest.RaisesExc(BrokenError, check=partial(contains_defect, right)),
+        pytest.RaisesExc(BrokenError, check=from_left),
+        pytest.RaisesExc(BrokenError, check=from_right),
     ):
         _ = merged ^ taken(1) ^ FrozenList > run(clock=TestClock())
 
@@ -851,7 +860,7 @@ def recorded[T, E](
     )
 
 
-def named(spans: Sequence[Span], name: str) -> FrozenList[Span]:
+def named(spans: Sequence[Span], name: str) -> OrderedSequence[Span]:
     return FrozenList.of(span for span in spans if span.name == name)
 
 
@@ -926,7 +935,8 @@ async def pulled_by_hand() -> Result[None, Never]:
 
 
 def test_traced_leaves_the_consumer_outside_the_span_between_pulls() -> None:
-    _, spans = recorded(_subscription.effect_scope(pulled_by_hand()))
+    scope: Effect[None] = _subscription.effect_scope(pulled_by_hand())
+    _, spans = recorded(scope)
     [outer], [traced] = named(spans, "outer"), named(spans, "stream")
     [consumer] = named(spans, "consumer")
     probes = {"before", "between.1", "between.2", "after"}

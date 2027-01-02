@@ -268,7 +268,8 @@ def _holds(cell: CellType, source: type, /) -> bool:
 
 def _rebind(source: type, built: type, /) -> None:
     body = cast("Mapping[str, object]", vars(source))
-    functions = chain.from_iterable(map(_functions, body.values()))
+    found = map(_functions, body.values())
+    functions = chain.from_iterable(found)
     cells = (
         cell for function in functions for cell in function.__closure__ or ()
     )
@@ -311,7 +312,9 @@ def record_class[T](cls: type[T], /, *, eq: bool) -> type[T]:
 
 
 def fill_record(new: object, values: Mapping[str, object], /) -> None:
-    names = cast("Sequence[str]", getattr(type(new), _NAMES, ()))
+    kind = type(new)
+    held = cast("object", getattr(kind, _NAMES, ()))
+    names = cast("Sequence[str]", held)
     if set(values) != set(names):
         message = f"{type(new).__qualname__} takes exactly its fields: {', '.join(names)}"
         raise TypeError(message)

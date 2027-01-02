@@ -145,7 +145,7 @@ def test_each_stream_item_appends_one_payload(tmp_path: Path) -> None:
 
 def encoded_row(row: tuple[str, int]) -> bytes:
     name, number = row
-    return f"{name}={number}\n".encode()
+    return f"{name} {number}\n".encode()
 
 
 def test_a_named_writer_streams_tuple_rows(tmp_path: Path) -> None:
@@ -155,12 +155,12 @@ def test_a_named_writer_streams_tuple_rows(tmp_path: Path) -> None:
     rows = (("one", 1), ("two", 2))
     first = rows >> report
     _ = assert_type(first, Stream[bytes, OSError])
-    written = Ok(FrozenList(b"one=1\n", b"two=2\n"))
+    written = Ok(FrozenList(b"one 1\n", b"two 2\n"))
     assert (first ^ FrozenList > run) == written
     second = FrozenList.of(rows) >> report
     _ = assert_type(second, Stream[bytes, OSError])
     assert (second ^ FrozenList > run) == written
-    assert target.read_bytes() == b"one=1\ntwo=2\none=1\ntwo=2\n"
+    assert target.read_bytes() == b"one 1\ntwo 2\none 1\ntwo 2\n"
 
 
 def encoded_digit(digit: int) -> bytes:
@@ -396,8 +396,8 @@ def test_grouped_file_writer_takes_each_line(tmp_path: Path) -> None:
     )
     for work in (inline, named):
         assert not output.exists()
-        assert run(
-            work ^ FrozenList, environment={"FIRST": "a", "SECOND": "b"}
+        assert (
+            work ^ FrozenList > run(environment={"FIRST": "a", "SECOND": "b"})
         ) == Ok(FrozenList("a", "b"))
         assert output.read_text() == "ab"
         output.unlink()

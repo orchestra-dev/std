@@ -366,7 +366,8 @@ def failing[X: DataclassInstance](kind: type[X], /) -> _Failing[X]:
     def decorate[**P, T](work: Callable[P, T | X]) -> Callable[P, Result[T, X]]:
         @wraps(work)
         def made(*args: P.args, **kwargs: P.kwargs) -> Result[T, X]:
-            match _split(Err(work(*args, **kwargs)), kind=kind):
+            found = work(*args, **kwargs)
+            match _split(Err(found), kind=kind):
                 case Ok(failure):
                     return Err(failure)
                 case returned:

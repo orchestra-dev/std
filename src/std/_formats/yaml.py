@@ -165,7 +165,8 @@ def _document(read: _NextEvent) -> JsonValue:
 def _unreadable(text: str, failure: _Unreadable) -> Malformed:
     prefix = text[: failure.position]
     lines = split(r"\r\n|[\r\n\x85\u2028\u2029]", prefix)
-    column = len(next(reversed(lines))) + 1
+    last = next(reversed(lines))
+    column = len(last) + 1
     return Malformed(
         message=f"Invalid YAML at line {len(lines)}, column {column}, invalid character"
     )
@@ -186,7 +187,8 @@ def _parsed(loader: _Parser) -> Result[JsonValue, Malformed]:
             )
         )
     except ValueError, OverflowError:
-        return Err(_malformed(loader.get_mark(), "invalid character or number"))
+        mark = loader.get_mark()
+        return Err(_malformed(mark, "invalid character or number"))
     finally:
         loader.dispose()
 
