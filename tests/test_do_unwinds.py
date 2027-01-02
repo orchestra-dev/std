@@ -44,7 +44,8 @@ def held(note: Note) -> Generator[None]:
 @do
 def guarded(work: Effect[int, str], *, note: Note) -> Steps[int, str]:
     try:
-        return (yield from work)
+        count = yield from work
+        return count
     finally:
         note("finally")
 
@@ -52,13 +53,15 @@ def guarded(work: Effect[int, str], *, note: Note) -> Steps[int, str]:
 @do
 def holding(note: Note) -> Steps[int, Never]:
     with held(note):
-        return (yield from blocking.call(missing))
+        count = yield from blocking.call(missing)
+        return count
 
 
 @do
 def swallowing(note: Note) -> Steps[int, Never]:
     try:
-        return (yield from blocking.call(missing))
+        count = yield from blocking.call(missing)
+        return count
     except KeyError:
         note("caught")
         return 0
@@ -67,10 +70,12 @@ def swallowing(note: Note) -> Steps[int, Never]:
 @do
 def retrying(note: Note) -> Steps[int, Never]:
     try:
-        return (yield from blocking.call(missing))
+        count = yield from blocking.call(missing)
+        return count
     except KeyError:
         note("caught")
-        return (yield from blocking.call(int))
+        count = yield from blocking.call(int)
+        return count
 
 
 @do

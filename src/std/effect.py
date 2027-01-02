@@ -9,7 +9,6 @@ from collections.abc import Mapping
 from contextlib import (
     AbstractAsyncContextManager,
     closing,
-    contextmanager,
     suppress,
 )
 from contextvars import ContextVar
@@ -1161,7 +1160,7 @@ def _finishing[T, E](
 async def _done[T, E](steps: Callable[[], Steps[T, E, object]]) -> Result[T, E]:
     value = Future[T]()
     running = _finishing(steps(), value=value)
-    with _unwinding(running):
+    try:
         for step in running:
             match await step:
                 case Err(error):
@@ -1169,16 +1168,10 @@ async def _done[T, E](steps: Callable[[], Steps[T, E, object]]) -> Result[T, E]:
                     return Err(error)
                 case _:
                     pass
-    return Ok(value.result())
-
-
-@contextmanager
-def _unwinding(running: Generator[object]) -> Generator[None]:
-    try:
-        yield
     except BaseException as raised:
         _thrown(running, raised)
         raise
+    return Ok(value.result())
 
 
 def _thrown(running: Generator[object], raised: BaseException) -> None:
