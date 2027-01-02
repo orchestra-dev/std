@@ -2160,6 +2160,7 @@ def timed[K, V, F = Never, S = Never](
     return Pipeline(partial(_clocked, step=step))
 
 
+@final
 @stateful
 class Kept[T]:
     keeps: Callable[[T], bool]
