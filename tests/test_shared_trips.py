@@ -3,7 +3,6 @@ from typing import Final, assert_type
 
 from std import blocking
 from std.collections import FrozenList
-from std.consumers import collect
 from std.effect import Effect
 from std.result import Err, Ok, Result
 from std.runtime import run
@@ -65,4 +64,4 @@ def test_a_failure_in_a_shared_trip_skips_the_steps_after_it() -> None:
 
 def test_each_stream_item_shares_one_trip_for_its_blocking_steps() -> None:
     rows = ("a", "b") >> marking >> with_mark
-    assert (rows ^ collect() > run) == Ok(FrozenList(("a:marked", "b:marked")))
+    assert (rows ^ FrozenList > run) == Ok(FrozenList(("a:marked", "b:marked")))

@@ -11,7 +11,6 @@ import pytest
 from std import blocking
 from std.collections import FrozenList
 from std.command import Argv, Exited, executed
-from std.consumers import collect
 from std.effect import Effect, Environment, Scope, Steps, do
 from std.files import (
     FileKind,
@@ -161,7 +160,7 @@ def test_resolving_dependencies_preserves_input_order(tmp_path: Path) -> None:
     alias.symlink_to(file)
     pending = tmp_path / "missing"
     dependencies = FrozenList((pending, alias))
-    places = dependencies >> resolved_path ^ collect()
+    places = dependencies >> resolved_path ^ FrozenList
     _ = assert_type(places, Effect[FrozenList[Path], OSError])
     assert (places > run) == Ok(FrozenList((pending, file)))
     contents = alias >> resolved_path >> read(bytes)

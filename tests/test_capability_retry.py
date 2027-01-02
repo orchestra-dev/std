@@ -10,7 +10,7 @@ from hypothesis import given, strategies
 
 from std.capabilities import retry
 from std.collections import FrozenList
-from std.consumers import NoMatch, collect, find_where
+from std.consumers import NoMatch, find_where
 from std.effect import (
     Effect,
     Failed,
@@ -275,7 +275,7 @@ def test_retry_keeps_the_price_and_starts_a_new_budget_for_each_item() -> None:
 
     work = (1, 2) >> price >> retry(on=BlockingIOError)[Times(count=1)](
         discount
-    ) ^ collect()
+    ) ^ FrozenList
     _ = assert_type(
         work,
         Effect[

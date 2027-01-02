@@ -2,7 +2,7 @@ from asyncio import sleep
 from pathlib import Path
 from typing import Final, Never, assert_type
 
-from std.consumers import collect
+from std.collections import FrozenList
 from std.effect import Clock, Effect, effect
 from std.files import read
 from std.result import Err, Ok, Result
@@ -41,7 +41,7 @@ def test_a_failing_step_gives_its_error_and_no_time(tmp_path: Path) -> None:
 
 
 def test_timed_times_each_item_of_a_stream() -> None:
-    work = streamed(("a", "b")) >> timed(slow) ^ collect()
+    work = streamed(("a", "b")) >> timed(slow) ^ FrozenList
     found = run(work, clock=TestClock())
     assert isinstance(found, Ok)
     assert [item.value for item in found.value] == ["A", "B"]
