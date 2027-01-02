@@ -95,5 +95,5 @@ def test_lazy_steps_called_directly_give_their_effect_or_stream() -> None:
     split = words(BRIEF)
     _ = assert_type(split, Stream[str])
     assert (split >> str.lower ^ FrozenList > run) == Ok(
-        FrozenList(("fix", "42"))
+        FrozenList("fix", "42")
     )
