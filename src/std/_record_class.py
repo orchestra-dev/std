@@ -345,7 +345,11 @@ def _own_kinds(source: type, own: Sequence[str], /) -> Mapping[str, Kind]:
 
 
 def _with_kinds(
-    source: type, built: type, /, *, kinds: Mapping[str, Kind]
+    source: type,
+    built: type,
+    /,
+    *,
+    kinds: Mapping[str, Kind],
 ) -> None:
     original = cast("Mapping[str, object]", vars(source)).get(
         "__annotate_func__"
