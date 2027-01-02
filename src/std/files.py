@@ -1,16 +1,18 @@
 import os
 import sys
 from enum import Enum, auto
-from errno import EIO
+from errno import EIO, ENOTDIR
 from functools import partial
 from os import (
     O_CREAT,
+    O_RDONLY,
     O_RDWR,
     DirEntry,
     close,
     rename,
     scandir,
     stat_result,
+    strerror,
 )
 from os.path import ALLOW_MISSING, realpath
 from pathlib import Path
@@ -93,7 +95,8 @@ def _tried(
 
 
 def _opened_lock(path: Path, *, shared: bool) -> Result[int, Held | OSError]:
-    descriptor = os.open(path, O_RDWR | O_CREAT, 0o644)
+    access = O_RDONLY if shared else O_RDWR
+    descriptor = os.open(path, access | O_CREAT, 0o666)
     match _tried(descriptor, path=path, shared=shared):
         case Ok():
             return Ok(descriptor)
@@ -597,10 +600,18 @@ _take_ticket: Final = retry(on=FileExistsError)[Spaced(seconds=0)](
 )
 
 
+def _own_folder(kind: FileKind, *, folder: Path) -> Result[None, OSError]:
+    if kind is FileKind.DIRECTORY:
+        return Ok(None)
+    return Err(NotADirectoryError(ENOTDIR, strerror(ENOTDIR), str(folder)))
+
+
 @do
 def _in_turn(lock: Path, /) -> Steps[Path, Held | OSError, Scope]:
     queue = lock.with_name(f"{lock.name}.queue")
     yield from (queue >> ensured_directory)
+    kind = queue >> link_stat >> _kind
+    yield from (kind >> partial(_own_folder, folder=queue))
     taking = queue >> _take_ticket
     turn = yield from taking.released(by=_ticket_returned)
     yield from (turn.mine >> waiting(exclusive()))

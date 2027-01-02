@@ -2,7 +2,9 @@ from asyncio import sleep
 from collections.abc import Callable
 from datetime import timedelta
 from functools import partial
+from os import umask
 from pathlib import Path
+from stat import S_IMODE
 from typing import Final, Never, assert_type
 
 from std.capabilities import retry
@@ -154,3 +156,32 @@ def test_telling_the_user_is_a_recovery_from_a_busy_lock(
     both = locked[lock >> exclusive()](slept(1)) & later()
     assert (both > run(clock=TestClock())) == Ok((None, "built"))
     assert told == ["built", "waiting for index.lock", "built"]
+
+
+def test_a_queue_folder_that_is_a_link_is_refused(tmp_path: Path) -> None:
+    lock = lock_file(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    queue_of(lock).symlink_to(elsewhere)
+    found = lock >> locked[turn](tickets) > run
+    assert isinstance(found, Err)
+    assert isinstance(found.error, NotADirectoryError)
+    assert (files_under(elsewhere) ^ FrozenList > run) == Ok(FrozenList[Path]())
+
+
+def test_a_shared_lock_needs_only_read_access(tmp_path: Path) -> None:
+    lock = lock_file(tmp_path)
+    lock.touch(mode=0o444)
+    nothing = settled(Ok(None))
+    assert (locked[lock >> shared()](nothing) > run) == Ok(None)
+
+
+def test_a_lock_file_follows_the_umask(tmp_path: Path) -> None:
+    lock = lock_file(tmp_path)
+    nothing = settled(Ok(None))
+    before = umask(0o002)
+    try:
+        assert (locked[lock >> exclusive()](nothing) > run) == Ok(None)
+    finally:
+        _ = umask(before)
+    assert S_IMODE(lock.stat().st_mode) == 0o664
