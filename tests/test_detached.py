@@ -41,9 +41,7 @@ def test_detached_distinguishes_a_missing_worker_from_a_bad_log(
 
 def worker_status(folder: Path, mode: str) -> int:
     args = (executable, "-m", "tests.detaching", str(folder), mode)
-    observed = (Argv(*args) >> executed).limited(seconds=10) > run(
-        core_limit=1
-    )
+    observed = (Argv(*args) >> executed).limited(seconds=10) > run(core_limit=1)
     assert isinstance(observed, Ok)
     assert observed.value.stderr == b""
     return observed.value.status

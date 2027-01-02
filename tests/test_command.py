@@ -703,9 +703,7 @@ def test_cancellation_respects_the_owned_process_group(
     mode: str,
 ) -> None:
     args = (executable, "-m", "tests.process_groups", str(tmp_path), mode)
-    observed = (Argv(*args) >> executed).limited(seconds=15) > run(
-        core_limit=1
-    )
+    observed = (Argv(*args) >> executed).limited(seconds=15) > run(core_limit=1)
     assert isinstance(observed, Ok)
     assert observed.value.status == 0, observed.value.stderr
 
