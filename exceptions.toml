@@ -19,19 +19,19 @@ reason = "interpreter-only: A record's generated methods are made on first use, 
 [[exception]]
 path = "src/std/_[er][re][rc]o*.py"
 rule = "no-reflection"
-names = ["_forms", "_own_names", "_inherited_names", "_keeps_hash", "_functions", "_rebind", "record_class"]
+names = ["_forms", "_own_names", "_inherited_names", "_keeps_hash", "_functions", "_rebind", "record_class", "_with_kinds"]
 reason = "interpreter-only: The record builder reads the interpreter's own attributes of the declared class: its annotate function, bases, slots, closures and docstring."
 
 [[exception]]
 path = "src/std/_[er][re][rc]o*.py"
 rule = "namespaces-are-declared"
-names = ["_fill", "_forms", "_own_names", "_base_names", "_keeps_hash", "_rebind", "record_class", "_Form.__getattr__"]
+names = ["_fill", "_forms", "_own_names", "_base_names", "_keeps_hash", "_rebind", "record_class", "_Form.__getattr__", "_own_kinds", "_with_kinds"]
 reason = "interpreter-only: The record builder reads the declared class body to copy its members into the record class, and a stand-in value answers for any name so the field names can be read without evaluating the annotations. third-party-shape: The @error reducer copies the exception's instance attributes, including any added after construction. Workers check that the dictionary contains every declared field before sending the exception."
 
 [[exception]]
 path = "src/std/_*.py"
 rule = "unused"
-names = ["Reflected.__rxor__", "_shift_items", "_Frozen.__delattr__", "_Frozen.__setstate__", "_Form.__or__", "_Form.__ror__", "_Form.__getattr__"]
+names = ["Reflected.__rxor__", "_shift_items", "_Frozen.__delattr__", "_Frozen.__setstate__", "_Form.__or__", "_Form.__ror__", "_Form.__getattr__", "_with_kinds.__annotate__"]
 reason = "interpreter-only: Python dispatches ^ to the consumer's reflected operator. Singledispatch invokes _shift_items for ordered collections and results. The interpreter calls the record hooks for deletion and copying, and the operators and attribute hook of the stand-in annotation values."
 
 [[exception]]
@@ -59,7 +59,7 @@ reason = "third-party-shape: Step derives from Pipeline to add the settings call
 [[exception]]
 path = "**/[_t]*record*.py"
 rule = "no-monkeypatch"
-names = ["_fill", "test_a_record_refuses_assignment_to_any_name", "test_a_record_refuses_deletion_of_any_name"]
+names = ["_fill", "_own_kinds", "test_a_record_refuses_assignment_to_any_name", "test_a_record_refuses_deletion_of_any_name"]
 reason = "interpreter-only: On first use _fill puts the methods dataclass generated onto the record class it completes, in place of the descriptors that stood in for them. The two tests assign to and delete from a record to show that it refuses both."
 
 [[exception]]
