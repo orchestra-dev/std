@@ -84,9 +84,11 @@ from std._steps import (
     NeedsSettings,
     Ready,
     TakesSettings,
+    declared,
     require_body,
     require_callable,
     require_step,
+    takes_settings,
 )
 from std._trips import Observing, Settling
 from std.collections import (
@@ -276,10 +278,12 @@ class Stream[T, E = Never, R = Never]:
         self,
         step: Callable[[T], _Operand[U, F, S] | U] | Kept[T] | ReflectedShift,
     ) -> NotImplementedType | Stream[T, E, R] | Stream[U, E | F, R | S]:
-        if isinstance(step, Kept):
-            return self._kept(step.keeps)
-        require_body(step)
-        if not callable(step) or isinstance(step, TakesSettings):
+        match step:
+            case Kept():
+                return self._kept(step.keeps)
+            case _:
+                require_body(step)
+        if not callable(step) or takes_settings(step):
             return NotImplemented
 
         return self._next(_mapped(self._subscription, step))
@@ -673,10 +677,9 @@ def _mapped[T, E, U, F, S](
 ) -> Subscription[U, E | F]:
     if _observes(step) and (carried := _carried(source, step)):
         return carried
-    if isinstance(step, Declared) and _carrying(source):
-        later = Observing(
-            ran=Settling(work=cast("Callable[[T], Result[U, F] | U]", step))
-        )
+    if declared(step) and _carrying(source):
+        work = cast("Callable[[T], Result[U, F] | U]", step)
+        later = Observing(ran=Settling(work=work))
         return _Carrying(values=source.values, stage=source.stage.then(later))
     if _mapped_source(source):
         if source.fused is not None and _fuses(step):
@@ -732,9 +735,11 @@ async def _on_failure[A, X, U, F](
     item: Result[A, X],
     /,
 ) -> Result[_Joining[U, F] | U, F]:
-    if isinstance(item, Ok):
-        return cast("Result[_Joining[U, F] | U, F]", item)
-    return await each(item)
+    match item:
+        case Ok():
+            return cast("Result[_Joining[U, F] | U, F]", item)
+        case _:
+            return await each(item)
 
 
 def _each[A, X, U, F](
@@ -817,9 +822,12 @@ def _ok_inputs[T](values: Iterable[T]) -> Iterator[Ok[T]]:
 
 
 def _require_reusable(source: object, /) -> None:
-    if isinstance(source, (Iterator, AsyncIterator)):
-        message = "A one-shot iterator cannot start a pipeline. Create it inside a step or @stream."
-        raise TypeError(message)
+    match source:
+        case Iterator() | AsyncIterator():
+            message = "A one-shot iterator cannot start a pipeline. Create it inside a step or @stream."
+            raise TypeError(message)
+        case _:
+            return
 
 
 @overload
@@ -939,9 +947,11 @@ def _started[A, E, R](
     /,
 ) -> Stream[A, E, R] | Effect[A, E, R]:
     if _is_operand(source):
-        if isinstance(source, (Ok, Err)):
-            return settled(source)
-        return source
+        match source:
+            case Ok() | Err():
+                return settled(source)
+            case _:
+                return source
     return _raw_input(source)
 
 
@@ -1096,12 +1106,11 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
         action = (
             following._apply if isinstance(following, Pipeline) else following
         )
-        if _observing(self._apply) and isinstance(action, Declared):
-            settling = Settling(
-                work=cast("Callable[[object], Result[U, F] | U]", action)
-            )
+        if declared(action) and _observing(self._apply):
+            work = cast("Callable[[object], Result[U, F] | U]", action)
             first = cast("Observing[A, object, E]", self._apply)
-            return Pipeline(first.then(Observing(ran=settling)))
+            later = Observing(ran=Settling(work=work))
+            return Pipeline(first.then(later))
         return Pipeline(
             _Composed[A, X, U, E | F | H, R | S | Q](
                 previous=self._apply, following=action
@@ -1543,11 +1552,17 @@ class _StepOn[A, B, E, R, X]:
         | Effect[U, F, S]
         | Result[U, F],
     ) -> Pipeline[A, B | U, F | Rest, R | S]:
-        if _observing(self._apply) and isinstance(handle, Ok | Err):
-            return Pipeline(self._apply.recovered(self._kind, handle=handle))
-        return Pipeline(
-            _Recovering(apply=self._apply, kind=self._kind, handle=handle)
-        )
+        match handle:
+            case Ok() | Err() if _observing(self._apply):
+                return Pipeline(
+                    self._apply.recovered(self._kind, handle=handle)
+                )
+            case _:
+                return Pipeline(
+                    _Recovering(
+                        apply=self._apply, kind=self._kind, handle=handle
+                    )
+                )
 
 
 def _or_default[T](found: T | None, /, *, default: T) -> T:
@@ -2160,8 +2175,11 @@ def each[T, U, F = Never, S = Never](
     together = stage is not None and at_once == 1 and spaced == 0
 
     async def process(values: Iterable[T]) -> Result[FrozenList[U], F]:
-        if stage is not None and together and isinstance(values, Collection):
-            return await _carried_together(stage, values)
+        match values:
+            case Collection() if stage is not None and together:
+                return await _carried_together(stage, values)
+            case _:
+                pass
         rows = iter(values)
         with closing(rows) if isinstance(rows, _Closable) else nullcontext():
             work = (Ok(value) >> step for value in rows)
@@ -2212,8 +2230,11 @@ async def _through_failure[T, E](
 ) -> AsyncGenerator[Result[T, E]]:
     async for item in items:
         yield await sleep(0, item)
-        if isinstance(item, Err):
-            return
+        match item:
+            case Err():
+                return
+            case _:
+                pass
 
 
 def _is_stream[T, E](
@@ -2241,8 +2262,11 @@ async def _bound_items[A, X, U, F](
             case following:
                 async for result in _resolved(following, inner=inner):
                     yield result
-                    if isinstance(result, Err):
-                        return
+                    match result:
+                        case Err():
+                            return
+                        case _:
+                            pass
 
 
 async def _resolved[T, E](
@@ -2284,8 +2308,11 @@ async def _until[T, E](
 ) -> AsyncGenerator[Result[T, E]]:
     async for item in items:
         yield item
-        if isinstance(item, Ok) and stops(item.value):
-            return
+        match item:
+            case Ok() if stops(item.value):
+                return
+            case _:
+                pass
 
 
 async def _kept[T, E](
@@ -2294,8 +2321,11 @@ async def _kept[T, E](
     keeps: Callable[[T], bool],
 ) -> AsyncGenerator[Result[T, E]]:
     async for item in items:
-        if isinstance(item, Err) or keeps(item.value):
-            yield item
+        match item:
+            case Ok() if not keeps(item.value):
+                pass
+            case _:
+                yield item
 
 
 async def _up_to[T, E](
@@ -2304,9 +2334,11 @@ async def _up_to[T, E](
     count: int,
 ) -> AsyncGenerator[Result[T, E]]:
     for _ in range(count):
-        if isinstance(item := await anext(pulled, _ended), _Ended):
-            return
-        yield item
+        match await anext(pulled, _ended):
+            case _Ended():
+                return
+            case item:
+                yield item
 
 
 def _grouped[T, E](
@@ -2367,11 +2399,14 @@ async def _limited[T, E](
             seconds=deadline - get_running_loop().time(),
             otherwise=late,
         )
-        if isinstance(item, _Ended):
-            return
-        yield item
-        if isinstance(item, Err):
-            return
+        match item:
+            case Ok():
+                yield item
+            case Err():
+                yield item
+                return
+            case _:
+                return
 
 
 async def _offer[T, E](
@@ -2431,10 +2466,12 @@ def keyed[K, V, F = Never, S = Never](
 ) -> Pipeline[K, tuple[K, V], F, S]:
     if _pure(step):
         return keyed(_lazy(step.work))
-    if isinstance(step, Pipeline):
-        return _Pairing() >> step
-    require_step(step, Pipeline)
-    return Pipeline(partial(_paired, step=step))
+    match step:
+        case Pipeline():
+            return _Pairing() >> step
+        case _:
+            require_step(step, Pipeline)
+            return Pipeline(partial(_paired, step=step))
 
 
 type _Arrange = Callable[[Iterable[object]], Iterable[object]]

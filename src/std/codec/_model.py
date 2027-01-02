@@ -670,12 +670,14 @@ def _prefer_text(
     *,
     text: SchemaValidator,
 ) -> object:
-    if isinstance(value, str):
-        try:
-            return cast("object", text.validate_python(value, strict=True))
-        except ValidationError:
+    match value:
+        case str():
+            try:
+                return cast("object", text.validate_python(value, strict=True))
+            except ValidationError:
+                return cast("object", handler(value))
+        case _:
             return cast("object", handler(value))
-    return cast("object", handler(value))
 
 
 def _is_text_choice(choice: CoreSchema, /) -> bool:
@@ -1113,21 +1115,25 @@ def _schema_error(error: SchemaError, /) -> ValueError:
 
 def _schema(target: TypeForm[object], /) -> CoreSchema:
     form = cast("object", target)
-    found = adapter(cast("typing_extensions.TypeForm[object]", form))
-    if isinstance(found, Err):
-        message = "{message}"
-        raise _invalid(
-            message,
-            kind="codec_schema",
-            context={"message": found.error.message},
-        )
-    return found.value.core_schema
+    match adapter(cast("typing_extensions.TypeForm[object]", form)):
+        case Err(error):
+            message = "{message}"
+            raise _invalid(
+                message,
+                kind="codec_schema",
+                context={"message": error.message},
+            )
+        case found:
+            return found.value.core_schema
 
 
 def _union_orders(target: object, /) -> Iterator[Sequence[object]]:
     arguments: tuple[object, ...] = get_args(target)
-    if isinstance(target, UnionType):
-        yield arguments
+    match target:
+        case UnionType():
+            yield arguments
+        case _:
+            pass
     for argument in arguments:
         yield from _union_orders(argument)
 

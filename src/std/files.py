@@ -159,12 +159,11 @@ class _ExpectedLockError(TypeError):
 
 
 def _checked_lock(found: object) -> Ok[_Lock]:
-    if (
-        isinstance(found, _Lock)
-        and found.owner is _scope.current_scope.get().identity
-    ):
-        return Ok(found)
-    raise _ExpectedLockError
+    match found:
+        case _Lock() if found.owner is _scope.current_scope.get().identity:
+            return Ok(found)
+        case _:
+            raise _ExpectedLockError
 
 
 def _current_lock(found: object) -> Effect[_Lock]:
@@ -445,11 +444,12 @@ async def _lines(
     while isinstance(block := await read_block, Ok) and block.value:
         for line in lines.feed(block.value):
             yield line
-    if isinstance(block, Err):
-        yield Err(block.error)
-        return
-    for last in lines.finish():
-        yield last
+    match block:
+        case Err(error):
+            yield Err(error)
+        case _:
+            for last in lines.finish():
+                yield last
 
 
 def file_lines(
@@ -552,17 +552,22 @@ def _entry_name(entry: DirEntry[str], /) -> str:
 
 
 async def _walked(folder: Path, /) -> AsyncGenerator[Result[Path, OSError]]:
-    listed = await blocking.call(partial(_listing, folder), catching=OSError)
-    if isinstance(listed, Err):
-        yield Err(listed.error)
-        return
-    for file in listed.value.files:
+    match await blocking.call(partial(_listing, folder), catching=OSError):
+        case Err(error):
+            yield Err(error)
+            return
+        case listed:
+            listing = listed.value
+    for file in listing.files:
         yield Ok(file)
-    for below in listed.value.folders:
+    for below in listing.folders:
         async for item in _walked(below):
             yield item
-            if isinstance(item, Err):
-                return
+            match item:
+                case Err():
+                    return
+                case _:
+                    pass
 
 
 files_under: Final = stream(_walked)

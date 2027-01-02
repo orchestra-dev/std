@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from typing import Never, Protocol, final, overload, override
+from typing import Never, Protocol, TypeIs, final, overload, override
 
 
 class NeedsBody(ABC):
@@ -27,6 +27,10 @@ class TakesSettings(ABC):
     def __call__(self, *args: Never, **kwargs: Never) -> object: ...
 
 
+def takes_settings(step: object, /) -> TypeIs[TakesSettings]:
+    return isinstance(step, TakesSettings)
+
+
 class NeedsSettings(ABC):
     @abstractmethod
     def __call__(self, *args: Never, **kwargs: Never) -> object: ...
@@ -35,6 +39,14 @@ class NeedsSettings(ABC):
 class Declared(ABC):
     @abstractmethod
     def __call__(self, value: Never, /) -> object: ...
+
+
+def declared(step: object, /) -> bool:
+    match step:
+        case Declared():
+            return True
+        case _:
+            return False
 
 
 class Fuses(ABC):
@@ -83,5 +95,8 @@ def require_callable(body: object, /) -> None:
 
 
 def require_step(body: object, pipeline: type[object], /) -> None:
-    if not isinstance(body, pipeline):
-        require_callable(body)
+    match body:
+        case _ if isinstance(body, pipeline):
+            return
+        case _:
+            require_callable(body)

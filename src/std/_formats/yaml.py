@@ -132,13 +132,11 @@ def _mapping(read: _NextEvent, depth: int) -> FrozenOrderedDict[str, JsonValue]:
 
 
 def _value(event: Event, read: _NextEvent, *, depth: int) -> JsonValue:
-    if depth >= _MAX_DEPTH and isinstance(
-        event, (SequenceStartEvent, MappingStartEvent)
-    ):
-        raise _invalid(event, "nesting limit exceeded")
     match event:
         case ScalarEvent():
             return _scalar(event)
+        case SequenceStartEvent() | MappingStartEvent() if depth >= _MAX_DEPTH:
+            raise _invalid(event, "nesting limit exceeded")
         case SequenceStartEvent(tag=tag) if tag in {None, "!", _SEQ}:
             return FrozenList.of(_sequence(read, depth + 1))
         case MappingStartEvent(tag=tag) if tag in {None, "!", _MAP}:
@@ -151,9 +149,11 @@ def _value(event: Event, read: _NextEvent, *, depth: int) -> JsonValue:
 
 def _document(read: _NextEvent) -> JsonValue:
     _ = read()
-    if isinstance(read(), StreamEndEvent):
-        return None
-    value = _value(read(), read, depth=0)
+    match read():
+        case StreamEndEvent():
+            return None
+        case _:
+            value = _value(read(), read, depth=0)
     _ = read()
     match read():
         case StreamEndEvent():
