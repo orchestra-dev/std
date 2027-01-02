@@ -230,6 +230,6 @@ def test_the_same_pure_steps_give_the_same_result_however_built() -> None:
 
 
 def test_a_collection_still_streams_through_a_pure_step() -> None:
-    found = (FrozenList([1, 2]) >> doubled ^ collect()) > run
+    found = (FrozenList(1, 2) >> doubled ^ collect()) > run
 
-    assert found == Ok(FrozenList([2, 4]))
+    assert found == Ok(FrozenList(2, 4))
