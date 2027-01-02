@@ -6,7 +6,7 @@ from typing import assert_type
 
 from std.codec import Json, decode, encode
 from std.collections import FrozenList
-from std.command import Exited, executed
+from std.command import Argv, Exited, executed
 from std.consumers import collect
 from std.effect import Effect, Environment, settled
 from std.files import STDOUT, File, text
@@ -24,7 +24,7 @@ def arguments(name: str, /) -> FrozenList[str]:
 def program(
     name: str, /, *, given: bytes
 ) -> Effect[Exited, OSError, Environment]:
-    return executed(arguments(name), stdin=given)
+    return Argv.of(*arguments(name)) >> executed(stdin=given)
 
 
 def exited(

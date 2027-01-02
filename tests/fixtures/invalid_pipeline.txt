@@ -9,7 +9,7 @@ from std.capabilities import capability, retry
 from std.codec import Json, Toml, Utf8, decode, encode
 from std.files import text
 from std.collections import FrozenList
-from std.command import ToFile, command, command_lines, command_status, executed
+from std.command import Argv, command_lines, executed
 from std.consumers import collect, drain, find_where
 from std.effect import Effect, Random, Service, variable
 from std.files import STDIN, STDOUT, File, Log, New, exclusive, file_lines, file_size, locked, published, read, with_suffix
@@ -148,20 +148,20 @@ if __name__ == "__main__":
     argv = ("git", "rev-parse", "HEAD")
     log = Path(__file__).with_suffix(".log")
     with pytest.raises(TypeError, match="argument vector of strings"):
-        _ = executed("git")
+        _ = Argv.of("git", log)
     with pytest.raises(TypeError, match="argument vector of strings"):
-        _ = executed(("git", log), stdout=ToFile(path=log))
+        _ = Argv.of("git", 1)
     with pytest.raises(TypeError, match="either env or env_add"):
-        _ = executed(argv, stdout=ToFile(path=log), env={}, env_add={})
+        _ = Argv.of(*argv) >> executed(env={}, env_add={}) > run
     assert not log.exists()
     with pytest.raises(TypeError, match="argument vector of strings"):
         _ = command_lines(["git", b"status"])
     with pytest.raises(TypeError, match="argument vector of strings"):
-        _ = command_status(FrozenList(("git", 1)))
+        _ = Argv.of("git", b"status")
     with pytest.raises(TypeError, match="argument vector of strings"):
-        _ = command(deque(argv))
-    with pytest.raises(TypeError, match="unsupported operand"):
-        _ = argv >> executed
+        _ = Argv.of(*deque(argv), None)
+    with pytest.raises(TypeError, match="settings by keyword"):
+        _ = executed(argv)
     with pytest.raises(TypeError, match="nonempty argument vector"):
         _ = FrozenList(argv) >> executed ^ drain() > run
     with pytest.raises(TypeError, match="nonempty argument vector"):
