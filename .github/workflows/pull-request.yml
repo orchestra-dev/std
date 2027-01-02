@@ -63,4 +63,6 @@ jobs:
       - name: Verify from the passes this run made
         env:
           GH_TOKEN: ${{ github.token }}
+          # A run that cannot push stores its passes in this scope.
+          LIBRARIAN_OUTCOME_SCOPE: main
         run: uv run --frozen -q --all-packages --project .standards/checks python -I -m checks verify
