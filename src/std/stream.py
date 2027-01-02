@@ -1305,7 +1305,8 @@ class Settings[A, **P, B, E = Never, R = Never]:
 
     def __call__(self, *args: object, **kwargs: object) -> object:
         if args:
-            return cast("_Direct", self.work)(*args, **kwargs)
+            run: _Direct = cast("_Direct", self.work)
+            return run(*args, **kwargs)
         return Pipeline(_configured(cast("_Direct", self.work), **kwargs))
 
 
@@ -1335,7 +1336,8 @@ class Step[A, **P, B, E = Never, R = Never](Pipeline[A, B, E, R]):
 
     def __call__(self, *args: object, **kwargs: object) -> object:
         if args:
-            return cast("_Direct", self._apply)(*args, **kwargs)
+            run: _Direct = cast("_Direct", self._apply)
+            return run(*args, **kwargs)
         return Pipeline(_configured(self._apply, **kwargs))
 
 
@@ -1666,7 +1668,8 @@ class PureStep[A, **P, B, E = Never, W = Result[B, E] | B]:
 
     def __call__(self, *args: object, **kwargs: object) -> object:
         if args:
-            return cast("_Direct", self._work)(*args, **kwargs)
+            run: _Direct = cast("_Direct", self._work)
+            return run(*args, **kwargs)
         return Pure(partial(self._work, **kwargs))
 
     @property
@@ -1780,7 +1783,8 @@ class PureSettings[A, **P, B, E = Never, W = Result[B, E] | B]:
 
     def __call__(self, *args: object, **kwargs: object) -> object:
         if args:
-            return cast("_Direct", self.work)(*args, **kwargs)
+            run: _Direct = cast("_Direct", self.work)
+            return run(*args, **kwargs)
         return Pure(partial(self.work, **kwargs))
 
 
