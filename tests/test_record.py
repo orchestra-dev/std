@@ -175,7 +175,8 @@ def worker() -> Iterator[ProcessPoolExecutor]:
 
 @pytest.mark.parametrize("sent", ERRORS, ids=repr)
 def test_an_error_crosses_to_a_worker_process_unchanged(
-    sent: Exception, worker: ProcessPoolExecutor
+    sent: Exception,
+    worker: ProcessPoolExecutor,
 ) -> None:
     received = worker.submit(copy, sent).result()
     assert (type(received), received) == (type(sent), sent)

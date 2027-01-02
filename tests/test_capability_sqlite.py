@@ -32,7 +32,9 @@ db: Final = capability(Database, Connection)
 
 
 def open_database(
-    path: Path, *, opened: Queue[Connection]
+    path: Path,
+    *,
+    opened: Queue[Connection],
 ) -> Effect[Connection, Error, Scope]:
     @contextmanager
     def database() -> Generator[Connection]:
@@ -138,7 +140,7 @@ def test_one_connection_per_subscription(tmp_path: Path) -> None:
     assert (rows ^ taken(1) ^ FrozenList > run) == Ok(FrozenList.of((True,)))
     assert_closed(opened)
     waiting = during(delayed_ids() >> exists) ^ FrozenList
-    assert run(waiting.limited(seconds=1), clock=TestClock()) == Err(
+    assert (waiting.limited(seconds=1) > run(clock=TestClock())) == Err(
         TimedOut(seconds=1)
     )
     assert_closed(opened)

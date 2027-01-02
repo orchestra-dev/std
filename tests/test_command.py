@@ -123,7 +123,7 @@ def test_a_command_uses_its_declared_environment() -> None:
         (configured, b"review None False\n"),
         ((Argv.of(*PROFILE) >> executed(env={})), b"None None False\n"),
     ):
-        found = run(plan, environment={"PARENT": "hidden"})
+        found = plan > run(environment={"PARENT": "hidden"})
         assert isinstance(found, Ok)
         assert found.value.stdout == expected
 
@@ -131,10 +131,10 @@ def test_a_command_uses_its_declared_environment() -> None:
 def test_reusing_a_command_reads_the_environment_of_each_run() -> None:
     work = Argv.of(*PROFILE) >> executed
     for parent in ("one", "two"):
-        result = run(work, environment={"PARENT": parent})
+        result = work > run(environment={"PARENT": parent})
         assert isinstance(result, Ok)
         assert result.value.stdout == f"None {parent} False\n".encode()
-    empty = run(work, environment={})
+    empty = work > run(environment={})
     assert isinstance(empty, Ok)
     assert empty.value.stdout == b"None None False\n"
 
@@ -147,7 +147,7 @@ def test_overrides_are_applied_to_the_nearest_environment() -> None:
     )
     parent = {"PROFILE": "dev", "PARENT": "inner"}
     local = Environment.provides(parent).provide(work)
-    result = run(local, environment={"PARENT": "outer", "PATH": "/outer"})
+    result = local > run(environment={"PARENT": "outer", "PATH": "/outer"})
     assert isinstance(result, Ok)
     assert result.value.stdout == "ci inner False\n"
     assert parent == {"PROFILE": "dev", "PARENT": "inner"}
@@ -178,10 +178,10 @@ def test_streams_and_logs_merge_the_same_overrides(tmp_path: Path) -> None:
         logged, Effect[Finished, CommandFailed | OSError, Environment]
     )
     changes.clear()
-    assert run(lines ^ FrozenList, environment=parent) == Ok(
+    assert (lines ^ FrozenList > run(environment=parent)) == Ok(
         FrozenList(" run False")
     )
-    assert run(logged, environment=parent) == Ok(
+    assert (logged > run(environment=parent)) == Ok(
         Finished(argv=FrozenList.of(PROFILE), stdout="", stderr="")
     )
     assert log.read_text() == " run False\n"
@@ -192,7 +192,7 @@ def test_empty_additions_preserve_the_runtime_environment(
 ) -> None:
     work = Argv.of(*PROFILE) >> shown(env_add={}) >> status_of
     _ = assert_type(work, Effect[int, OSError, Environment])
-    assert run(work, environment={"PARENT": "run"}) == Ok(0)
+    assert (work > run(environment={"PARENT": "run"})) == Ok(0)
     assert capfd.readouterr().out == "None run False\n"
 
 
@@ -203,7 +203,7 @@ def test_executed_captures_raw_streams_at_any_status(status: int) -> None:
         f"sys.stderr.buffer.write(bytes([254])); sys.exit({status})"
     )
     argv = [executable, "-c", script]
-    assert run(Argv.of(*argv) >> executed(stdin=b"\x00\xff")) == Ok(
+    assert (Argv.of(*argv) >> executed(stdin=b"\x00\xff") > run) == Ok(
         Exited(
             argv=FrozenList.of(argv),
             status=status,
@@ -217,11 +217,12 @@ def test_executed_captures_raw_streams_at_any_status(status: int) -> None:
     ("stdin", "expected"), [(None, b""), ("é", b"\xc3\xa9")]
 )
 def test_executed_closes_stdin_after_input(
-    stdin: str | None, expected: bytes
+    stdin: str | None,
+    expected: bytes,
 ) -> None:
     script = "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())"
     argv = [executable, "-c", script]
-    assert run(Argv.of(*argv) >> executed(stdin=stdin)) == Ok(
+    assert (Argv.of(*argv) >> executed(stdin=stdin) > run) == Ok(
         Exited(argv=FrozenList.of(argv), status=0, stdout=expected, stderr=b"")
     )
 
@@ -366,16 +367,17 @@ def test_command_status_inherits_both_outputs_and_returns_the_exit_code(
         "sys.stderr.write(os.getcwd()); sys.exit(int(os.environ['STATUS']))"
     )
     argv = [executable, "-c", script]
-    assert run(
+    assert (
         Argv.of(*argv)
         >> shown(stdin=payload, env={"STATUS": "9"}, cwd=tmp_path)
         >> status_of
+        > run
     ) == Ok(9)
     assert capfdbinary.readouterr() == (expected, str(tmp_path).encode())
 
 
 def test_a_command_status_spawn_error_keeps_its_type(tmp_path: Path) -> None:
-    result = run(Argv.of(str(tmp_path / "missing")) >> command_status)
+    result = Argv.of(str(tmp_path / "missing")) >> command_status > run
     assert isinstance(result, Err)
     assert isinstance(result.error, FileNotFoundError)
 
@@ -395,7 +397,8 @@ def test_a_command_that_exits_zero_gives_its_output() -> None:
     ("stdin", "expected"), [("é", "c3a9\n"), (b"\x00\xff", "00ff\n")]
 )
 def test_a_command_reads_the_given_stdin(
-    stdin: bytes | str, expected: str
+    stdin: bytes | str,
+    expected: str,
 ) -> None:
     argv = [
         executable,
@@ -472,7 +475,7 @@ def test_a_failed_command_skips_the_next_and_keeps_its_output(
 
 
 def test_a_missing_program_is_not_found() -> None:
-    match run(Argv.of("std-no-such-program") >> command):
+    match Argv.of("std-no-such-program") >> command > run:
         case Err(FileNotFoundError()):
             pass
         case other:
@@ -481,7 +484,9 @@ def test_a_missing_program_is_not_found() -> None:
 
 @pytest.mark.parametrize("logged", [False, True])
 def test_a_limited_command_ends_its_child(
-    tmp_path: Path, *, logged: bool
+    tmp_path: Path,
+    *,
+    logged: bool,
 ) -> None:
     pid_file = tmp_path / "pid"
     script = (
@@ -496,7 +501,7 @@ def test_a_limited_command_ends_its_child(
         if logged
         else (Argv.of(*argv) >> command)
     )
-    assert run(work.limited(seconds=1)) == Err(TimedOut(seconds=1))
+    assert (work.limited(seconds=1) > run) == Err(TimedOut(seconds=1))
     pid = int(pid_file.read_text())
     with pytest.raises(ProcessLookupError):
         kill(pid, 0)
@@ -504,7 +509,7 @@ def test_a_limited_command_ends_its_child(
 
 def test_command_lines_gives_the_lines_in_order() -> None:
     argv = [executable, "-c", "print('one'); print('two'); print('three')"]
-    assert run(command_lines(argv) ^ FrozenList) == Ok(
+    assert (command_lines(argv) ^ FrozenList > run) == Ok(
         FrozenList("one", "two", "three")
     )
 
@@ -516,8 +521,8 @@ def test_command_lines_taken_ends_a_child_that_prints_forever() -> None:
         "    print(os.getpid(), flush=True)\n"
         "    time.sleep(0.01)"
     )
-    match run(
-        command_lines([executable, "-c", script]) ^ taken(1) ^ FrozenList
+    match (
+        command_lines([executable, "-c", script]) ^ taken(1) ^ FrozenList > run
     ):
         case Ok(FrozenList([line])):
             pass
@@ -530,13 +535,13 @@ def test_command_lines_taken_ends_a_child_that_prints_forever() -> None:
 def test_command_lines_ends_with_the_failure_of_a_non_zero_exit() -> None:
     argv = ["sh", "-c", "echo out; echo no >&2; exit 3"]
     failed = CommandFailed(argv=FrozenList.of(argv), status=3, stderr="no\n")
-    assert run(command_lines(argv).merged() ^ FrozenList) == Ok(
+    assert (command_lines(argv).merged() ^ FrozenList > run) == Ok(
         FrozenList("out", failed)
     )
 
 
 def test_command_lines_of_a_missing_program_is_not_found() -> None:
-    match run(command_lines(["std-no-such-program"]) ^ FrozenList):
+    match command_lines(["std-no-such-program"]) ^ FrozenList > run:
         case Err(FileNotFoundError()):
             pass
         case other:
@@ -545,7 +550,7 @@ def test_command_lines_of_a_missing_program_is_not_found() -> None:
 
 def test_command_lines_reads_a_line_longer_than_asyncio_default() -> None:
     argv = [executable, "-c", "print('x' * 100_000)"]
-    assert run(command_lines(argv) ^ FrozenList) == Ok(
+    assert (command_lines(argv) ^ FrozenList > run) == Ok(
         FrozenList("x" * 100_000)
     )
 
@@ -556,7 +561,7 @@ def test_command_lines_accepts_exactly_the_byte_limit() -> None:
         "import sys; sys.stdout.buffer.write(b'\\xc3\\xa9' * 524_288 + b'\\n')"
     )
     argv = FrozenList(executable, "-c", script)
-    assert run(command_lines(argv) ^ FrozenList) == Ok(FrozenList(line))
+    assert (command_lines(argv) ^ FrozenList > run) == Ok(FrozenList(line))
 
 
 def _whole_lines(data: bytes, limit: int) -> Iterator[Result[str, LineTooLong]]:
@@ -576,7 +581,10 @@ def _whole_lines(data: bytes, limit: int) -> Iterator[Result[str, LineTooLong]]:
     limit=strategies.integers(0, 16),
 )
 def test_command_line_framing_is_independent_of_chunk_boundaries(
-    parts: Sequence[bytes], sizes: Sequence[int], *, limit: int
+    parts: Sequence[bytes],
+    sizes: Sequence[int],
+    *,
+    limit: int,
 ) -> None:
     data = b"\n".join(parts)
     cuts = FrozenList(0, *accumulate(sizes))
@@ -614,7 +622,7 @@ def test_command_lines_releases_a_child_after_oversized_output(
         command_lines(FrozenList(executable, "-c", script)).merged()
         ^ FrozenList
     )
-    match run(lines.limited(seconds=5)):
+    match lines.limited(seconds=5) > run:
         case Ok(FrozenList([str() as pipe, failure])):
             assert failure == LineTooLong(limit=1_048_576)
         case other:
@@ -698,11 +706,12 @@ def test_checked_preserves_file_and_launch_failures(
     ],
 )
 def test_cancellation_respects_the_owned_process_group(
-    tmp_path: Path, mode: str
+    tmp_path: Path,
+    mode: str,
 ) -> None:
     args = (executable, "-m", "tests.process_groups", str(tmp_path), mode)
-    observed = run(
-        (Argv.of(*args) >> executed).limited(seconds=15), core_limit=1
+    observed = (Argv.of(*args) >> executed).limited(seconds=15) > run(
+        core_limit=1
     )
     assert isinstance(observed, Ok)
     assert observed.value.status == 0, observed.value.stderr
@@ -719,7 +728,7 @@ def test_a_grouped_command_handles_full_pipes_in_both_directions() -> None:
     data = b"\xff" * 1048576
     work = Argv.of(*args) >> executed(stdin=data, env={}, stops=Stops.GROUP)
     _ = assert_type(work, Effect[Exited, OSError, Environment])
-    assert run(work.limited(seconds=10)) == Ok(
+    assert (work.limited(seconds=10) > run) == Ok(
         Exited(
             argv=FrozenList.of(args),
             status=17,
@@ -735,4 +744,4 @@ def test_grouped_commands_preserve_launch_errors(tmp_path: Path) -> None:
         >> executed(stops=Stops.GROUP)
         >> checked
     )
-    assert run(missing).failing_as(type) == Err(FileNotFoundError)
+    assert (missing > run).failing_as(type) == Err(FileNotFoundError)

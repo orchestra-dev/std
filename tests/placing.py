@@ -133,7 +133,7 @@ def gone(pid: int) -> bool:
 
 
 def worker_gone(main: int) -> bool:
-    match run(warmed(twice(settled(Ok(main)) >> worker_pid), main=main)):
+    match warmed(twice(settled(Ok(main)) >> worker_pid), main=main) > run:
         case Ok(Ok(pid)):
             return gone(pid)
         case _:
@@ -158,23 +158,21 @@ def after_killing_an_idle_worker(
 
 
 def replaced_after_killing(main: int) -> str:
-    encoded = run(
-        after_killing_an_idle_worker(main) >> encode(Json(Replaced)),
-        core_limit=2,
-    )
+    encoded = after_killing_an_idle_worker(main) >> encode(
+        Json(Replaced)
+    ) > run(core_limit=2)
     assert isinstance(encoded, Ok)
     return encoded.value
 
 
 def slots_left_beside_a_pool(*, core_limit: int | None) -> Result[int, NoMatch]:
-    return run(
-        warmed(_subscription.effect_scope(reserved_cores()), main=getpid()),
-        core_limit=core_limit,
-    )
+    return warmed(
+        _subscription.effect_scope(reserved_cores()), main=getpid()
+    ) > run(core_limit=core_limit)
 
 
 def first_batch(main: int) -> Result[FrozenList[tuple[Place, int]], Never]:
-    return run(Ok((main,) * 4) >> each(where_and_worked, at_once=4))
+    return Ok((main,) * 4) >> each(where_and_worked, at_once=4) > run
 
 
 def where_busily(main: int) -> Result[Place, Never]:
@@ -186,7 +184,7 @@ def waited_for_a_busy_worker(
     main: int,
 ) -> Result[FrozenList[Place], NoMatch]:
     flow = Ok((main,) * QUEUED) >> each(where_busily, at_once=QUEUED)
-    return run(warmed(flow, main=main), core_limit=2)
+    return warmed(flow, main=main) > run(core_limit=2)
 
 
 def holds_a_lock(pid: int) -> bool:
@@ -243,7 +241,8 @@ def held_worker(call: Call) -> Steps[Fork[int, Never], NoMatch, Scope]:
 
 @do
 def unpicklable_beside_a_busy_worker(
-    first: Call, second: Call
+    first: Call,
+    second: Call,
 ) -> Steps[Place, NoMatch, Scope]:
     start = settled(Ok(first.main))
     step = partial(where_beside, beside=(number for number in range(1)))
@@ -264,21 +263,22 @@ def placed_beside_a_busy_worker(
         flow = _subscription.effect_scope(
             unpicklable_beside_a_busy_worker(first, second)
         )
-        return run(warmed(flow, main=main), core_limit=2)
+        return warmed(flow, main=main) > run(core_limit=2)
 
 
 def slow_step_under_test_clock(
-    *, core_limit: int | None
+    *,
+    core_limit: int | None,
 ) -> Result[Exit[int, TimedOut], Never]:
     flow = (settled(Ok(SLOW_WORK)) >> worked).limited(seconds=0.1)
-    return run(twice(flow), clock=TestClock(), core_limit=core_limit)
+    return twice(flow) > run(clock=TestClock(), core_limit=core_limit)
 
 
 def limited_under_test_clock(
     main: int,
 ) -> Result[Exit[Place, object], NoMatch]:
     flow = (settled(Ok(main)) >> where).limited(seconds=1)
-    return run(warmed(twice(flow), main=main), clock=TestClock())
+    return warmed(twice(flow), main=main) > run(clock=TestClock())
 
 
 def labelled(found: Exit[object, object], *, name: str) -> tuple[str, str]:
@@ -288,7 +288,7 @@ def labelled(found: Exit[object, object], *, name: str) -> tuple[str, str]:
 def placement_report() -> str:
     main = getpid()
     batch = first_batch(main)
-    ran = run(
+    ran = (
         warmed(
             collected(
                 (
@@ -299,8 +299,9 @@ def placement_report() -> str:
             ),
             main=main,
         )
+        > run
     )
-    limited = run(twice(settled(Ok(main)) >> where), core_limit=1)
+    limited = twice(settled(Ok(main)) >> where) > run(core_limit=1)
     assert isinstance(ran, Ok), ran
     found = FrozenOrderedDict.of_pairs(ran.value) | FrozenOrderedDict(
         ("worker gone", repr(worker_gone(main))),
@@ -311,7 +312,7 @@ def placement_report() -> str:
         ("waited for a busy worker", repr(waited_for_a_busy_worker(main))),
         (
             "after a cancelled start",
-            repr(run(after_a_cancelled_start(main), core_limit=2)),
+            repr(after_a_cancelled_start(main) > run(core_limit=2)),
         ),
         (
             "unpicklable beside a busy worker",
@@ -359,7 +360,7 @@ def observation_report(mode: str) -> str:
         case _:
             pass
     flow = settled(Ok(getpid())) >> where
-    return repr(run(twice(flow), core_limit=2))
+    return repr(twice(flow) > run(core_limit=2))
 
 
 if __name__ == "__main__":

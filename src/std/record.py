@@ -46,7 +46,10 @@ asdict: Final = _shaped(dataclasses.asdict, plain)
 
 
 def _recorded[T](
-    cls: type[T], /, *, unknown: Literal["forbid", "ignore"]
+    cls: type[T],
+    /,
+    *,
+    unknown: Literal["forbid", "ignore"],
 ) -> type[T]:
     return configured(record_class(cls, eq=True), config={"extra": unknown})
 
@@ -57,7 +60,8 @@ def record[T](cls: type[T]) -> type[T]: ...
 
 @overload
 def record[T](
-    *, unknown: Literal["forbid", "ignore"] = "forbid"
+    *,
+    unknown: Literal["forbid", "ignore"] = "forbid",
 ) -> Callable[[type[T]], type[T]]: ...
 
 

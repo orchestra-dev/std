@@ -10,7 +10,11 @@ def configured[T](cls: type[T], /, *, config: Mapping[str, object]) -> type[T]:
 
 
 def checked_set_length[T: Sized](
-    value: T, /, *, least: int, most: int | None
+    value: T,
+    /,
+    *,
+    least: int,
+    most: int | None,
 ) -> T:
     size = len(value)
     if size >= least and (most is None or size <= most):

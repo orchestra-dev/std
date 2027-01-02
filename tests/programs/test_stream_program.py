@@ -20,7 +20,9 @@ def titles(text: str, *, marker: str = "# ") -> FrozenList[str]:
 
 @step
 def at_least(
-    found: Sequence[str], *, count: int
+    found: Sequence[str],
+    *,
+    count: int,
 ) -> Result[FrozenList[str], ValueError]:
     if len(found) < count:
         return Err(ValueError(len(found)))

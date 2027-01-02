@@ -78,7 +78,7 @@ def raised(main: int) -> Place:
 
 def nested(main: int) -> Place:
     found = where(main)
-    _ = run(settled(Ok(main)))
+    _ = settled(Ok(main)) > run
     return found
 
 

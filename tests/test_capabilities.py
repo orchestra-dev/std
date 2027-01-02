@@ -154,7 +154,8 @@ def discount_resource(events: Queue[str], quantity: int) -> Generator[Discount]:
 
 
 def acquired_discount(
-    events: Queue[str], quantity: int
+    events: Queue[str],
+    quantity: int,
 ) -> Effect[Discount, ValueError, Scope]:
     return entered(
         partial(discount_resource, events, quantity), catching=ValueError
@@ -221,7 +222,8 @@ async def rendezvous(ready: Event, other: Event) -> Result[None, Never]:
 
 @do
 def read_across_tasks(
-    ready: Event, other: Event
+    ready: Event,
+    other: Event,
 ) -> Steps[tuple[Discount, Discount], Never, Discounts]:
     before = yield from discounts
     yield from rendezvous(ready, other)

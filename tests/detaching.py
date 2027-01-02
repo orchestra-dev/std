@@ -42,7 +42,7 @@ def launched(folder: Path, *, mode: str) -> None:
                 inherited, Effect[None, OSError | CommandFailed, Environment]
             )
             parent = {"PARENT": "run", "PROFILE": "dev"}
-            raised(run(inherited, environment=parent, core_limit=1))
+            raised(inherited > run(environment=parent, core_limit=1))
             return
         case "empty":
             work = detached(("/usr/bin/env",), log=log, env={})
@@ -53,7 +53,7 @@ def launched(folder: Path, *, mode: str) -> None:
             arguments.clear()
             environment.clear()
     _ = assert_type(work, Effect[None, OSError | CommandFailed])
-    raised(run(work, core_limit=1))
+    raised(work > run(core_limit=1))
 
 
 def observed(folder: Path, *, mode: str) -> int:

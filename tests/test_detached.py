@@ -36,13 +36,13 @@ def test_detached_distinguishes_a_missing_worker_from_a_bad_log(
     assert result.error.status != 0
     assert "FileNotFoundError" in log.read_text()
     invalid = detached(args, log=tmp_path / "missing" / "log")
-    assert run(invalid).failing_as(type) == Err(FileNotFoundError)
+    assert (invalid > run).failing_as(type) == Err(FileNotFoundError)
 
 
 def worker_status(folder: Path, mode: str) -> int:
     args = (executable, "-m", "tests.detaching", str(folder), mode)
-    observed = run(
-        (Argv.of(*args) >> executed).limited(seconds=10), core_limit=1
+    observed = (Argv.of(*args) >> executed).limited(seconds=10) > run(
+        core_limit=1
     )
     assert isinstance(observed, Ok)
     assert observed.value.stderr == b""
@@ -52,7 +52,8 @@ def worker_status(folder: Path, mode: str) -> int:
 @pytest.mark.skipif(platform != "linux", reason="adopts the detached child")
 @pytest.mark.parametrize("locale", ["C", ""])
 def test_a_detached_worker_outlives_run_and_appends_both_streams(
-    tmp_path: Path, locale: str
+    tmp_path: Path,
+    locale: str,
 ) -> None:
     log = tmp_path / "log"
     _ = log.write_text("before\n")

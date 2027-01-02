@@ -113,14 +113,14 @@ def traces(root: Path) -> Path:
 
 
 def test_written_appends_one_otlp_line_per_span(tmp_path: Path) -> None:
-    result = run(written("librarian", root=tmp_path) >> exported)
+    result = written("librarian", root=tmp_path) >> exported > run
     assert result == Ok(None)
     assert traces(tmp_path).read_text() == FIXTURE.read_text()
 
 
 def test_written_appends_to_the_lines_already_written(tmp_path: Path) -> None:
     for _ in range(2):
-        _ = run(written("librarian", root=tmp_path) >> exported)
+        _ = written("librarian", root=tmp_path) >> exported > run
     assert traces(tmp_path).read_text() == FIXTURE.read_text() * 2
 
 
@@ -158,7 +158,7 @@ def linked(line: str) -> tuple[str, object]:
 def test_traced_work_writes_its_spans_under_the_service(tmp_path: Path) -> None:
     work = settled(Ok(1)).traced("inner").traced("outer")
     tracer = Tracer.built_by(written("librarian", root=tmp_path))
-    assert run(tracer.provide(work)) == Ok(1)
+    assert (tracer.provide(work) > run) == Ok(1)
     lines = traces(tmp_path).read_text().splitlines()
     (_, inner_parent), (outer, outer_parent) = map(linked, lines)
     assert (inner_parent, outer_parent) == (outer, None)
@@ -169,14 +169,14 @@ def test_written_fails_when_its_directory_cannot_be_made(
 ) -> None:
     root = tmp_path / "file"
     _ = root.write_text("")
-    result = run(written("librarian", root=root) >> exported)
+    result = written("librarian", root=root) >> exported > run
     assert isinstance(result, Err)
     assert isinstance(result.error, OSError)
 
 
 def test_printed_writes_each_span_with_its_seconds_and_ending() -> None:
     file = StringIO()
-    assert run(exported(printed(file))) == Ok(None)
+    assert (exported(printed(file)) > run) == Ok(None)
     assert file.getvalue().splitlines() == [
         "select 3.000s",
         "lock 1.000s failed (Held)",
@@ -190,16 +190,17 @@ def test_printed_writes_nothing_until_its_effect_runs() -> None:
     first, *_ = SPANS
     exporting = printed(file)(first)
     assert not file.getvalue()
-    assert run(exporting) == Ok(None)
+    assert (exporting > run) == Ok(None)
     assert file.getvalue() == "select 3.000s\n"
 
 
 def test_printed_and_written_both_take_a_traced_step(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     built = written("app", root=tmp_path) >> partial(exported_to, printed())
     step = settled(Ok(1)).traced("step")
-    assert run(Tracer.built_by(built).provide(step)) == Ok(1)
+    assert (Tracer.built_by(built).provide(step) > run) == Ok(1)
     err = capsys.readouterr().err
     assert fullmatch(r"step \d+\.\d{3}s\n", err) is not None
     assert len(traces_of(tmp_path, "app").read_text().splitlines()) == 1
@@ -216,6 +217,6 @@ def test_printed_names_the_error_of_a_failed_step(
     file = StringIO()
     tracer = Tracer.provides(printed(file))
     failed = settled(Err(Refused())).traced("step")
-    assert run(tracer.provide(failed)) == Err(Refused())
+    assert (tracer.provide(failed) > run) == Err(Refused())
     assert file.getvalue().endswith(" failed (Refused)\n")
     assert not capsys.readouterr().err

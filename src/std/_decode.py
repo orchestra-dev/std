@@ -56,7 +56,9 @@ def _declared_default(node: Mapping[object, object], key: object, /) -> bool:
 
 
 def schema_items(
-    node: Mapping[object, object], transform: Callable[[object], object], /
+    node: Mapping[object, object],
+    transform: Callable[[object], object],
+    /,
 ) -> Iterator[tuple[object, object]]:
     for key, item in node.items():
         yield key, item if _declared_default(node, key) else transform(item)
@@ -121,7 +123,10 @@ def _record_location(detail: ErrorDetails, /) -> Sequence[int | str]:
 
 
 def _is_reported(
-    detail: ErrorDetails, /, *, refused: Collection[Sequence[int | str]]
+    detail: ErrorDetails,
+    /,
+    *,
+    refused: Collection[Sequence[int | str]],
 ) -> bool:
     location = _record_location(detail)
     enclosing = len(location) - (detail.get("type") == TAG_REFUSAL)
@@ -153,7 +158,10 @@ _LISTED: Final = 10
 
 
 def validation_message(
-    origin: str, *, schema: object, error: ValidationError
+    origin: str,
+    *,
+    schema: object,
+    error: ValidationError,
 ) -> str:
     details = _reported(
         error.errors(

@@ -48,7 +48,8 @@ def worker() -> Iterator[ProcessPoolExecutor]:
 
 @pytest.mark.parametrize("value", VALUES, ids=repr)
 def test_values_cross_to_a_worker_process_unchanged(
-    value: object, worker: ProcessPoolExecutor
+    value: object,
+    worker: ProcessPoolExecutor,
 ) -> None:
     assert worker.submit(copy, value).result() == value
 

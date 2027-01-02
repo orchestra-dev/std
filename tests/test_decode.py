@@ -337,7 +337,8 @@ class Manifest:
     ],
 )
 def test_toml_arrays_keep_their_field_type_beside_dates(
-    field: str, expected: date | str | None
+    field: str,
+    expected: date | str | None,
 ) -> None:
     batch = Batch(ids=frozenset((1, 2)), day=expected)
     for text in (f"ids = [1, 2, 1]\n{field}", f"{field}\nids = [1, 2, 1]"):
@@ -402,7 +403,8 @@ def test_native_values_cannot_turn_into_wire_arrays_or_text() -> None:
 )
 @pytest.mark.parametrize("extra", FrozenList("", "\nother = 2026-11-30"))
 def test_quoted_toml_values_survive_validation_and_rewriting(
-    schema: TypeForm[object], extra: str
+    schema: TypeForm[object],
+    extra: str,
 ) -> None:
     text = (
         'msrv = "1.90"\nrelease = "2026-11-30"'
@@ -519,7 +521,9 @@ def test_a_schema_that_fails_to_build_is_malformed(
     ids=FrozenList("int", "bool", "mixed"),
 )
 def test_a_literal_accepts_its_exact_value(
-    text: str, schema: TypeForm[object], expected: object
+    text: str,
+    schema: TypeForm[object],
+    expected: object,
 ) -> None:
     assert (text >> decode(Json(schema)) > run) == Ok(expected)
     assert (Ok(expected) >> decode(schema) > run) == Ok(expected)
@@ -537,7 +541,9 @@ def test_a_literal_accepts_its_exact_value(
     ids=FrozenList("float", "bool", "int for bool", "float one", "mixed"),
 )
 def test_a_literal_refuses_an_equal_value_of_another_type(
-    text: str, data: object, schema: TypeForm[object]
+    text: str,
+    data: object,
+    schema: TypeForm[object],
 ) -> None:
     assert message(text >> decode(Json) >> decode(schema) > run).startswith(
         "Invalid data for "
@@ -623,7 +629,7 @@ def test_a_refusal_names_each_path_and_kind() -> None:
 
 
 def test_a_refusal_names_a_wrong_type_by_its_full_path() -> None:
-    (only,) = value(
+    [only] = value(
         '[[fault]]\ncase = "a"' >> decode(Toml) >> decode(Faults) > run
     ).fault
     assert only.case == "a"
@@ -1012,7 +1018,8 @@ def test_a_renamed_record_refuses_its_python_names() -> None:
     ],
 )
 def test_a_constraint_refuses_a_value_outside_it(
-    text: str, refused: str
+    text: str,
+    refused: str,
 ) -> None:
     assert message(text >> decode(Toml) >> decode(Case) > run) == (
         f"Invalid data for Case: {refused}"
@@ -1039,7 +1046,8 @@ def test_a_length_and_a_pattern_bound_a_string() -> None:
     ],
 )
 def test_repeated_lengths_keep_both_stricter_bounds(
-    first: Length, second: Length
+    first: Length,
+    second: Length,
 ) -> None:
     @final
     @record
@@ -1241,7 +1249,8 @@ def test_keyed_preserves_strict_records_in_either_decorator_order() -> None:
     [(kebab, "kind-name"), (camel, "kindName"), (pascal, "KindName")],
 )
 def test_a_case_converter_renames_a_python_name(
-    convert: Callable[[str], str], wire: str
+    convert: Callable[[str], str],
+    wire: str,
 ) -> None:
     assert convert("kind_name") == wire
 
@@ -1283,8 +1292,8 @@ async def exit_code(script: str) -> Result[int, Never]:
 
 def test_only_record_conversion_needs_pydantic() -> None:
     core = "".join(f"import std.{name}\n" for name in CORE.split())
-    assert run(exit_code(BLOCKED + core)) == Ok(0)
-    assert run(exit_code(BLOCKED + DECODING)) == Ok(0)
+    assert (exit_code(BLOCKED + core) > run) == Ok(0)
+    assert (exit_code(BLOCKED + DECODING) > run) == Ok(0)
 
 
 FIELD_DECLARATIONS: Final = (
@@ -1310,7 +1319,7 @@ FIELD_DECLARATIONS: Final = (
 
 
 def test_codec_field_declarations_work_with_only_core_std() -> None:
-    assert run(exit_code(BLOCKED + FIELD_DECLARATIONS)) == Ok(0)
+    assert (exit_code(BLOCKED + FIELD_DECLARATIONS) > run) == Ok(0)
 
 
 @given(TREES)
@@ -1389,7 +1398,8 @@ def test_toml_refuses_a_list_at_the_top_level() -> None:
     ),
 )
 def test_toml_refuses_what_it_cannot_write(
-    contents: object, schema: TypeForm[object]
+    contents: object,
+    schema: TypeForm[object],
 ) -> None:
     assert message(Ok(contents) >> encode(Toml(schema)) > run) == (
         "Invalid TOML value in FrozenOrderedDict"

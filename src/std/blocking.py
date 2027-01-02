@@ -19,12 +19,16 @@ def call[T, E = Never](
 
 @overload
 def call[T, X: Exception, E = Never](
-    work: Callable[[], Result[T, E] | T], *, catching: Catch[X]
+    work: Callable[[], Result[T, E] | T],
+    *,
+    catching: Catch[X],
 ) -> Effect[T, E | X]: ...
 
 
 def call[T, E, X: Exception](
-    work: Callable[[], Result[T, E] | T], *, catching: Catch[X] = ()
+    work: Callable[[], Result[T, E] | T],
+    *,
+    catching: Catch[X] = (),
 ) -> Effect[T, E | X]:
     return Effect(partial(run, work, catching=catching))
 
@@ -43,7 +47,9 @@ class _Stage[A, T, E, X: Exception]:
         return guarded(self.catching)(self.work)(value)
 
     def after[F](
-        self, work: Callable[[], Awaitable[Result[A, F]]], /
+        self,
+        work: Callable[[], Awaitable[Result[A, F]]],
+        /,
     ) -> Callable[[], Awaitable[Result[T, E | X | F]]]:
         return following(work, self.ran)
 
@@ -60,7 +66,11 @@ class _Configurable[A, **P, T, E, X: Exception]:
     catching: Catch[X]
 
     def __call__(
-        self, value: A, /, *args: P.args, **kwargs: P.kwargs
+        self,
+        value: A,
+        /,
+        *args: P.args,
+        **kwargs: P.kwargs,
     ) -> Effect[T, E | X]:
         return self.bound(*args, **kwargs)(value)
 
@@ -70,7 +80,9 @@ class _Configurable[A, **P, T, E, X: Exception]:
         )
 
     def after[F](
-        self, work: Callable[[], Awaitable[Result[A, F]]], /
+        self,
+        work: Callable[[], Awaitable[Result[A, F]]],
+        /,
     ) -> Callable[[], Awaitable[Result[T, E | X | F]]]:
         return _Stage(work=partial(self.work), catching=self.catching).after(
             work
@@ -78,7 +90,10 @@ class _Configurable[A, **P, T, E, X: Exception]:
 
 
 def stage[A, T, X: Exception, E = Never](
-    work: Callable[[A], Result[T, E] | T], /, *, catching: Catch[X]
+    work: Callable[[A], Result[T, E] | T],
+    /,
+    *,
+    catching: Catch[X],
 ) -> Callable[[A], Effect[T, E | X]]:
     return _Stage(work=work, catching=catching)
 
@@ -95,12 +110,16 @@ class _Step[X: Exception = Never]:
 
     @overload
     def __call__[A, **P, T, E = Never](
-        self, work: Ready[A, P, Result[T, E] | T], /
+        self,
+        work: Ready[A, P, Result[T, E] | T],
+        /,
     ) -> stream.Step[A, P, T, E | X]: ...
 
     @overload
     def __call__[A, **P, T, E = Never](
-        self, work: Callable[Concatenate[A, P], Result[T, E] | T], /
+        self,
+        work: Callable[Concatenate[A, P], Result[T, E] | T],
+        /,
     ) -> stream.Settings[A, P, T, E | X]: ...
 
     def __call__[A, **P, T, E, Y: Exception](

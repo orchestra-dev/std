@@ -363,7 +363,10 @@ command: Final = executed >> checked
 
 
 def _failed(
-    errors: IO[bytes], invocation: _Invocation, *, status: int
+    errors: IO[bytes],
+    invocation: _Invocation,
+    *,
+    status: int,
 ) -> Err[CommandFailed]:
     _ = errors.seek(0)
     return Err(
@@ -459,7 +462,9 @@ def command_lines[S: str](
 
 @effect(failing=CommandFailed)
 async def _logged_status(
-    child: Popen[bytes], *, requested: _Invocation
+    child: Popen[bytes],
+    *,
+    requested: _Invocation,
 ) -> CommandFailed | None:
     status = await _child_process.waited(child)
     if status != 0:
@@ -499,7 +504,9 @@ def _create_log(path: str, flags: int) -> int:
 
 @effect
 async def _spawn(
-    worker: _Invocation, *, log: Path
+    worker: _Invocation,
+    *,
+    log: Path,
 ) -> Result[None, CommandFailed | OSError]:
     env = worker.env
     match env.get("LC_ALL"):

@@ -25,7 +25,9 @@ def paired(
 
 
 def sampling(
-    calls: Iterator[int], *, seconds: int
+    calls: Iterator[int],
+    *,
+    seconds: int,
 ) -> Memo[object, ..., Paired]:
     ticks = count()
     return Memo(
@@ -119,7 +121,9 @@ def test_an_input_hashed_by_identity_is_remembered_by_identity() -> None:
 
 
 def distinct(
-    calls: Iterator[int], *, seconds: int
+    calls: Iterator[int],
+    *,
+    seconds: int,
 ) -> Memo[object, ..., Paired]:
     memo = sampling(calls, seconds=seconds)
     for index in range(WARMUP):

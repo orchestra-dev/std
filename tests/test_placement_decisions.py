@@ -44,7 +44,9 @@ from tests.moved_steps import (
     ],
 )
 def test_only_eligible_steps_are_sampled(
-    step: object, *, eligible: bool
+    step: object,
+    *,
+    eligible: bool,
 ) -> None:
     placement = Placement(known=KnownSteps())
     assert may_move(step) is eligible
@@ -70,7 +72,9 @@ def test_only_eligible_steps_are_sampled(
     ],
 )
 def test_return_annotation_controls_eligibility(
-    name: str, *, eligible: bool
+    name: str,
+    *,
+    eligible: bool,
 ) -> None:
     step = DECLARED.get(name)
     assert step is not None
@@ -93,7 +97,8 @@ def test_return_annotation_controls_eligibility(
     ],
 )
 def test_placement_uses_the_minimum_of_the_three_latest_samples(
-    samples: Sequence[float], expected: Decision
+    samples: Sequence[float],
+    expected: Decision,
 ) -> None:
     placement = Placement(known=KnownSteps())
     key = step_key(where)

@@ -93,7 +93,9 @@ def group_killed(child: Popen[bytes]) -> None:
 
 
 async def ended(
-    child: Popen[bytes], *, kill: Callable[[Popen[bytes]], None]
+    child: Popen[bytes],
+    *,
+    kill: Callable[[Popen[bytes]], None],
 ) -> None:
     if child.returncode is not None:
         return
