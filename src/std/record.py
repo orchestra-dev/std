@@ -12,9 +12,9 @@ from typing import (
 )
 
 from std._error_parts import by_parts
-from std._plain import plain
+from std._plain import plain, rebuilt
 from std._pydantic import configured
-from std._record_class import rebuilt, record_class
+from std._record_class import record_class
 
 field: Final = dataclasses.field
 fields: Final = dataclasses.fields
