@@ -1,4 +1,4 @@
-from typing import assert_type, final
+from typing import Final, assert_type, final
 
 from std.codec import Json
 from std.collections import FrozenList
@@ -17,7 +17,7 @@ class Service:
     retries: int = 1
 
 
-GOOD = '{"$type":"Service","name":"api","ports":[80,443],"slug":"web"}'
+GOOD: Final = '{"$type":"Service","name":"api","ports":[80,443],"slug":"web"}'
 
 
 def test_a_field_kind_reads_as_the_plain_value() -> None:

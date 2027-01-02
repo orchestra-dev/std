@@ -20,6 +20,11 @@ rule = "PLC0414"
 reason = "external-caller: Length, Range and Pattern are defined below std.record, which names them as field specifiers, and std.schema is their public home. `from module import Name as Name` is the explicit public re-export that the current Standards prescribes for an interface module; the pinned one still reports it. Remove this entry when std's pin moves."
 
 [[exception]]
+path = "src/std/schema.py"
+rule = "imports-keep-their-names"
+reason = "external-caller: Length, Range and Pattern are defined below std.record, which names them as field specifiers, and std.schema is their public home. `from module import Name as Name` is the explicit public re-export that the current Standards prescribes for an interface module; the pinned one still reports it. Remove this entry when std's pin moves."
+
+[[exception]]
 path = "src/std/_record_class.py"
 rule = "classes-are-named"
 names = ["record_class"]
@@ -58,7 +63,7 @@ reason = "shell-effect: functools.reduce cannot pull an async iterator. Fold sto
 [[exception]]
 path = "src/std/_*.py"
 rule = "unused"
-names = ["Reflected.__rxor__", "_shift_items", "_Frozen.__delattr__", "_Frozen.__setstate__", "_Form.__or__", "_Form.__ror__", "_Form.__getattr__"]
+names = ["Reflected.__rxor__", "_shift_items", "_Frozen.__delattr__", "_Frozen.__setstate__", "_Form.__or__", "_Form.__ror__", "_Form.__getattr__", "__annotate__"]
 reason = "interpreter-only: Python dispatches ^ to the consumer's reflected operator. Singledispatch invokes _shift_items for ordered collections and results. The interpreter calls the record hooks for deletion and copying, and the operators and attribute hook of the stand-in annotation values."
 
 [[exception]]

@@ -318,8 +318,8 @@ def _declared(
     return {name: kinded.get(name, plain.get(name)) for name in found}
 
 
-def _own_kinds(cls: type, own: Sequence[str], /) -> Mapping[str, Kind]:
-    body = cast("Mapping[str, object]", vars(cls))
+def _own_kinds(source: type, own: Sequence[str], /) -> Mapping[str, Kind]:
+    body = cast("Mapping[str, object]", vars(source))
     kinds = {
         name: found
         for name in own
@@ -329,21 +329,23 @@ def _own_kinds(cls: type, own: Sequence[str], /) -> Mapping[str, Kind]:
     for name, kind in kinds.items():
         default = kind.field_default()
         if default is MISSING:
-            delattr(cls, name)
+            delattr(source, name)
         else:
-            setattr(cls, name, default)
+            setattr(source, name, default)
     return kinds
 
 
-def _with_kinds(cls: type, built: type, kinds: Mapping[str, Kind], /) -> None:
-    original = cast("Mapping[str, object]", vars(cls)).get("__annotate_func__")
+def _with_kinds(
+    source: type, built: type, /, *, kinds: Mapping[str, Kind]
+) -> None:
+    original = cast("Mapping[str, object]", vars(source)).get("__annotate_func__")
     if not kinds or not isinstance(original, FunctionType):
         return
     declared = cast(
         "Callable[[int], dict[str, object]]",
         partial(_declared, original=original, kinds=kinds, owner=built),
     )
-    cls.__annotate__ = declared
+    source.__annotate__ = declared
     built.__annotate__ = declared
 
 
@@ -378,6 +380,6 @@ def record_class[T](cls: type[T], /, *, eq: bool) -> type[T]:
     }
     built = cast("type[T]", type(cls)(cls.__name__, cls.__bases__, namespace))
     plan.built = built
-    _with_kinds(cls, built, kinds)
+    _with_kinds(cls, built, kinds=kinds)
     _rebind(cls, built)
     return built
