@@ -17,7 +17,7 @@ import pytest
 
 from std.capabilities import Capability, capability
 from std.collections import FrozenList
-from std.consumers import collect
+from std.consumers import taken
 from std.effect import Effect, Scope, TimedOut, entered
 from std.result import Err, Ok, Result, catching
 from std.runtime import TestClock, run
@@ -133,11 +133,11 @@ def test_one_connection_per_subscription(tmp_path: Path) -> None:
     rows = during(streamed((1, 3)) >> exists)
     _ = assert_type(rows, Stream[bool, Error])
     assert opened.empty()
-    assert (rows ^ collect() > run) == Ok(FrozenList.of((True, False)))
+    assert (rows ^ FrozenList > run) == Ok(FrozenList(True, False))
     assert_closed(opened)
-    assert (rows.taken(1) ^ collect() > run) == Ok(FrozenList.of((True,)))
+    assert (rows ^ taken(1) ^ FrozenList > run) == Ok(FrozenList(True))
     assert_closed(opened)
-    waiting = during(delayed_ids() >> exists) ^ collect()
+    waiting = during(delayed_ids() >> exists) ^ FrozenList
     assert run(waiting.limited(seconds=1), clock=TestClock()) == Err(
         TimedOut(seconds=1)
     )
@@ -149,5 +149,5 @@ def test_failed_query_closes_the_subscription(tmp_path: Path) -> None:
     acquire = partial(open_database, opened=opened)
     during = db.built_by(acquire(tmp_path / "empty.db"))
     rows = during(streamed((1, 2)) >> exists)
-    assert (rows ^ collect() > run).failing_as(type) == Err(OperationalError)
+    assert (rows ^ FrozenList > run).failing_as(type) == Err(OperationalError)
     assert_closed(opened)

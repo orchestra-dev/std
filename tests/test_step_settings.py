@@ -3,7 +3,6 @@ from typing import Never, assert_type
 
 from std import blocking
 from std.collections import FrozenList
-from std.consumers import collect
 from std.effect import Effect, settled
 from std.result import Err, Ok, Result
 from std.runtime import run
@@ -102,11 +101,11 @@ def test_every_kind_of_source_reaches_a_configurable_step() -> None:
     assert (settled(Ok("ab")) >> padded > run) == Ok("ab.")
     rows = ("a", "ab") >> padded
     _ = assert_type(rows, Stream[str])
-    assert (rows ^ collect() > run) == Ok(FrozenList("a..", "ab."))
+    assert (rows ^ FrozenList > run) == Ok(FrozenList("a..", "ab."))
     after = settled(Ok("abcd")) >> (length >> str) >> padded
     assert (after > run) == Ok("4..")
     streamed_after = (("a", "ab") >> length >> str) >> padded(width=2)
-    assert (streamed_after ^ collect() > run) == Ok(FrozenList("1.", "2."))
+    assert (streamed_after ^ FrozenList > run) == Ok(FrozenList("1.", "2."))
 
 
 def test_a_callable_without_a_signature_is_a_step() -> None:

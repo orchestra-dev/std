@@ -42,10 +42,6 @@ class Reduction[T, Out](Protocol):
     def reduced(self, items: Iterable[T], /) -> Out: ...
 
 
-@final
-class Collect: ...
-
-
 async def materialized[T, E](
     items: AsyncIterator[Result[T, E]],
 ) -> Result[FrozenList[T], E]:

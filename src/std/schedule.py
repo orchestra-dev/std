@@ -5,7 +5,7 @@ from operator import mul
 from typing import Final, Never, Protocol, final, overload, override
 lazy from collections.abc import AsyncGenerator, Callable, Iterator
 
-from std._consume import Collect, FindWhere, Reflected
+from std._consume import FindWhere, Reflected
 from std.collections import FrozenList
 from std.effect import Effect, Random
 from std.record import record, stateful
@@ -39,7 +39,7 @@ class Schedule[R = Never](Protocol):
 
     @overload
     def __xor__(
-        self, finish: Collect, /
+        self, finish: type[FrozenList[object]], /
     ) -> Effect[FrozenList[float], Never, R]: ...
 
     @overload
@@ -54,7 +54,7 @@ class Schedule[R = Never](Protocol):
 
     def __xor__[F, T](
         self,
-        finish: Collect
+        finish: type[FrozenList[object]]
         | FindWhere[float, F]
         | Reflected[Stream[float, Never, R], T],
         /,

@@ -5,7 +5,7 @@ from typing import Never, assert_type, final
 
 from std.capabilities import Capability, Provider, capability
 from std.collections import FrozenList
-from std.consumers import collect
+from std.consumers import taken
 from std.effect import Effect, Ending, Scope, Service, TimedOut, settled
 from std.result import Err, Ok, Result
 from std.runtime import TestClock, run
@@ -44,7 +44,7 @@ def test_provided_reuses_one_service_through_each_subscription() -> None:
     found: Stream[int] = Provider(Value.built_by(built(events)))(source)
     _ = assert_type(found, Stream[int])
     for _ in range(2):
-        assert run(found ^ collect()) == Ok(FrozenList(7, 7, 7))
+        assert run(found ^ FrozenList) == Ok(FrozenList(7, 7, 7))
     assert tuple(events.get_nowait() for _ in range(events.qsize())) == (
         "acquired",
         "released",
@@ -57,7 +57,7 @@ def test_provided_releases_on_early_stop() -> None:
     events = Queue[str]()
     source = streamed(range(3)) >> needed
     found: Stream[int] = Provider(Value.built_by(built(events)))(source)
-    assert run(found.taken(1) ^ collect()) == Ok(FrozenList(7))
+    assert run(found ^ taken(1) ^ FrozenList) == Ok(FrozenList(7))
     assert tuple(events.get_nowait() for _ in range(events.qsize())) == (
         "acquired",
         "released",
@@ -74,7 +74,7 @@ def test_provided_releases_on_cancellation() -> None:
     source = delayed() >> needed
     found: Stream[int] = Provider(Value.built_by(built(events)))(source)
     assert run(
-        (found ^ collect()).limited(seconds=1), clock=TestClock()
+        (found ^ FrozenList).limited(seconds=1), clock=TestClock()
     ) == Err(TimedOut(seconds=1))
     assert tuple(events.get_nowait() for _ in range(events.qsize())) == (
         "acquired",
@@ -96,8 +96,8 @@ def test_provided_exposes_build_failure_as_stream_failure() -> None:
     source = streamed(range(1)) >> read
     found = Provider(Value.built_by(failed()))(source)
     _ = assert_type(found, Stream[int, str])
-    assert run(found ^ collect()) == Err("could not build")
-    assert run(found.taken(0) ^ collect()) == Ok(FrozenList())
+    assert run(found ^ FrozenList) == Err("could not build")
+    assert run(found ^ taken(0) ^ FrozenList) == Ok(FrozenList())
     assert events.empty()
 
 
@@ -114,7 +114,7 @@ def test_provided_keeps_other_service_requirements() -> None:
     found = Provider(Value.provides(7))(source)
     _ = assert_type(found, Stream[tuple[int, int], Never, Other])
     outer = Other.provides(9)
-    assert run(outer.provide(found ^ collect())) == Ok(FrozenList((7, 9)))
+    assert run(outer.provide(found ^ FrozenList)) == Ok(FrozenList((7, 9)))
 
 
 def test_service_and_capability_with_the_same_tag_remain_independent() -> None:
@@ -155,7 +155,7 @@ def test_one_tag_can_hold_two_shapes_through_a_stream_override() -> None:
     )
     bound = text.provides("ok")(during)
     for _ in range(2):
-        assert run(bound ^ collect()) == Ok(
+        assert run(bound ^ FrozenList) == Ok(
             FrozenList((7, "OK"), (11, "OK"), (7, "OK"))
         )
         assert events.get_nowait() == "acquired"

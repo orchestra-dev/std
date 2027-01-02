@@ -13,7 +13,7 @@ lazy from typing import TextIO
 from std._scope import no_attributes
 from std.codec import Json, JsonValue
 from std.collections import FrozenList, FrozenOrderedDict
-from std.consumers import collect, grouped
+from std.consumers import grouped
 from std.effect import (
     Attribute,
     Cancelled,
@@ -336,7 +336,7 @@ class WriteMetrics:
     def __rxor__[E, R](
         self, source: Stream[Metric, E, R] | Effect[Metric, E, R], /
     ) -> Effect[None, E | Malformed | OSError | Unset, R | Environment | Clock]:
-        return (source ^ collect()) >> partial(
+        return (source ^ FrozenList) >> partial(
             _batch, service=self.service, root=self.root
         )
 

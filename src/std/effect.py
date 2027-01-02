@@ -39,7 +39,7 @@ from anyio import TaskCancelled, TaskHandle
 lazy from _typeshed import DataclassInstance
 
 from std import _batch, _bindings, _scope
-from std._consume import Collect, FindWhere, Reduction, Reflected
+from std._consume import FindWhere, Reduction, Reflected
 from std._placement import placed_call
 from std._scope import (
     FailedError,
@@ -182,7 +182,9 @@ class Effect[T, E = Never, R = Never]:
         return value.result()
 
     @overload
-    def __xor__(self, finish: Collect, /) -> Effect[FrozenList[T], E, R]: ...
+    def __xor__(
+        self, finish: type[FrozenList[object]], /
+    ) -> Effect[FrozenList[T], E, R]: ...
 
     @overload
     def __xor__[F](self, finish: FindWhere[T, F], /) -> Effect[T, E | F, R]: ...
@@ -194,11 +196,14 @@ class Effect[T, E = Never, R = Never]:
 
     def __xor__[F](
         self,
-        finish: Collect | FindWhere[T, F] | Reduction[T, object] | Reflected,
+        finish: type[object]
+        | FindWhere[T, F]
+        | Reduction[T, object]
+        | Reflected,
         /,
     ) -> NotImplementedType | Effect[object, object, object]:
         match finish:
-            case Collect():
+            case type() if finish is FrozenList:
                 reduced: Effect[object, E | F, R] = self >> FrozenList[T]
             case Reduction():
                 reduced = self >> FrozenList[T] >> finish.reduced

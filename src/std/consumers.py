@@ -13,7 +13,6 @@ lazy from _typeshed import SupportsRichComparison
 
 from std import _subscription
 from std._consume import (
-    Collect,
     FindWhere,
     Ordered,
     Sharing,
@@ -40,30 +39,6 @@ class Comparable(Protocol):
 @final
 @record
 class Empty: ...
-
-
-@final
-class CollectMapping:
-    def __rxor__[K, V, E, R](
-        self, source: Stream[tuple[K, V], E, R], /
-    ) -> Effect[FrozenOrderedDict[K, V], E, R]:
-        return (source ^ Collect()) >> FrozenOrderedDict[K, V].of_pairs
-
-
-@overload
-def collect() -> Collect: ...
-
-
-@overload
-def collect(
-    into: type[FrozenOrderedDict[object, object]], /
-) -> CollectMapping: ...
-
-
-def collect(
-    into: type[FrozenOrderedDict[object, object]] | None = None, /
-) -> Collect | CollectMapping:
-    return CollectMapping() if into is not None else Collect()
 
 
 @final

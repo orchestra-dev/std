@@ -3,7 +3,6 @@ from pathlib import Path
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict
-from std.consumers import collect
 from std.files import optional, read
 from std.result import Err, Ok, Result
 from std.runtime import run
@@ -41,9 +40,7 @@ def test_the_same_steps_follow_a_file_read_on_every_path(
     notes, absent = tmp_path / "notes.md", tmp_path / "absent.md"
     _ = notes.write_text(NOTES)
     contents = optional(read(str)) >> otherwise("") >> titles
-    found = streamed((notes, absent)) >> keyed(contents) ^ collect(
-        FrozenOrderedDict
-    )
+    found = streamed((notes, absent)) >> keyed(contents) ^ FrozenOrderedDict
     assert (found > run) == Ok(
         FrozenOrderedDict(
             (notes, FrozenList("One", "Two")), (absent, FrozenList[str]())

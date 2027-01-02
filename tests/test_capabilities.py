@@ -11,7 +11,7 @@ import std.runtime
 import std.stream
 from std.capabilities import Capability, capability
 from std.collections import FrozenList
-from std.consumers import collect
+from std.consumers import taken
 from std.effect import Effect, Scope, Steps, do, effect, entered, settled
 from std.record import record
 from std.result import Err, Ok, Result
@@ -303,7 +303,7 @@ def test_managed_provider_wraps_a_stream_subscription() -> None:
     source = streamed((1, 2, 3)) >> price_items
     found: Stream[Price] = managed(5)(source)
     assert opened.empty()
-    assert (found.taken(2) ^ collect() > run) == Ok(
+    assert (found ^ taken(2) ^ FrozenList > run) == Ok(
         FrozenList(Price(cents=95), Price(cents=195))
     )
     assert opened.get_nowait() == released.get_nowait() == Discount(cents=5)
@@ -325,7 +325,7 @@ def test_grouped_steps_leave_a_nested_stream_binding_in_its_body() -> None:
     outer = discounts[Discount(cents=20)]
     expected = Ok(FrozenList(75, 175, 175, 275))
     for prices in (inline, grouped):
-        assert (outer(prices) ^ collect() > run) == expected
+        assert (outer(prices) ^ FrozenList > run) == expected
 
 
 def test_scope_and_provider_internals_are_absent_from_public_modules() -> None:
