@@ -12,7 +12,7 @@ from anyio.lowlevel import checkpoint
 from hypothesis import given, strategies
 
 from std._line_framing import framed
-from std.collections import FrozenList
+from std.collections import FrozenList, FrozenOrderedDict
 from std.command import (
     CAPTURE,
     DISCARD,
@@ -41,7 +41,9 @@ from std.runtime import run
 from std.stream import Pipeline, Stream
 lazy from std.collections import OrderedSequence
 
-ROOT: Final = Path(__file__).parent.parent
+HELPERS: Final = FrozenOrderedDict(
+    ("PYTHONPATH", str(Path(__file__).parent.parent))
+)
 PROFILE: Final = (
     executable,
     "-c",
@@ -717,7 +719,7 @@ def test_cancellation_respects_the_owned_process_group(
     mode: str,
 ) -> None:
     args = (executable, "-m", "tests.process_groups", str(tmp_path), mode)
-    worker = Argv.of(*args) >> executed(cwd=ROOT)
+    worker = Argv.of(*args) >> executed(env_add=HELPERS)
     observed = worker.limited(seconds=15) > run(core_limit=1)
     assert isinstance(observed, Ok)
     assert observed.value.status == 0, observed.value.stderr

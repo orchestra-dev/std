@@ -50,7 +50,9 @@ from std.schema import (
 from tests.core_records import Case
 lazy from std.effect import Effect, Environment
 
-ROOT: Final = Path(__file__).parent.parent
+HELPERS: Final = FrozenOrderedDict(
+    ("PYTHONPATH", str(Path(__file__).parent.parent))
+)
 TABLE: Final = '{"a": 1}'
 A_IS_ONE: Final = Ok(FrozenOrderedDict.of({"a": 1}))
 
@@ -1289,7 +1291,8 @@ DECODING: Final = (
 
 
 def exit_code(script: str) -> Effect[int, OSError, Environment]:
-    return Argv.of(executable, "-c", script) >> shown(cwd=ROOT) >> status_of
+    launched = Argv.of(executable, "-c", script) >> shown(env_add=HELPERS)
+    return launched >> status_of
 
 
 def test_only_record_conversion_needs_pydantic() -> None:
