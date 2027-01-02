@@ -15,9 +15,10 @@ from std.command import (
 from std.result import Err, Ok
 from std.runtime import run
 
-HELPERS: Final = FrozenOrderedDict(
-    ("PYTHONPATH", str(Path(__file__).parent.parent))
-)
+HELPERS: Final = FrozenOrderedDict((
+    "PYTHONPATH",
+    str(Path(__file__).parent.parent),
+))
 
 
 def test_detached_validates_argv_before_opening_the_log(tmp_path: Path) -> None:

@@ -41,9 +41,10 @@ from std.runtime import run
 from std.stream import Pipeline, Stream
 lazy from std.collections import OrderedSequence
 
-HELPERS: Final = FrozenOrderedDict(
-    ("PYTHONPATH", str(Path(__file__).parent.parent))
-)
+HELPERS: Final = FrozenOrderedDict((
+    "PYTHONPATH",
+    str(Path(__file__).parent.parent),
+))
 PROFILE: Final = (
     executable,
     "-c",

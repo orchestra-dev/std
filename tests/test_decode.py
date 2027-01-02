@@ -50,9 +50,10 @@ from std.schema import (
 from tests.core_records import Case
 lazy from std.effect import Effect, Environment
 
-HELPERS: Final = FrozenOrderedDict(
-    ("PYTHONPATH", str(Path(__file__).parent.parent))
-)
+HELPERS: Final = FrozenOrderedDict((
+    "PYTHONPATH",
+    str(Path(__file__).parent.parent),
+))
 TABLE: Final = '{"a": 1}'
 A_IS_ONE: Final = Ok(FrozenOrderedDict.of({"a": 1}))
 
