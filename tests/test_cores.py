@@ -29,7 +29,7 @@ def reported(scenario: str, *, temporary: Path, cache: str = "") -> str:
         "XDG_CACHE_HOME": cache,
     }
     ran = (
-        Argv.of(*argv, scenario) >> executed(cwd=ROOT, env=env) >> checked
+        Argv(*argv, scenario) >> executed(cwd=ROOT, env=env) >> checked
     ) > run
     assert isinstance(ran, Ok)
     return ran.value.stdout

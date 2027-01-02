@@ -39,7 +39,7 @@ def reported(
         "PYTHONPATH": str(root),
     }
     ran = (
-        Argv.of(*argv) >> executed(cwd=root, env=environment) >> checked
+        Argv(*argv) >> executed(cwd=root, env=environment) >> checked
     ).limited(seconds=CHILD_SECONDS) > run
     assert isinstance(ran, Ok), ran
     return ran.value.stdout

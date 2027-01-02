@@ -27,7 +27,7 @@ def program(
     *,
     given: bytes,
 ) -> Effect[Exited, OSError, Environment]:
-    return Argv.of(*arguments(name)) >> executed(stdin=given, env_add=HELPERS)
+    return Argv(*arguments(name)) >> executed(stdin=given, env_add=HELPERS)
 
 
 def exited(

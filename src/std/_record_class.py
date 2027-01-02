@@ -309,3 +309,12 @@ def record_class[T](cls: type[T], /, *, eq: bool) -> type[T]:
     plan.built = built
     _rebind(cls, built)
     return built
+
+
+def fill_record(new: object, values: Mapping[str, object], /) -> None:
+    names = cast("Sequence[str]", getattr(type(new), _NAMES, ()))
+    if set(values) != set(names):
+        message = f"{type(new).__qualname__} takes exactly its fields: {', '.join(names)}"
+        raise TypeError(message)
+    for name, value in values.items():
+        _STORE(new, name, value)

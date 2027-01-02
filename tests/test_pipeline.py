@@ -461,7 +461,7 @@ def check_invalid_schedules(report: str) -> None:
     )
 
 
-WORDS: Final = 4
+WORDS: Final = 5
 
 
 def check_invalid_operators(report: str) -> None:
@@ -480,7 +480,7 @@ def test_type_checker_rejects_invalid_pipelines(tmp_path: Path) -> None:
     fixture = TESTS / "fixtures" / "invalid_pipeline.txt"
     module = tmp_path / "invalid_pipeline.py"
     _ = module.write_text(fixture.read_text())
-    assert ((Argv.of(executable, str(module)) >> command_status) > run) == Ok(0)
+    assert ((Argv(executable, str(module)) >> command_status) > run) == Ok(0)
     checked = call_node(
         str(files("basedpyright") / "index.js"),
         "--pythonpath",
@@ -498,7 +498,6 @@ def test_type_checker_rejects_invalid_pipelines(tmp_path: Path) -> None:
         for line in checked.stdout.splitlines()
         if not line.startswith("::")
     )
-    assert printed.count('cannot be assigned to parameter "argv"') == 1
     assert printed.count('cannot be assigned to parameter "words"') == WORDS
     assert printed.count("is not callable") == 10
     check_invalid_schedules(printed)
@@ -569,9 +568,7 @@ def test_results_load_the_effect_runtime_on_first_shift() -> None:
         "from std.effect import Effect\n"
         "assert isinstance(plan, Effect)\n"
     )
-    assert ((Argv.of(executable, "-c", script) >> command_status) > run) == Ok(
-        0
-    )
+    assert ((Argv(executable, "-c", script) >> command_status) > run) == Ok(0)
 
 
 def test_collections_load_the_stream_runtime_on_first_shift() -> None:
@@ -585,9 +582,7 @@ def test_collections_load_the_stream_runtime_on_first_shift() -> None:
         "from std.stream import Pipeline, Stream\n"
         "assert isinstance(plan, Stream)\n"
     )
-    assert ((Argv.of(executable, "-c", script) >> command_status) > run) == Ok(
-        0
-    )
+    assert ((Argv(executable, "-c", script) >> command_status) > run) == Ok(0)
 
 
 def test_regrouping_a_writer_keeps_its_input_and_destination(
