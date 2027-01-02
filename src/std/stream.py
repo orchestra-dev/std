@@ -2474,6 +2474,21 @@ def keyed[K, V, F = Never, S = Never](
             return Pipeline(partial(_paired, step=step))
 
 
+def aside[A, F = Never, S = Never](
+    side: Pipeline[A, object, F, S],
+    /,
+) -> Pipeline[A, A, F, S]:
+    require_step(side, Pipeline)
+
+    def beside(value: A) -> Effect[A, F, S]:
+        def unchanged(_: object) -> A:
+            return value
+
+        return (Ok(value) >> side) >> unchanged
+
+    return Pipeline(beside)
+
+
 type _Arrange = Callable[[Iterable[object]], Iterable[object]]
 
 

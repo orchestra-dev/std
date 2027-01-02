@@ -591,6 +591,24 @@ def optional[A, B, E, R](
     return step.on(FileNotFoundError) | Ok(None)
 
 
+def _body[T, B, F, S](
+    body: Callable[[T], Effect[B, F, S] | Result[B, F] | B]
+    | Pipeline[T, B, F, S]
+    | Effect[B, F, S],
+    /,
+) -> Callable[[T], Effect[B, F, S] | Result[B, F] | B] | Pipeline[T, B, F, S]:
+    match body:
+        case Effect():
+
+            def afterwards(_: T) -> Effect[B, F, S]:
+                return body
+
+            return afterwards
+        case _:
+            require_step(body, Pipeline)
+            return body
+
+
 @NeedsBody.register
 @final
 @stateful
@@ -619,14 +637,28 @@ class _Publication[A, T, E, R]:
         /,
     ) -> Pipeline[A, B, E | F, R]: ...
 
+    @overload
+    def __call__[B, F = Never](
+        self,
+        body: Effect[B, F, Scope],
+        /,
+    ) -> Pipeline[A, B, E | F, R]: ...
+
+    @overload
+    def __call__[B, F = Never, S = Never](
+        self,
+        body: Effect[B, F, Scope | S],
+        /,
+    ) -> Pipeline[A, B, E | F, R | S]: ...
+
     def __call__[B, F = Never, S = Never](
         self,
         body: Callable[[T], Effect[B, F, Scope | S] | Result[B, F] | B]
-        | Pipeline[T, B, F, Scope | S],
+        | Pipeline[T, B, F, Scope | S]
+        | Effect[B, F, Scope | S],
         /,
     ) -> Pipeline[A, B, E | F, R | S]:
-        require_step(body, Pipeline)
-        checked = self.writer >> body
+        checked = self.writer >> _body(body)
 
         def within(source: A) -> Effect[B, E | F, R | S]:
             return _subscription.effect_scope(Ok(source) >> checked)
