@@ -1246,7 +1246,9 @@ class _Writing[E]:
     give: Callable[[bytes], Effect[object, E]]
 
     def __call__(
-        self, value: bytes | str, /
+        self,
+        value: bytes | str,
+        /,
     ) -> Effect[bytes | str, E | Malformed]:
         return settled(to_bytes(value)) >> self.give >> partial(_written, value)
 
@@ -1293,12 +1295,16 @@ class Resource[E = Never, Source = _Gives]:
 
     @overload
     def __rshift__[F](
-        self: Resource[E, _Gives], step: Resource[F, object], /
+        self: Resource[E, _Gives],
+        step: Resource[F, object],
+        /,
     ) -> Effect[bytes, E | F]: ...
 
     @overload
     def __rshift__[U, F = Never, S = Never](
-        self: Resource[E, _Gives], step: Pipeline[bytes, U, F, S], /
+        self: Resource[E, _Gives],
+        step: Pipeline[bytes, U, F, S],
+        /,
     ) -> Effect[U, E | F, S]: ...
 
     @overload
@@ -1334,22 +1340,30 @@ class Resource[E = Never, Source = _Gives]:
 
     @overload
     def __rrshift__[T: bytes, F = Never, S = Never](
-        self, source: Result[T, F] | Effect[T, F, S], /
+        self,
+        source: Result[T, F] | Effect[T, F, S],
+        /,
     ) -> Effect[T, E | F, S]: ...
 
     @overload
     def __rrshift__[T: str, F = Never, S = Never](
-        self, source: Result[T, F] | Effect[T, F, S], /
+        self,
+        source: Result[T, F] | Effect[T, F, S],
+        /,
     ) -> Effect[T, E | Malformed | F, S]: ...
 
     @overload
     def __rrshift__[T: bytes, F = Never, S = Never](
-        self, source: _Items[T] | Stream[T, F, S], /
+        self,
+        source: _Items[T] | Stream[T, F, S],
+        /,
     ) -> Stream[T, E | F, S]: ...
 
     @overload
     def __rrshift__[T: str, F = Never, S = Never](
-        self, source: _Items[T] | Stream[T, F, S], /
+        self,
+        source: _Items[T] | Stream[T, F, S],
+        /,
     ) -> Stream[T, E | Malformed | F, S]: ...
 
     @overload
@@ -1360,52 +1374,72 @@ class Resource[E = Never, Source = _Gives]:
 
     @overload
     def __rrshift__[T: bytes, V, H, F, S](
-        self, source: Pipeline[V, Stream[T, H, S], F, S, _RequiresRows], /
+        self,
+        source: Pipeline[V, Stream[T, H, S], F, S, _RequiresRows],
+        /,
     ) -> _Rows[V, T, E | H | F, S]: ...
 
     @overload
     def __rrshift__[T: str, V, H, F, S](
-        self, source: Pipeline[V, Stream[T, H, S], F, S, _RequiresRows], /
+        self,
+        source: Pipeline[V, Stream[T, H, S], F, S, _RequiresRows],
+        /,
     ) -> _Rows[V, T, E | Malformed | H | F, S]: ...
 
     @overload
     def __rrshift__[T: bytes, V, F, S, M: _RequiresRows = Never](
-        self, source: Pipeline[V, T, F, S, M], /
+        self,
+        source: Pipeline[V, T, F, S, M],
+        /,
     ) -> Pipeline[V, T, E | F, S, M]: ...
 
     @overload
     def __rrshift__[T: str, V, F, S, M: _RequiresRows = Never](
-        self, source: Pipeline[V, T, F, S, M], /
+        self,
+        source: Pipeline[V, T, F, S, M],
+        /,
     ) -> Pipeline[V, T, E | Malformed | F, S, M]: ...
 
     @overload
     def __rrshift__[T: bytes, V, F, S](
-        self, source: Callable[[V], Stream[T, F, S]], /
+        self,
+        source: Callable[[V], Stream[T, F, S]],
+        /,
     ) -> _Rows[V, T, E | F, S]: ...
 
     @overload
     def __rrshift__[T: str, V, F, S](
-        self, source: Callable[[V], Stream[T, F, S]], /
+        self,
+        source: Callable[[V], Stream[T, F, S]],
+        /,
     ) -> _Rows[V, T, E | Malformed | F, S]: ...
 
     @overload
     def __rrshift__[T: bytes, V, F = Never, S = Never](
-        self, source: _Action[V, T, F, S], /
+        self,
+        source: _Action[V, T, F, S],
+        /,
     ) -> Pipeline[V, T, E | F, S]: ...
 
     @overload
     def __rrshift__[T: str, V, F = Never, S = Never](
-        self, source: _Action[V, T, F, S], /
+        self,
+        source: _Action[V, T, F, S],
+        /,
     ) -> Pipeline[V, T, E | Malformed | F, S]: ...
 
     @overload
     def __rrshift__[T: bytes, V, F, S](
-        self, source: _Producing[V, T, F, S], /
+        self,
+        source: _Producing[V, T, F, S],
+        /,
     ) -> Pipeline[V, T, E | F, S, _RequiresRows]: ...
 
     @overload
     def __rrshift__[T: str, V, F, S](
-        self, source: _Producing[V, T, F, S], /
+        self,
+        source: _Producing[V, T, F, S],
+        /,
     ) -> Pipeline[V, T, E | Malformed | F, S, _RequiresRows]: ...
 
     def __rrshift__(self, source: object, /) -> object:

@@ -107,7 +107,7 @@ def test_polling_stops_at_a_malformed_read(tmp_path: Path) -> None:
     clock = TestClock()
     start = clock.now()
     export = total >> publish_total(to=target)
-    assert run(export, clock=clock).failing_as(type) == Err(Malformed)
+    assert (export > run(clock=clock)).failing_as(type) == Err(Malformed)
     assert clock.now() == start
     assert not target.exists()
 
@@ -371,7 +371,7 @@ def test_varied_export_draws_only_for_retries_before_publication(
     assert draws.samples.empty()
     assert clock.now() - start == timedelta(microseconds=5600)
     assert not target.exists()
-    assert run(plan, clock=clock, random=draws) == Ok(Config(name="new"))
+    assert (plan > run(clock=clock, random=draws)) == Ok(Config(name="new"))
     assert (target >> read >> decode(Json(Config)) > run) == Ok(
         Config(name="new")
     )
@@ -399,7 +399,7 @@ def test_body_resource_released_before_next_step(tmp_path: Path) -> None:
     check = published[Log(target)](located(at=target) >> opened)
     result = b"item" >> check >> after
     _ = assert_type(result, Effect[int, OSError | Malformed])
-    assert run(result, core_limit=1) == Ok(4)
+    assert (result > run(core_limit=1)) == Ok(4)
     assert tuple(events.get_nowait() for _ in range(3)) == (
         "reading log",
         "released log",
@@ -444,9 +444,9 @@ def test_cancellation_releases_resources_and_keeps_the_publication(
     publish = published[File(target)](located(at=target) >> delayed)
     plan = b"text" >> publish
     _ = assert_type(plan, Effect[None, OSError | Malformed])
-    assert run(plan.limited(seconds=1), clock=TestClock(), core_limit=1) == Err(
-        TimedOut(seconds=1)
-    )
+    assert (
+        plan.limited(seconds=1) > run(clock=TestClock(), core_limit=1)
+    ) == Err(TimedOut(seconds=1))
     assert events.get_nowait() == (target, Cancelled())
     assert events.empty()
     assert target.read_bytes() == b"text"
@@ -546,7 +546,8 @@ def test_grouped_codecs_keep_failures_and_document_boundaries() -> None:
     assert (documents >> as_toml >> normalized ^ FrozenList > run) == expected
 
 
-convert_configs: Final = each(decode(Toml(Config)))
+parsed: Final = decode(Toml(Config))
+convert_configs: Final = each(parsed)
 
 
 def test_each_converts_one_batch_before_replacing_a_document(

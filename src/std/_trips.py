@@ -113,7 +113,9 @@ class Trip[A, E, T, F]:
     origin: Callable[[A], str] | None = None
 
     def extended[U, G](
-        self, step: Callable[[T], Result[U, G] | U], /
+        self,
+        step: Callable[[T], Result[U, G] | U],
+        /,
     ) -> Trip[A, E, U, F | G]:
         later = Settling(work=step)
         return Trip(

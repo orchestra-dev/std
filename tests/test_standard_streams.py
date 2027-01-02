@@ -21,13 +21,21 @@ def arguments(name: str, /) -> FrozenList[str]:
 
 
 def program(
-    name: str, /, *, given: bytes
+    name: str,
+    /,
+    *,
+    given: bytes,
 ) -> Effect[Exited, OSError, Environment]:
     return Argv.of(*arguments(name)) >> executed(stdin=given)
 
 
 def exited(
-    name: str, /, *, status: int = 0, stdout: bytes = b"", stderr: bytes = b""
+    name: str,
+    /,
+    *,
+    status: int = 0,
+    stdout: bytes = b"",
+    stderr: bytes = b"",
 ) -> Ok[Exited]:
     return Ok(
         Exited(
@@ -86,7 +94,8 @@ def test_a_receiving_end_takes_what_any_source_gives(tmp_path: Path) -> None:
 
 
 def test_a_failing_source_keeps_its_failure() -> None:
-    closed: Effect[bytes, OSError] = settled(Err(ConnectionResetError()))
+    failure = ConnectionResetError()
+    closed: Effect[bytes, OSError] = settled(Err(failure))
     assert (closed >> text > run).failing_as(type) == Err(ConnectionResetError)
     assert (closed >> STDOUT > run).failing_as(type) == Err(
         ConnectionResetError

@@ -176,18 +176,22 @@ class _Fusing[T, U, F](Protocol):
 
 class _Extending[T, E](Protocol):
     def extended[U, F](
-        self, step: Callable[[T], Result[U, F] | U], /
+        self,
+        step: Callable[[T], Result[U, F] | U],
+        /,
     ) -> Callable[[], Awaitable[Result[U, E | F]]]: ...
 
 
 def _extends[T, E](
-    work: Callable[[], Awaitable[Result[T, E]]], /
+    work: Callable[[], Awaitable[Result[T, E]]],
+    /,
 ) -> TypeGuard[_Extending[T, E]]:
     return isinstance(work, Extends)
 
 
 def _declared[T, U, F, S](
-    step: Callable[[T], Effect[U, F, S] | Result[U, F] | U], /
+    step: Callable[[T], Effect[U, F, S] | Result[U, F] | U],
+    /,
 ) -> TypeGuard[Callable[[T], Result[U, F] | U]]:
     return isinstance(step, Declared)
 
