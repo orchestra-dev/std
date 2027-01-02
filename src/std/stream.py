@@ -2475,7 +2475,8 @@ def keyed[K, V, F = Never, S = Never](
 
 
 def aside[A, F = Never, S = Never](
-    side: Pipeline[A, object, F, S], /
+    side: Pipeline[A, object, F, S],
+    /,
 ) -> Pipeline[A, A, F, S]:
     require_step(side, Pipeline)
 

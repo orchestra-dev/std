@@ -639,12 +639,16 @@ class _Publication[A, T, E, R]:
 
     @overload
     def __call__[B, F = Never](
-        self, body: Effect[B, F, Scope], /
+        self,
+        body: Effect[B, F, Scope],
+        /,
     ) -> Pipeline[A, B, E | F, R]: ...
 
     @overload
     def __call__[B, F = Never, S = Never](
-        self, body: Effect[B, F, Scope | S], /
+        self,
+        body: Effect[B, F, Scope | S],
+        /,
     ) -> Pipeline[A, B, E | F, R | S]: ...
 
     def __call__[B, F = Never, S = Never](
