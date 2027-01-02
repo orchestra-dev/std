@@ -197,7 +197,8 @@ class _RenderingAny[V]:
 
 @overload
 def decode[T, V](
-    source: Document[T, V], /
+    source: Document[T, V],
+    /,
 ) -> Pipeline[bytes | str, T, Malformed]: ...
 
 
@@ -217,7 +218,8 @@ def decode[T](source: TypeForm[T], /) -> Pipeline[object, T, Malformed]: ...
 
 
 def decode[Wire, T](
-    source: TypeForm[T] | Decoder[Wire, T], /
+    source: TypeForm[T] | Decoder[Wire, T],
+    /,
 ) -> Pipeline[Wire, T, Malformed] | Pipeline[bytes | str, T, Malformed]:
     if source is Utf8:
         return cast("Pipeline[Wire, T, Malformed]", Pipeline(ReadText()))
@@ -227,7 +229,8 @@ def decode[Wire, T](
 
 
 def _decoding[Wire, T](
-    source: Decoder[Wire, T], /
+    source: Decoder[Wire, T],
+    /,
 ) -> Pipeline[Wire, T, Malformed] | Pipeline[bytes | str, T, Malformed]:
     match cast("object", source):
         case Document() | _Format() | _YamlDocument():
@@ -243,12 +246,14 @@ def encode[V](target: _Format[V], /) -> Pipeline[object, str, Malformed]: ...
 
 @overload
 def encode[Wire, T](
-    target: Codec[Wire, T], /
+    target: Codec[Wire, T],
+    /,
 ) -> Pipeline[T, Wire, Malformed]: ...
 
 
 def encode[Wire, T, V](
-    target: Codec[Wire, T] | _Format[V], /
+    target: Codec[Wire, T] | _Format[V],
+    /,
 ) -> Pipeline[T, Wire, Malformed] | Pipeline[object, str, Malformed]:
     match target:
         case _Format():

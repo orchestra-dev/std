@@ -40,9 +40,11 @@ async def run[T, E, X: Exception](
 
 
 def guarded[X: Exception](caught: Catch[X], /) -> result.Catching[X]:
-    if isinstance(caught, tuple):
-        return result.catching(*caught)
-    return result.catching(caught)
+    match caught:
+        case tuple():
+            return result.catching(*caught)
+        case _:
+            return result.catching(caught)
 
 
 @final
@@ -113,7 +115,9 @@ class Trip[A, E, T, F]:
     origin: Callable[[A], str] | None = None
 
     def extended[U, G](
-        self, step: Callable[[T], Result[U, G] | U], /
+        self,
+        step: Callable[[T], Result[U, G] | U],
+        /,
     ) -> Trip[A, E, U, F | G]:
         later = Settling(work=step)
         return Trip(
@@ -157,10 +161,11 @@ class _Recovered[A, T, E, X, U, F]:
     handle: Result[U, F]
 
     def __call__(self, value: A, /) -> Result[T | U, E | F]:
-        found = self.ran(value)
-        if isinstance(found, Err) and isinstance(found.error, self.kind):
-            return self.handle
-        return cast("Result[T | U, E | F]", found)
+        match self.ran(value):
+            case Err(error) if isinstance(error, self.kind):
+                return self.handle
+            case found:
+                return cast("Result[T | U, E | F]", found)
 
 
 @final
@@ -187,8 +192,11 @@ def _carry[A, T, E](
     for value in islice(waiting, most):
         found = ran(value)
         _ = note(found)
-        if isinstance(found, Err) or perf_counter() >= until:
-            break
+        match found:
+            case Ok() if perf_counter() < until:
+                pass
+            case _:
+                break
     return Ok(None)
 
 
@@ -206,7 +214,8 @@ class Observing[A, T, E]:
     origin: Callable[[A], str] | None = None
 
     def __call__(self, value: A, /) -> Effect[T, E]:
-        return Effect(partial(run, partial(self.ran, value), catching=()))
+        work = partial(self.ran, value)
+        return Effect(partial(run, work, catching=()))
 
     def after[F](
         self,
@@ -259,8 +268,11 @@ class Observing[A, T, E]:
             ended = await run(trip, catching=Exception)
             for found in carried:
                 yield found
-            if isinstance(ended, Err):
-                raise ended.error
+            match ended:
+                case Err(error):
+                    raise error
+                case _:
+                    pass
 
 
 def observing[A, T, X: Exception, E = Never](

@@ -98,21 +98,24 @@ class Releases:
 
     def _closed(self, cause: BaseException | None) -> None:
         raised = self.journal.active
-        match failures := tuple(
-            self.journal.failures.get_nowait()
-            for _ in range(self.journal.failures.qsize())
+        match (
+            failures := tuple(
+                self.journal.failures.get_nowait()
+                for _ in range(self.journal.failures.qsize())
+            ),
+            cause,
         ):
-            case ():
-                if raised is not None and not (
-                    raised is cause and isinstance(cause, FailedError)
-                ):
+            case (), FailedError() if raised is cause:
+                return
+            case (), _:
+                if raised is not None:
                     raise raised
-            case _ if isinstance(cause, FailedError):
+            case _, FailedError(error=error):
                 raise _release_failure((
-                    FailureError(error=cause.error),
+                    FailureError(error=error),
                     *failures,
                 )) from None
-            case (only,) if not isinstance(only, StopIteration):
+            case (only,), _ if not isinstance(only, StopIteration):
                 raise only
             case _:
                 raise _release_failure(failures) from None

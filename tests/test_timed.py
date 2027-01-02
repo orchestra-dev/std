@@ -14,7 +14,8 @@ PAUSE: Final = 90.0
 
 @effect
 async def slow(text: str) -> Result[str, Never]:
-    return await sleep(PAUSE, Ok(text.upper()))
+    shouted = text.upper()
+    return await sleep(PAUSE, Ok(shouted))
 
 
 @step

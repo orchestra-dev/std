@@ -81,7 +81,8 @@ def check_consumer_types(
     _ = assert_type(one >> parse ^ first_positive, First)
 
     def report(values: Sequence[str]) -> Effect[int, LookupError, Random]:
-        return settled(Ok(len(values)))
+        size = Ok(len(values))
+        return settled(size)
 
     def optional_report(
         values: Sequence[str],
@@ -129,7 +130,8 @@ def test_specific_predicate_preserves_a_subtype() -> None:
 
 
 def test_callers() -> None:
-    check_consumer_types(settled(Ok("1")), streamed(("1",)))
+    one = settled(Ok("1"))
+    check_consumer_types(one, streamed(("1",)))
     values = streamed((3, -1, 2))
     assert (values >> doubled ^ maximum() > run) == Ok(6)
     assert (values >> doubled ^ FrozenList > run) == Ok(FrozenList(6, -2, 4))
@@ -213,7 +215,10 @@ def test_failed_and_cancelled_consumers_close_before_recovery() -> None:
         assert test_effect.read(journal) == ("open one", "close one", "recover")
 
 
-@given(strategies.lists(strategies.integers()))
+NUMBERS: Final = strategies.lists(strategies.integers())
+
+
+@given(NUMBERS)
 def test_reducers_against_python(values: Sequence[int]) -> None:
     source = streamed(tuple(values))
     assert ((source ^ FrozenList > run).value ^ tallied()) == (
@@ -303,9 +308,14 @@ def sorted_values(values: Iterable[int]) -> FrozenList[int]:
     return FrozenList.of(sorted(values))
 
 
+SMALL_NUMBERS: Final = strategies.lists(
+    strategies.integers(min_value=-4, max_value=4)
+)
+
+
 @given(
-    strategies.lists(strategies.integers(min_value=-4, max_value=4)),
-    strategies.lists(strategies.integers(min_value=-4, max_value=4)),
+    SMALL_NUMBERS,
+    SMALL_NUMBERS,
 )
 def test_union_can_manifest_an_explicit_order(
     left: Sequence[int],
@@ -314,9 +324,8 @@ def test_union_can_manifest_an_explicit_order(
     selected = (
         streamed(tuple(left)) + streamed(tuple(right)) >> doubled ^ FrozenList
     ) >> sorted_values
-    assert (selected > run) == Ok(
-        FrozenList.of(sorted(map(doubled, (*left, *right))))
-    )
+    expected = sorted(map(doubled, (*left, *right)))
+    assert (selected > run) == Ok(FrozenList.of(expected))
 
 
 def test_effect_manifests_one_value() -> None:
@@ -366,7 +375,7 @@ def keyed(value: int) -> tuple[int, int]:
     return (value % 3, value)
 
 
-@given(strategies.lists(strategies.integers()))
+@given(NUMBERS)
 def test_pairs_reduce_to_a_relation_at_once_or_when_run(
     values: Sequence[int],
 ) -> None:
@@ -384,7 +393,7 @@ def size(value: int) -> int:
     return abs(value) % 3
 
 
-@given(strategies.lists(strategies.integers()))
+@given(NUMBERS)
 def test_a_stream_reduces_to_what_its_items_reduce_to(
     values: Sequence[int],
 ) -> None:

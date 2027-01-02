@@ -4,6 +4,7 @@ from collections.abc import (
     Callable,
     Iterable,
     Iterator,
+    Mapping,
 )
 from itertools import islice
 from types import NoneType
@@ -62,13 +63,18 @@ class Maximum:
         source: Stream[T, E, R] | Effect[T, E, R],
         /,
     ) -> Effect[T, E | Empty, R]:
-        if isinstance(source, Effect):
-            return _subscription.effect_scope(source)
+        match source:
+            case Effect():
+                return _subscription.effect_scope(source)
+            case _:
+                pass
 
         def larger(best: Result[T, Empty], value: T) -> Result[T, Empty]:
-            if isinstance(best, Err) or best.value < value:
-                return Ok(value)
-            return best
+            match best:
+                case Ok() if not best.value < value:
+                    return best
+                case _:
+                    return Ok(value)
 
         def initial() -> Result[T, Empty]:
             return Err(Empty())
@@ -108,9 +114,11 @@ class Fold[A, T]:
     ) -> Result[A, E]:
         held = self.initial()
         async for item in items:
-            if isinstance(item, Err):
-                return Err(item.error)
-            held = self.step(held, item.value)
+            match item:
+                case Err(error):
+                    return Err(error)
+                case _:
+                    held = self.step(held, item.value)
         return Ok(held)
 
 
@@ -195,9 +203,13 @@ class Grouped[T, K]:
         groups = dict[K, list[S]]()
         for item in items:
             groups.setdefault(self.by(item), []).append(item)
-        return FrozenOrderedDict.of_pairs(
-            (key, FrozenList.of(members)) for key, members in groups.items()
-        )
+        return FrozenOrderedDict.of_pairs(_frozen(groups))
+
+
+def _frozen[K, S](
+    groups: Mapping[K, Iterable[S]],
+) -> Iterator[tuple[K, FrozenList[S]]]:
+    return ((key, FrozenList.of(members)) for key, members in groups.items())
 
 
 def grouped[T, K](*, by: Callable[[T], K]) -> Grouped[T, K]:
@@ -257,7 +269,8 @@ class Duplicated:
         return self.reduced(source)
 
     def reduced[T](self, items: Iterable[T], /) -> FrozenList[T]:
-        return FrozenList.of(islice(_repeats(items), self.at_most))
+        repeats = islice(_repeats(items), self.at_most)
+        return FrozenList.of(repeats)
 
 
 def duplicated(*, at_most: int | None = None) -> Duplicated:

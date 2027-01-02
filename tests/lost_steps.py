@@ -5,10 +5,11 @@ from pathlib import Path
 from signal import SIGKILL, pause
 from typing import Final, Never, final, override
 
-from std.collections import FrozenList
+from std.collections import FrozenList, FrozenOrderedSet
 from std.record import error, record
 from std.result import Ok, Result
 from tests.moved_steps import WORK, Place, placed, worked
+lazy from std.collections import OrderedSequence, OrderedSet
 
 EXIT_STATUS: Final = 42
 IN_PLACE_RESULT: Final = 17
@@ -24,11 +25,11 @@ class Call:
 
 @final
 class RefusedError(Exception):
-    __slots__ = ("code", "path")
+    __slots__ = ("code", "source")
 
-    def __init__(self, path: str, code: int) -> None:
-        super().__init__(f"{path} refused with {code}")
-        self.path: Final = path
+    def __init__(self, source: str, code: int) -> None:
+        super().__init__(f"{source} refused with {code}")
+        self.source: Final = source
         self.code: Final = code
 
 
@@ -98,12 +99,12 @@ class Unreadable:
         return unreadable, ()
 
 
-def children(main: int) -> frozenset[int]:
+def children(main: int) -> OrderedSet[int]:
     listed = (
         found.read_text(encoding="ascii").split()
         for found in Path(f"/proc/{main}/task").glob("*/children")
     )
-    return frozenset(int(pid) for pids in listed for pid in pids)
+    return FrozenOrderedSet.of(int(pid) for pids in listed for pid in pids)
 
 
 def state(stat: Path) -> str:
@@ -135,7 +136,7 @@ def journaled(call: Call) -> Place:
     return found
 
 
-def calls(call: Call) -> FrozenList[tuple[int, int]]:
+def calls(call: Call) -> OrderedSequence[tuple[int, int]]:
     lines = Path(call.journal).read_text(encoding="ascii").splitlines()
     return FrozenList.of(
         (int(number), int(pid))
@@ -143,7 +144,7 @@ def calls(call: Call) -> FrozenList[tuple[int, int]]:
     )
 
 
-def journal_entries(call: Call) -> FrozenList[tuple[int, Place]]:
+def journal_entries(call: Call) -> OrderedSequence[tuple[int, Place]]:
     return FrozenList.of(
         (number, placed(pid, main=call.main)) for number, pid in calls(call)
     )

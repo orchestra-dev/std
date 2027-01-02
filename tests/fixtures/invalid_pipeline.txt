@@ -148,18 +148,18 @@ if __name__ == "__main__":
     argv = ("git", "rev-parse", "HEAD")
     log = Path(__file__).with_suffix(".log")
     with pytest.raises(TypeError, match="argument vector of strings"):
-        _ = Argv.of("git", log)
+        _ = Argv("git", log)
     with pytest.raises(TypeError, match="argument vector of strings"):
-        _ = Argv.of("git", 1)
+        _ = Argv("git", 1)
     with pytest.raises(TypeError, match="either env or env_add"):
-        _ = Argv.of(*argv) >> executed(env={}, env_add={}) > run
+        _ = Argv(*argv) >> executed(env={}, env_add={}) > run
     assert not log.exists()
     with pytest.raises(TypeError, match="argument vector of strings"):
-        _ = command_lines(["git", b"status"])
+        _ = Argv("git", b"status", "log")
     with pytest.raises(TypeError, match="argument vector of strings"):
-        _ = Argv.of("git", b"status")
+        _ = Argv("git", b"status")
     with pytest.raises(TypeError, match="argument vector of strings"):
-        _ = Argv.of(*deque(argv), None)
+        _ = Argv(*deque(argv), None)
     with pytest.raises(TypeError, match="settings by keyword"):
         _ = executed(argv)
     with pytest.raises(TypeError, match="nonempty argument vector"):
