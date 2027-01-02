@@ -175,7 +175,7 @@ reason = "interpreter-only: std tells apart a value, a Result, an effect and a s
 [[exception]]
 path = "src/std/**/*.py"
 rule = "bool-parameter"
-reason = "interpreter-only: The public settings wait, unordered and failures are part of std's API and read as keywords at the call. The private ones carry those settings, or flock's and dataclass's own flags."
+reason = "interpreter-only: The wait setting of shared, exclusive and reserved_cores is public API, and a lock waiting policy is to replace it. The others are private keywords that carry wait, flock's and dataclass's own flags, or a loop's mode."
 
 [[exception]]
 path = "**/*.py"
