@@ -1,12 +1,9 @@
-from typing import final
-
 from std.codec import validated
 from std.record import record
 from std.result import Err, Ok
 from std.schema import Length, Malformed, Pattern, Range, kebab, keyed
 
 
-@final
 @keyed(kebab)
 @record
 class Package:

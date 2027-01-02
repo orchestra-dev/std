@@ -1,4 +1,4 @@
-from typing import Literal, final
+from typing import Literal
 
 from std.collections import FrozenList
 from std.record import amend, amended, asdict, field, record, to
@@ -6,7 +6,6 @@ from std.result import Ok
 from std.runtime import run
 
 
-@final
 @record
 class Release:
     name: str

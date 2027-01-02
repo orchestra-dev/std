@@ -2,7 +2,7 @@ import asyncio
 from asyncio import Queue
 from datetime import timedelta
 from pathlib import Path
-from typing import Final, Never, assert_type, final
+from typing import Final, Never, assert_type
 
 from std.capabilities import retry
 from std.codec import Json, Toml, Utf8, decode, encode
@@ -54,7 +54,6 @@ def inspect_files(*, to: Path) -> Pipeline[Path, Config, Failure]:
     return published[export_config(to=to)](located(at=to) >> inspect_export)
 
 
-@final
 @record
 class BelowTarget:
     last: int

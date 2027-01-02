@@ -1,7 +1,7 @@
 from asyncio import Queue
 from collections.abc import Callable
 from functools import reduce
-from typing import assert_type, final
+from typing import assert_type
 
 from std.collections import FrozenList
 from std.effect import Effect, Environment, Steps, Unset, do, variable
@@ -86,7 +86,6 @@ def test_twenty_thousand_composed_steps_keep_their_order() -> None:
     assert (rows ^ FrozenList > run(core_limit=1)) == Ok(FrozenList(19_999))
 
 
-@final
 @record
 class Quantity:
     units: int

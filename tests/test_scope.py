@@ -51,7 +51,6 @@ class Waiter(Enum):
     LEAVES = "leaves"
 
 
-@final
 @record
 class Acquisition:
     work: Outcome
@@ -60,7 +59,6 @@ class Acquisition:
     ticks: int
 
 
-@final
 @stateful
 class Slot:
     index: int
@@ -68,14 +66,12 @@ class Slot:
     opened: Event
 
 
-@final
 @stateful
 class History:
     owned: Queue[int]
     released: Queue[int]
 
 
-@final
 @record
 class Answer:
     slot: Slot

@@ -399,7 +399,6 @@ def test_the_workspace_is_removed_before_the_next_step(
     )
 
 
-@final
 @record
 class Made:
     kind: Literal["directory", "missing"]

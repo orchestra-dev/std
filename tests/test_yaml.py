@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Final, assert_type, final
+from typing import Final, assert_type
 
 import pytest
 from hypothesis import given, strategies
@@ -15,13 +15,11 @@ from std.stream import Pipeline
 lazy from std.collections import OrderedSequence
 
 
-@final
 @record
 class Step:
     run: str
 
 
-@final
 @record
 class Workflow:
     on: str

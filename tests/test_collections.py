@@ -52,7 +52,6 @@ class ShelfModel(BaseModel):
     rows: FrozenOrderedDict[str, FrozenList[int]]
 
 
-@final
 @record
 class ShelfRecord:
     titles: FrozenList[int]

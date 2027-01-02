@@ -29,10 +29,10 @@ names = ["_fill", "_forms", "_own_names", "_base_names", "_rebind", "record_clas
 reason = "interpreter-only: The record builder reads the declared class body to copy its members into the record class, and a stand-in value answers for any name so the field names can be read without evaluating the annotations. third-party-shape: The @error reducer copies the exception's instance attributes, including any added after construction. Workers check that the dictionary contains every declared field before sending the exception."
 
 [[exception]]
-path = "src/std/_*.py"
+path = "src/std/[_pr]*.py"
 rule = "unused"
-names = ["Reflected.__rxor__", "_shift_items", "_Frozen.__delattr__", "_Frozen.__setstate__", "_Frozen.__init_subclass__", "_Form.__or__", "_Form.__ror__", "_Form.__getattr__", "_with_kinds.__annotate__"]
-reason = "interpreter-only: Python dispatches ^ to the consumer's reflected operator. Singledispatch invokes _shift_items for ordered collections and results. The interpreter calls the record hooks for deletion, copying and subclassing, and the operators and attribute hook of the stand-in annotation values."
+names = ["_ConfiguredRun.__lt__", "_Program.__lt__", "Reflected.__rxor__", "_shift_items", "_Frozen.__delattr__", "_Frozen.__setstate__", "_Frozen.__init_subclass__", "_Form.__or__", "_Form.__ror__", "_Form.__getattr__", "_with_kinds.__annotate__"]
+reason = "interpreter-only: Python dispatches ^ to the consumer's reflected operator and > to the __lt__ of a configured run or program. Singledispatch invokes _shift_items for ordered collections and results. The interpreter calls the record hooks for deletion, copying and subclassing, and the operators and attribute hook of the stand-in annotation values."
 
 [[exception]]
 path = "src/std/[_t][se][cs][ot]*.py"
@@ -45,10 +45,10 @@ rule = "RUF067"
 reason = "interpreter-only: The codec initializer defines the pipeline steps and loads the record backend lazily so importing either format for its field annotations needs only core std. The std package initializer installs the lazy shift operator before collections and results bind it."
 
 [[exception]]
-path = "**/[st][tce][rhs]*.py"
+path = "src/std/s[tc][rh]e*.py"
 rule = "structural-inheritance"
-names = ["Step", "Text", "Whole", "Revision", "Label", "Frame", "Port", "Jobs"]
-reason = "third-party-shape: A step is piped bare and also called with settings. basedpyright treats a ParamSpec as invariant, so Pipeline can't carry the settings' signature without rejecting a configurable step wherever a plain Pipeline is expected. Step derives from Pipeline, adds only the settings call and holds no state of its own. In std.schema, Text and Whole inherit from str and int because a named value type has to be a real str or int, usable as a dict key and wherever a plain value is expected. The value types in the tests inherit from those two, which std's pinned Standards does not yet know as bases; those five names go when std moves to the newer Standards."
+names = ["Step", "Text", "Whole"]
+reason = "third-party-shape: A step is piped bare and also called with settings. basedpyright treats a ParamSpec as invariant, so Pipeline can't carry the settings' signature without rejecting a configurable step wherever a plain Pipeline is expected. Step derives from Pipeline, adds only the settings call and holds no state of its own. In std.schema, Text and Whole inherit from str and int because a named value type has to be a real str or int, usable as a dict key and wherever a plain value is expected."
 
 [[exception]]
 path = "src/std/s[ct][hr]e*.py"

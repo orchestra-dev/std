@@ -3,7 +3,7 @@ import random
 from asyncio import Queue, sleep
 from copy import copy
 from datetime import timedelta
-from typing import assert_type, final
+from typing import assert_type
 lazy from collections.abc import Iterator
 
 from hypothesis import given, strategies
@@ -92,12 +92,10 @@ def test_cancelling_the_wait_prevents_the_next_observation() -> None:
     assert next(outcomes) == Ok(1)
 
 
-@final
 @record
 class NotReady: ...
 
 
-@final
 @record
 class Broken: ...
 
@@ -191,7 +189,6 @@ def test_jitter_is_reproducible_with_a_seeded_random(
     assert clock.now() - start == timedelta(seconds=waited)
 
 
-@final
 @stateful
 class Draws:
     seen: Queue[None]

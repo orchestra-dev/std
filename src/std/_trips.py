@@ -2,7 +2,7 @@ from functools import partial
 from itertools import islice
 from operator import length_hint
 from time import perf_counter
-from typing import Final, Never, TypeGuard, cast, final
+from typing import Final, Never, TypeGuard, cast
 lazy from collections.abc import (
     AsyncGenerator,
     Awaitable,
@@ -47,7 +47,6 @@ def guarded[X: Exception](caught: Catch[X], /) -> result.Catching[X]:
             return result.catching(caught)
 
 
-@final
 @stateful
 class Both[A, M, T, F, G]:
     first: Callable[[A], Result[M, F]]
@@ -61,7 +60,6 @@ class Both[A, M, T, F, G]:
                 return Err(failure.error)
 
 
-@final
 @stateful
 class Settling[A, B, E]:
     work: Callable[[A], Result[B, E] | B]
@@ -78,7 +76,6 @@ def _placed[F](error: F, /, *, origin: str) -> F:
             return error
 
 
-@final
 @stateful
 class _Sourced[A, M, T, F, G]:
     first: Callable[[A], Result[M, F]]
@@ -107,7 +104,6 @@ def joined[A, M, T, F, G](
 
 
 @Extends.register
-@final
 @stateful
 class Trip[A, E, T, F]:
     source: Callable[[], Awaitable[Result[A, E]]]
@@ -153,7 +149,6 @@ def following[A, F, T, G](
     return Trip(source=work, run=ran, origin=origin)
 
 
-@final
 @stateful
 class _Recovered[A, T, E, X, U, F]:
     ran: Callable[[A], Result[T, E | X]]
@@ -168,7 +163,6 @@ class _Recovered[A, T, E, X, U, F]:
                 return cast("Result[T | U, E | F]", found)
 
 
-@final
 @stateful
 class _Keyed[A, T, E]:
     ran: Callable[[A], Result[T, E]]
@@ -207,7 +201,6 @@ def _most(sharing: Sharing | None, /, *, total: int, left: int) -> int:
 
 
 @Fuses.register
-@final
 @stateful
 class Observing[A, T, E]:
     ran: Callable[[A], Result[T, E]]

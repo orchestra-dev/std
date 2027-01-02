@@ -1,7 +1,7 @@
 import re
 from pathlib import Path
 from re import Match
-from typing import Final, final
+from typing import Final
 
 from std import (
     blocking,
@@ -59,19 +59,16 @@ PROGRAM: Final = re.compile(r"\[Program\]\((tests/programs/[a-z_]+\.py)\)")
 ENTRY: Final = re.compile(r"(?m)^- \*\*`(std\.[a-z_]+)`\*\*")
 
 
-@final
 @record.record(unknown="ignore")
 class Standards:
     interfaces: FrozenOrderedSet[str]
 
 
-@final
 @record.record(unknown="ignore")
 class Tool:
     standards: Standards
 
 
-@final
 @record.record(unknown="ignore")
 class Project:
     tool: Tool

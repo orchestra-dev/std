@@ -72,7 +72,6 @@ def raising(main: int) -> Annotated[bool, 1 / 0]:
     return getpid() != main
 
 
-@final
 @record
 class Mover:
     work: int

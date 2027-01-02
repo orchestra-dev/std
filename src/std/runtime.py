@@ -170,7 +170,6 @@ async def _execute[T, E](
         return await _workers.ran_on_cores(work, limit=core_limit)
 
 
-@final
 @stateful
 class _ConfiguredRun:
     clock: Timekeeper
@@ -179,20 +178,20 @@ class _ConfiguredRun:
     core_limit: int | None
 
     @overload
-    def _run[T](
+    def __lt__[T](
         self,
         found: Effect[T, Never, _RuntimeServices],
         /,
     ) -> Ok[T]: ...
 
     @overload
-    def _run[T, E](
+    def __lt__[T, E](
         self,
         found: Effect[T, E, _RuntimeServices],
         /,
     ) -> Result[T, E]: ...
 
-    def _run[T, E](
+    def __lt__[T, E](
         self,
         found: Effect[T, E, _RuntimeServices],
         /,
@@ -204,8 +203,6 @@ class _ConfiguredRun:
             environment=self.environment,
             core_limit=self.core_limit,
         )
-
-    __lt__ = _run
 
 
 @final

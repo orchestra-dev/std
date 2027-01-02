@@ -93,7 +93,6 @@ async def stalled() -> Result[int, str]:
     return await sleep(3600, Ok(0))
 
 
-@final
 @record
 class Odd:
     number: int
@@ -152,7 +151,11 @@ def test_a_partial_of_a_step_that_cannot_be_hashed_runs_as_a_step() -> None:
 
 def test_an_effect_does_nothing_until_it_runs() -> None:
     numbers = iter((1, 2, 3))
-    taken = blocking.call(partial(next, numbers), catching=StopIteration)
+
+    def following() -> int:
+        return next(numbers)
+
+    taken = blocking.call(following, catching=StopIteration)
     assert (taken > run, taken > run, FrozenList.of(numbers)) == (
         Ok(1),
         Ok(2),
@@ -169,15 +172,19 @@ def test_a_blocking_call_copies_the_context_of_each_run() -> None:
         assert (work > run(core_limit=1)) == Ok("second")
 
 
+def parsed_seven() -> int:
+    return int("seven")
+
+
 def test_blocking_call_returns_the_exception_it_declares() -> None:
-    parsed = blocking.call(partial(int, "seven"), catching=ValueError)
+    parsed = blocking.call(parsed_seven, catching=ValueError)
     assert reason_of(parsed > run) == (
         "invalid literal for int() with base 10: 'seven'"
     )
 
 
 def test_blocking_call_raises_an_exception_it_does_not_declare() -> None:
-    parsed = blocking.call(partial(int, "seven"), catching=KeyError)
+    parsed = blocking.call(parsed_seven, catching=KeyError)
     with pytest.raises(ValueError, match="seven"):
         _ = parsed > run
 
@@ -186,9 +193,7 @@ type ParsedOrMissing = Effect[int, KeyError | ValueError]
 
 
 def test_blocking_call_with_several_kinds_fails_as_their_union() -> None:
-    parsed = blocking.call(
-        partial(int, "seven"), catching=(KeyError, ValueError)
-    )
+    parsed = blocking.call(parsed_seven, catching=(KeyError, ValueError))
     _ = assert_type(parsed, ParsedOrMissing)
     assert (parsed > run).failing_as(type) == Err(ValueError)
 
@@ -204,7 +209,7 @@ def test_only_a_successful_blocking_call_reaches_the_next_step() -> None:
 
     @Pipeline
     def half(number: int) -> Effect[int, str]:
-        return blocking.call(partial(checked_half, number))
+        return blocking.step(checked_half)(number)
 
     noted = half >> seen.put_nowait
     assert (3 >> noted > run) == Err("3 is odd")
@@ -212,20 +217,30 @@ def test_only_a_successful_blocking_call_reaches_the_next_step() -> None:
     assert read(seen) == FrozenList(4)
 
 
+def half_of_four() -> Result[int, str]:
+    return checked_half(4)
+
+
+def half_of_three() -> Result[int, str]:
+    return checked_half(3)
+
+
 def test_blocking_call_without_a_catch_gives_the_result_the_work_returns() -> (
     None
 ):
-    halved_on_a_thread: Effect[int, str] = blocking.call(
-        partial(checked_half, 4)
-    )
+    halved_on_a_thread: Effect[int, str] = blocking.call(half_of_four)
     assert (
         halved_on_a_thread > run,
-        blocking.call(partial(checked_half, 3)) > run,
+        blocking.call(half_of_three) > run,
     ) == (Ok(2), Err("3 is odd"))
 
 
+def letters() -> int:
+    return len("seven")
+
+
 def test_blocking_call_without_a_catch_succeeds_with_a_plain_value() -> None:
-    counted: Effect[int, Never] = blocking.call(partial(len, "seven"))
+    counted: Effect[int, Never] = blocking.call(letters)
     assert (counted > run) == Ok(5)
 
 
@@ -510,8 +525,12 @@ def test_each_is_a_pipeline_before_it_receives_input() -> None:
     assert (plan > run) == (inputs >> lengths >> sum > run) == Ok(6)
 
 
+def evens() -> range:
+    return range(2, 9, 2)
+
+
 def test_each_takes_the_values_of_a_step() -> None:
-    summed = blocking.call(partial(range, 2, 9, 2), catching=ValueError)
+    summed = blocking.call(evens, catching=ValueError)
     assert (summed >> each(halved) >> sum > run) == Ok(10)
 
 
@@ -1161,7 +1180,11 @@ def test_on_joins_the_requirements_of_its_handler() -> None:
 
 def test_a_fallback_effect_runs_only_on_a_failure() -> None:
     numbers = iter((7, 9))
-    fallback = blocking.call(partial(next, numbers), catching=StopIteration)
+
+    def following() -> int:
+        return next(numbers)
+
+    fallback = blocking.call(following, catching=StopIteration)
     recovered: Effect[int, StopIteration] = halved(3) | fallback
     assert (
         recovered > run,
@@ -1233,7 +1256,6 @@ class Registry(Service[RegistryPort]): ...
 class Label(Service[LabelPort]): ...
 
 
-@final
 @record
 class FixedClock:
     time: float
@@ -1242,7 +1264,6 @@ class FixedClock:
         return self.time
 
 
-@final
 @record
 class ToolRegistry:
     sizes: FrozenOrderedDict[str, int]
@@ -1251,7 +1272,6 @@ class ToolRegistry:
         return self.sizes.get(name)
 
 
-@final
 @record
 class Brackets:
     opening: str

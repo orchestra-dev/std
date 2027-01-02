@@ -1,6 +1,6 @@
 import sys
 from pathlib import Path
-from typing import Final, TypeForm, cast, final
+from typing import Final, TypeForm, cast
 lazy from collections.abc import Callable, Mapping
 
 from std._arguments import Help as Help
@@ -39,7 +39,6 @@ def _program_name(first: str, /) -> str:
     return path.parent.name if path.name == "__main__.py" else path.name
 
 
-@final
 @stateful
 class _Parsing[T]:
     schema: TypeForm[T]
@@ -63,7 +62,6 @@ def _message(error: object, /) -> str:
     return str(getattr(error, "message", error))
 
 
-@final
 @stateful
 class _Program:
     codes: Mapping[type, int]
@@ -77,7 +75,7 @@ class _Program:
     ) -> _Program:
         return _Program(codes=codes, core_limit=core_limit)
 
-    def _ended(
+    def __lt__(
         self,
         work: Effect[object, object, Clock | Environment | Random | Scope],
         /,
@@ -94,8 +92,6 @@ class _Program:
             case failed:
                 _ = sys.stderr.write(f"{_message(failed.error)}\n")
                 return exit_status(failed, codes=self.codes)
-
-    __lt__ = _ended
 
 
 program: Final = _Program(codes=_no_codes, core_limit=None)

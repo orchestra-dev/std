@@ -4,7 +4,7 @@ from itertools import count
 from operator import contains
 from sys import setprofile
 from types import FrameType
-from typing import Final, Literal, final
+from typing import Final, Literal
 
 from std.codec import Json, Tags, validated
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -14,14 +14,12 @@ from std.schema import Malformed
 lazy from std.collections import OrderedSet
 
 
-@final
 @record
 class Span:
     start: int
     end: int
 
 
-@final
 @record
 class Symbol:
     path: str
@@ -29,7 +27,6 @@ class Symbol:
     span: Span
 
 
-@final
 @record
 class Reading:
     kind: Literal["read", "call"]

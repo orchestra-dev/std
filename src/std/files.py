@@ -9,7 +9,6 @@ from os import (
     O_RDWR,
     DirEntry,
     close,
-    rename,
     scandir,
     stat_result,
     strerror,
@@ -69,7 +68,6 @@ from std.stream import (
 )
 
 
-@final
 @record
 class Held:
     path: Path
@@ -128,6 +126,7 @@ def _tried(
     return Ok(None)
 
 
+@blocking.step(catching=OSError)
 def _opened_lock(path: Path, *, shared: bool) -> Result[int, Held | OSError]:
     access = O_RDONLY if shared else O_RDWR
     descriptor = os.open(path, access | O_CREAT, 0o666)
@@ -139,11 +138,13 @@ def _opened_lock(path: Path, *, shared: bool) -> Result[int, Held | OSError]:
             return Err(failure.error)
 
 
+_closed: Final = blocking.step(close)
+
+
 def _closed_lock(descriptor: int, _: Ending) -> Effect[None, Never]:
-    return blocking.call(partial(close, descriptor))
+    return _closed(descriptor)
 
 
-@final
 @stateful
 class _Lock:
     owner: object
@@ -156,9 +157,7 @@ def _lock(
     *,
     shared: bool,
 ) -> Steps[_Lock, Held | OSError, Scope]:
-    tried = blocking.call(
-        partial(_opened_lock, path, shared=shared), catching=OSError
-    )
+    tried = path >> _opened_lock(shared=shared)
     yield from tried.released(by=_closed_lock)
     return _Lock(owner=_scope.current_scope.get().identity)
 
@@ -275,8 +274,13 @@ def allocate_directory(
     )
 
 
+@blocking.step
+def _removed_tree(path: Path) -> None:
+    rmtree(path, ignore_errors=True)
+
+
 def _removed_directory(path: Path, _: Ending) -> Effect[None]:
-    return blocking.call(partial(rmtree, path, ignore_errors=True))
+    return path >> _removed_tree
 
 
 @overload
@@ -305,8 +309,13 @@ def temp_directory(
     )
 
 
+@blocking.step(catching=OSError)
+def _renamed(path: Path, *, to: Path) -> None:
+    _ = path.rename(to)
+
+
 def renamed(path: Path, /, *, to: Path) -> Effect[None, OSError]:
-    return blocking.call(partial(rename, path, to), catching=OSError)
+    return path >> _renamed(to=to)
 
 
 def _unlinked(path: Path, /) -> None:
@@ -370,10 +379,16 @@ def _read_bytes(path: Path, /) -> bytes:
     return path.read_bytes()
 
 
-def _append(path: Path, data: bytes) -> None:
+@blocking.step(catching=OSError)
+def _append(path: Path, *, data: bytes) -> None:
     with path.open("ab", buffering=0) as handle:
         if handle.write(data) != len(data):
             raise OSError(EIO, "short append", path)
+
+
+@blocking.step(catching=OSError)
+def _published(path: Path, *, data: bytes, exclusive: bool) -> None:
+    _file_publication.publish_bytes(path, data, exclusive=exclusive)
 
 
 type _Mode = Literal["append", "exclusive", "replace"]
@@ -388,18 +403,10 @@ def _write_bytes(
 ) -> Effect[None, OSError]:
     match mode:
         case "append":
-            return blocking.call(
-                partial(_append, target, data), catching=OSError
-            )
+            return target >> _append(data=data)
         case "exclusive" | "replace":
-            return blocking.call(
-                partial(
-                    _file_publication.publish_bytes,
-                    target,
-                    data,
-                    exclusive=mode == "exclusive",
-                ),
-                catching=OSError,
+            return target >> _published(
+                data=data, exclusive=mode == "exclusive"
             )
         case _:
             assert_never(mode)
@@ -461,9 +468,11 @@ async def _lines(
     path: Path,
     block_size: int,
 ) -> AsyncGenerator[Result[str, OSError | Malformed]]:
-    read_block = blocking.call(
-        partial(file.read1, block_size), catching=OSError
-    )
+
+    def next_block() -> bytes:
+        return file.read1(block_size)
+
+    read_block = blocking.call(next_block, catching=OSError)
     lines = _FileLines(path)
     while isinstance(block := await read_block, Ok) and block.value:
         for line in lines.feed(block.value):
@@ -502,7 +511,6 @@ class _ExpectedPathError(TypeError):
         return "File, Log and New require a Path."
 
 
-@final
 @stateful
 class _Place:
     mode: _Mode
@@ -532,6 +540,7 @@ def _drained() -> bytes:
     return sys.stdin.buffer.read()
 
 
+@blocking.step(catching=OSError)
 def _poured(data: bytes, /, *, error: bool) -> None:
     stream = (sys.stderr if error else sys.stdout).buffer
     _ = stream.write(data)
@@ -539,7 +548,7 @@ def _poured(data: bytes, /, *, error: bool) -> None:
 
 
 def _sent(data: bytes, /, *, error: bool) -> Effect[None, OSError]:
-    return blocking.call(partial(_poured, data, error=error), catching=OSError)
+    return data >> _poured(error=error)
 
 
 STDIN: Final = blocking.call(_drained, catching=OSError)
@@ -547,7 +556,6 @@ STDOUT: Final = Resource(receiver=partial(_sent, error=False))
 STDERR: Final = Resource(receiver=partial(_sent, error=True))
 
 
-@final
 @record
 class _Listing:
     files: FrozenList[Path]
@@ -558,6 +566,7 @@ def _is_folder(entry: DirEntry[str], /) -> bool:
     return entry.is_dir(follow_symlinks=False)
 
 
+@blocking.step(catching=OSError)
 def _listing(folder: Path, /) -> _Listing:
     with scandir(folder) as entries:
         found = FrozenList.of(sorted(entries, key=_entry_name))
@@ -576,7 +585,7 @@ def _entry_name(entry: DirEntry[str], /) -> str:
 
 
 async def _walked(folder: Path, /) -> AsyncGenerator[Result[Path, OSError]]:
-    match await blocking.call(partial(_listing, folder), catching=OSError):
+    match await (folder >> _listing):
         case Err(error):
             yield Err(error)
             return
@@ -597,7 +606,6 @@ async def _walked(folder: Path, /) -> AsyncGenerator[Result[Path, OSError]]:
 files_under: Final = stream(_walked)
 
 
-@final
 @record
 class _Ticket:
     lock: Path
@@ -714,7 +722,6 @@ def _body[T, B, F, S](
 
 
 @NeedsBody.register
-@final
 @stateful
 class _Publication[A, T, E, R]:
     writer: Pipeline[A, T, E, Scope | R]

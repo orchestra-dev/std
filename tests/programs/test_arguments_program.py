@@ -20,7 +20,6 @@ class Scope(Enum):
     STATIC = "static"
 
 
-@final
 @about("run the checks")
 @record
 class Run:

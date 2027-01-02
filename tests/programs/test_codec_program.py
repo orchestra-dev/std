@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Annotated, final
+from typing import Annotated
 
 from std.codec import Json, Toml, decode, encode, validated
 from std.files import File, read
@@ -9,7 +9,6 @@ from std.runtime import run
 from std.schema import Length, Malformed, Range, camel, keyed
 
 
-@final
 @keyed(camel)
 @record
 class Limits:

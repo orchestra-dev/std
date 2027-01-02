@@ -1,11 +1,10 @@
-from typing import Annotated, final
+from typing import Annotated
 
 from std.collections import FrozenList
 from std.record import record
 from std.schema import Length, Pattern, Range, kebab, keyed
 
 
-@final
 @keyed(kebab)
 @record
 class Case:

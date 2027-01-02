@@ -8,7 +8,7 @@ from inspect import Parameter, signature
 from itertools import count
 from pathlib import Path
 from sys import executable
-from typing import ClassVar, Final, Protocol, final, override
+from typing import ClassVar, Final, Literal, Protocol, final, override
 
 import pytest
 from nodejs_wheel.executable import call_node
@@ -38,24 +38,24 @@ POSITIONAL_RECORDS: Final = TESTS / "fixtures" / "positional_records.txt"
 TYPE_CHECK_BUDGET_SECONDS: Final = 30
 
 
-@final
 @record
 class Point:
     across: int
     down: int
 
 
-@final
 @record
 class Refused:
     message: str
     status: int
 
 
-@final
 @record
 class OrderedRefused:
-    __match_args__ = ("message", "status")
+    __match_args__: ClassVar[tuple[Literal["message"], Literal["status"]]] = (
+        "message",
+        "status",
+    )
     message: str
     status: int
 
@@ -72,13 +72,11 @@ class Restless:
         return next(HASHES)
 
 
-@final
 @record
 class Holding:
     held: Restless
 
 
-@final
 @record
 class Ranked:
     name: str
@@ -89,7 +87,6 @@ class Ranked:
         return hash(self.rank)
 
 
-@final
 @record
 class Boxed[T]:
     item: T
@@ -102,7 +99,6 @@ class Teller(Protocol):
         return f"told by {self.name}"
 
 
-@final
 @record
 class Retold(Teller):
     name: str
@@ -112,20 +108,17 @@ class Retold(Teller):
         return f"{super().told()} again"
 
 
-@final
 @record
 class Limited:
     LIMIT: ClassVar[int] = 3
     size: int
 
 
-@final
 @record
 class Unbuilt:
     size: int
 
 
-@final
 @stateful
 class Inbox:
     owner: str
@@ -253,7 +246,6 @@ def test_a_record_refuses_deletion_of_any_name(name: str) -> None:
 
 
 def _listed() -> type:
-    @final
     @record
     class Listed:
         items: Sequence[int] = []
@@ -384,7 +376,6 @@ def test_a_record_of_a_narrower_type_is_read_as_a_wider_one() -> None:
     assert wide is box
 
 
-@final
 @record
 class Route:
     stops: FrozenList[Point]

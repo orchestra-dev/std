@@ -29,7 +29,6 @@ from std.result import Err, Ok, Result
 from std.runtime import TestClock, reserved_cores, run
 
 
-@final
 @record
 class AllHeld:
     held: int
@@ -62,7 +61,6 @@ def check(count: int) -> Effect[Finished, CommandFailed | OSError, Environment]:
     return Argv(*args) >> executed(stops=Stops.GROUP) >> checked
 
 
-@final
 @record
 class Capacity:
     first: str

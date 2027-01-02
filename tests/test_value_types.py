@@ -21,7 +21,6 @@ class Label(Text, least=1, most=8): ...
 class Frame(Whole, least=0, most=9_999): ...
 
 
-@final
 @record
 class Cut:
     revision: Revision

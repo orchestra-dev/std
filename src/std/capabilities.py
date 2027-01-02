@@ -114,7 +114,6 @@ def _segment[A, B, I, E, R, F, Rest](
 
 
 @NeedsBody.register
-@final
 @stateful
 class Derived[A, I, E, R]:
     bind: Callable[[A], Provides[I, E, R]]
@@ -286,7 +285,6 @@ def capability[T, I](
 
 
 @NeedsBody.register
-@final
 @record
 class _Retry[S]:
     schedule: Schedule[S]
@@ -343,7 +341,6 @@ class _Retry[S]:
 
 
 @NeedsBody.register
-@final
 @record
 class _Retrying:
     kinds: Catch[object]

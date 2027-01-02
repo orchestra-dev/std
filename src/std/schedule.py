@@ -96,7 +96,6 @@ class Schedule[R = Never](Protocol):
         return Either[R | S](left=self, right=other)
 
 
-@final
 @record
 class Spaced(Schedule[Never]):
     seconds: float
@@ -106,7 +105,6 @@ class Spaced(Schedule[Never]):
         return repeat(Ok(self.seconds))
 
 
-@final
 @record
 class Linear(Schedule[Never]):
     seconds: float
@@ -117,7 +115,6 @@ class Linear(Schedule[Never]):
         return map(Ok, delays)
 
 
-@final
 @record
 class Exponential(Schedule[Never]):
     seconds: float
@@ -129,7 +126,6 @@ class Exponential(Schedule[Never]):
         return map(Ok, delays)
 
 
-@final
 @record
 class Times(Schedule[Never]):
     count: int
@@ -139,7 +135,6 @@ class Times(Schedule[Never]):
         return repeat(Ok(0.0), self.count)
 
 
-@final
 @record
 class Both[R = Never](Schedule[R]):
     left: Schedule[R]
@@ -155,7 +150,6 @@ class Both[R = Never](Schedule[R]):
         )
 
 
-@final
 @record
 class Either[R = Never](Schedule[R]):
     left: Schedule[R]
@@ -169,7 +163,6 @@ class Either[R = Never](Schedule[R]):
         return starmap(partial(_combined, choose=min), pairs)
 
 
-@final
 @record
 class Then[R = Never](Schedule[R]):
     first: Schedule[R]
@@ -180,7 +173,6 @@ class Then[R = Never](Schedule[R]):
         return chain(self.first.steps(), self.then.steps())
 
 
-@final
 @record
 class Capped[R = Never](Schedule[R]):
     schedule: Schedule[R]
@@ -203,7 +195,6 @@ def _jittered[R](delay: _Delay[R]) -> Effect[float, Never, R | Random]:
     return Effect(varied)
 
 
-@final
 @record
 class Jittered[R = Never](Schedule[R | Random]):
     schedule: Schedule[R]
@@ -236,7 +227,6 @@ class _Change[S](Protocol):
     ) -> Schedule[R | S]: ...
 
 
-@final
 @stateful
 class _Transform[S]:
     changes: FrozenList[_Change[S]]

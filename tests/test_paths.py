@@ -1,10 +1,9 @@
 from errno import ELOOP
-from functools import partial
 from os import geteuid, stat_result
 from pathlib import Path
 from stat import S_IMODE, S_ISLNK, S_ISREG
 from sys import executable
-from typing import assert_type
+from typing import Final, assert_type
 
 import pytest
 
@@ -139,14 +138,15 @@ def test_resolution_reports_an_inaccessible_parent(tmp_path: Path) -> None:
         parent.chmod(0o700)
 
 
+resolved: Final = blocking.step(catching=OSError)(Path.resolve)
+
+
 def test_strict_resolution_requires_the_symlink_target(tmp_path: Path) -> None:
     target = tmp_path / "output"
     path = tmp_path / "alias"
     path.symlink_to(target)
     output = path >> resolved_path
-    required = blocking.call(
-        partial(path.resolve, strict=True), catching=OSError
-    )
+    required = path >> resolved(strict=True)
     _ = assert_type(required, Effect[Path, OSError])
     assert (output > run) == Ok(target)
     assert (required > run).failing_as(type) == Err(FileNotFoundError)

@@ -37,7 +37,6 @@ from tests.launching import HELPERS
 class Port(Whole, least=1, most=65535): ...
 
 
-@final
 @about("copy files")
 @record
 class CopyFiles:
@@ -48,59 +47,50 @@ class CopyFiles:
     loud: Flag[Literal["yes", "no"]] = Flag(on="yes", default="no")
 
 
-@final
 @record
 class Show:
     name: Option[str] = Option(short="-n")
 
 
-@final
 @record
 class Pull:
     pr: Option[int] = Option()
 
 
-@final
 @record
 class Promoted:
     promote: Option[int] = Option(text="the merged pull request")
     merge_plan: Option[Path] = Option(metavar="FILE")
 
 
-@final
 @record
 class Publish:
     plan: Positional[Path] = Positional()
     scope: OneOf[Pull | Promoted | None] = OneOf(default=None)
 
 
-@final
 @record
 class Cases:
     case: Option[FrozenList[str]] = Option()
 
 
-@final
 @record
 class Select:
     selection: OneOf[Pull | Cases] = OneOf()
     jobs: Option[int] = Option(default=1)
 
 
-@final
 @record
 class Twice:
     pr: Option[int] = Option()
     scope: OneOf[Pull | Cases] = OneOf()
 
 
-@final
 @record
 class Undeclared:
     name: str
 
 
-@final
 @record
 class Settings:
     home: Path
@@ -224,7 +214,6 @@ type Work = Copying | Publish
 type Shape = Literal["line", "ring"]
 
 
-@final
 @record
 class Draw:
     shape: Option[Shape] = Option()

@@ -18,7 +18,7 @@ from gc import collect
 from os import close, environ, pipe
 from pathlib import Path
 from random import SystemRandom
-from typing import Final, Never, assert_type, final
+from typing import Final, Never, assert_type
 from warnings import catch_warnings, simplefilter
 lazy from asyncio import AbstractEventLoop
 
@@ -85,7 +85,6 @@ def test_an_effect_that_can_fail_gives_a_result() -> None:
     assert (found, parsed("12") > run) == (Err("x is no number"), Ok(12))
 
 
-@final
 @record
 class FixedRandom:
     drawn: float
@@ -153,7 +152,7 @@ def test_virtual_time_follows_the_clock_across_runs() -> None:
 
 def test_a_test_clock_holds_time_while_blocking_work_runs() -> None:
     clock = TestClock()
-    pause = blocking.call(partial(time.sleep, 0.05)).limited(seconds=0.01)
+    pause = blocking.step(time.sleep)(0.05).limited(seconds=0.01)
     assert (pause > run(clock=clock)) == Ok(None)
     assert clock.now() == new_year
 
@@ -402,7 +401,6 @@ def test_host_cancellation_waits_for_release(during: During) -> None:
     assert asyncio.run(wait_for(request, timeout=10)) == Cancelled()
 
 
-@final
 @record
 class Refused:
     reason: str

@@ -516,7 +516,6 @@ async def _applied[T, U, F](
     return _joined(await found if _runs(found) else outcome(found))
 
 
-@final
 @stateful
 class _Stepping[T, U, F]:
     step: Callable[[T], _Operand[U, F, object] | U]
@@ -537,7 +536,6 @@ class _Stepping[T, U, F]:
                 return Err(failure.error)
 
 
-@final
 @stateful
 class _Fused[A, T, E]:
     steps: Pipeline[A, T, E, object]
@@ -563,7 +561,6 @@ async def _advanced(
             return _advanced(advance(await found), later=later, ended=ended)
 
 
-@final
 @stateful
 class _Mapped[A, T, E]:
     source: Subscription[A, E]
@@ -629,7 +626,6 @@ def _fused[A, T, E](steps: Pipeline[A, T, E, object], /) -> _Advance:
     return cast("_Advance", _Fused(steps=steps))
 
 
-@final
 @stateful
 class _Given[T]:
     values: Iterable[T]
@@ -641,7 +637,6 @@ class _Given[T]:
         return _source(partial(_read_from, inputs))
 
 
-@final
 @stateful
 class _Carrying[A, T, E]:
     values: Iterable[A]
@@ -724,7 +719,6 @@ def _mapped[T, E, U, F, S](
     )
 
 
-@final
 @record
 class _Ended: ...
 
@@ -994,7 +988,6 @@ class _Continuation[B, E, R](Protocol):
     def advance(self) -> _Plan[B, E, R] | _Continuation[B, E, R]: ...
 
 
-@final
 @stateful
 class _Composed[A, T, B, E, R]:
     previous: _Action[A, T | Stream[T, E, R], E, R]
@@ -1046,7 +1039,6 @@ def _applied_to[A, B, E, R, F, S](
     return pending
 
 
-@final
 @stateful
 class _Building[A, T, B, E, R]:
     work: _Plan[A, E, R]
@@ -1307,7 +1299,6 @@ class _ReceivesOnlyError(TypeError):
         return "This end only receives. Nothing flows out of it."
 
 
-@final
 @stateful
 class _Writing[E]:
     give: Callable[[bytes], Effect[object, E]]
@@ -1517,7 +1508,6 @@ class Resource[E = Never, Source = _Gives]:
                 return cast("Effect[bytes | str]", source) >> self._receiver
 
 
-@final
 @stateful
 class _Recovering[A, B, Rest, R, X, U, F, S]:
     apply: Callable[[A], Effect[B, X | Rest, R] | Result[B, X | Rest] | B]
@@ -1639,7 +1629,6 @@ def _configured[A, **P, T](
 
 @TakesSettings.register
 @NeedsSettings.register
-@final
 @stateful
 class Settings[A, **P, B, E = Never, R = Never]:
     work: Callable[Concatenate[A, P], Effect[B, E, R] | Result[B, E] | B]
@@ -1785,7 +1774,6 @@ def _joined_pure[A, T, B, E, F](
 
 
 @Declared.register
-@final
 @stateful
 class _Declared[A, B, E]:
     work: Callable[[A], Result[B, E] | B]
@@ -2130,7 +2118,6 @@ class PureStep[A, **P, B, E = Never, W = Result[B, E] | B]:
 
 @TakesSettings.register
 @NeedsSettings.register
-@final
 @stateful
 class PureSettings[A, **P, B, E = Never, W = Result[B, E] | B]:
     work: Callable[Concatenate[A, P], Result[B, E] | B]
@@ -2590,7 +2577,6 @@ def aside[A, F = Never, S = Never](
 type _Arrange = Callable[[Iterable[object]], Iterable[object]]
 
 
-@final
 @stateful
 class _Arranged:
     earlier: _Arrange
@@ -2600,7 +2586,6 @@ class _Arranged:
         return self.later(self.earlier(items))
 
 
-@final
 @stateful
 class _Closed[Out]:
     arrange: _Arrange
@@ -2610,7 +2595,6 @@ class _Closed[Out]:
         return self.close(self.arrange(items))
 
 
-@final
 @stateful
 class Gathering[T, E = Never, R = Never]:
     source: Stream[T, E, R]
@@ -2726,7 +2710,6 @@ def _closing(found: type[object], /) -> Callable[[Iterable[object]], object]:
             return reader
 
 
-@final
 @record
 class Timed[V]:
     value: V
@@ -2760,7 +2743,6 @@ def timed[K, V, F = Never, S = Never](
     return Pipeline(partial(_clocked, step=step))
 
 
-@final
 @stateful
 class Kept[T]:
     keeps: Callable[[T], bool]

@@ -6,7 +6,7 @@ from json import dumps
 from math import isfinite
 from os import getpid
 from pathlib import Path
-from typing import Final, Literal, Never, final
+from typing import Final, Literal, Never
 lazy from collections.abc import Mapping, Sequence
 lazy from typing import TextIO
 
@@ -223,7 +223,6 @@ def exported_to(*ports: TracerPort) -> TracerPort:
     return partial(_fanned, ports=FrozenList.of(ports))
 
 
-@final
 @record
 class Metric:
     name: str
@@ -348,7 +347,6 @@ def _batch(
     _ = yield from (text + "\n") >> Log(path)
 
 
-@final
 @stateful
 class WriteMetrics:
     service: str

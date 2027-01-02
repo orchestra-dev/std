@@ -3,7 +3,7 @@ from collections.abc import AsyncGenerator, Callable, Sequence
 from functools import partial, reduce
 from operator import add, ne
 from pathlib import Path
-from typing import Never, assert_type, final
+from typing import Final, Never, assert_type, final
 
 import pytest
 from anyio import CancelScope, EndOfStream, move_on_after
@@ -52,7 +52,6 @@ def read(journal: Journal) -> OrderedSequence[str]:
     return FrozenList.of(journal.get_nowait() for _ in range(journal.qsize()))
 
 
-@final
 @record
 class Unreadable:
     line: int
@@ -767,7 +766,6 @@ def _handle(journal: Journal, name: str) -> _Handle:
     return _Handle(journal=journal, name=name)
 
 
-@final
 @stateful
 class _Handle:
     journal: Journal
@@ -1099,8 +1097,11 @@ def _held_open(path: Path) -> bool:
     )
 
 
+_checked_open: Final = blocking.step(_held_open)
+
+
 def _held(path: Path) -> Effect[bool]:
-    return blocking.call(partial(_held_open, path))
+    return path >> _checked_open
 
 
 def _held_while_reading(path: Path, _: str) -> Effect[bool]:
