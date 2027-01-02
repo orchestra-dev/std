@@ -351,11 +351,9 @@ def _with_kinds(
     *,
     kinds: Mapping[str, Kind],
 ) -> None:
-    original = cast("Mapping[str, object]", vars(source)).get(
-        "__annotate_func__"
-    )
-    match original:
-        case FunctionType() if kinds:
+    members = cast("Mapping[str, object]", vars(source))
+    match members.get("__annotate_func__"):
+        case FunctionType() as original if kinds:
             declared = cast(
                 "Callable[[int], dict[str, object]]",
                 partial(_declared, original=original, kinds=kinds, owner=built),
