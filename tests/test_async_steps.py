@@ -1,3 +1,4 @@
+from asyncio import sleep
 from collections.abc import AsyncGenerator
 from typing import assert_type
 
@@ -11,18 +12,21 @@ from std.stream import step, stream
 @step
 @effect
 async def checked(value: int, *, limit: int = 10) -> Result[int, str]:
+    await sleep(0)
     return Ok(value + 1) if value < limit else Err("too large")
 
 
 @step
 @effect
 async def raised_to(value: int, *, power: int) -> Result[int, str]:
+    await sleep(0)
     return Ok(pow(value, power, 1000))
 
 
 @step
 @stream
 async def counted(value: int) -> AsyncGenerator[Result[int, str]]:
+    await sleep(0)
     for number in range(value):
         yield Ok(number)
 
