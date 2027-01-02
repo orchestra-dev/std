@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Final, TypeForm, cast, final
 lazy from collections.abc import Callable, Mapping
 
+from std._arguments import Help as Help
 from std._arguments import Usage as Usage
 from std._arguments import read_arguments
 from std._fields import Flag as Flag
@@ -42,15 +43,15 @@ def _program_name(first: str, /) -> str:
 class _Parsing[T]:
     schema: TypeForm[T]
 
-    def __call__(self, given: Argv, /) -> Result[T, Usage]:
+    def __call__(self, given: Argv, /) -> Result[T, Usage | Help]:
         first, *rest = given.words
         found = read_arguments(
             rest, schema=self.schema, name=_program_name(first)
         )
-        return cast("Result[T, Usage]", found)
+        return cast("Result[T, Usage | Help]", found)
 
 
-def parsed[T](schema: TypeForm[T], /) -> Pure[Argv, T, Usage]:
+def parsed[T](schema: TypeForm[T], /) -> Pure[Argv, T, Usage | Help]:
     return Pure(_Parsing(schema=schema))
 
 
@@ -75,7 +76,7 @@ class _Program:
     ) -> _Program:
         return _Program(codes=codes, core_limit=core_limit)
 
-    def __lt__(
+    def _ended(
         self,
         work: Effect[object, object, Clock | Environment | Random | Scope],
         /,
@@ -83,7 +84,7 @@ class _Program:
         match work > run(core_limit=self.core_limit):
             case Ok():
                 return 0
-            case Err(Usage(message=message, asked=True)):
+            case Err(Help(message=message)):
                 _ = sys.stdout.write(message)
                 return 0
             case Err(Usage(message=message)):
@@ -92,6 +93,8 @@ class _Program:
             case failed:
                 _ = sys.stderr.write(f"{_message(failed.error)}\n")
                 return exit_status(failed, codes=self.codes)
+
+    __lt__ = _ended
 
 
 program: Final = _Program(codes=_no_codes, core_limit=None)

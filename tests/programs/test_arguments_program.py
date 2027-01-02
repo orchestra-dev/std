@@ -4,7 +4,7 @@ from typing import Final, final
 
 from std.collections import FrozenList
 from std.command import Argv
-from std.program import Flag, Option, Positional, about, parsed
+from std.program import Flag, Help, Option, Positional, about, parsed
 from std.record import record
 from std.result import Err, Ok
 from std.schema import Whole
@@ -73,5 +73,5 @@ def test_a_refusal_says_what_to_write_instead() -> None:
 def test_the_help_text_comes_from_the_record() -> None:
     shown = Argv("check", "--help") >> parsed(Run)
     assert isinstance(shown, Err)
-    assert shown.error.asked
+    assert isinstance(shown.error, Help)
     assert shown.error.message == HELP

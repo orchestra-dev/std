@@ -16,6 +16,7 @@ from std.effect import Environment
 from std.program import (
     ARGV,
     Flag,
+    Help,
     Option,
     Positional,
     Usage,
@@ -65,9 +66,9 @@ class Settings:
     library_port: Port = Port(8080)
 
 
-def refusal(found: Result[object, Usage], /) -> str:
+def refusal(found: Result[object, Usage | Help], /) -> str:
     assert isinstance(found, Err)
-    assert not found.error.asked
+    assert isinstance(found.error, Usage)
     return found.error.message.partition("\n")[0]
 
 
@@ -124,6 +125,32 @@ def test_an_option_takes_its_value_in_every_form(
     assert Argv("show", *words) >> parsed(Show) == Ok(Show(name="x"))
 
 
+def test_an_empty_argument_is_kept() -> None:
+    assert Argv("show", "--name", "") >> parsed(Show) == Ok(Show(name=""))
+    found = raised(Argv("cp", "to", "") >> parsed(CopyFiles))
+    assert found.sources == FrozenList(Path())
+
+
+def test_the_help_shows_defaults_and_allowed_values() -> None:
+    shown = Argv("cp", "-h") >> parsed(CopyFiles)
+    assert isinstance(shown, Err)
+    assert (
+        shown.error.message
+        == """\
+usage: cp TARGET SOURCE ... [--style fast|safe] [--chosen CHOSEN ...] [--loud]
+
+copy files
+
+  TARGET
+  SOURCE
+  --style fast|safe  (default: safe)
+  --chosen CHOSEN
+  --loud
+  -h, --help         show this help
+"""
+    )
+
+
 def test_an_unexpected_argument_is_refused() -> None:
     line = Argv("show", "-nx", "more")
     assert refusal(line >> parsed(Show)) == "show: unexpected argument 'more'"
@@ -140,7 +167,7 @@ def test_a_union_of_records_gives_named_commands() -> None:
     assert refusal(Argv("do", "show") >> either) == "do show: missing --name"
     listed = Argv("do", "-h") >> either
     assert isinstance(listed, Err)
-    assert listed.error.asked
+    assert isinstance(listed.error, Help)
     assert "  copy-files  copy files\n  show\n" in listed.error.message
 
 
