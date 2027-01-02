@@ -158,7 +158,12 @@ class _Word:
 
 
 def _word(
-    name: str, /, *, style: object, form: object, default: object
+    name: str,
+    /,
+    *,
+    style: object,
+    form: object,
+    default: object,
 ) -> _Word:
     match style:
         case Positional() | Option() | Flag():
@@ -402,7 +407,11 @@ def _command_name(schema: type, /) -> str:
 
 
 def _chosen(
-    texts: Sequence[str], /, *, name: str, commands: Mapping[str, type]
+    texts: Sequence[str],
+    /,
+    *,
+    name: str,
+    commands: Mapping[str, type],
 ) -> Result[object, Usage | Help]:
     rows = (
         *((key, title_of(schema)) for key, schema in commands.items()),
@@ -425,7 +434,11 @@ def _chosen(
 
 
 def read_arguments(
-    texts: Sequence[str], /, *, schema: object, name: str
+    texts: Sequence[str],
+    /,
+    *,
+    schema: object,
+    name: str,
 ) -> Result[object, Usage | Help]:
     match schema:
         case UnionType():

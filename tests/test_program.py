@@ -111,7 +111,8 @@ def test_words_after_the_double_dash_are_positional() -> None:
     ],
 )
 def test_a_wrong_command_line_is_refused(
-    words: OrderedSequence[str], reason: str
+    words: OrderedSequence[str],
+    reason: str,
 ) -> None:
     assert refusal(Argv("cp", *words) >> parsed(CopyFiles)) == reason
 
@@ -203,7 +204,8 @@ def test_a_field_without_a_kind_cannot_be_an_argument() -> None:
     ],
 )
 def test_settings_come_from_the_environment(
-    given: OrderedMapping[str, str], expected: Result[Settings, Malformed]
+    given: OrderedMapping[str, str],
+    expected: Result[Settings, Malformed],
 ) -> None:
     settings = Environment.need() >> decode(Variables(Settings))
     assert (settings > run(environment=given)) == expected
@@ -228,7 +230,10 @@ def checked_name(given: Show) -> Result[str, Malformed]:
     ],
 )
 def test_a_program_ends_with_a_status(
-    words: OrderedSequence[str], status: int, output: str, errors: str
+    words: OrderedSequence[str],
+    status: int,
+    output: str,
+    errors: str,
 ) -> None:
     line = Argv(executable, "-m", "tests.test_program", *words)
     ended = raised(line >> executed(env_add=HELPERS) > run)
