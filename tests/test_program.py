@@ -69,7 +69,8 @@ class Settings:
 def refusal(found: Result[object, Usage | Help], /) -> str:
     assert isinstance(found, Err)
     assert isinstance(found.error, Usage)
-    return found.error.message.partition("\n")[0]
+    first, _, _ = found.error.message.partition("\n")
+    return first
 
 
 def test_positionals_options_and_flags_mix_in_any_order() -> None:
@@ -208,7 +209,16 @@ def test_settings_come_from_the_environment(
     expected: Result[Settings, Malformed],
 ) -> None:
     settings = Environment.need() >> decode(Variables(Settings))
-    assert (settings > run(environment=given)) == expected
+    found = settings > run(environment=given)
+    assert found == expected
+
+
+def test_a_setting_reads_as_its_plain_value() -> None:
+    given = FrozenOrderedDict(("HOME", "/a"), ("LIBRARY_PORT", "90"))
+    settings = Environment.need() >> decode(Variables(Settings))
+    found = raised(settings > run(environment=given))
+    assert found.home == Path("/a")
+    assert found.library_port == Port(90)
 
 
 @step

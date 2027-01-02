@@ -6,7 +6,7 @@ from std.collections import FrozenList
 from std.command import Argv
 from std.program import Flag, Help, Option, Positional, about, parsed
 from std.record import record
-from std.result import Err, Ok
+from std.result import Err, Ok, raised
 from std.schema import Whole
 
 
@@ -60,6 +60,12 @@ def test_a_command_line_becomes_a_record() -> None:
             rules=FrozenList("a", "b"),
         )
     )
+
+
+def test_a_repeated_option_gathers_its_values() -> None:
+    line = Argv("check", "src", "--rules", "a", "--rules", "b")
+    found = raised(line >> parsed(Run))
+    assert found.rules == FrozenList("a", "b")
 
 
 def test_a_refusal_says_what_to_write_instead() -> None:

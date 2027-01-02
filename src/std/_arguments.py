@@ -293,7 +293,8 @@ def _joined(
 
 
 def _options(texts: Iterable[str], /) -> FrozenList[str]:
-    return FrozenList.of(takewhile(partial(ne, _END), texts))
+    before = takewhile(partial(ne, _END), texts)
+    return FrozenList.of(before)
 
 
 @final
