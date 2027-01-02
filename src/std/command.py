@@ -291,7 +291,7 @@ class Argv:
     words: FrozenList[str]
 
     def __init__(self, *words: str) -> None:
-        fill(self, words=_arguments(words))
+        fill(self, {"words": _arguments(words)})
 
 
 def _words(given: object, /) -> FrozenList[str]:

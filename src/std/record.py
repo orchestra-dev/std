@@ -1,5 +1,5 @@
 import dataclasses
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from copyreg import pickle
 from dataclasses import dataclass, is_dataclass
 from functools import partial
@@ -32,7 +32,7 @@ def amend[R](old: R, new: partial[R], /) -> R:
     return replace(old, **new.keywords)
 
 
-def fill(new: object, /, **values: object) -> None:
+def fill(new: object, values: Mapping[str, object], /) -> None:
     fill_record(new, values)
 
 
