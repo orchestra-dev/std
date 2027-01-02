@@ -1,4 +1,9 @@
-from inspect import signature
+from inspect import (
+    isasyncgenfunction,
+    iscoroutinefunction,
+    signature,
+    unwrap,
+)
 from typing import cast
 lazy from collections.abc import Callable
 
@@ -19,3 +24,15 @@ def declared_result[**P](work: Callable[P, object], /) -> object:
             return cast("object", found.return_annotation)
         case _:
             return None
+
+
+def _wrapped[**P](work: Callable[P, object], /) -> object:
+    return cast("object", unwrap(work))
+
+
+def wraps_coroutine[**P](work: Callable[P, object], /) -> bool:
+    return not iscoroutinefunction(work) and iscoroutinefunction(_wrapped(work))
+
+
+def wraps_async_generator[**P](work: Callable[P, object], /) -> bool:
+    return not isasyncgenfunction(work) and isasyncgenfunction(_wrapped(work))
