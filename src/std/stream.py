@@ -2326,10 +2326,9 @@ _READERS: Final[Mapping[type[object], Callable[[Iterable[object]], object]]] = (
 
 
 def _closing(found: type[object], /) -> Callable[[Iterable[object]], object]:
-    reader = _READERS.get(found)
-    if reader is None:
+    if found not in _READERS:
         raise _NoCollectionError
-    return reader
+    return _READERS[found]
 
 
 @final

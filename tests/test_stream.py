@@ -1088,7 +1088,7 @@ def test_file_lines_closes_the_file_when_stopped_early(tmp_path: Path) -> None:
     lines = file_lines(path, block_size=2)
     assert run(
         (lines >> partial(_held_while_reading, path)) ^ taken(1) ^ FrozenList
-    ) == Ok(FrozenList(True))
+    ) == Ok(FrozenList.of((True,)))
     assert not run(_held(path)).value
 
 
