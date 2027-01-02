@@ -2,7 +2,15 @@ import os
 from enum import Enum, auto
 from errno import EIO
 from functools import partial
-from os import O_CREAT, O_RDWR, close, rename, stat_result
+from os import (
+    O_CREAT,
+    O_RDWR,
+    DirEntry,
+    close,
+    rename,
+    scandir,
+    stat_result,
+)
 from os.path import ALLOW_MISSING, realpath
 from pathlib import Path
 from shutil import rmtree
@@ -33,6 +41,7 @@ from std._steps import NeedsBody, require_step
 from std._trips import observing
 from std.capabilities import Capability, Derived, Provider, capability, retry
 from std.codec import Codec, Utf8
+from std.collections import FrozenList
 from std.effect import Effect, Ending, Environment, Scope, Steps, do, entered
 from std.record import record, stateful
 from std.result import Err, Ok, Result
@@ -493,6 +502,51 @@ def file_lines(
     size = block_size if block_size > 0 else _block_size
     lines = streamed(file) >> partial(_lines, path=path, block_size=size)
     return Stream(_subscription.in_scope(lines.subscribed))
+
+
+@final
+@record
+class _Listing:
+    files: FrozenList[Path]
+    folders: FrozenList[Path]
+
+
+def _is_folder(entry: DirEntry[str], /) -> bool:
+    return entry.is_dir(follow_symlinks=False)
+
+
+def _listing(folder: Path, /) -> _Listing:
+    with scandir(folder) as entries:
+        found = FrozenList(sorted(entries, key=_entry_name))
+    return _Listing(
+        files=FrozenList(
+            Path(entry.path) for entry in found if not _is_folder(entry)
+        ),
+        folders=FrozenList(
+            Path(entry.path) for entry in found if _is_folder(entry)
+        ),
+    )
+
+
+def _entry_name(entry: DirEntry[str], /) -> str:
+    return entry.name
+
+
+async def _walked(folder: Path, /) -> AsyncGenerator[Result[Path, OSError]]:
+    listed = await blocking.call(partial(_listing, folder), catching=OSError)
+    if isinstance(listed, Err):
+        yield Err(listed.error)
+        return
+    for file in listed.value.files:
+        yield Ok(file)
+    for below in listed.value.folders:
+        async for item in _walked(below):
+            yield item
+            if isinstance(item, Err):
+                return
+
+
+files_under: Final = stream(_walked)
 
 
 def _reader[T](
