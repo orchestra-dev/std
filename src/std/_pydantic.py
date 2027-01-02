@@ -28,3 +28,8 @@ def checked_set_length[T: Sized](
         )
     except TypeError as error:
         raise ValueError(str(error)) from error
+
+
+def title_of(cls: type, /) -> str:
+    found: Mapping[str, str] = getattr(cls, "__pydantic_config__", {})
+    return found.get("title", "")

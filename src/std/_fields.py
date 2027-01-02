@@ -224,6 +224,74 @@ class Pattern:
     __get_pydantic_core_schema__ = _core_schema
 
 
+def _inner(declared: object, /) -> object:
+    match cast("tuple[object, ...]", get_args(declared)):
+        case (inner,):
+            return inner
+        case _:
+            return declared
+
+
+@final
+@_kind
+class Positional[T]:
+    text: str = ""
+    metavar: str | None = None
+    default: object = ...
+
+    def field_default(self) -> object:
+        return _default(self.default)
+
+    @staticmethod
+    def declared_as(declared: object, /) -> object:
+        return _inner(declared)
+
+
+@final
+@_kind
+class Option[T]:
+    text: str = ""
+    short: str | None = None
+    metavar: str | None = None
+    default: object = ...
+
+    def field_default(self) -> object:
+        return _default(self.default)
+
+    @staticmethod
+    def declared_as(declared: object, /) -> object:
+        return _inner(declared)
+
+
+@final
+@_kind
+class Flag[T]:
+    on: object
+    default: object
+    text: str = ""
+    spelling: str | None = None
+
+    def field_default(self) -> object:
+        return _default(self.default)
+
+    @staticmethod
+    def declared_as(declared: object, /) -> object:
+        return _inner(declared)
+
+
+@final
+@_kind
+class OneOf[T]:
+    default: object = ...
+
+    def field_default(self) -> object:
+        return _default(self.default)
+
+    @staticmethod
+    def declared_as(declared: object, /) -> object:
+        return _inner(declared)
+
+
 def kinds(kind: type, /) -> Mapping[str, object]:
     none: Mapping[str, object] = frozendict()
     found: object = getattr(kind, KINDS, none)
