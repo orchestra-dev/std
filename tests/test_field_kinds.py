@@ -17,17 +17,6 @@ class Service:
     retries: int = 1
 
 
-@record
-class Named:
-    name: Length[str] = Length(least=1)
-
-
-@final
-@record
-class Tagged(Named):
-    tag: Pattern = Pattern(regex="^v[0-9]+$", default="v1")
-
-
 GOOD = '{"$type":"Service","name":"api","ports":[80,443],"slug":"web"}'
 
 
@@ -38,6 +27,7 @@ def test_a_field_kind_reads_as_the_plain_value() -> None:
     _ = assert_type(service.ratio, float)
     _ = assert_type(service.slug, str)
     assert service.name == "api"
+    assert service.retries == 1
     assert (
         service.ratio == Service(name="a", ports=FrozenList(()), slug="b").ratio
     )
@@ -68,10 +58,3 @@ def test_kinds_names_each_field_with_a_kind() -> None:
     assert tuple(found) == ("name", "ports", "ratio", "slug")
     assert found["name"] == Length(least=1, most=5)
     assert found["slug"] == Pattern(regex="^[a-z]+$")
-
-
-def test_a_record_inherits_the_kinds_of_its_base() -> None:
-    assert tuple(kinds(Tagged)) == ("name", "tag")
-    assert Tagged(name="a").tag == "v1"
-    refused = Json(Tagged).parse('{"$type":"Tagged","name":""}')
-    assert isinstance(refused, Err)

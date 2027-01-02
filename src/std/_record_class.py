@@ -1,5 +1,5 @@
 from annotationlib import Format, call_annotate_function
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import MISSING, FrozenInstanceError, dataclass
 from functools import partial
@@ -294,25 +294,28 @@ class Kind(Protocol):
 
 
 def _declared(
-    format: Format,
+    wanted: Format,
     /,
     *,
     original: FunctionType,
     kinds: Mapping[str, Kind],
     owner: type,
-) -> dict[str, object]:
-    if format is Format.VALUE_WITH_FAKE_GLOBALS:
+) -> Mapping[str, object]:
+    if wanted is Format.VALUE_WITH_FAKE_GLOBALS:
         raise NotImplementedError
     found = cast(
-        "dict[str, object]",
-        call_annotate_function(original, format, owner=owner),
+        "Mapping[str, object]",
+        call_annotate_function(original, wanted, owner=owner),
     )
-    if format is Format.STRING:
+    if wanted is Format.STRING:
         return found
-    return {
-        name: kinds[name].declared_as(form) if name in kinds else form
-        for name, form in found.items()
+    plain = {name: form for name, form in found.items() if name not in kinds}
+    kinded = {
+        name: kind.declared_as(found.get(name))
+        for name, kind in kinds.items()
+        if name in found
     }
+    return {name: kinded.get(name, plain.get(name)) for name in found}
 
 
 def _own_kinds(cls: type, own: Sequence[str], /) -> Mapping[str, Kind]:
@@ -332,21 +335,14 @@ def _own_kinds(cls: type, own: Sequence[str], /) -> Mapping[str, Kind]:
     return kinds
 
 
-def _inherited_kinds(cls: type, /) -> Mapping[str, Kind]:
-    return {
-        name: kind
-        for base in reversed(cls.__mro__[1:])
-        for name, kind in cast(
-            "Mapping[str, Kind]", vars(base).get(KINDS, {})
-        ).items()
-    }
-
-
 def _with_kinds(cls: type, built: type, kinds: Mapping[str, Kind], /) -> None:
     original = cast("Mapping[str, object]", vars(cls)).get("__annotate_func__")
     if not kinds or not isinstance(original, FunctionType):
         return
-    declared = partial(_declared, original=original, kinds=kinds, owner=built)
+    declared = cast(
+        "Callable[[int], dict[str, object]]",
+        partial(_declared, original=original, kinds=kinds, owner=built),
+    )
     cls.__annotate__ = declared
     built.__annotate__ = declared
 
@@ -378,7 +374,7 @@ def record_class[T](cls: type[T], /, *, eq: bool) -> type[T]:
             *((HASH,) if hashed else ()),
         ),
         _NAMES: tuple(dict.fromkeys((*inherited, *own))),
-        KINDS: frozendict[str, Kind]() | {**_inherited_kinds(cls), **kinds},
+        KINDS: frozendict[str, Kind]() | {**kinds},
     }
     built = cast("type[T]", type(cls)(cls.__name__, cls.__bases__, namespace))
     plan.built = built
