@@ -26,7 +26,6 @@ from std.files import read
 from std.result import Err, Ok
 from std.runtime import run
 from std.schedule import Spaced
-from std.stream import streamed
 
 SET_CHILD_SUBREAPER: Final = 36
 WAIT_FOR_READY: Final = retry(on=FileNotFoundError)[Spaced(seconds=0.01)]
@@ -85,7 +84,7 @@ def exercised(folder: Path, *, mode: str) -> None:
     args = (executable, "-c", PROGRAM, mode)
     match mode:
         case "lines":
-            found = streamed(Ok(Argv.of(*args))) >> command_lines(
+            found = Argv.of(*args) >> command_lines(
                 cwd=folder, stops=Stops.GROUP
             )
             lines = found.taken(1)
