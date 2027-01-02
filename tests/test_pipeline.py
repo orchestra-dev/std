@@ -12,7 +12,6 @@ from std.codec import Json, Utf8, encode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import (
     INHERIT,
-    checked,
     executed,
     status_of,
 )

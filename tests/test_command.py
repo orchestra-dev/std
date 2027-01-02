@@ -15,14 +15,14 @@ from std._line_framing import framed
 from std.collections import FrozenList
 from std.command import (
     CAPTURE,
-    CommandFailed,
     DISCARD,
-    Exited,
-    Finished,
     INHERIT,
-    LineTooLong,
     MERGED,
     PARENT_STDERR,
+    CommandFailed,
+    Exited,
+    Finished,
+    LineTooLong,
     Stops,
     ToFile,
     checked,
@@ -361,29 +361,23 @@ def test_status_of_gives_the_exit_code_of_a_command_that_inherits_both_outputs(
     )
     argv = [executable, "-c", script]
     assert run(
-        (
-            executed(
-                argv,
-                stdin=payload,
-                env={"STATUS": "9"},
-                cwd=tmp_path,
-                stdout=INHERIT,
-                stderr=INHERIT,
-            )
-            >> status_of
+        executed(
+            argv,
+            stdin=payload,
+            env={"STATUS": "9"},
+            cwd=tmp_path,
+            stdout=INHERIT,
+            stderr=INHERIT,
         )
+        >> status_of
     ) == Ok(9)
     assert capfdbinary.readouterr() == (expected, str(tmp_path).encode())
 
 
 def test_a_spawn_error_before_status_of_keeps_its_type(tmp_path: Path) -> None:
     result = run(
-        (
-            executed(
-                [str(tmp_path / "missing")], stdout=INHERIT, stderr=INHERIT
-            )
-            >> status_of
-        )
+        executed([str(tmp_path / "missing")], stdout=INHERIT, stderr=INHERIT)
+        >> status_of
     )
     assert isinstance(result, Err)
     assert isinstance(result.error, FileNotFoundError)
@@ -474,7 +468,7 @@ def test_a_failed_command_skips_the_next_and_keeps_its_output(
 
 
 def test_a_missing_program_is_not_found() -> None:
-    match run((executed(["std-no-such-program"]) >> checked)):
+    match run(executed(["std-no-such-program"]) >> checked):
         case Err(FileNotFoundError()):
             pass
         case other:

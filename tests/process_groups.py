@@ -9,9 +9,9 @@ from typing import Final
 
 from std.capabilities import retry
 from std.command import (
-    Argv,
     INHERIT,
     MERGED,
+    Argv,
     Stops,
     ToFile,
     checked,
