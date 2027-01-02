@@ -32,7 +32,7 @@ lazy from collections.abc import (
 
 from anyio import wait_readable, wait_writable
 
-from std import _subscription
+from std import _subscription, result
 from std._scope import task_group
 from std._steps import require_step
 from std.codec import Utf8
@@ -40,7 +40,6 @@ from std.effect import Effect, Scope, catching, entered
 from std.files import STDERR
 from std.record import record, stateful
 from std.result import Err, Ok, Result, value
-from std.result import catching as attempted
 from std.schema import Malformed, to_bytes
 from std.stream import Pipeline, PureStep, Resource, Stream, stream
 
@@ -158,7 +157,7 @@ async def _rest(line: _Line) -> bytes:
     return await line.rest()
 
 
-@attempted(OSError)
+@result.catching(OSError)
 def _finished(line: _Line) -> None:
     line.socket.shutdown(SHUT_WR)
 
@@ -172,9 +171,14 @@ async def _handed(data: bytes, *, line: _Line, descriptor: int) -> None:
         await line.sent(message[sent:])
 
 
-@asynccontextmanager
-async def _parcel(line: _Line) -> AsyncGenerator[Parcel]:
+@catching(OSError)
+async def _readable(line: _Line) -> _Line:
     await wait_readable(line.socket)
+    return line
+
+
+@contextmanager
+def _parcel(line: _Line) -> Generator[Parcel]:
     data, descriptors, *_ = recv_fds(line.socket, _PIECE, 1, MSG_CMSG_CLOEXEC)
     try:
         match descriptors:
@@ -186,6 +190,10 @@ async def _parcel(line: _Line) -> AsyncGenerator[Parcel]:
     finally:
         for descriptor in descriptors:
             close(descriptor)
+
+
+def _opened_parcel(line: _Line) -> Effect[Parcel, OSError, Scope]:
+    return entered(partial(_parcel, line), catching=OSError)
 
 
 @stream
@@ -235,7 +243,7 @@ class Connection:
 
     @property
     def parcel(self) -> Effect[Parcel, OSError, Scope]:
-        return entered(partial(_parcel, self._line), catching=OSError)
+        return _readable(self._line) >> _opened_parcel
 
     def handing(self, descriptor: int, /) -> Resource[OSError, object]:
         return Resource(
@@ -294,7 +302,7 @@ async def _joined(line: _Line, *, place: _Place) -> OSError | None:
 async def _opened(
     address: Address, *, places: Sequence[_Place]
 ) -> AsyncGenerator[_Line]:
-    failures: list[OSError] = []
+    failures = list[OSError]()
     for place in places:
         with socket.socket(place.family, _kind(address)) as opened:
             line = _line(opened, address=address)
