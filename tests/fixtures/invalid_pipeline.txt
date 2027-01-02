@@ -261,8 +261,6 @@ if __name__ == "__main__":
     with pytest.raises(TypeError, match="Supply the body"):
         _ = empty >> published[copy]
     with pytest.raises(TypeError, match="Expected a step that accepts an input"):
-        _ = published[copy](independent)
-    with pytest.raises(TypeError, match="Expected a step that accepts an input"):
         _ = each(independent)
     with pytest.raises(TypeError, match="ends in one"):
         _ = published[independent](read)

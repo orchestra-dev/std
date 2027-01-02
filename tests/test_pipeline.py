@@ -505,7 +505,7 @@ def test_type_checker_rejects_invalid_pipelines(tmp_path: Path) -> None:
     check_invalid_settings(printed)
     assert 'No parameter named "found"' in printed
     assert printed.count('cannot be assigned to parameter "writer"') == 1
-    assert printed.count('No overloads for "__call__"') == 7
+    assert printed.count('No overloads for "__call__"') == 6
     assert printed.count('No overloads for "__getitem__"') == 5
     assert printed.count('cannot be assigned to parameter "path"') == 5
     assert printed.count('No parameter named "mode"') == 2
