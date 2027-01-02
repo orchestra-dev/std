@@ -196,7 +196,6 @@ class Cancelled:
     attempts: int
 
 
-@final
 @stateful
 class Request:
     note: Note
