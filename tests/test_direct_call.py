@@ -33,7 +33,9 @@ class Brief:
 
 @step
 def rendered(
-    response: Response, *, assignment: Assignment
+    response: Response,
+    *,
+    assignment: Assignment,
 ) -> Result[Brief, Malformed]:
     if not response.title:
         return Err(Malformed(message="The issue has no title."))

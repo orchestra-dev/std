@@ -264,12 +264,14 @@ class Stream[T, E = Never, R = Never]:
 
     @overload
     def __rshift__[U, H, Q, F = Never, S = Never](
-        self, step: Pipeline[T, Stream[U, H, Q], F, S, _RequiresRows]
+        self,
+        step: Pipeline[T, Stream[U, H, Q], F, S, _RequiresRows],
     ) -> Stream[U, E | F | H, R | S | Q]: ...
 
     @overload
     def __rshift__[U, F = Never, S = Never](
-        self, step: Pipeline[T, U, F, S, _RequiresRows]
+        self,
+        step: Pipeline[T, U, F, S, _RequiresRows],
     ) -> Stream[U, E | F, R | S]: ...
 
     @overload
@@ -1091,7 +1093,9 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
 
     @overload
     def __rshift__[U, F = Never](
-        self, following: _Immediate[B, U, F], /
+        self,
+        following: _Immediate[B, U, F],
+        /,
     ) -> Pipeline[A, U, E | F, R, Needs]: ...
 
     @overload
@@ -1638,19 +1642,25 @@ class Settings[A, **P, B, E = Never, R = Never]:
 
     @overload
     def __call__(
-        self, value: A, /, *args: P.args, **kwargs: P.kwargs
+        self,
+        value: A,
+        /,
+        *args: P.args,
+        **kwargs: P.kwargs,
     ) -> Effect[B, E, R]: ...
 
     @overload
     def __call__(
-        self, *args: P.args, **kwargs: P.kwargs
+        self,
+        *args: P.args,
+        **kwargs: P.kwargs,
     ) -> Pipeline[A, B, E, R]: ...
 
     def __call__(self, *args: object, **kwargs: object) -> object:
+        run: _Direct = cast("_Direct", self.work)
         if args:
-            run: _Direct = cast("_Direct", self.work)
             return run(*args, **kwargs)
-        return Pipeline(_configured(cast("_Direct", self.work), **kwargs))
+        return Pipeline(_configured(run, **kwargs))
 
 
 @TakesSettings.register
@@ -1669,12 +1679,18 @@ class Step[A, **P, B, E = Never, R = Never](Pipeline[A, B, E, R]):
 
     @overload
     def __call__(
-        self, value: A, /, *args: P.args, **kwargs: P.kwargs
+        self,
+        value: A,
+        /,
+        *args: P.args,
+        **kwargs: P.kwargs,
     ) -> Effect[B, E, R]: ...
 
     @overload
     def __call__(
-        self, *args: P.args, **kwargs: P.kwargs
+        self,
+        *args: P.args,
+        **kwargs: P.kwargs,
     ) -> Pipeline[A, B, E, R]: ...
 
     def __call__(self, *args: object, **kwargs: object) -> object:
@@ -2157,7 +2173,8 @@ def step[A, **P, T, H = Never, Q = Never](
 
 @overload
 def step[A, **P, B, E](
-    work: Callable[Concatenate[A, P], Result[B, E]], /
+    work: Callable[Concatenate[A, P], Result[B, E]],
+    /,
 ) -> PureStep[A, P, B, E, Result[B, E]]: ...
 
 
@@ -2167,7 +2184,8 @@ def step[A, **P, B](work: Ready[A, P, B], /) -> PureStep[A, P, B, Never, B]: ...
 
 @overload
 def step[A, **P, B](
-    work: Callable[Concatenate[A, P], B], /
+    work: Callable[Concatenate[A, P], B],
+    /,
 ) -> PureSettings[A, P, B, Never, B]: ...
 
 
