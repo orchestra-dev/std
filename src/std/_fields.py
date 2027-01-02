@@ -279,6 +279,19 @@ class Flag[T]:
         return _inner(declared)
 
 
+@final
+@_kind
+class OneOf[T]:
+    default: object = ...
+
+    def field_default(self) -> object:
+        return _default(self.default)
+
+    @staticmethod
+    def declared_as(declared: object, /) -> object:
+        return _inner(declared)
+
+
 def kinds(kind: type, /) -> Mapping[str, object]:
     none: Mapping[str, object] = frozendict()
     found: object = getattr(kind, KINDS, none)

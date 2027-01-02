@@ -17,6 +17,7 @@ from std.program import (
     ARGV,
     Flag,
     Help,
+    OneOf,
     Option,
     Positional,
     Usage,
@@ -51,6 +52,46 @@ class CopyFiles:
 @record
 class Show:
     name: Option[str] = Option(short="-n")
+
+
+@final
+@record
+class Pull:
+    pr: Option[int] = Option()
+
+
+@final
+@record
+class Promoted:
+    promote: Option[int] = Option(text="the merged pull request")
+    merge_plan: Option[Path] = Option(metavar="FILE")
+
+
+@final
+@record
+class Publish:
+    plan: Positional[Path] = Positional()
+    scope: OneOf[Pull | Promoted | None] = OneOf(default=None)
+
+
+@final
+@record
+class Cases:
+    case: Option[FrozenList[str]] = Option()
+
+
+@final
+@record
+class Select:
+    selection: OneOf[Pull | Cases] = OneOf()
+    jobs: Option[int] = Option(default=1)
+
+
+@final
+@record
+class Twice:
+    pr: Option[int] = Option()
+    scope: OneOf[Pull | Cases] = OneOf()
 
 
 @final
@@ -176,6 +217,73 @@ def test_a_union_of_records_gives_named_commands() -> None:
 def test_a_module_run_as_a_package_is_named_after_it() -> None:
     line = Argv("/srv/checks/__main__.py", "x")
     assert refusal(line >> parsed(Show)).startswith("checks: ")
+
+
+@pytest.mark.parametrize(
+    ("words", "scope"),
+    [
+        ((), None),
+        (("--pr", "7"), Pull(pr=7)),
+        (
+            ("--merge-plan=m", "--promote", "7"),
+            Promoted(promote=7, merge_plan=Path("m")),
+        ),
+    ],
+)
+def test_one_of_several_records_is_chosen_by_its_options(
+    words: OrderedSequence[str],
+    scope: Pull | Promoted | None,
+) -> None:
+    line = Argv("publish", "plan", *words)
+    assert line >> parsed(Publish) == Ok(
+        Publish(plan=Path("plan"), scope=scope)
+    )
+
+
+@pytest.mark.parametrize(
+    ("words", "reason"),
+    [
+        (
+            ("--pr", "7", "--promote", "8"),
+            "--pr and --promote cannot be used together",
+        ),
+        (
+            ("--promote", "8"),
+            "missing --merge-plan, which goes with --promote",
+        ),
+        (
+            ("--merge-plan", "m"),
+            "missing --promote, which goes with --merge-plan",
+        ),
+        (("--pr", "7", "--pr", "8"), "--pr is given twice"),
+    ],
+)
+def test_options_of_two_records_cannot_mix(
+    words: OrderedSequence[str],
+    reason: str,
+) -> None:
+    line = Argv("publish", "plan", *words)
+    assert refusal(line >> parsed(Publish)) == f"publish: {reason}"
+
+
+def test_a_choice_without_a_default_has_to_be_made() -> None:
+    found = raised(Argv("x", "--case=a", "--case=b") >> parsed(Select))
+    assert found == Select(selection=Cases(case=FrozenList("a", "b")), jobs=1)
+    assert refusal(Argv("x") >> parsed(Select)) == "x: missing --pr or --case"
+
+
+def test_the_help_shows_which_options_exclude_each_other() -> None:
+    shown = Argv("publish", "-h") >> parsed(Publish)
+    assert isinstance(shown, Err)
+    first, _, _ = shown.error.message.partition("\n")
+    assert first == (
+        "usage: publish PLAN [--pr PR | --promote PROMOTE --merge-plan FILE]"
+    )
+
+
+def test_two_fields_cannot_share_a_spelling() -> None:
+    with pytest.raises(TypeError, match="Two fields are written --pr"):
+        _ = Argv("x") >> parsed(Twice)
 
 
 def test_a_field_without_a_kind_cannot_be_an_argument() -> None:

@@ -115,6 +115,19 @@ class Flag[T]:
     def __get__(self, instance: object, owner: type, /) -> T: ...
     def __set__(self, instance: object, value: T, /) -> None: ...
 
+@final
+class OneOf[T]:
+    default: object
+    @overload
+    def __init__(self) -> None: ...
+    @overload
+    def __init__(self, *, default: T) -> None: ...
+    @overload
+    def __get__(self, instance: None, owner: type, /) -> Self: ...
+    @overload
+    def __get__(self, instance: object, owner: type, /) -> T: ...
+    def __set__(self, instance: object, value: T, /) -> None: ...
+
 def kinds(
     kind: type, /
 ) -> Mapping[
@@ -124,5 +137,6 @@ def kinds(
     | Pattern
     | Positional[object]
     | Option[object]
-    | Flag[object],
+    | Flag[object]
+    | OneOf[object],
 ]: ...

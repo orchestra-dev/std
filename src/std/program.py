@@ -7,6 +7,7 @@ from std._arguments import Help as Help
 from std._arguments import Usage as Usage
 from std._arguments import read_arguments
 from std._fields import Flag as Flag
+from std._fields import OneOf as OneOf
 from std._fields import Option as Option
 from std._fields import Positional as Positional
 from std._pydantic import configured
