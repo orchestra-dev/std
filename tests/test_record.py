@@ -8,6 +8,7 @@ from inspect import Parameter, signature
 from itertools import count
 from pathlib import Path
 from sys import executable
+from types import new_class
 from typing import ClassVar, Final, Protocol, final, override
 
 import pytest
@@ -280,6 +281,21 @@ def test_a_copied_record_equals_the_original() -> None:
     point = Point(across=1, down=2)
     assert hash(point) == hash(point)
     assert (copy(point), deepcopy(point)) == (point, point)
+
+
+def test_a_record_refuses_a_subclass() -> None:
+    with pytest.raises(TypeError, match="Landmark extends a record"):
+        _ = new_class("Landmark", (Point,))
+
+
+def test_a_generic_record_refuses_a_subclass_of_one_form() -> None:
+    with pytest.raises(TypeError, match="Crate extends a record"):
+        _ = new_class("Crate", (Boxed[int],))
+
+
+def test_a_stateful_class_refuses_a_subclass() -> None:
+    with pytest.raises(TypeError, match="Outbox extends a record"):
+        _ = new_class("Outbox", (Inbox,))
 
 
 def test_a_class_variable_is_not_a_field() -> None:

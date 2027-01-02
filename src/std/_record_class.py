@@ -20,7 +20,13 @@ _GENERATED: Final = (
     "__dataclass_params__",
 )
 _COMPARED: Final = ("__eq__", _FIELDS_HASH)
-_FROZEN: Final = ("__setattr__", "__delattr__", "__getstate__", "__setstate__")
+_FROZEN: Final = (
+    "__setattr__",
+    "__delattr__",
+    "__getstate__",
+    "__setstate__",
+    "__init_subclass__",
+)
 _DROPPED: Final = frozenset(("__dict__", "__weakref__"))
 _COMPLETING: Final = RLock()
 _SPENT: Final = ContextVar("std_record_completing_seconds", default=0.0)
@@ -128,6 +134,11 @@ class _Frozen:
             found = self.std_record_fields_hash()
             _STORE(self, HASH, found)
             return found
+
+    @override
+    def __init_subclass__(cls) -> Never:
+        message = f"{cls.__qualname__} extends a record: hold the record in a field instead"
+        raise TypeError(message)
 
 
 @final
@@ -247,12 +258,6 @@ def _inherited_names(cls: type, /) -> Sequence[str]:
     )
 
 
-def _keeps_hash(cls: type, /) -> bool:
-    return any(
-        HASH in vars(base).get("__slots__", ()) for base in cls.__mro__[1:]
-    )
-
-
 def _functions(member: object, /) -> Iterator[FunctionType]:
     match member:
         case classmethod() | staticmethod():
@@ -292,7 +297,6 @@ def record_class[T](cls: type[T], /, *, eq: bool) -> type[T]:
     inherited = _inherited_names(cls)
     plan = _Plan(cls, eq=eq)
     frozen = cast("Mapping[str, object]", vars(_Frozen))
-    hashed = eq and not _keeps_hash(cls)
     wanted = (*_GENERATED, *(_COMPARED if eq else ()))
     described = () if cls.__doc__ else ("__doc__",)
     plan.pending = tuple(
@@ -309,7 +313,7 @@ def record_class[T](cls: type[T], /, *, eq: bool) -> type[T]:
         **({"__hash__": frozen.get("__hash__")} if eq else {}),
         "__slots__": (
             *(name for name in own if name not in inherited),
-            *((HASH,) if hashed else ()),
+            *((HASH,) if eq else ()),
         ),
         _NAMES: tuple(dict.fromkeys((*inherited, *own))),
     }

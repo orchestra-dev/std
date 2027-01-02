@@ -13,19 +13,19 @@ reason = "interpreter-only: A record is one slotted class built from the declare
 [[exception]]
 path = "src/std/_record_class.py"
 rule = "declared-class-hooks"
-names = ["_Pending.__get__", "_Frozen.__setattr__", "_Frozen.__delattr__"]
-reason = "interpreter-only: A record's generated methods are made on first use, so a descriptor stands in for each until then. A record refuses assignment and deletion of every name through the two attribute hooks."
+names = ["_Pending.__get__", "_Frozen.__setattr__", "_Frozen.__delattr__", "_Frozen.__init_subclass__"]
+reason = "interpreter-only: A record's generated methods are made on first use, so a descriptor stands in for each until then. A record refuses assignment and deletion of every name through the two attribute hooks, and refuses subclasses through the hook Python runs when a class is extended."
 
 [[exception]]
 path = "src/std/_[er][re][rc]o*.py"
 rule = "no-reflection"
-names = ["_forms", "_own_names", "_inherited_names", "_keeps_hash", "_functions", "_rebind", "record_class"]
+names = ["_forms", "_own_names", "_inherited_names", "_functions", "_rebind", "record_class"]
 reason = "interpreter-only: The record builder reads the interpreter's own attributes of the declared class: its annotate function, bases, slots, closures and docstring."
 
 [[exception]]
 path = "src/std/_[er][re][rc]o*.py"
 rule = "namespaces-are-declared"
-names = ["_fill", "_forms", "_own_names", "_base_names", "_keeps_hash", "_rebind", "record_class", "_Form.__getattr__"]
+names = ["_fill", "_forms", "_own_names", "_base_names", "_rebind", "record_class", "_Form.__getattr__"]
 reason = "interpreter-only: The record builder reads the declared class body to copy its members into the record class, and a stand-in value answers for any name so the field names can be read without evaluating the annotations. third-party-shape: The @error reducer copies the exception's instance attributes, including any added after construction. Workers check that the dictionary contains every declared field before sending the exception."
 
 [[exception]]
