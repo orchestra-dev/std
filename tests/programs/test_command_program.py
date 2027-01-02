@@ -21,11 +21,9 @@ def answer(finished: Finished) -> int:
 
 
 def test_a_command_runs_and_its_output_flows_on() -> None:
-    product = (Argv.of(executable, "-c", "print(6 * 7)") >> executed) >> checked
+    product = (Argv(executable, "-c", "print(6 * 7)") >> executed) >> checked
     assert (product >> answer > run) == Ok(42)
-    failing = (
-        Argv.of(executable, "-c", f"raise SystemExit({REFUSED})") >> executed
-    )
+    failing = Argv(executable, "-c", f"raise SystemExit({REFUSED})") >> executed
     status = failing > run
     assert isinstance(status, Ok)
     assert status.value.status == REFUSED

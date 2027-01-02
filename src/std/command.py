@@ -35,7 +35,7 @@ from std.effect import (
     entered,
     settled,
 )
-from std.record import record
+from std.record import fill, record
 from std.result import Err, Ok, Result, failing
 from std.stream import Pipeline, Stream, step, stream, streamed
 
@@ -290,9 +290,8 @@ async def _executed(
 class Argv:
     words: FrozenList[str]
 
-    @staticmethod
-    def of(*words: str) -> Argv:
-        return Argv(words=_arguments(words))
+    def __init__(self, *words: str) -> None:
+        fill(self, words=_arguments(words))
 
 
 def _words(given: object, /) -> FrozenList[str]:

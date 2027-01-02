@@ -14,7 +14,7 @@ from typing import (
 from std._error_parts import by_parts
 from std._plain import plain
 from std._pydantic import configured
-from std._record_class import record_class
+from std._record_class import fill_record, record_class
 
 field: Final = dataclasses.field
 fields: Final = dataclasses.fields
@@ -30,6 +30,10 @@ def amend[R](old: R, new: partial[R], /) -> R:
         message = "amend takes a record and to(Record, field=value)"
         raise TypeError(message)
     return replace(old, **new.keywords)
+
+
+def fill(new: object, /, **values: object) -> None:
+    fill_record(new, values)
 
 
 def amended[R](*, by: partial[R]) -> Callable[[R], R]:

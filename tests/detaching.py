@@ -35,7 +35,7 @@ def launched(folder: Path, *, mode: str) -> None:
     match mode:
         case "inherit":
             script = "import os; print(os.getenv('PARENT'), os.getenv('PROFILE'), 'PATH' in os.environ)"
-            inherited = Argv.of(executable, "-c", script) >> detached(
+            inherited = Argv(executable, "-c", script) >> detached(
                 log=log, env_add={"PROFILE": "ci"}
             )
             _ = assert_type(
@@ -45,11 +45,11 @@ def launched(folder: Path, *, mode: str) -> None:
             raised(run(inherited, environment=parent, core_limit=1))
             return
         case "empty":
-            work = Argv.of("/usr/bin/env") >> detached(log=log, env={})
+            work = Argv("/usr/bin/env") >> detached(log=log, env={})
         case _:
             environment = {"LC_ALL": mode}
             arguments = [executable, "-c", WORKER, mode, "two words", "", "*"]
-            work = Argv.of(*arguments) >> detached(
+            work = Argv(*arguments) >> detached(
                 log=log, env=environment, cwd=folder
             )
             arguments.clear()
