@@ -2,11 +2,11 @@ from asyncio import sleep
 from pathlib import Path
 from typing import Final, Never, assert_type
 
+from std.consumers import collect
 from std.effect import Clock, Effect, effect
 from std.files import read
 from std.result import Err, Ok, Result
 from std.runtime import TestClock, run
-from std.consumers import collect
 from std.stream import Timed, step, streamed, timed
 
 PAUSE: Final = 90.0
