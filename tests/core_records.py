@@ -1,8 +1,9 @@
 from typing import Annotated, final
 
 from std.collections import FrozenList
+from std.fields import Length, Pattern, Range
 from std.record import record
-from std.schema import Length, Pattern, Range, kebab, keyed
+from std.schema import kebab, keyed
 
 
 @final

@@ -2,11 +2,12 @@ from pathlib import Path
 from typing import Annotated, final
 
 from std.codec import Json, Toml, decode, validated
+from std.fields import Length, Range
 from std.files import read, write
 from std.record import record
 from std.result import Err, Ok
 from std.runtime import run
-from std.schema import Length, Malformed, Range, camel, keyed
+from std.schema import Malformed, camel, keyed
 
 
 @final

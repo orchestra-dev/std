@@ -36,19 +36,11 @@ from std.codec import (
 )
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.effect import effect
+from std.fields import Length, Pattern, Range
 from std.record import record
 from std.result import Err, Ok, Result, raised
 from std.runtime import run
-from std.schema import (
-    Length,
-    Malformed,
-    Pattern,
-    Range,
-    camel,
-    kebab,
-    keyed,
-    pascal,
-)
+from std.schema import Malformed, camel, kebab, keyed, pascal
 from tests.core_records import Case
 
 TABLE: Final = '{"a": 1}'

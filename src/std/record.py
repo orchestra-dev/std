@@ -1,5 +1,5 @@
 import dataclasses
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from copyreg import pickle
 from dataclasses import dataclass, is_dataclass
 from functools import partial
@@ -12,10 +12,10 @@ from typing import (
 )
 
 from std._error_parts import by_parts
-from std._kinds import Length, Pattern, Range
 from std._plain import plain
 from std._pydantic import configured
-from std._record_class import KINDS, record_class
+from std._record_class import record_class
+from std.fields import Length, Pattern, Range
 
 field: Final = dataclasses.field
 fields: Final = dataclasses.fields
@@ -31,10 +31,6 @@ def amend[R](old: R, new: partial[R], /) -> R:
         message = "amend takes a record and to(Record, field=value)"
         raise TypeError(message)
     return replace(old, **new.keywords)
-
-
-def kinds(kind: type, /) -> Mapping[str, object]:
-    return cast("Mapping[str, object]", getattr(kind, KINDS, frozendict()))
 
 
 def amended[R](*, by: partial[R]) -> Callable[[R], R]:

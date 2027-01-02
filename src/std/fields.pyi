@@ -1,4 +1,4 @@
-from collections.abc import Sized
+from collections.abc import Mapping, Sized
 from typing import Self, final, overload
 
 @final
@@ -51,3 +51,7 @@ class Pattern:
     @overload
     def __get__(self, instance: object, owner: type, /) -> str: ...
     def __set__(self, instance: object, value: str, /) -> None: ...
+
+def kinds(
+    kind: type, /
+) -> Mapping[str, Length[Sized] | Range[float] | Pattern]: ...

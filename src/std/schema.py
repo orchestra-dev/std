@@ -1,26 +1,12 @@
 from collections.abc import Mapping
 from functools import partial
-from typing import Annotated, Final, Protocol, Self, final
+from typing import Annotated, Protocol, Self, final
 lazy from collections.abc import Callable
 
-from std._kinds import Length, Pattern, Range
 from std._pydantic import configured
 from std._representations import Representation
 from std.record import record
 from std.result import Result
-
-__all__: Final = (
-    "Length",
-    "Malformed",
-    "Pattern",
-    "Range",
-    "TextForm",
-    "TextRepresentable",
-    "camel",
-    "kebab",
-    "keyed",
-    "pascal",
-)
 
 
 class TextRepresentable(Protocol):

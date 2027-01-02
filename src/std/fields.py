@@ -12,7 +12,7 @@ from typing import (
 )
 
 from std._pydantic import checked_set_length
-from std._record_class import record_class
+from std._record_class import KINDS, record_class
 from std.collections import CoreSchema, FrozenOrderedSet, SchemaHandler
 
 _LENGTHED: Final = FrozenOrderedSet((
@@ -207,3 +207,7 @@ class Pattern:
         )
 
     __get_pydantic_core_schema__ = _core_schema
+
+
+def kinds(kind: type, /) -> Mapping[str, object]:
+    return cast("Mapping[str, object]", getattr(kind, KINDS, frozendict()))
