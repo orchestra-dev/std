@@ -44,7 +44,7 @@ def test_one_yaml_decoder_handles_text_and_a_lazy_file_pipeline(
         Workflow(on="push", steps=FrozenList(Step(run="first\nsecond\n")))
     )
     assert not isinstance(_WORKFLOW, Codec)
-    commands = read(str) >> decode(_WORKFLOW) >> _commands
+    commands = read >> decode(Utf8) >> decode(_WORKFLOW) >> _commands
     _ = assert_type(
         commands, Pipeline[Path, FrozenList[str], OSError | Malformed]
     )

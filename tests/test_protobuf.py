@@ -40,7 +40,7 @@ def test_generated_messages_keep_mixed_packed_and_signed_values_in_order(
     _ = assert_type(found, Result[SourceCodeInfo, Malformed])
     assert isinstance(found, Ok)
     assert _UNKNOWN in found.value.SerializeToString()
-    paths = read(bytes) >> decode(_INFO) >> _paths
+    paths = read >> decode(_INFO) >> _paths
     _ = assert_type(
         paths, Pipeline[Path, FrozenList[FrozenList[int]], OSError | Malformed]
     )
