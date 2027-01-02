@@ -266,7 +266,9 @@ class _Place:
 
 
 async def _found_places(
-    address: Address, *, flags: int = 0
+    address: Address,
+    *,
+    flags: int = 0,
 ) -> Sequence[_Place]:
     match address:
         case Unix(path=path) | Packets(path=path):
@@ -300,7 +302,9 @@ async def _joined(line: _Line, *, place: _Place) -> OSError | None:
 
 @asynccontextmanager
 async def _opened(
-    address: Address, *, places: Sequence[_Place]
+    address: Address,
+    *,
+    places: Sequence[_Place],
 ) -> AsyncGenerator[_Line]:
     failures = list[OSError]()
     for place in places:
@@ -332,7 +336,9 @@ def _port(opened: socket.socket) -> int:
 
 @contextmanager
 def _bound(
-    address: Address, *, places: Sequence[_Place]
+    address: Address,
+    *,
+    places: Sequence[_Place],
 ) -> Generator[Listener]:
     place, *_ = places
     with socket.socket(place.family, _kind(address)) as opened:

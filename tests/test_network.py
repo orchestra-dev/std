@@ -260,7 +260,9 @@ def test_packets_keep_each_message_whole(tmp_path: Path) -> None:
 
 @do
 def handed(
-    at: Packets, *, secret: Path
+    at: Packets,
+    *,
+    secret: Path,
 ) -> Steps[tuple[Parcel, str], Failure, Scope]:
     @do
     def give(there: Connection) -> Steps[None, Failure, Scope]:
