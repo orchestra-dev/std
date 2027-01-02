@@ -55,14 +55,13 @@ jobs:
         run: |
           git init --quiet --bare "$RUNNER_TEMP/no-passes.git"
           git remote set-url origin "$RUNNER_TEMP/no-passes.git"
+          git remote set-url --push origin no-push
 
       - name: Run every check
         run: uv run --frozen -q --all-packages --project .standards/checks python -I -m checks run
 
       - name: Point origin back at the repository, for reading only
-        run: |
-          git remote set-url origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
-          git remote set-url --push origin no-push
+        run: git remote set-url origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
 
       - name: Verify from the passes this run made
         env:
