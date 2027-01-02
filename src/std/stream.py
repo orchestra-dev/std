@@ -830,12 +830,14 @@ class _Composed[A, T, B, E, R]:
 
 
 def _gives_stream(apply: object, /) -> bool:
-    if isinstance(apply, partial):
-        return _gives_stream(cast("object", apply.func))
-    if isinstance(apply, _Composed):
-        return _gives_stream(cast("object", apply.following))
-    declared = declared_result(apply) if callable(apply) else None
-    return (get_origin(declared) or declared) is Stream
+    match apply:
+        case partial():
+            return _gives_stream(cast("object", apply.func))
+        case _Composed():
+            return _gives_stream(cast("object", apply.following))
+        case _:
+            declared = declared_result(apply) if callable(apply) else None
+            return (get_origin(declared) or declared) is Stream
 
 
 def _composed[A, B, E, R](
