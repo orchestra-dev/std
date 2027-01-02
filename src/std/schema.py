@@ -85,7 +85,10 @@ class Whole(int):
     most: ClassVar[int | None] = None
 
     def __init_subclass__(
-        cls, *, least: int | None = None, most: int | None = None
+        cls,
+        *,
+        least: int | None = None,
+        most: int | None = None,
     ) -> None:
         cls.least = least
         cls.most = most
