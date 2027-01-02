@@ -441,40 +441,35 @@ text: Final = decode(Utf8)
 
 @final
 class _ExpectedPathError(TypeError):
-    def __init__(self, resource: str, /) -> None:
-        super().__init__(resource)
-        self._resource: Final = resource
-
     @override
     def __str__(self) -> str:
-        return f"{self._resource} requires a Path."
+        return "File, Log and New require a Path."
 
 
 @final
 @stateful
 class _Place:
-    name: str
     mode: _Mode
 
     def __call__(self, path: Path, /) -> Resource[OSError]:
-        place = _file_place(path, resource=self.name)
+        place = _file_place(path)
         return Resource(
             receiver=partial(_write_bytes, place, mode=self.mode),
             source=place >> read,
         )
 
 
-def _file_place(place: object, /, *, resource: str) -> Path:
+def _file_place(place: object, /) -> Path:
     match place:
         case Path():
             return place
         case _:
-            raise _ExpectedPathError(resource)
+            raise _ExpectedPathError
 
 
-File: Final = _Place(name="File", mode="replace")
-Log: Final = _Place(name="Log", mode="append")
-New: Final = _Place(name="New", mode="exclusive")
+File: Final = _Place(mode="replace")
+Log: Final = _Place(mode="append")
+New: Final = _Place(mode="exclusive")
 
 
 def _drained() -> bytes:

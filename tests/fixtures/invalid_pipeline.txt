@@ -131,11 +131,11 @@ def invalid_publication(choice: Result[Path, str], target: Path) -> None:
 if __name__ == "__main__":
     with pytest.raises(TypeError, match="not callable"):
         _ = read(bytes)
-    with pytest.raises(TypeError, match="File requires a Path"):
+    with pytest.raises(TypeError, match="require a Path"):
         _ = File("document")
-    with pytest.raises(TypeError, match="Log requires a Path"):
+    with pytest.raises(TypeError, match="require a Path"):
         _ = Log("journal")
-    with pytest.raises(TypeError, match="New requires a Path"):
+    with pytest.raises(TypeError, match="require a Path"):
         _ = "text" >> New("output")
     with pytest.raises(TypeError, match="unexpected keyword argument"):
         _ = File(Path("output"), mode="append")
@@ -268,7 +268,7 @@ if __name__ == "__main__":
     with pytest.raises(TypeError, match="ends in one"):
         _ = published[independent](read)
     assert not log.exists()
-    with pytest.raises(TypeError, match="File requires a Path"):
+    with pytest.raises(TypeError, match="require a Path"):
         _ = b"data" >> File("target")
     with pytest.raises(TypeError, match="unsupported operand"):
         _ = log >> pipe >> log

@@ -16,6 +16,7 @@ from std.result import Err, Ok
 from std.runtime import run
 from std.schema import Malformed
 from std.stream import Pipeline, each, keyed, step, streamed
+from tests.tool_files import located
 
 _carried: Final[ContextVar[int]] = ContextVar("carried", default=0)
 
@@ -161,11 +162,7 @@ def _passed_on(
 ) -> Effect[Path, OSError | Malformed]:
     total = int(text) + 1
     path = folder / f"{total}.txt"
-    return str(total) >> File(path) >> partial(_placed, path)
-
-
-def _placed(path: Path, _text: str, /) -> Path:
-    return path
+    return str(total) >> File(path) >> located(at=path)
 
 
 def _zeros(folder: Path, count: int) -> FrozenList[Path]:

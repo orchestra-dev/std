@@ -125,7 +125,7 @@ def test_binary_write_composes_with_a_reusable_step(tmp_path: Path) -> None:
 def test_each_stream_item_appends_one_payload(tmp_path: Path) -> None:
     target = tmp_path / "log"
     append = Log(target)
-    first: FrozenList[bytes] = FrozenList((b"one", b"two"))
+    first = FrozenList[bytes]((b"one", b"two"))
     log = streamed(first) >> append
     _ = assert_type(log, Stream[bytes, OSError])
     assert not target.exists()
