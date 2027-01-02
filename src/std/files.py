@@ -578,7 +578,7 @@ class _Published:
     @overload
     def __getitem__(
         self, writer: File | Log | New, /
-    ) -> _Publication[bytes | str, bytes | str, OSError, Never]: ...
+    ) -> _Publication[bytes | str, bytes | str, OSError | Malformed, Never]: ...
 
     @overload
     def __getitem__[A, T, E](
