@@ -1,11 +1,12 @@
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Final, assert_type
+from typing import Final, assert_type, final
 
 from std import blocking
 from std.collections import FrozenList
 from std.effect import Effect, Steps, do, settled
 from std.files import read, write
+from std.record import error, stateful
 from std.result import Err, Ok, Result, catching
 from std.runtime import run
 from std.schema import Malformed
@@ -177,3 +178,57 @@ def test_a_return_type_mixing_both_kinds_is_refused() -> None:
 def test_a_pure_step_stays_marked_inside_a_lazy_pipeline() -> None:
     joined = streamed((TEXT,)) >> titles >> at_least(count=2) ^ FrozenList
     assert (joined > run) == Ok((("One", "Two"),))
+
+
+@final
+@stateful
+class Heading:
+    text: str
+
+
+@step
+def shouted(found: Heading) -> str:
+    return found.text.upper()
+
+
+@step
+def suffix(path: Path) -> str:
+    return path.suffix
+
+
+@step
+def doubled(number: int) -> int:
+    return number * 2
+
+
+@final
+@error
+class OddError(Exception):
+    number: int
+
+
+@step
+def halved(number: int) -> Result[int, OddError]:
+    if number % 2:
+        return Err(OddError(number=number))
+    return Ok(number // 2)
+
+
+def test_each_kind_of_value_gives_its_result_at_once() -> None:
+    assert Heading(text="one") >> shouted == Ok("ONE")
+    assert Path("notes.md") >> suffix == Ok(".md")
+    assert 4 >> doubled >> halved >> halved == Ok(2)
+    assert 3 >> doubled >> halved >> halved == Err(OddError(number=3))
+
+
+def test_the_same_pure_steps_give_the_same_result_however_built() -> None:
+    named = doubled >> halved >> halved
+    assert 12 >> named == 12 >> doubled >> halved >> halved
+    assert 12 >> named == 12 >> (doubled >> halved >> halved)
+    assert 3 >> named == Err(OddError(number=3))
+
+
+def test_a_collection_still_streams_through_a_pure_step() -> None:
+    found = (FrozenList([1, 2]) >> doubled ^ collect()) > run
+
+    assert found == Ok(FrozenList([2, 4]))
