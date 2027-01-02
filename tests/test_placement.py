@@ -9,7 +9,11 @@ import pytest
 
 from std.codec import Json, decode
 from std.collections import FrozenList, FrozenOrderedDict
-from std.command import command
+from std.command import (
+    Argv,
+    checked,
+    executed,
+)
 from std.result import Defect, Err, Ok
 from std.runtime import NestedRunError, run
 from tests.losing import GeneratedReport, Lost, MissingModuleRecovery, Raising
@@ -31,7 +35,9 @@ def reported(
         "PYTHONPATH": str(root),
     }
     ran = run(
-        command(argv, cwd=root, env=environment).limited(seconds=CHILD_SECONDS)
+        (
+            Argv.of(*argv) >> executed(cwd=root, env=environment) >> checked
+        ).limited(seconds=CHILD_SECONDS)
     )
     assert isinstance(ran, Ok), ran
     return ran.value.stdout
