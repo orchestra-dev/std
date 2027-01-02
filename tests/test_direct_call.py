@@ -1,5 +1,6 @@
 from typing import Final, assert_type
 
+from std import blocking
 from std.codec import Json, decode
 from std.collections import FrozenList
 from std.effect import Effect, settled
@@ -96,3 +97,35 @@ def test_lazy_steps_called_directly_give_their_effect_or_stream() -> None:
     assert (split >> str.lower ^ FrozenList > run) == Ok(
         FrozenList("fix", "42")
     )
+
+
+def joined(first: str, second: str, third: str = "c") -> str:
+    return f"{first}{second}{third}"
+
+
+def later_joined(first: str, second: str, third: str = "c") -> Effect[str]:
+    return settled(Ok(joined(first, second, third)))
+
+
+def test_a_direct_call_keeps_the_order_of_its_arguments() -> None:
+    assert step(joined)("a", "b") == "abc"
+    assert step(joined)("a", "b", "d") == "abd"
+    assert (step(later_joined)("a", "b", "d") > run) == Ok("abd")
+    moved = blocking.step(joined)
+    assert (moved("a", "b") > run) == Ok("abc")
+    assert (moved("a", "b", "d") > run) == Ok("abd")
+    assert (moved("a", "b", third="d") > run) == Ok("abd")
+    assert ("a" >> moved(second="b") > run) == Ok("abc")
+
+
+def test_a_direct_call_of_an_optional_setting_keeps_the_order() -> None:
+    @blocking.step(catching=ValueError)
+    def shared_out(total: int, parts: int = 2) -> int:
+        if total % parts:
+            raise ValueError(total)
+        return total // parts
+
+    assert (shared_out(6, 3) > run) == Ok(2)
+    failed = shared_out(7, 3) > run
+    assert isinstance(failed, Err)
+    assert failed.error.args == (7,)
