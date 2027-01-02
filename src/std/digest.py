@@ -1,14 +1,11 @@
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from hashlib import sha256
 from os import PathLike, fspath
-from typing import Final, final
+from typing import Final, NewType, final
 
 from std.stream import step
 
-
-@final
-class Digest(str):
-    __slots__: Sequence[str] = ()
+Digest = NewType("Digest", str)
 
 
 type Part = bytes | str | PathLike[str]
