@@ -4,7 +4,7 @@ from typing import assert_type
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import Effect
-from std.files import optional, read
+from std.files import optional, read, text
 from std.result import Err, Ok, Result
 from std.runtime import run
 from std.schema import Malformed
@@ -26,8 +26,7 @@ def whole(text: str, *, base: int = 10) -> Result[int, ValueError]:
 def texts(
     paths: Sequence[Path],
 ) -> Effect[FrozenOrderedDict[Path, str | None], OSError | Malformed]:
-    text = optional(read(str))
-    return streamed(paths) >> keyed(text) ^ FrozenOrderedDict
+    return streamed(paths) >> keyed(optional(read >> text)) ^ FrozenOrderedDict
 
 
 def test_files_are_read_into_a_mapping_beside_their_paths(

@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict
-from std.files import files_under, read
+from std.files import files_under, read, text
 from std.result import Err, Ok
 from std.runtime import run
 from std.stream import kept, keyed
@@ -37,7 +37,7 @@ def test_files_come_folder_by_folder_in_name_order(tmp_path: Path) -> None:
 def test_a_folder_program_reads_in_one_pipe(tmp_path: Path) -> None:
     root = tree(tmp_path)
     texts = (
-        files_under(root / "pkg") >> kept(python) >> keyed(read(str))
+        files_under(root / "pkg") >> kept(python) >> keyed(read >> text)
         ^ FrozenOrderedDict
     )
     assert (texts > run) == Ok(

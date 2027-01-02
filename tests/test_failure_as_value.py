@@ -3,7 +3,7 @@ from typing import assert_type
 
 from std.collections import FrozenList
 from std.effect import Effect
-from std.files import optional, read, unlinked
+from std.files import optional, read, text, unlinked
 from std.result import Err, Ok, Result
 from std.runtime import run
 from std.schema import Malformed
@@ -47,11 +47,11 @@ def test_an_optional_read_gives_none_for_an_absent_file(
 ) -> None:
     present = tmp_path / "present.txt"
     _ = present.write_text("text")
-    found = present >> optional(read(str))
+    found = present >> optional(read >> text)
     _ = assert_type(found, Effect[str | None, OSError | Malformed])
     assert (found > run) == Ok("text")
-    assert (tmp_path / "absent.txt" >> optional(read(str)) > run) == Ok(None)
-    unreadable = tmp_path >> optional(read(str)) > run
+    assert (tmp_path / "absent.txt" >> optional(read >> text) > run) == Ok(None)
+    unreadable = tmp_path >> optional(read >> text) > run
     assert isinstance(unreadable, Err)
     assert isinstance(unreadable.error, IsADirectoryError)
 
@@ -59,7 +59,7 @@ def test_an_optional_read_gives_none_for_an_absent_file(
 def test_otherwise_supplies_the_default_for_an_absent_value(
     tmp_path: Path,
 ) -> None:
-    settings = optional(read(str)) >> otherwise("default")
+    settings = optional(read >> text) >> otherwise("default")
     _ = assert_type(settings, Pipeline[Path, str, OSError | Malformed])
     assert (tmp_path / "absent.txt" >> settings > run) == Ok("default")
 

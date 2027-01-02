@@ -1,8 +1,8 @@
 from pathlib import Path
 from typing import Annotated, final
 
-from std.codec import Json, Toml, decode, validated
-from std.files import read, write
+from std.codec import Json, Toml, decode, encode, validated
+from std.files import File, read
 from std.record import record
 from std.result import Err, Ok
 from std.runtime import run
@@ -22,11 +22,10 @@ def test_a_document_is_read_checked_and_written_as_a_record(
 ) -> None:
     source, target = tmp_path / "limits.toml", tmp_path / "limits.json"
     _ = source.write_text("maxJobs = 8\n")
-    export = read(Toml(Limits)) >> write(Json(Limits), mode="replace")
-    assert (source >> export >> target > run) == Ok(None)
-    assert target.read_text() == (
-        '{"$type":"Limits","maxJobs":8,"queueName":"default"}'
-    )
+    export = read >> decode(Toml(Limits)) >> encode(Json) >> File(target)
+    written = '{"$type":"Limits","maxJobs":8,"queueName":"default"}'
+    assert (source >> export > run) == Ok(written)
+    assert target.read_text() == written
     decoded = '{"maxJobs":8}' >> decode(Json(Limits)) > run
     assert isinstance(decoded, Ok)
     assert (decoded.value.max_jobs, decoded.value.queue_name) == (8, "default")
