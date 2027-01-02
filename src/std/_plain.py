@@ -1,7 +1,7 @@
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from copy import deepcopy
-from dataclasses import fields, is_dataclass
+from dataclasses import fields, is_dataclass, replace
 from typing import Final, Protocol, cast
 
 from std.collections import FrozenList
@@ -61,7 +61,7 @@ def _plain(value: object, factory: _Factory, /) -> object:
         ])
     match value:
         case FrozenList():
-            return FrozenList(_plain(item, factory) for item in value)
+            return FrozenList.of(_plain(item, factory) for item in value)
         case tuple() | list():
             return _sequence(cast("Sequence[object]", value), factory)
         case dict() | frozendict():
@@ -75,3 +75,6 @@ def plain(value: object, /, *, dict_factory: _Factory = dict) -> object:
         message = "asdict() should be called on dataclass instances"
         raise TypeError(message)
     return _plain(value, dict_factory)
+
+
+rebuilt: Final = replace

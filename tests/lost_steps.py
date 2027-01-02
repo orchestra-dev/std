@@ -137,14 +137,14 @@ def journaled(call: Call) -> Place:
 
 def calls(call: Call) -> FrozenList[tuple[int, int]]:
     lines = Path(call.journal).read_text(encoding="ascii").splitlines()
-    return FrozenList(
+    return FrozenList.of(
         (int(number), int(pid))
         for number, pid in (line.split() for line in lines)
     )
 
 
 def journal_entries(call: Call) -> FrozenList[tuple[int, Place]]:
-    return FrozenList(
+    return FrozenList.of(
         (number, placed(pid, main=call.main)) for number, pid in calls(call)
     )
 

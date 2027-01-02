@@ -7,7 +7,6 @@ from typing import assert_type
 from std.codec import Json, decode, encode
 from std.collections import FrozenList
 from std.command import Argv, Exited, executed
-from std.consumers import collect
 from std.effect import Effect, Environment, settled
 from std.files import STDOUT, File, text
 from std.result import Err, Ok
@@ -18,7 +17,7 @@ from tests.standard_streams import double, shout
 
 
 def arguments(name: str, /) -> FrozenList[str]:
-    return FrozenList((executable, "-m", "tests.standard_streams", name))
+    return FrozenList(executable, "-m", "tests.standard_streams", name)
 
 
 def program(
@@ -76,9 +75,9 @@ def test_a_receiving_end_takes_what_any_source_gives(tmp_path: Path) -> None:
     _ = assert_type(relay, Effect[str, Malformed | OSError])
     assert (relay > run) == Ok('{"name":"lane"}')
     assert sent.get_nowait() == b'{"name":"lane"}'
-    rows = FrozenList(("a", "b")) >> outbox
+    rows = FrozenList("a", "b") >> outbox
     _ = assert_type(rows, Stream[str, OSError | Malformed])
-    assert (rows ^ collect() > run) == Ok(FrozenList(("a", "b")))
+    assert (rows ^ FrozenList > run) == Ok(FrozenList("a", "b"))
     assert (sent.get_nowait(), sent.get_nowait()) == (b"a", b"b")
     assert sent.empty()
     copy = inbox >> File(tmp_path / "copy") >> outbox

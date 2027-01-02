@@ -41,7 +41,7 @@ def _varint(source: BytesIO, stop: int, *, bits: int = 64) -> int:
     at = source.tell()
     if at >= stop:
         raise _WireError(at=at, reason="truncated varint")
-    (byte,) = source.read(1)
+    [byte] = source.read(1)
     if byte >= 1 << bits:
         raise _WireError(at=at, reason="varint overflow")
     if byte < _CONTINUATION:
@@ -68,7 +68,12 @@ def _group(source: BytesIO, stop: int, *, number: int, depth: int) -> None:
 
 
 def _payload(
-    source: BytesIO, stop: int, *, tag: int, at: int, depth: int
+    source: BytesIO,
+    stop: int,
+    *,
+    tag: int,
+    at: int,
+    depth: int,
 ) -> int:
     start = source.tell()
     match tag & 7:
@@ -117,7 +122,7 @@ def _fields(source: BytesIO, stop: int, *, depth: int = 0) -> Iterator[Field]:
 
 def fields(data: bytes, /) -> Result[FrozenList[Field], Malformed]:
     try:
-        return Ok(FrozenList(_fields(BytesIO(data), len(data))))
+        return Ok(FrozenList.of(_fields(BytesIO(data), len(data))))
     except _WireError as failure:
         return Err(Malformed(message=f"Invalid protobuf {failure}"))
 
@@ -178,7 +183,11 @@ def _string(source: BytesIO, field: Field, *, name: str) -> None:
 
 
 def _delimited(
-    source: BytesIO, field: Field, *, known: _Definition, depth: int
+    source: BytesIO,
+    field: Field,
+    *,
+    known: _Definition,
+    depth: int,
 ) -> None:
     if known.message_type is not None:
         if depth >= _MAX_DEPTH:
@@ -192,7 +201,11 @@ def _delimited(
 
 
 def _diagnose(
-    source: BytesIO, stop: int, *, schema: _Descriptor, depth: int = 0
+    source: BytesIO,
+    stop: int,
+    *,
+    schema: _Descriptor,
+    depth: int = 0,
 ) -> None:
     for field in _fields(source, stop, depth=depth):
         known = schema.fields_by_number.get(field.number)
@@ -206,7 +219,9 @@ class Protobuf[T: Message]:
         self.schema: Final = schema
 
     def _failure(
-        self, data: bytes, cause: DecodeError | UnicodeDecodeError
+        self,
+        data: bytes,
+        cause: DecodeError | UnicodeDecodeError,
     ) -> Malformed:
         descriptor = self.schema.DESCRIPTOR
         try:

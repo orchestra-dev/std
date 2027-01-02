@@ -75,7 +75,10 @@ _wait_for_lock: Final = retry(on=Held)[Spaced(seconds=0.05)]
 
 
 def _tried(
-    descriptor: int, *, path: Path, shared: bool
+    descriptor: int,
+    *,
+    path: Path,
+    shared: bool,
 ) -> Result[None, Held | OSError]:
     mode = LOCK_SH if shared else LOCK_EX
     try:
@@ -109,7 +112,11 @@ class _Lock:
 
 @do
 def _lock(
-    path: Path, /, *, shared: bool, wait: bool
+    path: Path,
+    /,
+    *,
+    shared: bool,
+    wait: bool,
 ) -> Steps[_Lock, Held | OSError, Scope]:
     if wait:
         opened = blocking.call(
@@ -128,13 +135,15 @@ def _lock(
 
 
 def exclusive(
-    *, wait: bool = True
+    *,
+    wait: bool = True,
 ) -> Pipeline[Path, _Lock, Held | OSError, Scope]:
     return Pipeline(partial(_lock, shared=False, wait=wait))
 
 
 def shared(
-    *, wait: bool = True
+    *,
+    wait: bool = True,
 ) -> Pipeline[Path, _Lock, Held | OSError, Scope]:
     return Pipeline(partial(_lock, shared=True, wait=wait))
 
@@ -169,7 +178,8 @@ class _Locking:
 
     @overload
     def __getitem__[E, R = Never](
-        self, acquire: Effect[_Lock, E, Scope | R]
+        self,
+        acquire: Effect[_Lock, E, Scope | R],
     ) -> Provider[Capability[_Lock, _Lock], E, R]: ...
 
     @overload
@@ -215,18 +225,24 @@ def _temporary_root(environment: Mapping[str, str]) -> Path | None:
 
 @overload
 def allocate_directory(
-    *, prefix: str = "std-", inside: Path
+    *,
+    prefix: str = "std-",
+    inside: Path,
 ) -> Effect[Path, OSError]: ...
 
 
 @overload
 def allocate_directory(
-    *, prefix: str = "std-", inside: Path | None = None
+    *,
+    prefix: str = "std-",
+    inside: Path | None = None,
 ) -> Effect[Path, OSError, Environment]: ...
 
 
 def allocate_directory(
-    *, prefix: str = "std-", inside: Path | None = None
+    *,
+    prefix: str = "std-",
+    inside: Path | None = None,
 ) -> Effect[Path, OSError, Environment]:
     if inside is not None:
         return _allocated(inside, prefix=prefix)
@@ -243,18 +259,24 @@ def _removed_directory(path: Path, _: Ending) -> Effect[None]:
 
 @overload
 def temp_directory(
-    *, prefix: str = "std-", inside: Path
+    *,
+    prefix: str = "std-",
+    inside: Path,
 ) -> Effect[Path, OSError, Scope]: ...
 
 
 @overload
 def temp_directory(
-    *, prefix: str = "std-", inside: Path | None = None
+    *,
+    prefix: str = "std-",
+    inside: Path | None = None,
 ) -> Effect[Path, OSError, Scope | Environment]: ...
 
 
 def temp_directory(
-    *, prefix: str = "std-", inside: Path | None = None
+    *,
+    prefix: str = "std-",
+    inside: Path | None = None,
 ) -> Effect[Path, OSError, Scope | Environment]:
     return allocate_directory(prefix=prefix, inside=inside).released(
         by=_removed_directory
@@ -407,7 +429,10 @@ class _FileLines:
 
 @stream
 async def _lines(
-    file: BufferedReader, *, path: Path, block_size: int
+    file: BufferedReader,
+    *,
+    path: Path,
+    block_size: int,
 ) -> AsyncGenerator[Result[str, OSError | Malformed]]:
     read_block = blocking.call(
         partial(file.read1, block_size), catching=OSError
@@ -424,7 +449,10 @@ async def _lines(
 
 
 def file_lines(
-    path: Path, /, *, block_size: int = _block_size
+    path: Path,
+    /,
+    *,
+    block_size: int = _block_size,
 ) -> Stream[str, OSError | Malformed]:
     def opened() -> BufferedReader:
         return path.open("rb")
@@ -504,12 +532,12 @@ def _is_folder(entry: DirEntry[str], /) -> bool:
 
 def _listing(folder: Path, /) -> _Listing:
     with scandir(folder) as entries:
-        found = FrozenList(sorted(entries, key=_entry_name))
+        found = FrozenList.of(sorted(entries, key=_entry_name))
     return _Listing(
-        files=FrozenList(
+        files=FrozenList.of(
             Path(entry.path) for entry in found if not _is_folder(entry)
         ),
-        folders=FrozenList(
+        folders=FrozenList.of(
             Path(entry.path) for entry in found if _is_folder(entry)
         ),
     )

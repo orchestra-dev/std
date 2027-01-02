@@ -17,7 +17,9 @@ def test_competing_installs_keep_one_complete_tool(tmp_path: Path) -> None:
 
     @do
     def install(
-        folder: Path, *, version: bytes
+        folder: Path,
+        *,
+        version: bytes,
     ) -> Steps[None, OSError | BrokenBarrierError]:
         yield from version >> File(folder / "indexer")
         yield from version >> File(folder / "manifest")

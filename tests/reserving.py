@@ -190,4 +190,4 @@ if __name__ == "__main__":
     _, scenario = argv
     selected = scenarios.get(scenario)
     assert selected is not None
-    _ = stdout.write(repr(run(selected, clock=TestClock())))
+    _ = stdout.write(repr(selected > run(clock=TestClock())))

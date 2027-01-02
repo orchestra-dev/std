@@ -122,18 +122,16 @@ def _native_fields(raised: object) -> FrozenOrderedDict[str, object] | None:
             filename=(str() | bytes() | None) as name,
             filename2=(str() | bytes() | None) as other,
         ):
-            return FrozenOrderedDict((
+            return FrozenOrderedDict(
                 ("errno", number),
                 ("strerror", detail),
                 ("filename", name),
                 ("filename2", other),
-            ))
+            )
         case ModuleNotFoundError(msg=message, name=name, path=path):
-            return FrozenOrderedDict((
-                ("msg", message),
-                ("name", name),
-                ("path", path),
-            ))
+            return FrozenOrderedDict(
+                ("msg", message), ("name", name), ("path", path)
+            )
         case _:
             return None
 
@@ -201,7 +199,10 @@ def _named(step: object) -> str:
 
 
 async def _moved[T](
-    call: Callable[[], T], *, encoded: bytes, limiter: CapacityLimiter
+    call: Callable[[], T],
+    *,
+    encoded: bytes,
+    limiter: CapacityLimiter,
 ) -> T:
     try:
         with real_work():
@@ -232,7 +233,12 @@ class Workers:
         self._capacity: TaskHandle[CapacityLimiter] | None = None
 
     def placed[A, T](
-        self, given: A, /, *, step: Callable[[A], T], key: object
+        self,
+        given: A,
+        /,
+        *,
+        step: Callable[[A], T],
+        key: object,
     ) -> Awaitable[T] | None:
         match self._placement.decided(step, key=key):
             case Decision.STAY:
@@ -243,7 +249,12 @@ class Workers:
                 return self._sample(given, step=step, key=key)
 
     async def _sample[A, T](
-        self, given: A, /, *, step: Callable[[A], T], key: object
+        self,
+        given: A,
+        /,
+        *,
+        step: Callable[[A], T],
+        key: object,
     ) -> T:
         return self._placement.measured(given, step=step, key=key)
 
@@ -256,7 +267,12 @@ class Workers:
         return await self._capacity
 
     async def _run[A, T](
-        self, given: A, /, *, step: Callable[[A], T], key: object
+        self,
+        given: A,
+        /,
+        *,
+        step: Callable[[A], T],
+        key: object,
     ) -> T:
         call = partial(step, given)
         encoded = catching(Exception)(_serialized)(call)
@@ -270,14 +286,20 @@ class Workers:
 
 
 async def _with_workers[T, E](
-    scope: Opened, /, *, found: Awaitable[Result[T, E]], limit: int | None
+    scope: Opened,
+    /,
+    *,
+    found: Awaitable[Result[T, E]],
+    limit: int | None,
 ) -> Result[T, E]:
     with placing.set(Workers(scope=scope, limit=limit)):
         return await found
 
 
 async def ran_on_cores[T, E](
-    found: Awaitable[Result[T, E]], *, limit: int | None
+    found: Awaitable[Result[T, E]],
+    *,
+    limit: int | None,
 ) -> Result[T, E]:
     if limit == 1 or observed():
         return await found

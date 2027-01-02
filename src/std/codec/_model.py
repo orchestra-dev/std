@@ -174,7 +174,10 @@ def _write_embedded[V](
 
 
 def _read_text(
-    text: str, /, *, target: type[TextRepresentable]
+    text: str,
+    /,
+    *,
+    target: type[TextRepresentable],
 ) -> TextRepresentable:
     match found := target.from_text(text):
         case Ok(value):
@@ -223,7 +226,10 @@ def _field_form(kind: object, target: object, /) -> _FieldForm:
 
 
 def _representation(
-    kind: object, target: object, *, ref: str | None
+    kind: object,
+    target: object,
+    *,
+    ref: str | None,
 ) -> CoreSchema:
     form = _field_form(kind, target)
     try:
@@ -240,7 +246,11 @@ def _representation(
 
 
 def _record_fields(
-    value: object, /, *, identity: str, owns_tag: bool
+    value: object,
+    /,
+    *,
+    identity: str,
+    owns_tag: bool,
 ) -> object:
     if owns_tag or not is_mapping(value):
         return value
@@ -253,7 +263,10 @@ def _record_fields(
 
 
 def _toml_fields(
-    fields: Mapping[object, object], /, *, omissible: Collection[str]
+    fields: Mapping[object, object],
+    /,
+    *,
+    omissible: Collection[str],
 ) -> Mapping[object, object]:
     if any(
         field is None and key not in omissible for key, field in fields.items()
@@ -272,7 +285,8 @@ def _defaults_to_none(schema: CoreSchema, /) -> bool:
 
 
 def _record_field_names(
-    body: DataclassSchema, /
+    body: DataclassSchema,
+    /,
 ) -> tuple[frozenset[str], bool]:
     match body.get("schema"):
         case {"type": "dataclass-args", "fields": fields}:
@@ -369,7 +383,9 @@ class _Discriminator:
 
 
 def _distinct_values(
-    field: str, records: Sequence[DataclassSchema], /
+    field: str,
+    records: Sequence[DataclassSchema],
+    /,
 ) -> _Discriminator | None:
     choices = tuple(
         ((type(value), value), record.get("cls"))
@@ -384,7 +400,8 @@ def _distinct_values(
 
 
 def _discriminator(
-    records: Sequence[DataclassSchema], /
+    records: Sequence[DataclassSchema],
+    /,
 ) -> _Discriminator | None:
     match records:
         case (first, *_):
@@ -401,7 +418,9 @@ def _discriminator(
 
 
 def _candidates(
-    value: Mapping[object, object], members: Sequence[type], /
+    value: Mapping[object, object],
+    members: Sequence[type],
+    /,
 ) -> Sequence[type]:
     if _TAG not in value:
         return members
@@ -429,7 +448,9 @@ def _discriminated(
 
 
 def _matched(
-    value: Mapping[object, object], candidates: Sequence[type], /
+    value: Mapping[object, object],
+    candidates: Sequence[type],
+    /,
 ) -> object:
     matches = _matches(value, candidates)
     first = next(matches, None)
@@ -516,7 +537,8 @@ def _untagged(fields: Mapping[object, object], /) -> Mapping[object, object]:
 
 
 def _record_union(
-    ref: str | None, records: Sequence[DataclassSchema]
+    ref: str | None,
+    records: Sequence[DataclassSchema],
 ) -> CoreSchema:
     members = tuple(record.get("cls") for record in records)
     discriminator = _discriminator(records)
@@ -591,7 +613,7 @@ def _read_external(value: object, /, *, members: Mapping[str, type]) -> object:
     if not is_mapping(value) or len(value) != 1:
         message = "expected a single external record tag"
         raise _invalid(message, kind="record_tag")
-    ((tag, body),) = value.items()
+    [(tag, body)] = value.items()
     member = members.get(tag) if isinstance(tag, str) else None
     if member is None:
         message = "unknown external record tag"
@@ -603,7 +625,11 @@ def _read_external(value: object, /, *, members: Mapping[str, type]) -> object:
 
 
 def _write_external(
-    value: object, info: SerializationInfo, /, *, members: Mapping[str, type]
+    value: object,
+    info: SerializationInfo,
+    /,
+    *,
+    members: Mapping[str, type],
 ) -> object:
     member = type(value)
     if members.get(member.__name__) is not member:
@@ -661,7 +687,9 @@ def _is_text_choice(choice: CoreSchema, /) -> bool:
 
 
 def _temporal_union(
-    node: CoreSchema, *, choices: Sequence[CoreSchema]
+    node: CoreSchema,
+    *,
+    choices: Sequence[CoreSchema],
 ) -> CoreSchema:
     if not any(
         choice.get("type") in {"date", "time", "datetime"} for choice in choices
@@ -703,7 +731,9 @@ def _mixed_union(
 
 
 def _mixed_schema(
-    node: CoreSchema, *, records: Sequence[DataclassSchema]
+    node: CoreSchema,
+    *,
+    records: Sequence[DataclassSchema],
 ) -> CoreSchema:
     try:
         members = tuple(record.get("cls") for record in records)
@@ -806,7 +836,9 @@ def _represented(rebuilt: CoreSchema) -> CoreSchema:
 
 
 def _transform_schema(
-    node: CoreSchema, *, definitions: Mapping[str, CoreSchema]
+    node: CoreSchema,
+    *,
+    definitions: Mapping[str, CoreSchema],
 ) -> CoreSchema:
     ref = node.get("ref")
     match cast("object", node.get("metadata")):
@@ -823,7 +855,9 @@ def _transform_schema(
 
 
 def _transformed_structure(
-    node: CoreSchema, *, definitions: Mapping[str, CoreSchema]
+    node: CoreSchema,
+    *,
+    definitions: Mapping[str, CoreSchema],
 ) -> CoreSchema:
     match node:
         case {"type": "typed-dict"}:
@@ -854,7 +888,9 @@ def _transformed_structure(
 
 
 def _rebuilt(
-    node: CoreSchema, *, definitions: Mapping[str, CoreSchema]
+    node: CoreSchema,
+    *,
+    definitions: Mapping[str, CoreSchema],
 ) -> CoreSchema:
     fields = cast("Mapping[object, object]", node)
     transform = partial(_transform, definitions=definitions)
@@ -863,7 +899,9 @@ def _rebuilt(
 
 
 def _transform(
-    node: object, *, definitions: Mapping[str, CoreSchema]
+    node: object,
+    *,
+    definitions: Mapping[str, CoreSchema],
 ) -> object:
     transform = partial(_transform, definitions=definitions)
     if is_core_schema(node):
@@ -971,7 +1009,10 @@ def _prefers_text(node: CoreSchema, *, choices: Sequence[CoreSchema]) -> bool:
 
 
 def _wire_union(
-    node: CoreSchema, *, choices: Sequence[CoreSchema], wire: _Wire
+    node: CoreSchema,
+    *,
+    choices: Sequence[CoreSchema],
+    wire: _Wire,
 ) -> CoreSchema:
     records = tuple(
         cast("DataclassSchema", choice)
@@ -1103,14 +1144,18 @@ def _wire_validator(target: TypeForm[object], /) -> SchemaValidator:
 
 @cache
 def _source(
-    target: TypeForm[object], /, *_orders: Sequence[object]
+    target: TypeForm[object],
+    /,
+    *_orders: Sequence[object],
 ) -> CoreSchema:
     return _schema(target)
 
 
 @cache
 def _legacy(
-    target: TypeForm[object], /, *orders: Sequence[object]
+    target: TypeForm[object],
+    /,
+    *orders: Sequence[object],
 ) -> tuple[CoreSchema, CoreSchema]:
     source = _source(target, *orders)
     transformed = _transform_schema(source, definitions=_definitions(source))
@@ -1131,7 +1176,9 @@ def _compiled(target: TypeForm[object], /, *orders: Sequence[object]) -> _Codec:
 
 @cache
 def _wired(
-    target: TypeForm[object], /, *orders: Sequence[object]
+    target: TypeForm[object],
+    /,
+    *orders: Sequence[object],
 ) -> SchemaValidator:
     source = _source(target, *orders)
     _, exact = _legacy(target, *orders)
@@ -1164,7 +1211,11 @@ def _json_shaped(value: object) -> bool:
 
 
 def _validated(
-    value: object, target: TypeForm[object], /, *, origin: str = "data"
+    value: object,
+    target: TypeForm[object],
+    /,
+    *,
+    origin: str = "data",
 ) -> object:
     if origin == "JSON" or (origin != "TOML" and _json_shaped(value)):
         return _reread(value, validator=_wire_validator(target))
@@ -1249,12 +1300,20 @@ def _rendered[V](
 
 
 def rendered[V](
-    value: object, /, *, target: TypeForm[object], syntax: Syntax[V]
+    value: object,
+    /,
+    *,
+    target: TypeForm[object],
+    syntax: Syntax[V],
 ) -> Result[str, Malformed]:
     return _rendered(value, target=target, syntax=syntax, mode=_tagged(syntax))
 
 
 def rendered_plain[V](
-    value: object, /, *, target: TypeForm[object], syntax: Syntax[V]
+    value: object,
+    /,
+    *,
+    target: TypeForm[object],
+    syntax: Syntax[V],
 ) -> Result[str, Malformed]:
     return _rendered(value, target=target, syntax=syntax, mode=_plain(syntax))

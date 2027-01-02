@@ -13,7 +13,7 @@ lazy from typing import TextIO
 from std._scope import no_attributes
 from std.codec import Json, JsonValue
 from std.collections import FrozenList, FrozenOrderedDict
-from std.consumers import collect, grouped
+from std.consumers import grouped
 from std.effect import (
     Attribute,
     Cancelled,
@@ -65,7 +65,7 @@ def _value(value: Attribute) -> JsonValue:
 
 
 def _attributes(attributes: Mapping[str, Attribute]) -> JsonValue:
-    return FrozenList(
+    return FrozenList.of(
         {"key": key, "value": _value(value)}
         for key, value in attributes.items()
     )
@@ -90,7 +90,10 @@ def _root(root: Path) -> Steps[Path, Unset, Environment]:
 
 @do
 def _directory(
-    service: str, /, *, root: Path
+    service: str,
+    /,
+    *,
+    root: Path,
 ) -> Steps[Path, OSError | Unset, Environment]:
     if (
         not service
@@ -155,7 +158,10 @@ def _wrote(text: str, *, file: TextIO | None) -> Result[None, Never]:
 
 
 def _line_written(
-    span: Span, *, file: TextIO, service: str
+    span: Span,
+    *,
+    file: TextIO,
+    service: str,
 ) -> Effect[None, Never]:
     return _wrote(_line(span, service=service), file=file)
 
@@ -166,7 +172,10 @@ def _exporter(file: TextIO, *, service: str) -> TracerPort:
 
 @do
 def written(
-    service: str, /, *, root: Path = TELEMETRY
+    service: str,
+    /,
+    *,
+    root: Path = TELEMETRY,
 ) -> Steps[TracerPort, OSError | Unset, Scope | Environment]:
     directory = yield from _directory(service, root=root)
     path = directory / f"traces-{getpid()}.jsonl"
@@ -201,7 +210,9 @@ def printed(file: TextIO | None = None, /) -> TracerPort:
 
 @effect
 async def _fanned(
-    span: Span, *, ports: Sequence[TracerPort]
+    span: Span,
+    *,
+    ports: Sequence[TracerPort],
 ) -> Result[None, Never]:
     for port in ports:
         await Tracer.export(port, span)
@@ -209,7 +220,7 @@ async def _fanned(
 
 
 def exported_to(*ports: TracerPort) -> TracerPort:
-    return partial(_fanned, ports=FrozenList(ports))
+    return partial(_fanned, ports=FrozenList.of(ports))
 
 
 @final
@@ -279,7 +290,9 @@ def _point(reading: Metric, *, at: str) -> JsonValue:
 
 
 def _metric(
-    readings: Sequence[Metric], *, at: str
+    readings: Sequence[Metric],
+    *,
+    at: str,
 ) -> Result[JsonValue, Malformed]:
     first = next(iter(readings))
     if any(reading.kind != first.kind for reading in readings):
@@ -288,7 +301,7 @@ def _metric(
         )
     if not all(map(_valid, readings)):
         return Err(Malformed(message=f"Invalid numeric value for {first.name}"))
-    points = FrozenList(_point(reading, at=at) for reading in readings)
+    points = FrozenList.of(_point(reading, at=at) for reading in readings)
     if first.kind == "gauge":
         return Ok({"name": first.name, "gauge": {"dataPoints": points}})
     return Ok({
@@ -307,7 +320,11 @@ def _name(reading: Metric) -> str:
 
 @do
 def _batch(
-    readings: Sequence[Metric], /, *, service: str, root: Path
+    readings: Sequence[Metric],
+    /,
+    *,
+    service: str,
+    root: Path,
 ) -> Steps[None, Malformed | OSError | Unset, Environment | Clock]:
     if not readings:
         return
@@ -334,9 +351,11 @@ class WriteMetrics:
     root: Path
 
     def __rxor__[E, R](
-        self, source: Stream[Metric, E, R] | Effect[Metric, E, R], /
+        self,
+        source: Stream[Metric, E, R] | Effect[Metric, E, R],
+        /,
     ) -> Effect[None, E | Malformed | OSError | Unset, R | Environment | Clock]:
-        return (source ^ collect()) >> partial(
+        return (source ^ FrozenList) >> partial(
             _batch, service=self.service, root=self.root
         )
 

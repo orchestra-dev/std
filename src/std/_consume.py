@@ -42,10 +42,6 @@ class Reduction[T, Out](Protocol):
     def reduced(self, items: Iterable[T], /) -> Out: ...
 
 
-@final
-class Collect: ...
-
-
 async def materialized[T, E](
     items: AsyncIterator[Result[T, E]],
 ) -> Result[FrozenList[T], E]:
@@ -54,7 +50,7 @@ async def materialized[T, E](
         if isinstance(item, Err):
             return Err(item.error)
         values.append(item.value)
-    return Ok(FrozenList(values))
+    return Ok(FrozenList.of(values))
 
 
 @final
@@ -62,13 +58,18 @@ class FindWhere[T, F]:
     __slots__: Sequence[str] = ("_accepts", "_missing")
 
     def __init__(
-        self, accepts: Callable[[T], bool], *, missing: Callable[[], F]
+        self,
+        accepts: Callable[[T], bool],
+        *,
+        missing: Callable[[], F],
     ) -> None:
         self._accepts: Final = accepts
         self._missing: Final = missing
 
     async def chosen[U, E](
-        self: FindWhere[U, F], source: Awaitable[Result[U, E]], /
+        self: FindWhere[U, F],
+        source: Awaitable[Result[U, E]],
+        /,
     ) -> Result[U, E | F]:
         found = await source
         if isinstance(found, Err) or self._accepts(found.value):
@@ -76,7 +77,9 @@ class FindWhere[T, F]:
         return Err(self._missing())
 
     async def matching[U, E](
-        self: FindWhere[U, F], items: AsyncIterator[Result[U, E]], /
+        self: FindWhere[U, F],
+        items: AsyncIterator[Result[U, E]],
+        /,
     ) -> Result[U, E | F]:
         async for item in items:
             if isinstance(item, Err):
@@ -92,7 +95,7 @@ class Ordered[T]:
     by: Callable[[T], SupportsRichComparison]
 
     def arranged(self, items: Iterable[T], /) -> Iterable[object]:
-        return FrozenList(sorted(items, key=self.by))
+        return FrozenList.of(sorted(items, key=self.by))
 
 
 @final

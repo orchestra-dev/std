@@ -32,7 +32,8 @@ def beside(target: Path) -> Effect[Path, OSError, Scope]:
 
 
 def staged_install[E](
-    target: Path, install: Install[E]
+    target: Path,
+    install: Install[E],
 ) -> Effect[None, E | OSError]:
     @do
     def build(
