@@ -237,7 +237,9 @@ def test_a_caller_can_speak_once_and_stop_while_in_line(
 ) -> None:
     lock = lock_file(tmp_path)
     notes = list[str]()
-    request = Request(note=notes.append, look=partial(next, count(1)), patience=3)
+    request = Request(
+        note=notes.append, look=partial(next, count(1)), patience=3
+    )
     mine = in_line >> patient(at_front >> exclusive(), request=request)
     queued = lock >> locked[mine](tickets)
     first = partial(worked, name="first", note=notes.append)
