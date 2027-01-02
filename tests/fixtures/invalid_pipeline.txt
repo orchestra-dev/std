@@ -8,7 +8,7 @@ import pytest
 from std.capabilities import capability, retry
 from std.codec import Json, Toml, Utf8, decode, encode
 from std.collections import FrozenList
-from std.command import ToFile, command, command_lines, command_status, executed
+from std.command import ToFile, command_lines, executed
 from std.consumers import collect, drain, find_where
 from std.effect import Effect, Random, Service, variable
 from std.files import exclusive, file_lines, file_size, locked, published, read, with_suffix, write
@@ -145,9 +145,9 @@ if __name__ == "__main__":
     with pytest.raises(TypeError, match="argument vector of strings"):
         _ = command_lines(["git", b"status"])
     with pytest.raises(TypeError, match="argument vector of strings"):
-        _ = command_status(FrozenList(("git", 1)))
+        _ = executed(FrozenList(("git", 1)))
     with pytest.raises(TypeError, match="argument vector of strings"):
-        _ = command(deque(argv))
+        _ = executed(deque(argv))
     with pytest.raises(TypeError, match="unsupported operand"):
         _ = argv >> executed
     with pytest.raises(TypeError, match="nonempty argument vector"):

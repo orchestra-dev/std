@@ -15,21 +15,20 @@ from std._line_framing import framed
 from std.collections import FrozenList
 from std.command import (
     CAPTURE,
-    DISCARD,
-    INHERIT,
-    MERGED,
-    PARENT_STDERR,
     CommandFailed,
+    DISCARD,
     Exited,
     Finished,
+    INHERIT,
     LineTooLong,
+    MERGED,
+    PARENT_STDERR,
     Stops,
     ToFile,
     checked,
-    command,
     command_lines,
-    command_status,
     executed,
+    status_of,
 )
 from std.consumers import collect
 from std.effect import Effect, Environment, TimedOut
@@ -136,7 +135,7 @@ def test_reusing_a_command_reads_the_environment_of_each_run() -> None:
 
 def test_overrides_are_frozen_and_applied_to_the_nearest_environment() -> None:
     changes = {"PROFILE": "ci"}
-    work = command(PROFILE, env_add=changes)
+    work = executed(PROFILE, env_add=changes) >> checked
     _ = assert_type(
         work, Effect[Finished, OSError | CommandFailed, Environment]
     )
@@ -185,7 +184,10 @@ def test_streams_and_logs_merge_the_same_overrides(tmp_path: Path) -> None:
 def test_empty_additions_preserve_the_runtime_environment(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    work = command_status(PROFILE, env_add={})
+    work = (
+        executed(PROFILE, env_add={}, stdout=INHERIT, stderr=INHERIT)
+        >> status_of
+    )
     _ = assert_type(work, Effect[int, OSError, Environment])
     assert run(work, environment={"PARENT": "run"}) == Ok(0)
     assert capfd.readouterr().out == "None run False\n"
@@ -347,7 +349,7 @@ def test_file_routes_open_before_launch(tmp_path: Path) -> None:
     ("payload", "expected"),
     [(None, b""), ("é", b"\xc3\xa9"), (b"\xff", b"\xff")],
 )
-def test_command_status_inherits_both_outputs_and_returns_the_exit_code(
+def test_status_of_gives_the_exit_code_of_a_command_that_inherits_both_outputs(
     payload: bytes | str | None,
     expected: bytes,
     capfdbinary: pytest.CaptureFixture[bytes],
@@ -359,13 +361,30 @@ def test_command_status_inherits_both_outputs_and_returns_the_exit_code(
     )
     argv = [executable, "-c", script]
     assert run(
-        command_status(argv, stdin=payload, env={"STATUS": "9"}, cwd=tmp_path)
+        (
+            executed(
+                argv,
+                stdin=payload,
+                env={"STATUS": "9"},
+                cwd=tmp_path,
+                stdout=INHERIT,
+                stderr=INHERIT,
+            )
+            >> status_of
+        )
     ) == Ok(9)
     assert capfdbinary.readouterr() == (expected, str(tmp_path).encode())
 
 
-def test_a_command_status_spawn_error_keeps_its_type(tmp_path: Path) -> None:
-    result = run(command_status([str(tmp_path / "missing")]))
+def test_a_spawn_error_before_status_of_keeps_its_type(tmp_path: Path) -> None:
+    result = run(
+        (
+            executed(
+                [str(tmp_path / "missing")], stdout=INHERIT, stderr=INHERIT
+            )
+            >> status_of
+        )
+    )
     assert isinstance(result, Err)
     assert isinstance(result.error, FileNotFoundError)
 
@@ -376,7 +395,7 @@ def test_a_command_that_exits_zero_gives_its_output() -> None:
     _ = assert_type(checked, Pipeline[Exited, Finished, CommandFailed])
     assert (
         (executed(argv) >> checked > run)
-        == (command(argv) > run)
+        == ((executed(argv) >> checked) > run)
         == Ok(finished)
     )
 
@@ -393,7 +412,7 @@ def test_a_command_reads_the_given_stdin(
         "import sys\nprint(sys.stdin.buffer.read().hex())",
     ]
     finished = Finished(argv=FrozenList(argv), stdout=expected, stderr="")
-    assert (command(argv, stdin=stdin) > run) == Ok(finished)
+    assert ((executed(argv, stdin=stdin) >> checked) > run) == Ok(finished)
 
 
 def test_a_command_that_exits_non_zero_fails_with_its_status() -> None:
@@ -408,7 +427,7 @@ def test_a_command_that_exits_non_zero_fails_with_its_status() -> None:
     )
     assert (
         (executed(argv) >> checked > run)
-        == (command(argv) > run)
+        == ((executed(argv) >> checked) > run)
         == Err(failed)
     )
 
@@ -440,7 +459,7 @@ def test_a_failed_command_skips_the_next_and_keeps_its_output(
     def follow_up(_: Finished) -> tuple[str, ...]:
         return (*child, "second", "41")
 
-    work = command(first) >> follow_up >> command
+    work = (executed(first) >> checked) >> follow_up >> executed >> checked
     assert not trace.exists()
     result = work > run
     assert trace.read_text() == "first\n"
@@ -455,7 +474,7 @@ def test_a_failed_command_skips_the_next_and_keeps_its_output(
 
 
 def test_a_missing_program_is_not_found() -> None:
-    match run(command(["std-no-such-program"])):
+    match run((executed(["std-no-such-program"]) >> checked)):
         case Err(FileNotFoundError()):
             pass
         case other:
@@ -477,7 +496,7 @@ def test_a_limited_command_ends_its_child(
     work = (
         executed(argv, stdout=log, stderr=MERGED) >> checked
         if logged
-        else command(argv)
+        else (executed(argv) >> checked)
     )
     assert run(work.limited(seconds=1)) == Err(TimedOut(seconds=1))
     pid = int(pid_file.read_text())
@@ -700,5 +719,7 @@ def test_a_grouped_command_handles_full_pipes_in_both_directions() -> None:
 
 
 def test_grouped_commands_preserve_launch_errors(tmp_path: Path) -> None:
-    missing = command((str(tmp_path / "missing"),), stops=Stops.GROUP)
+    missing = (
+        executed((str(tmp_path / "missing"),), stops=Stops.GROUP) >> checked
+    )
     assert run(missing).failing_as(type) == Err(FileNotFoundError)

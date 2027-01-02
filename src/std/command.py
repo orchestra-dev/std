@@ -338,45 +338,7 @@ def _status(exited: Exited) -> int:
     return exited.status
 
 
-@overload
-def command_status[S: str](
-    argv: Argv[S],
-    /,
-    *,
-    cwd: Path | None = None,
-    stops: Stops = Stops.COMMAND,
-    env: Mapping[str, str],
-    env_add: None = None,
-    stdin: bytes | str | None = None,
-) -> Effect[int, OSError]: ...
-
-
-@overload
-def command_status[S: str](
-    argv: Argv[S],
-    /,
-    *,
-    cwd: Path | None = None,
-    stops: Stops = Stops.COMMAND,
-    env: None = None,
-    env_add: Mapping[str, str] | None = None,
-    stdin: bytes | str | None = None,
-) -> Effect[int, OSError, Environment]: ...
-
-
-def command_status[S: str](
-    argv: Argv[S],
-    /,
-    *,
-    stdin: bytes | str | None = None,
-    stops: Stops = Stops.COMMAND,
-    **options: Unpack[_Options],
-) -> Effect[int, OSError, Environment]:
-    planned = _planned(argv, **options)
-    inherited = partial(
-        _executed, stdin=stdin, stdout=INHERIT, stderr=INHERIT, stops=stops
-    )
-    return planned >> inherited >> _status
+status_of: Final = Pipeline(_status)
 
 
 @failing(CommandFailed)
@@ -390,44 +352,6 @@ def _ok_on_zero(exited: Exited) -> Finished | CommandFailed:
 
 
 checked: Final = Pipeline(_ok_on_zero)
-
-
-@overload
-def command[S: str](
-    argv: Argv[S],
-    /,
-    *,
-    cwd: Path | None = None,
-    stops: Stops = Stops.COMMAND,
-    env: Mapping[str, str],
-    env_add: None = None,
-    stdin: bytes | str | None = None,
-) -> Effect[Finished, CommandFailed | OSError]: ...
-
-
-@overload
-def command[S: str](
-    argv: Argv[S],
-    /,
-    *,
-    cwd: Path | None = None,
-    stops: Stops = Stops.COMMAND,
-    env: None = None,
-    env_add: Mapping[str, str] | None = None,
-    stdin: bytes | str | None = None,
-) -> Effect[Finished, CommandFailed | OSError, Environment]: ...
-
-
-def command[S: str](
-    argv: Argv[S],
-    /,
-    *,
-    stdin: bytes | str | None = None,
-    stops: Stops = Stops.COMMAND,
-    **options: Unpack[_Options],
-) -> Effect[Finished, CommandFailed | OSError, Environment]:
-    planned = _planned(argv, **options)
-    return planned >> partial(_executed, stdin=stdin, stops=stops) >> checked
 
 
 def _failed(

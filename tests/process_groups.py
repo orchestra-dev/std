@@ -9,15 +9,15 @@ from typing import Final
 
 from std.capabilities import retry
 from std.command import (
-    MERGED,
     Argv,
+    INHERIT,
+    MERGED,
     Stops,
     ToFile,
     checked,
-    command,
     command_lines,
-    command_status,
     executed,
+    status_of,
 )
 from std.consumers import collect
 from std.effect import Effect, Environment, Scope, Steps, TimedOut, do
@@ -88,10 +88,20 @@ def exercised(folder: Path, *, mode: str) -> None:
         case "logged" | "redirected":
             check_log(args, folder=folder, append=mode == "logged")
         case "status":
-            status = command_status(args, cwd=folder, stops=Stops.GROUP, env={})
+            status = (
+                executed(
+                    args,
+                    cwd=folder,
+                    stops=Stops.GROUP,
+                    env={},
+                    stdout=INHERIT,
+                    stderr=INHERIT,
+                )
+                >> status_of
+            )
             assert run(interrupted(status, folder=folder)) == Ok(None)
         case "direct":
-            direct = command(args, cwd=folder)
+            direct = executed(args, cwd=folder) >> checked
             assert run(interrupted(direct, folder=folder)) == Ok(None)
         case _:
             captured = executed(args, cwd=folder, stops=Stops.GROUP)

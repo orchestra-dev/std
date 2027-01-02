@@ -8,7 +8,10 @@ from typing import Final
 import pytest
 
 from std.collections import FrozenList
-from std.command import command
+from std.command import (
+    checked,
+    executed,
+)
 from std.effect import TimedOut
 from std.result import Defect, Ok
 from std.runtime import reserved_cores, run
@@ -24,7 +27,7 @@ def reported(scenario: str, *, temporary: Path, cache: str = "") -> str:
         "HOME": str(temporary),
         "XDG_CACHE_HOME": cache,
     }
-    ran = command([*argv, scenario], cwd=ROOT, env=env) > run
+    ran = (executed([*argv, scenario], cwd=ROOT, env=env) >> checked) > run
     assert isinstance(ran, Ok)
     return ran.value.stdout
 
