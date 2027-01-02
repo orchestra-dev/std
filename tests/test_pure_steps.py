@@ -4,7 +4,6 @@ from typing import Final, assert_type, final
 
 from std import blocking
 from std.collections import FrozenList
-from std.consumers import collect
 from std.effect import Effect, Steps, do, settled
 from std.files import read, write
 from std.record import error, stateful
@@ -16,7 +15,7 @@ from std.stream import Pipeline, Pure, Stream, each, pipe, step, streamed
 
 @step
 def titles(text: str, *, marker: str = "# ") -> FrozenList[str]:
-    return FrozenList(
+    return FrozenList.of(
         line.removeprefix(marker)
         for line in text.splitlines()
         if line.startswith(marker)
@@ -25,11 +24,13 @@ def titles(text: str, *, marker: str = "# ") -> FrozenList[str]:
 
 @step
 def at_least(
-    found: Sequence[str], *, count: int
+    found: Sequence[str],
+    *,
+    count: int,
 ) -> Result[FrozenList[str], ValueError]:
     if len(found) < count:
         return Err(ValueError(len(found)))
-    return Ok(FrozenList(found))
+    return Ok(FrozenList.of(found))
 
 
 @step
@@ -63,8 +64,8 @@ def test_pure_steps_join_a_lazy_pipeline() -> None:
     _ = assert_type(reading, Pipeline[Path, str, OSError | Malformed])
     work = streamed((TEXT, "# Three\n")) >> titles >> listing
     _ = assert_type(work, Stream[str])
-    assert (work ^ collect() > run) == Ok(
-        FrozenList(("- One\n- Two\n", "- Three\n"))
+    assert (work ^ FrozenList > run) == Ok(
+        FrozenList("- One\n- Two\n", "- Three\n")
     )
 
 
@@ -85,15 +86,17 @@ def test_a_failed_result_skips_the_pure_steps() -> None:
 
 
 def test_each_takes_a_pure_step() -> None:
-    texts = (TEXT, "# Three\n") >> pipe ^ collect()
+    texts = (TEXT, "# Three\n") >> pipe ^ FrozenList
     work = texts >> each(titles >> listing)
-    assert (work > run) == Ok(FrozenList(("- One\n- Two\n", "- Three\n")))
+    assert (work > run) == Ok(FrozenList("- One\n- Two\n", "- Three\n"))
 
 
 @step
 @do
 def kept(
-    found: Sequence[str], *, minimum: int = 1
+    found: Sequence[str],
+    *,
+    minimum: int = 1,
 ) -> Steps[FrozenList[str], ValueError]:
     checked = yield from settled(Ok(found) >> at_least(count=minimum))
     return checked
@@ -115,7 +118,9 @@ def later[T](value: T) -> Effect[T]:
 
 
 def contents(
-    source: Path, *, minimum: int
+    source: Path,
+    *,
+    minimum: int,
 ) -> Effect[str, OSError | ValueError]:
     return (
         source
@@ -141,7 +146,7 @@ def test_one_decorator_serves_pure_blocking_and_effect_steps(
 
 
 def test_an_effect_step_is_lazy_from_a_value_and_takes_settings() -> None:
-    found = FrozenList(("One",))
+    found = FrozenList("One")
     work = Ok(found) >> kept
     _ = assert_type(work, Effect[FrozenList[str], ValueError])
     assert (work > run) == Ok(found)
@@ -177,7 +182,7 @@ def test_a_return_type_mixing_both_kinds_is_refused() -> None:
 
 
 def test_a_pure_step_stays_marked_inside_a_lazy_pipeline() -> None:
-    joined = streamed((TEXT,)) >> titles >> at_least(count=2) ^ collect()
+    joined = streamed((TEXT,)) >> titles >> at_least(count=2) ^ FrozenList
     assert (joined > run) == Ok((("One", "Two"),))
 
 
@@ -230,6 +235,6 @@ def test_the_same_pure_steps_give_the_same_result_however_built() -> None:
 
 
 def test_a_collection_still_streams_through_a_pure_step() -> None:
-    found = (FrozenList([1, 2]) >> doubled ^ collect()) > run
+    found = (FrozenList(1, 2) >> doubled ^ FrozenList) > run
 
-    assert found == Ok(FrozenList([2, 4]))
+    assert found == Ok(FrozenList(2, 4))

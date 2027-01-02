@@ -105,10 +105,10 @@ class Scores:
 class Impact:
     command: Literal["impact"]
     tags: FrozenList[str] = FrozenList()
-    symbols: FrozenList[str] = FrozenList(("B", "A"))
+    symbols: FrozenList[str] = FrozenList("B", "A")
     counts: FrozenOrderedDict[str, int] = FrozenOrderedDict()
     scores: FrozenOrderedDict[str, int] = FrozenOrderedDict.of({"B": 2, "A": 1})
-    seen: FrozenOrderedSet[str] = FrozenOrderedSet(("B", "A", "B"))
+    seen: FrozenOrderedSet[str] = FrozenOrderedSet("B", "A", "B")
     depth: Literal[1, 2] = 1
 
 
@@ -217,7 +217,7 @@ TREES: Final = strategies.builds(
     Tree,
     name=NAMES,
     level=strategies.floats(allow_nan=False, allow_infinity=False),
-    leaves=strategies.lists(LEAVES).map(FrozenList),
+    leaves=strategies.lists(LEAVES).map(FrozenList.of),
     counts=strategies.dictionaries(NAMES, COUNTS).map(FrozenOrderedDict.of),
     owner=strategies.none() | NAMES,
     child=strategies.none() | LEAVES,
@@ -235,11 +235,11 @@ def value[T](decoded: Result[T, Malformed]) -> T:
 
 
 def test_validation_treats_frozen_collections_as_single_values() -> None:
-    rows = FrozenList((FrozenOrderedDict.of({"case": "a"}),))
+    rows = FrozenList(FrozenOrderedDict.of({"case": "a"}))
     table = FrozenOrderedDict.of({"fault": rows})
     found = validated(table, Faults)
     _ = assert_type(found, Result[Faults, Malformed])
-    expected = FrozenList((Fault(case="a"),))
+    expected = FrozenList(Fault(case="a"))
     assert (
         found
         == (Ok(table) >> decode(Faults) > run)
@@ -258,7 +258,7 @@ def test_a_synchronous_callback_can_validate_inside_a_running_effect() -> None:
 
     data = {"fault": [{"case": "a"}]}
     assert (Ok(data) >> receive > run) == Ok(
-        Faults(fault=FrozenList((Fault(case="a"),)))
+        Faults(fault=FrozenList(Fault(case="a")))
     )
 
 
@@ -329,7 +329,8 @@ class Manifest:
     ],
 )
 def test_toml_arrays_keep_their_field_type_beside_dates(
-    field: str, expected: date | str | None
+    field: str,
+    expected: date | str | None,
 ) -> None:
     batch = Batch(ids=frozenset((1, 2)), day=expected)
     for text in (f"ids = [1, 2, 1]\n{field}", f"{field}\nids = [1, 2, 1]"):
@@ -390,11 +391,12 @@ def test_native_values_cannot_turn_into_wire_arrays_or_text() -> None:
 
 @pytest.mark.parametrize(
     "schema",
-    FrozenList((TomlTable, FrozenOrderedDict[str, TomlValue], Release)),
+    FrozenList(TomlTable, FrozenOrderedDict[str, TomlValue], Release),
 )
-@pytest.mark.parametrize("extra", FrozenList(("", "\nother = 2026-11-30")))
+@pytest.mark.parametrize("extra", FrozenList("", "\nother = 2026-11-30"))
 def test_quoted_toml_values_survive_validation_and_rewriting(
-    schema: TypeForm[object], extra: str
+    schema: TypeForm[object],
+    extra: str,
 ) -> None:
     text = (
         'msrv = "1.90"\nrelease = "2026-11-30"'
@@ -462,7 +464,7 @@ def test_reused_type_aliases_keep_dates_and_text_distinct() -> None:
 
 
 @pytest.mark.parametrize(
-    "schema", FrozenList((dict[str, object], list[list[object]], int | object))
+    "schema", FrozenList(dict[str, object], list[list[object]], int | object)
 )
 def test_a_schema_that_allows_untyped_values_is_refused(
     schema: TypeForm[object],
@@ -490,11 +492,10 @@ def test_a_schema_that_does_not_compile_is_malformed() -> None:
 
 @pytest.mark.parametrize(
     "schema",
-    FrozenList((
-        Annotated[str, Field(pattern=r"abc\Z")],
-        Annotated[Literal[2], Strict()],
-    )),
-    ids=FrozenList(("regex", "strict literal")),
+    FrozenList(
+        Annotated[str, Field(pattern=r"abc\Z")], Annotated[Literal[2], Strict()]
+    ),
+    ids=FrozenList("regex", "strict literal"),
 )
 def test_a_schema_that_fails_to_build_is_malformed(
     schema: TypeForm[object],
@@ -504,15 +505,17 @@ def test_a_schema_that_fails_to_build_is_malformed(
 
 @pytest.mark.parametrize(
     ("text", "schema", "expected"),
-    FrozenList((
+    FrozenList(
         ("2", Literal[2], 2),
         ("true", Literal[True], True),
         ('"a"', Literal[2, "a"], "a"),
-    )),
-    ids=FrozenList(("int", "bool", "mixed")),
+    ),
+    ids=FrozenList("int", "bool", "mixed"),
 )
 def test_a_literal_accepts_its_exact_value(
-    text: str, schema: TypeForm[object], expected: object
+    text: str,
+    schema: TypeForm[object],
+    expected: object,
 ) -> None:
     assert (text >> decode(Json(schema)) > run) == Ok(expected)
     assert (Ok(expected) >> decode(schema) > run) == Ok(expected)
@@ -520,17 +523,19 @@ def test_a_literal_accepts_its_exact_value(
 
 @pytest.mark.parametrize(
     ("text", "data", "schema"),
-    FrozenList((
+    FrozenList(
         ("2.0", 2.0, Literal[2]),
         ("true", True, Literal[1]),
         ("1", 1, Literal[True]),
         ("1.0", 1.0, Literal[1]),
         ("2.0", 2.0, Literal[2, "a"]),
-    )),
-    ids=FrozenList(("float", "bool", "int for bool", "float one", "mixed")),
+    ),
+    ids=FrozenList("float", "bool", "int for bool", "float one", "mixed"),
 )
 def test_a_literal_refuses_an_equal_value_of_another_type(
-    text: str, data: object, schema: TypeForm[object]
+    text: str,
+    data: object,
+    schema: TypeForm[object],
 ) -> None:
     assert message(text >> decode(Json) >> decode(schema) > run).startswith(
         "Invalid data for "
@@ -540,7 +545,7 @@ def test_a_literal_refuses_an_equal_value_of_another_type(
     )
 
 
-@pytest.mark.parametrize("schema", FrozenList((Literal[1, 2, "a"],)))
+@pytest.mark.parametrize("schema", FrozenList(Literal[1, 2, "a"]))
 def test_a_literal_refusal_lists_every_member(schema: TypeForm[object]) -> None:
     assert message("2.0" >> decode(Json) >> decode(schema) > run) == (
         "Invalid data for Literal: expected 1, 2 or 'a'"
@@ -556,7 +561,7 @@ def test_a_literal_alias_used_in_two_fields_decodes() -> None:
 
 
 def test_a_frozen_record_of_literal_aliases_round_trips() -> None:
-    choices = Choices(levels=FrozenList(("high", "low")))
+    choices = Choices(levels=FrozenList("high", "low"))
     restored = value(
         choices >> encode(Json(Choices)) >> decode(Json(Choices)) > run
     )
@@ -576,10 +581,10 @@ def test_a_list_of_literals_refuses_a_float_member() -> None:
     )
     assert value(
         '{"twos": [2]}' >> decode(Json) >> decode(Twos) > run
-    ).twos == (FrozenList((2,)))
+    ).twos == (FrozenList(2))
 
 
-@pytest.mark.parametrize("token", FrozenList(("NaN", "Infinity", "-Infinity")))
+@pytest.mark.parametrize("token", FrozenList("NaN", "Infinity", "-Infinity"))
 def test_json_rejects_non_json_number_literals(token: str) -> None:
     assert message(f"[{token}]" >> decode(Json(list[float])) > run) == (
         "Invalid JSON number literal"
@@ -616,7 +621,7 @@ def test_a_refusal_names_each_path_and_kind() -> None:
 
 
 def test_a_refusal_names_a_wrong_type_by_its_full_path() -> None:
-    (only,) = value(
+    [only] = value(
         '[[fault]]\ncase = "a"' >> decode(Toml) >> decode(Faults) > run
     ).fault
     assert only.case == "a"
@@ -648,7 +653,7 @@ def test_a_renamed_field_is_named_by_its_wire_key() -> None:
 
 
 @pytest.mark.parametrize(
-    "schema", FrozenList((Annotated[Pair, Field(strict=True)],))
+    "schema", FrozenList(Annotated[Pair, Field(strict=True)])
 )
 def test_an_annotated_schema_is_named_by_its_underlying_type(
     schema: TypeForm[Pair],
@@ -810,7 +815,7 @@ def test_a_frozen_mapping_validates_as_a_mapping() -> None:
 
 
 def test_a_frozen_list_field_decodes_from_toml_and_json() -> None:
-    expected = Ok(Scores(points=FrozenList((1, 2))))
+    expected = Ok(Scores(points=FrozenList(1, 2)))
     from_toml = "points = [1, 2]" >> decode(Toml(Scores)) > run
     from_json = '{"points": [1, 2]}' >> decode(Json(Scores)) > run
     assert (from_toml, from_json) == (expected, expected)
@@ -821,7 +826,7 @@ def test_a_frozen_list_field_decodes_from_toml_and_json() -> None:
     )
 
 
-@pytest.mark.parametrize("schema", FrozenList((Impact, Commands)))
+@pytest.mark.parametrize("schema", FrozenList(Impact, Commands))
 def test_omitted_and_supplied_fields_keep_the_same_frozen_types(
     schema: TypeForm[Commands],
 ) -> None:
@@ -853,7 +858,7 @@ def test_omitted_and_supplied_fields_keep_the_same_frozen_types(
         assert hash(found) == hash(direct)
 
 
-@pytest.mark.parametrize("schema", FrozenList((Impact, Commands)))
+@pytest.mark.parametrize("schema", FrozenList(Impact, Commands))
 def test_supplied_fields_still_obey_their_declared_schema(
     schema: TypeForm[Commands],
 ) -> None:
@@ -867,7 +872,7 @@ def test_supplied_fields_still_obey_their_declared_schema(
         assert isinstance(validated(command | invalid, schema), Err)
     changed = value(validated(command | {"tags": ["hot"], "depth": 2}, schema))
     assert isinstance(changed, Impact)
-    assert changed.tags == FrozenList(("hot",))
+    assert changed.tags == FrozenList("hot")
     assert (changed.command, changed.depth) == ("impact", 2)
 
 
@@ -964,7 +969,7 @@ def test_a_constraint_accepts_the_values_at_its_bounds() -> None:
     )
     assert (decoded.kind_name, decoded.hits, decoded.level) == (
         "abc",
-        FrozenList((1, 2)),
+        FrozenList(1, 2),
         9,
     )
 
@@ -1005,7 +1010,8 @@ def test_a_renamed_record_refuses_its_python_names() -> None:
     ],
 )
 def test_a_constraint_refuses_a_value_outside_it(
-    text: str, refused: str
+    text: str,
+    refused: str,
 ) -> None:
     assert message(text >> decode(Toml) >> decode(Case) > run) == (
         f"Invalid data for Case: {refused}"
@@ -1032,7 +1038,8 @@ def test_a_length_and_a_pattern_bound_a_string() -> None:
     ],
 )
 def test_repeated_lengths_keep_both_stricter_bounds(
-    first: Length, second: Length
+    first: Length,
+    second: Length,
 ) -> None:
     @final
     @record
@@ -1042,7 +1049,7 @@ def test_repeated_lengths_keep_both_stricter_bounds(
 
     assert (
         '{"text":"ab","items":[1,2,3]}' >> decode(Json(Bounded)) > run
-    ) == Ok(Bounded(text="ab", items=FrozenList((1, 2, 3))))
+    ) == Ok(Bounded(text="ab", items=FrozenList(1, 2, 3)))
     assert isinstance(
         ('{"text":"a","items":[1,2]}' >> decode(Json(Bounded)) > run), Err
     )
@@ -1079,7 +1086,7 @@ def test_length_counts_distinct_items_only_for_sets() -> None:
         assert single.parse(value(single.render(ids))) == Ok(ids)
         assert isinstance(Json(PairOfIds).parse(text), Err)
     repeated = Json(Annotated[FrozenList[int], Length(least=2)])
-    assert repeated.parse("[1,1]") == Ok(FrozenList((1, 1)))
+    assert repeated.parse("[1,1]") == Ok(FrozenList(1, 1))
 
 
 def test_separate_length_bounds_both_count_distinct_items() -> None:
@@ -1188,7 +1195,7 @@ def test_a_length_bounds_the_items_inside_a_frozen_list() -> None:
         Annotated[FrozenList[int], Length(most=2)]
     ).core_schema == {
         "type": "function-after",
-        "function": {"type": "no-info", "function": FrozenList},
+        "function": {"type": "no-info", "function": FrozenList.of},
         "schema": {**items, "min_length": 0, "max_length": 2},
         "serialization": {
             "type": "function-plain",
@@ -1234,7 +1241,8 @@ def test_keyed_preserves_strict_records_in_either_decorator_order() -> None:
     [(kebab, "kind-name"), (camel, "kindName"), (pascal, "KindName")],
 )
 def test_a_case_converter_renames_a_python_name(
-    convert: Callable[[str], str], wire: str
+    convert: Callable[[str], str],
+    wire: str,
 ) -> None:
     assert convert("kind_name") == wire
 
@@ -1276,8 +1284,8 @@ async def exit_code(script: str) -> Result[int, Never]:
 
 def test_only_record_conversion_needs_pydantic() -> None:
     core = "".join(f"import std.{name}\n" for name in CORE.split())
-    assert run(exit_code(BLOCKED + core)) == Ok(0)
-    assert run(exit_code(BLOCKED + DECODING)) == Ok(0)
+    assert (exit_code(BLOCKED + core) > run) == Ok(0)
+    assert (exit_code(BLOCKED + DECODING) > run) == Ok(0)
 
 
 FIELD_DECLARATIONS: Final = (
@@ -1303,7 +1311,7 @@ FIELD_DECLARATIONS: Final = (
 
 
 def test_codec_field_declarations_work_with_only_core_std() -> None:
-    assert run(exit_code(BLOCKED + FIELD_DECLARATIONS)) == Ok(0)
+    assert (exit_code(BLOCKED + FIELD_DECLARATIONS) > run) == Ok(0)
 
 
 @given(TREES)
@@ -1348,13 +1356,13 @@ def test_a_renamed_field_is_encoded_under_its_wire_key() -> None:
 
 
 def test_a_bare_collection_is_encoded_by_its_given_schema() -> None:
-    leaves = FrozenList((Leaf(name="a", count=1),))
+    leaves = FrozenList(Leaf(name="a", count=1))
     assert (Ok(leaves) >> encode(Json(FrozenList[Leaf])) > run) == Ok(
         '[{"$type":"Leaf","name":"a","count":1}]'
     )
 
 
-@pytest.mark.parametrize("number", FrozenList((float("nan"), inf, -inf)))
+@pytest.mark.parametrize("number", FrozenList(float("nan"), inf, -inf))
 def test_json_refuses_to_encode_a_non_json_number(number: float) -> None:
     assert isinstance((Ok({"level": number}) >> encode(Json) > run), Err)
 
@@ -1367,29 +1375,30 @@ def test_toml_encodes_infinity() -> None:
 
 def test_toml_refuses_a_list_at_the_top_level() -> None:
     assert message(
-        Ok(FrozenList((1,))) >> encode(Toml(FrozenList[int])) > run
+        Ok(FrozenList(1)) >> encode(Toml(FrozenList[int])) > run
     ) == ("Invalid TOML value in FrozenList")
 
 
 @pytest.mark.parametrize(
     ("contents", "schema"),
-    FrozenList((
+    FrozenList(
         (
-            FrozenOrderedDict.of({"a": FrozenList((None,))}),
+            FrozenOrderedDict.of({"a": FrozenList(None)}),
             FrozenOrderedDict[str, FrozenList[None]],
         ),
         (FrozenOrderedDict.of({1: 2}), FrozenOrderedDict[int, int]),
-    )),
+    ),
 )
 def test_toml_refuses_what_it_cannot_write(
-    contents: object, schema: TypeForm[object]
+    contents: object,
+    schema: TypeForm[object],
 ) -> None:
     assert message(Ok(contents) >> encode(Toml(schema)) > run) == (
         "Invalid TOML value in FrozenOrderedDict"
     )
 
 
-@pytest.mark.parametrize("schema", FrozenList((FrozenOrderedDict[str, Leaf],)))
+@pytest.mark.parametrize("schema", FrozenList(FrozenOrderedDict[str, Leaf]))
 def test_a_value_unlike_its_schema_is_not_encoded(
     schema: TypeForm[object],
 ) -> None:

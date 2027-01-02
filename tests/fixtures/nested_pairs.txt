@@ -16,17 +16,17 @@ def looked(names: Mapping[str, int], key: str) -> int | None:
 def paged(
     rows: Sequence[tuple[str, Sequence[str]]], names: Mapping[str, int]
 ) -> Pages:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         chain(
             (
                 (
                     page,
-                    FrozenOrderedDict(
+                    FrozenOrderedDict.of_pairs(
                         chain(
                             (
                                 (
                                     line,
-                                    FrozenOrderedDict(
+                                    FrozenOrderedDict.of_pairs(
                                         chain(
                                             (
                                                 (word, found)
@@ -44,7 +44,7 @@ def paged(
                                 if (line := looked(names, word)) is not None
                             ),
                             (
-                                (0, FrozenOrderedDict(((head, 1),)))
+                                (0, FrozenOrderedDict((head, 1)))
                                 for _ in words
                             ),
                         )
@@ -53,7 +53,7 @@ def paged(
                 for head, words in rows
                 if (page := looked(names, head)) is not None
             ),
-            ((-1, FrozenOrderedDict(())) for _ in rows),
+            ((-1, FrozenOrderedDict()) for _ in rows),
         )
     )
 

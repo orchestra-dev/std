@@ -15,14 +15,17 @@ def _declines(kind: type[object], /) -> bool:
 
 
 def _takes[T, U](
-    step: Callable[[T], U] | object, /
+    step: Callable[[T], U] | object,
+    /,
 ) -> TypeIs[Callable[[T], U]]:
     return not _declines(type(step))
 
 
 @register_input
 def _shift_items[T, U, E](
-    items: Collection[T] | Result[T, E], step: Callable[[T], U] | object, /
+    items: Collection[T] | Result[T, E],
+    step: Callable[[T], U] | object,
+    /,
 ) -> object:
     if not _takes(step):
         return NotImplemented

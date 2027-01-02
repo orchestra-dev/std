@@ -9,7 +9,6 @@ import pytest
 
 from std import _subscription
 from std.collections import FrozenList, FrozenOrderedDict
-from std.consumers import collect
 from std.effect import (
     Cancelled,
     Effect,
@@ -47,16 +46,16 @@ class BrokenError(Exception):
 
 
 def read(spans: Spans) -> FrozenList[Span]:
-    return FrozenList(spans.get_nowait() for _ in range(spans.qsize()))
+    return FrozenList.of(spans.get_nowait() for _ in range(spans.qsize()))
 
 
 def recorded[T, E](
     found: Effect[T, E, Tracer],
 ) -> tuple[Result[T, E], Spans]:
     spans: Spans = Queue()
-    return run(
-        Tracer.provides(partial(queued, spans=spans)).provide(found)
-    ), spans
+    return Tracer.provides(partial(queued, spans=spans)).provide(
+        found
+    ) > run, spans
 
 
 @effect
@@ -114,7 +113,7 @@ def test_an_exception_ends_its_span_as_a_defect_and_raises() -> None:
         broken().traced("break")
     )
     with pytest.raises(BrokenError):
-        _ = run(traced)
+        _ = traced > run
     [span] = read(spans)
     assert (span.ending, span.attributes) == (
         Defect(exception=BrokenError(reason="closed")),
@@ -156,7 +155,8 @@ def reported(
 
 @effect
 async def observing_exports[T, E](
-    work: Effect[T, E], failures: ExportFailures
+    work: Effect[T, E],
+    failures: ExportFailures,
 ) -> Result[T, E]:
     loop = get_running_loop()
     original = loop.get_exception_handler()
@@ -172,7 +172,7 @@ def test_exporter_factory_failure_preserves_a_success() -> None:
     work = Tracer.provides(failed_export_factory).provide(
         halved(4).traced("halve")
     )
-    assert run(observing_exports(work, failures)) == Ok(2)
+    assert (observing_exports(work, failures) > run) == Ok(2)
     span, exception = failures.get_nowait()
     assert isinstance(span, Span)
     assert (span.name, span.ending, exception) == (
@@ -197,7 +197,7 @@ def test_exporters_receive_the_same_span_in_order_across_failures() -> None:
         partial(received, name="last"),
     )
     work = Tracer.provides(ports).provide(halved(3).traced("halve"))
-    assert run(observing_exports(work, events)) == Err("3 is odd")
+    assert (observing_exports(work, events) > run) == Err("3 is odd")
     span, name = events.get_nowait()
     assert isinstance(span, Span)
     assert (span.ending, name) == (Failed(error_type="str"), "first")
@@ -218,7 +218,7 @@ def test_direct_composite_export_reports_failures_and_finishes() -> None:
     [span] = read(sent)
     failures: ExportFailures = Queue()
     ports = exported_to(failed_export, partial(queued, spans=sent))
-    assert run(observing_exports(ports(span), failures)) == Ok(None)
+    assert (observing_exports(ports(span), failures) > run) == Ok(None)
     assert failures.get_nowait() == (span, BrokenError(reason="halve"))
     assert failures.empty()
     assert read(sent) == (span,)
@@ -227,9 +227,9 @@ def test_direct_composite_export_reports_failures_and_finishes() -> None:
 def test_exporter_failure_preserves_a_stream_result() -> None:
     failures: ExportFailures = Queue()
     work = Tracer.provides(failed_export).provide(
-        (streamed((4,)) >> halved).traced("numbers") ^ collect()
+        (streamed((4,)) >> halved).traced("numbers") ^ FrozenList
     )
-    assert run(observing_exports(work, failures)) == Ok(FrozenList((2,)))
+    assert (observing_exports(work, failures) > run) == Ok(FrozenList(2))
     span, exception = failures.get_nowait()
     assert isinstance(span, Span)
     assert (span.name, span.ending, exception) == (
@@ -242,9 +242,9 @@ def test_exporter_failure_preserves_a_stream_result() -> None:
 def test_exporter_failure_preserves_a_stream_typed_error() -> None:
     failures: ExportFailures = Queue()
     work = Tracer.provides(failed_export).provide(
-        (streamed((3,)) >> halved).traced("numbers") ^ collect()
+        (streamed((3,)) >> halved).traced("numbers") ^ FrozenList
     )
-    assert run(observing_exports(work, failures)) == Err("3 is odd")
+    assert (observing_exports(work, failures) > run) == Err("3 is odd")
     span, exception = failures.get_nowait()
     assert isinstance(span, Span)
     assert (span.ending, exception) == (
@@ -259,7 +259,7 @@ def test_exporter_failure_preserves_the_body_exception_and_traceback() -> None:
     ports = exported_to(failed_export, partial(queued, spans=spans))
     work = Tracer.provides(ports).provide(broken().traced("break"))
     with pytest.raises(BrokenError) as raised:
-        _ = run(observing_exports(work, failures))
+        _ = observing_exports(work, failures) > run
     span, exception = failures.get_nowait()
     assert isinstance(span, Span)
     assert (span.ending, raised.value, exception) == (
@@ -276,10 +276,10 @@ def test_exporter_failure_preserves_host_cancellation() -> None:
     spans: Spans = Queue()
     ports = exported_to(failed_export, partial(queued, spans=spans))
     work = Tracer.provides(ports).provide(
-        streamed(stalled()).traced("stall") ^ collect()
+        streamed(stalled()).traced("stall") ^ FrozenList
     )
     limited = observing_exports(work, failures).limited(seconds=1)
-    assert run(limited, clock=TestClock()) == Err(TimedOut(seconds=1))
+    assert (limited > run(clock=TestClock())) == Err(TimedOut(seconds=1))
     span, exception = failures.get_nowait()
     assert isinstance(span, Span)
     assert (span.ending, exception) == (
@@ -345,10 +345,9 @@ def test_gathered_spans_nest_under_the_enclosing_span() -> None:
     together = collected(halved(number).traced("halve") for number in (2, 4))
     _, spans = recorded(together.traced("all"))
     *children, outer = read(spans)
-    assert FrozenList(child.parent_id for child in children) == FrozenList((
-        outer.span_id,
-        outer.span_id,
-    ))
+    assert FrozenList.of(child.parent_id for child in children) == FrozenList(
+        outer.span_id, outer.span_id
+    )
 
 
 @do

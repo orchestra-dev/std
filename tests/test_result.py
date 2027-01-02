@@ -53,13 +53,13 @@ def test_a_result_matches_its_value_or_its_error() -> None:
 
 
 def test_collected_holds_every_value_in_order() -> None:
-    assert collected(map(halved, (2, 8, 4))) == Ok(FrozenList((1, 4, 2)))
+    assert collected(map(halved, (2, 8, 4))) == Ok(FrozenList(1, 4, 2))
 
 
 def test_collected_stops_at_the_first_failure() -> None:
     numbers = iter((2, 3, 5, 4))
     assert collected(map(halved, numbers)) == Err("3 is odd")
-    assert FrozenList(numbers) == (5, 4)
+    assert FrozenList.of(numbers) == (5, 4)
 
 
 def test_collected_of_nothing_is_empty() -> None:
@@ -67,13 +67,13 @@ def test_collected_of_nothing_is_empty() -> None:
 
 
 def test_each_runs_a_step_on_every_value_in_order() -> None:
-    assert (Ok((2, 8, 4)) >> each(halved) > run) == Ok(FrozenList((1, 4, 2)))
+    assert (Ok((2, 8, 4)) >> each(halved) > run) == Ok(FrozenList(1, 4, 2))
 
 
 def test_each_stops_at_the_first_failure() -> None:
     numbers = iter((2, 3, 5, 4))
     assert (Ok(numbers) >> each(halved) > run) == Err("3 is odd")
-    assert FrozenList(numbers) == (5, 4)
+    assert FrozenList.of(numbers) == (5, 4)
 
 
 def test_a_step_changes_a_value_and_keeps_a_failure() -> None:
@@ -132,7 +132,7 @@ def test_step_reads_input_and_fallback_handles_failure() -> None:
 
 def test_partitioned_splits_values_from_errors_in_order() -> None:
     assert partitioned(map(halved, (2, 3, 8, 5))) == Partition(
-        values=FrozenList((1, 4)), errors=FrozenList(("3 is odd", "5 is odd"))
+        values=FrozenList(1, 4), errors=FrozenList("3 is odd", "5 is odd")
     )
 
 
@@ -190,8 +190,8 @@ def test_a_result_fits_where_a_wider_one_is_expected() -> None:
 
 
 def test_equal_results_are_equal_and_hash_alike() -> None:
-    found = FrozenOrderedSet((Ok(1), Ok(1), Err(1), Err(1), Ok(2)))
-    assert FrozenList(found) == FrozenList((Ok(1), Err(1), Ok(2)))
+    found = FrozenOrderedSet(Ok(1), Ok(1), Err(1), Err(1), Ok(2))
+    assert FrozenList.of(found) == FrozenList(Ok(1), Err(1), Ok(2))
 
 
 def test_a_value_differs_from_an_error_that_holds_the_same() -> None:
@@ -494,7 +494,7 @@ type Summed = Result[int, Bad | TooBig]
 
 
 def read(journal: Journal) -> FrozenList[str]:
-    return FrozenList(journal.get_nowait() for _ in range(journal.qsize()))
+    return FrozenList.of(journal.get_nowait() for _ in range(journal.qsize()))
 
 
 @do
@@ -515,7 +515,7 @@ def test_do_stops_at_the_first_failure() -> None:
     failed = summed("2", "x", journal)
     assert (failed, read(journal)) == (
         Err(Bad(text="x")),
-        FrozenList(("first",)),
+        FrozenList("first"),
     )
 
 
@@ -531,7 +531,7 @@ def test_do_closes_the_steps_at_a_failure() -> None:
 
     assert (guarded(), read(journal)) == (
         Err(Bad(text="x")),
-        FrozenList(("closed",)),
+        FrozenList("closed"),
     )
 
 
@@ -548,7 +548,7 @@ def test_collected_refusals_give_the_first_or_ok() -> None:
     assert (
         collected(map(refused, [None, "bad", "worse"])),
         collected(map(refused, [None, None])),
-    ) == (Err("bad"), Ok(FrozenList((None, None))))
+    ) == (Err("bad"), Ok(FrozenList(None, None)))
 
 
 def test_raised_gives_the_value_of_a_success() -> None:

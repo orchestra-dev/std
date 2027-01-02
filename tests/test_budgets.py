@@ -47,7 +47,7 @@ def symbol(line: int) -> Symbol:
 READING: Final = Reading(
     kind="read",
     symbol=symbol(1),
-    targets=FrozenList(map(symbol, range(2, 6))),
+    targets=FrozenList.of(map(symbol, range(2, 6))),
 )
 DECODE_CALLS: Final = 40
 VALIDATE_CALLS: Final = 200
@@ -57,7 +57,10 @@ DOCUMENT: Final = Json(Reading)
 
 
 def _tally(
-    counted: Iterator[int], _frame: FrameType, event: str, _argument: object
+    counted: Iterator[int],
+    _frame: FrameType,
+    event: str,
+    _argument: object,
 ) -> None:
     if event in {"call", "c_call"}:
         _ = next(counted)
@@ -85,7 +88,7 @@ def reading(targets: int) -> Reading:
     return Reading(
         kind="read",
         symbol=symbol(1),
-        targets=FrozenList(map(symbol, range(targets))),
+        targets=FrozenList.of(map(symbol, range(targets))),
     )
 
 
@@ -122,11 +125,11 @@ def test_a_record_that_was_hashed_hashes_again_within_its_calls() -> None:
 
 
 def names(size: int) -> FrozenOrderedSet[str]:
-    return FrozenOrderedSet(f"name{index}" for index in range(size))
+    return FrozenOrderedSet.of(f"name{index}" for index in range(size))
 
 
 def lengths(size: int) -> FrozenOrderedDict[str, int]:
-    return FrozenOrderedDict((name, len(name)) for name in names(size))
+    return FrozenOrderedDict.of_pairs((name, len(name)) for name in names(size))
 
 
 def set_calls(size: int) -> int:
@@ -150,8 +153,8 @@ def mapping_calls(size: int) -> int:
     def work() -> None:
         assert left == right
         assert left | right
-        assert FrozenList(left.items())
-        assert FrozenList(left.values())
+        assert FrozenList.of(left.items())
+        assert FrozenList.of(left.values())
         assert hash(left) == hash(right)
 
     return calls(work)

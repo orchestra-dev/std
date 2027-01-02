@@ -15,7 +15,7 @@ from std._pydantic import checked_set_length
 from std._record_class import KINDS, record_class
 from std.collections import CoreSchema, FrozenOrderedSet, SchemaHandler
 
-_LENGTHED: Final = FrozenOrderedSet((
+_LENGTHED: Final = FrozenOrderedSet(
     "str",
     "bytes",
     "list",
@@ -23,9 +23,9 @@ _LENGTHED: Final = FrozenOrderedSet((
     "set",
     "frozenset",
     "dict",
-))
-_RANGED: Final = FrozenOrderedSet(("int", "float", "decimal"))
-_PATTERNED: Final = FrozenOrderedSet(("str",))
+)
+_RANGED: Final = FrozenOrderedSet("int", "float", "decimal")
+_PATTERNED: Final = FrozenOrderedSet("str")
 
 
 def _is_schema(value: object) -> TypeIs[CoreSchema]:
@@ -100,7 +100,7 @@ def _counts_distinct(schema: CoreSchema, /) -> bool:
         case {"type": "function-after", "function": check, "schema": inner} if (
             _is_schema(check) and _is_schema(inner)
         ):
-            normalizes = check.get("function") is FrozenOrderedSet
+            normalizes = check.get("function") is FrozenOrderedSet.of
             return normalizes or _counts_distinct(inner)
         case _:
             return False

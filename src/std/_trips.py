@@ -26,7 +26,9 @@ _TRIP_SECONDS: Final = 0.0005
 
 
 async def run[T, E, X: Exception](
-    work: Callable[[], Result[T, E] | T], *, catching: Catch[X]
+    work: Callable[[], Result[T, E] | T],
+    *,
+    catching: Catch[X],
 ) -> Result[T, E | X]:
     with real_work():
         try:
@@ -71,7 +73,8 @@ class Trip[A, E, T, F]:
 
 
 def _tripped[A, F](
-    work: Callable[[], Awaitable[Result[A, F]]] | Trip[object, F, A, F], /
+    work: Callable[[], Awaitable[Result[A, F]]] | Trip[object, F, A, F],
+    /,
 ) -> TypeGuard[Trip[object, F, A, F]]:
     return isinstance(work, Trip)
 
@@ -145,12 +148,16 @@ class Observing[A, T, E]:
         return Effect(partial(run, partial(self.ran, value), catching=()))
 
     def after[F](
-        self, work: Callable[[], Awaitable[Result[A, F]]], /
+        self,
+        work: Callable[[], Awaitable[Result[A, F]]],
+        /,
     ) -> Callable[[], Awaitable[Result[T, E | F]]]:
         return following(work, self.ran)
 
     def then[U, F](
-        self, later: Observing[T, U, F], /
+        self,
+        later: Observing[T, U, F],
+        /,
     ) -> Observing[A, U, E | F]:
         return Observing(ran=Both(first=self.ran, second=later.ran))
 
@@ -171,9 +178,13 @@ class Observing[A, T, E]:
         )
 
     async def over(
-        self, values: Iterable[A], /, *, sharing: Sharing | None
+        self,
+        values: Iterable[A],
+        /,
+        *,
+        sharing: Sharing | None,
     ) -> AsyncGenerator[Result[T, E]]:
-        items = FrozenList(values)
+        items = FrozenList.of(values)
         waiting = iter(items)
         while left := length_hint(waiting):
             carried = list[Result[T, E]]()
@@ -189,6 +200,9 @@ class Observing[A, T, E]:
 
 
 def observing[A, T, X: Exception, E = Never](
-    work: Callable[[A], Result[T, E] | T], /, *, catching: Catch[X]
+    work: Callable[[A], Result[T, E] | T],
+    /,
+    *,
+    catching: Catch[X],
 ) -> Observing[A, T, E | X]:
     return Observing(ran=guarded(catching)(work))

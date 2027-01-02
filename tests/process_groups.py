@@ -9,6 +9,7 @@ from sys import argv, executable
 from typing import Final
 
 from std.capabilities import retry
+from std.collections import FrozenList
 from std.command import (
     MERGED,
     Argv,
@@ -20,7 +21,7 @@ from std.command import (
     shown,
     status_of,
 )
-from std.consumers import collect
+from std.consumers import taken
 from std.effect import Effect, Environment, Scope, Steps, TimedOut, do
 from std.files import read
 from std.result import Err, Ok
@@ -59,7 +60,9 @@ with Path("gate").open() as gate:
 
 @do
 def interrupted(
-    work: Effect[object, object, Environment], *, folder: Path
+    work: Effect[object, object, Environment],
+    *,
+    folder: Path,
 ) -> Steps[None, OSError, Environment | Scope]:
     running = yield from work.forked()
     ready = folder / "ready" >> read(bytes)
@@ -75,7 +78,7 @@ def check_log(args: Sequence[str], *, folder: Path, append: bool) -> None:
         cwd=folder, stops=Stops.GROUP, stdout=output, stderr=MERGED
     )
     work = routed >> checked if append else routed
-    assert run(interrupted(work, folder=folder)) == Ok(None)
+    assert (interrupted(work, folder=folder) > run) == Ok(None)
     prefix = b"prior\n" if append else b""
     assert log.read_bytes() == prefix + b"diagnostic\nready\n"
 
@@ -84,8 +87,8 @@ def exercised(folder: Path, *, mode: str) -> None:
     args = (executable, "-c", PROGRAM, mode)
     match mode:
         case "lines":
-            lines = command_lines(args, cwd=folder, stops=Stops.GROUP).taken(1)
-            assert run(lines ^ collect()) == Ok(("ready",))
+            lines = command_lines(args, cwd=folder, stops=Stops.GROUP)
+            assert (lines ^ taken(1) ^ FrozenList > run) == Ok(("ready",))
         case "logged" | "redirected":
             check_log(args, folder=folder, append=mode == "logged")
         case "status":
@@ -94,13 +97,15 @@ def exercised(folder: Path, *, mode: str) -> None:
                 >> shown(cwd=folder, stops=Stops.GROUP, env={})
                 >> status_of
             )
-            assert run(interrupted(status, folder=folder)) == Ok(None)
+            assert (interrupted(status, folder=folder) > run) == Ok(None)
         case "direct":
             direct = Argv.of(*args) >> executed(cwd=folder) >> checked
-            assert run(interrupted(direct, folder=folder)) == Ok(None)
+            assert (interrupted(direct, folder=folder) > run) == Ok(None)
         case _:
             captured = Argv.of(*args) >> executed(cwd=folder, stops=Stops.GROUP)
-            assert run(captured.limited(seconds=1)) == Err(TimedOut(seconds=1))
+            assert (captured.limited(seconds=1) > run) == Err(
+                TimedOut(seconds=1)
+            )
 
 
 def observed(folder: Path, *, mode: str) -> int:

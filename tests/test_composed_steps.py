@@ -4,7 +4,6 @@ from functools import reduce
 from typing import assert_type, final
 
 from std.collections import FrozenList
-from std.consumers import collect
 from std.effect import Effect, Environment, Steps, Unset, do, variable
 from std.record import record
 from std.result import Err, Ok, Result
@@ -37,7 +36,7 @@ def test_effect_steps_compose_and_remain_reusable() -> None:
     assert (work > run) == Ok(36.0)
     stream = (1, 2) >> price
     _ = assert_type(stream, Stream[float, ValueError | OverflowError])
-    assert (stream ^ collect() > run) == Ok(FrozenList((9.0, 18.0)))
+    assert (stream ^ FrozenList > run) == Ok(FrozenList(9.0, 18.0))
 
     first = -1 >> price > run
     assert isinstance(first, Err)
@@ -81,10 +80,10 @@ def surround(work: Pipeline[int, int], _: int) -> Pipeline[int, int]:
 def test_twenty_thousand_composed_steps_keep_their_order() -> None:
     initial = increment >> abs
     plan = reduce(surround, range(10_000), initial)
-    assert run(-20_000 >> plan, core_limit=1) == Ok(19_999)
+    assert (-20_000 >> plan > run(core_limit=1)) == Ok(19_999)
     rows = (-20_000,) >> plan
     _ = assert_type(rows, Stream[int])
-    assert run(rows ^ collect(), core_limit=1) == Ok(FrozenList((19_999,)))
+    assert (rows ^ FrozenList > run(core_limit=1)) == Ok(FrozenList(19_999))
 
 
 @final
@@ -171,7 +170,7 @@ def test_each_function_shape_defers_work_and_flattens_its_return() -> None:
     assert seen.empty()
     for work in (inline, left, right, right):
         assert (work > run) == Ok(30)
-        assert FrozenList(seen.get_nowait() for _ in range(3)) == (
+        assert FrozenList.of(seen.get_nowait() for _ in range(3)) == (
             "clean",
             "parse",
             "price",
@@ -188,9 +187,9 @@ def test_grouping_preserves_service_requirements_and_short_circuits() -> None:
     _ = assert_type(inline, Effect[int, Unset | ValueError, Environment])
     _ = assert_type(named, Effect[int, Unset | ValueError, Environment])
     for work in (inline, named):
-        assert run(work, environment={"QUANTITY": "2"}) == Ok(20)
-        assert run(work, environment={}) == Err(Unset(name="QUANTITY"))
-        invalid = run(work, environment={"QUANTITY": "bad"})
+        assert (work > run(environment={"QUANTITY": "2"})) == Ok(20)
+        assert (work > run(environment={})) == Err(Unset(name="QUANTITY"))
+        invalid = work > run(environment={"QUANTITY": "bad"})
         assert isinstance(invalid, Err)
         assert isinstance(invalid.error, ValueError)
         assert invalid.error.args == ("bad",)

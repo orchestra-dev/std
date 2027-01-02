@@ -22,7 +22,7 @@ GOOD: Final = '{"$type":"Service","name":"api","ports":[80,443],"slug":"web"}'
 
 
 def test_a_field_kind_reads_as_the_plain_value() -> None:
-    service = Service(name="api", ports=FrozenList((80,)), slug="web")
+    service = Service(name="api", ports=FrozenList(80), slug="web")
     _ = assert_type(service.name, str)
     _ = assert_type(service.ports, FrozenList[int])
     _ = assert_type(service.ratio, float)
@@ -30,12 +30,12 @@ def test_a_field_kind_reads_as_the_plain_value() -> None:
     assert service.name == "api"
     assert service.retries == 1
     assert (
-        service.ratio == Service(name="a", ports=FrozenList(()), slug="b").ratio
+        service.ratio == Service(name="a", ports=FrozenList(), slug="b").ratio
     )
 
 
 def test_a_codec_reads_a_record_with_field_kinds() -> None:
-    wanted = Service(name="api", ports=FrozenList((80, 443)), slug="web")
+    wanted = Service(name="api", ports=FrozenList(80, 443), slug="web")
     assert Json(Service).parse(GOOD) == Ok(wanted)
 
 

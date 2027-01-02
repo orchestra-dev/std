@@ -32,7 +32,8 @@ def _listed(name: str, /, *, names: Mapping[str, str]) -> str:
 
 
 def keyed[T](
-    convert: Callable[[str], str] | Mapping[str, str], /
+    convert: Callable[[str], str] | Mapping[str, str],
+    /,
 ) -> Callable[[type[T]], type[T]]:
     generator = (
         partial(_listed, names=convert)

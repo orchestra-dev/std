@@ -12,14 +12,13 @@ from typing import (
 )
 
 from std._error_parts import by_parts
-from std._plain import plain
+from std._plain import plain, rebuilt
 from std._pydantic import configured
 from std._record_class import record_class
 from std.fields import Length, Pattern, Range
 
 field: Final = dataclasses.field
 fields: Final = dataclasses.fields
-replace: Final = dataclasses.replace
 is_record: Final = is_dataclass
 MISSING: Final = dataclasses.MISSING
 type Field[T] = dataclasses.Field[T]
@@ -30,7 +29,7 @@ def amend[R](old: R, new: partial[R], /) -> R:
     if new.args or not is_dataclass(old) or isinstance(old, type):
         message = "amend takes a record and to(Record, field=value)"
         raise TypeError(message)
-    return replace(old, **new.keywords)
+    return rebuilt(old, **new.keywords)
 
 
 def amended[R](*, by: partial[R]) -> Callable[[R], R]:
@@ -48,7 +47,10 @@ asdict: Final = _shaped(dataclasses.asdict, plain)
 
 
 def _recorded[T](
-    cls: type[T], /, *, unknown: Literal["forbid", "ignore"]
+    cls: type[T],
+    /,
+    *,
+    unknown: Literal["forbid", "ignore"],
 ) -> type[T]:
     return configured(record_class(cls, eq=True), config={"extra": unknown})
 
@@ -59,7 +61,8 @@ def record[T](cls: type[T]) -> type[T]: ...
 
 @overload
 def record[T](
-    *, unknown: Literal["forbid", "ignore"] = "forbid"
+    *,
+    unknown: Literal["forbid", "ignore"] = "forbid",
 ) -> Callable[[type[T]], type[T]]: ...
 
 

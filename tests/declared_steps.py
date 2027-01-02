@@ -45,7 +45,9 @@ def wrapped(main: int) -> Moved:
 
 
 def beside_a_refusing_parameter(
-    main: int, *, beside: Refusing[int] | None = None
+    main: int,
+    *,
+    beside: Refusing[int] | None = None,
 ) -> bool:
     return moved(main) or beside is not None
 
@@ -78,7 +80,7 @@ class Mover:
         return getpid() != main
 
 
-DECLARED: Final = FrozenOrderedDict[str, Callable[[int], object]]((
+DECLARED: Final = FrozenOrderedDict[str, Callable[[int], object]](
     ("plain", moved),
     ("result", as_result),
     ("union", optional),
@@ -90,4 +92,4 @@ DECLARED: Final = FrozenOrderedDict[str, Callable[[int], object]]((
     ("result or effect", as_result_or_effect),
     ("unresolved return", refusing),
     ("return that raises while resolving", raising),
-))
+)

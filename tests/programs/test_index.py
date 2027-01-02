@@ -75,7 +75,7 @@ class Project:
 
 @step
 def absent_names(index: str) -> FrozenList[str]:
-    return FrozenList(
+    return FrozenList.of(
         found.group()
         for found in NAME.finditer(index)
         if not hasattr(MODULES.get(found.group(1)), found.group(2))
@@ -84,19 +84,21 @@ def absent_names(index: str) -> FrozenList[str]:
 
 @step
 def indexed_modules(index: str) -> FrozenOrderedSet[str]:
-    return FrozenOrderedSet(found.group(1) for found in ENTRY.finditer(index))
+    return FrozenOrderedSet.of(
+        found.group(1) for found in ENTRY.finditer(index)
+    )
 
 
 @step
 def programs(index: str) -> FrozenList[Path]:
-    return FrozenList(
+    return FrozenList.of(
         ROOT / found.group(1) for found in PROGRAM.finditer(index)
     )
 
 
 @step
 def top_level(project: Project) -> FrozenOrderedSet[str]:
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         module
         for module in project.tool.standards.interfaces
         if module.count(".") == 1
@@ -112,7 +114,7 @@ def test_every_public_module_has_a_line_and_a_program() -> None:
     index = ROOT / "README.md" >> read(str)
     public = ROOT / "pyproject.toml" >> read(Toml(Project)) >> top_level > run
     assert (index >> indexed_modules > run) == public
-    assert public == Ok(FrozenOrderedSet(MODULES))
+    assert public == Ok(FrozenOrderedSet.of(MODULES))
     found = index >> programs > run
     assert isinstance(found, Ok)
     assert isinstance(public, Ok)

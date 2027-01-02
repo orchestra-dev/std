@@ -205,7 +205,7 @@ class History:
 
 def test_external_tags_are_local_to_the_declared_field() -> None:
     history = History(
-        previous=FrozenList((Created(id=1), Deleted(id=2))),
+        previous=FrozenList(Created(id=1), Deleted(id=2)),
         current=Deleted(id=3),
     )
     wire = Json(History)
@@ -303,9 +303,9 @@ def test_nested_record_unions_keep_their_own_order() -> None:
     text = '[{"id":1}]'
     first = Json(FrozenList[Created | Deleted])
     second = Json(FrozenList[Deleted | Created])
-    assert first.parse(text) == Ok(FrozenList((Created(id=1),)))
-    assert second.parse(text) == Ok(FrozenList((Deleted(id=1),)))
-    assert first.parse(text) == Ok(FrozenList((Created(id=1),)))
+    assert first.parse(text) == Ok(FrozenList(Created(id=1)))
+    assert second.parse(text) == Ok(FrozenList(Deleted(id=1)))
+    assert first.parse(text) == Ok(FrozenList(Created(id=1)))
 
 
 @final
@@ -461,7 +461,7 @@ def test_invalid_toml_text_reports_its_field_path() -> None:
 
 
 def test_raw_json_pair_preserves_a_document_value() -> None:
-    document = FrozenOrderedDict.of({"ids": FrozenList((1, 2))})
+    document = FrozenOrderedDict.of({"ids": FrozenList(1, 2)})
     wire = Ok(document) >> encode(Json) > run
     _ = assert_type(wire, Result[str, Malformed])
     decoded = wire >> decode(Json) > run
@@ -507,7 +507,8 @@ def test_toml_refuses_a_null_field_that_omission_would_change() -> None:
 
 
 def _json_children(
-    items: strategies.SearchStrategy[JsonValue], /
+    items: strategies.SearchStrategy[JsonValue],
+    /,
 ) -> strategies.SearchStrategy[JsonValue]:
     return strategies.lists(items, max_size=4) | strategies.dictionaries(
         TEXT, items, max_size=4
@@ -515,7 +516,8 @@ def _json_children(
 
 
 def _toml_children(
-    items: strategies.SearchStrategy[TomlValue], /
+    items: strategies.SearchStrategy[TomlValue],
+    /,
 ) -> strategies.SearchStrategy[TomlValue]:
     return strategies.lists(items, max_size=4) | strategies.dictionaries(
         TEXT, items, max_size=4
@@ -584,7 +586,8 @@ class EmbeddedDocuments:
 @given(JSON_DOCUMENTS, TOML_DOCUMENTS)
 @example(None, {"": "0"})
 def test_generic_embedded_documents_round_trip_through_json(
-    json_data: JsonValue, toml_data: TomlTable
+    json_data: JsonValue,
+    toml_data: TomlTable,
 ) -> None:
     original = EmbeddedDocuments(json_data=json_data, toml_data=toml_data)
     restored = (

@@ -140,7 +140,7 @@ def _value(event: Event, read: _NextEvent, *, depth: int) -> JsonValue:
         case ScalarEvent():
             return _scalar(event)
         case SequenceStartEvent(tag=tag) if tag in {None, "!", _SEQ}:
-            return FrozenList(_sequence(read, depth + 1))
+            return FrozenList.of(_sequence(read, depth + 1))
         case MappingStartEvent(tag=tag) if tag in {None, "!", _MAP}:
             return _mapping(read, depth + 1)
         case AliasEvent():

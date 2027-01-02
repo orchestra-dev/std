@@ -5,7 +5,7 @@ from operator import mul
 from typing import Final, Never, Protocol, final, overload, override
 lazy from collections.abc import AsyncGenerator, Callable, Iterator
 
-from std._consume import Collect, FindWhere, Reflected
+from std._consume import FindWhere, Reflected
 from std.collections import FrozenList
 from std.effect import Effect, Random
 from std.record import record, stateful
@@ -39,22 +39,28 @@ class Schedule[R = Never](Protocol):
 
     @overload
     def __xor__(
-        self, finish: Collect, /
+        self,
+        finish: type[FrozenList[object]],
+        /,
     ) -> Effect[FrozenList[float], Never, R]: ...
 
     @overload
     def __xor__[F](
-        self, finish: FindWhere[float, F], /
+        self,
+        finish: FindWhere[float, F],
+        /,
     ) -> Effect[float, F, R]: ...
 
     @overload
     def __xor__[T](
-        self, finish: Reflected[Stream[float, Never, R], T], /
+        self,
+        finish: Reflected[Stream[float, Never, R], T],
+        /,
     ) -> T: ...
 
     def __xor__[F, T](
         self,
-        finish: Collect
+        finish: type[FrozenList[object]]
         | FindWhere[float, F]
         | Reflected[Stream[float, Never, R], T],
         /,
@@ -71,7 +77,8 @@ class Schedule[R = Never](Protocol):
         _require_transform(following)
 
         def apply(
-            schedule: Schedule[R | S], step: _Change[S]
+            schedule: Schedule[R | S],
+            step: _Change[S],
         ) -> Schedule[R | S]:
             return step(schedule)
 
@@ -215,7 +222,9 @@ def _require_transform(operand: object, /) -> None:
 
 class _Change[S](Protocol):
     def __call__[R = Never](
-        self, schedule: Schedule[R], /
+        self,
+        schedule: Schedule[R],
+        /,
     ) -> Schedule[R | S]: ...
 
 
@@ -233,25 +242,25 @@ def take(count: int, /) -> _Transform[Never]:
     def bounded[R = Never](schedule: Schedule[R], /) -> Both[R]:
         return Both[R](left=Times(count=count), right=schedule)
 
-    return _Transform[Never](changes=FrozenList((bounded,)))
+    return _Transform[Never](changes=FrozenList[_Change[Never]](bounded))
 
 
 def cap(*, seconds: float) -> _Transform[Never]:
     def capped[R = Never](schedule: Schedule[R], /) -> Capped[R]:
         return Capped(schedule=schedule, seconds=seconds)
 
-    return _Transform[Never](changes=FrozenList((capped,)))
+    return _Transform[Never](changes=FrozenList[_Change[Never]](capped))
 
 
 def _varied[R](schedule: Schedule[R], /) -> Jittered[R]:
     return Jittered(schedule=schedule)
 
 
-jitter: Final = _Transform[Random](changes=FrozenList((_varied,)))
+jitter: Final = _Transform[Random](changes=FrozenList[_Change[Random]](_varied))
 
 
 def then[R = Never](following: Schedule[R], /) -> _Transform[R]:
     def combined[S = Never](schedule: Schedule[S], /) -> Then[S | R]:
         return Then[S | R](first=schedule, then=following)
 
-    return _Transform[R](changes=FrozenList((combined,)))
+    return _Transform[R](changes=FrozenList[_Change[R]](combined))
