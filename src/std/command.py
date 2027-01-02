@@ -310,15 +310,13 @@ def executed(
     given: Argv,
     /,
     *,
-    cwd: Path | None = None,
-    env: Mapping[str, str] | None = None,
-    env_add: Mapping[str, str] | None = None,
     stdin: _Input = None,
     stdout: _Output = CAPTURE,
     stderr: _Errors = CAPTURE,
     stops: Stops = Stops.COMMAND,
+    **options: Unpack[_Options],
 ) -> Effect[Exited, OSError, Environment]:
-    planned = _planned(_words(given), cwd=cwd, env=env, env_add=env_add)
+    planned = _planned(_words(given), **options)
     return planned >> partial(
         _executed, stdin=stdin, stdout=stdout, stderr=stderr, stops=stops
     )
@@ -329,13 +327,11 @@ def shown(
     given: Argv,
     /,
     *,
-    cwd: Path | None = None,
-    env: Mapping[str, str] | None = None,
-    env_add: Mapping[str, str] | None = None,
     stdin: bytes | str | None = None,
     stops: Stops = Stops.COMMAND,
+    **options: Unpack[_Options],
 ) -> Effect[Exited, OSError, Environment]:
-    planned = _planned(_words(given), cwd=cwd, env=env, env_add=env_add)
+    planned = _planned(_words(given), **options)
     return planned >> partial(
         _executed, stdin=stdin, stdout=INHERIT, stderr=INHERIT, stops=stops
     )
