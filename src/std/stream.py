@@ -75,7 +75,12 @@ from std._scope import (
     passed,
     task_group,
 )
-from std._shapes import declared_result, takes_one_input
+from std._shapes import (
+    declared_result,
+    takes_one_input,
+    wraps_async_generator,
+    wraps_coroutine,
+)
 from std._steps import (
     Configures,
     Declared,
@@ -999,6 +1004,14 @@ class _Composed[A, T, B, E, R]:
         return Ok(value) >> Pipeline(self)
 
 
+def _made_result[**P](work: Callable[P, object], /) -> object:
+    if wraps_coroutine(work):
+        return Effect
+    if wraps_async_generator(work):
+        return Stream
+    return declared_result(work)
+
+
 def _gives_stream(apply: object, /) -> bool:
     match apply:
         case partial():
@@ -1006,7 +1019,7 @@ def _gives_stream(apply: object, /) -> bool:
         case _Composed():
             return _gives_stream(cast("object", apply.following))
         case _:
-            declared = declared_result(apply) if callable(apply) else None
+            declared = _made_result(apply) if callable(apply) else None
             return (get_origin(declared) or declared) is Stream
 
 
@@ -2201,11 +2214,12 @@ def step[A, **P, B, E, R](
 ):
     require_callable(work)
     ready = takes_one_input(work)
-    if _lazy_kind(declared_result(work)):
+    made = _made_result(work)
+    if _lazy_kind(made):
         return Step(work) if ready else Settings(work=work)
     kept = remembered(
         cast("Callable[Concatenate[A, P], Result[B, E] | B]", work),
-        returns=declared_result(work),
+        returns=made,
     )
     if ready:
         return PureStep(cast("Ready[A, P, Result[B, E] | B]", kept))
