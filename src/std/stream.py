@@ -246,6 +246,16 @@ class Stream[T, E = Never, R = Never]:
     def __rshift__(self, step: Kept[T]) -> Stream[T, E, R]: ...
 
     @overload
+    def __rshift__[U, H, Q, F = Never, S = Never](
+        self, step: Pipeline[T, Stream[U, H, Q], F, S, _RequiresRows]
+    ) -> Stream[U, E | F | H, R | S | Q]: ...
+
+    @overload
+    def __rshift__[U, F = Never, S = Never](
+        self, step: Pipeline[T, U, F, S, _RequiresRows]
+    ) -> Stream[U, E | F, R | S]: ...
+
+    @overload
     def __rshift__[U, F = Never, S = Never](
         self, step: Callable[[T], Stream[U, F, S]]
     ) -> Stream[U, E | F, R | S]: ...
@@ -996,6 +1006,11 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
     ) -> _Rows[A, U, E | H | F, R | Q | S]: ...
 
     @overload
+    def __rshift__[U, F = Never](
+        self, following: _Immediate[B, U, F], /
+    ) -> Pipeline[A, U, E | F, R, Needs]: ...
+
+    @overload
     def __rshift__[U, F = Never, S = Never](
         self, following: Callable[[B], Effect[U, F, S] | Result[U, F]], /
     ) -> Pipeline[A, U, E | F, R | S, Needs]: ...
@@ -1010,9 +1025,13 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
     def __rshift__[U, F, S, X, H, Q](
         self: Pipeline[A, X, E, R, Needs]
         | Pipeline[A, Stream[X, H, Q], E, R, Needs],
-        following: _Following[X, U, F, S, _RequiresRows] | ReflectedShift,
+        following: _Following[X, U, F, S, _RequiresRows]
+        | _Immediate[X, U, F]
+        | ReflectedShift,
         /,
     ) -> object:
+        if _pure(following):
+            return NotImplemented
         require_body(following)
         if not _can_follow(following):
             return NotImplemented
@@ -1233,13 +1252,6 @@ def otherwise[T](default: T, /) -> Pipeline[T | None, T]:
     return Pipeline(partial(_or_default, default=default))
 
 
-@final
-class _KeywordSettingsError(TypeError):
-    @override
-    def __str__(self) -> str:
-        return "Pass a step's settings by keyword."
-
-
 class _Configuring[A, **P, T](Protocol):
     def bound(self, *args: P.args, **kwargs: P.kwargs) -> Callable[[A], T]: ...
 
@@ -1256,11 +1268,17 @@ def _configured[A, **P, T](
     *args: P.args,
     **kwargs: P.kwargs,
 ) -> Callable[[A], T]:
-    if args:
-        raise _KeywordSettingsError
     if _configures(work):
         return work.bound(*args, **kwargs)
     return partial(work, **kwargs)
+
+
+def _called_lazy(
+    work: Callable[..., object], /, *args: object, **kwargs: object
+) -> object:
+    if args:
+        return work(*args, **kwargs)
+    return Pipeline(_configured(work, **kwargs))
 
 
 @TakesSettings.register
@@ -1270,10 +1288,27 @@ def _configured[A, **P, T](
 class Settings[A, **P, B, E = Never, R = Never]:
     work: Callable[Concatenate[A, P], Effect[B, E, R] | Result[B, E] | B]
 
+    @overload
+    def __call__[X, T, H, Q](
+        self: Settings[X, P, Stream[T, H, Q]],
+        value: X,
+        /,
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> Stream[T, H, Q]: ...
+
+    @overload
+    def __call__(
+        self, value: A, /, *args: P.args, **kwargs: P.kwargs
+    ) -> Effect[B, E, R]: ...
+
+    @overload
     def __call__(
         self, *args: P.args, **kwargs: P.kwargs
-    ) -> Pipeline[A, B, E, R]:
-        return Pipeline(_configured(self.work, *args, **kwargs))
+    ) -> Pipeline[A, B, E, R]: ...
+
+    def __call__(self, *args: object, **kwargs: object) -> object:
+        return _called_lazy(self.work, *args, **kwargs)
 
 
 @TakesSettings.register
@@ -1281,10 +1316,27 @@ class Settings[A, **P, B, E = Never, R = Never]:
 class Step[A, **P, B, E = Never, R = Never](Pipeline[A, B, E, R]):
     __slots__: Sequence[str] = ()
 
+    @overload
+    def __call__[X, T, H, Q](
+        self: Step[X, P, Stream[T, H, Q]],
+        value: X,
+        /,
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> Stream[T, H, Q]: ...
+
+    @overload
+    def __call__(
+        self, value: A, /, *args: P.args, **kwargs: P.kwargs
+    ) -> Effect[B, E, R]: ...
+
+    @overload
     def __call__(
         self, *args: P.args, **kwargs: P.kwargs
-    ) -> Pipeline[A, B, E, R]:
-        return Pipeline(_configured(self._apply, *args, **kwargs))
+    ) -> Pipeline[A, B, E, R]: ...
+
+    def __call__(self, *args: object, **kwargs: object) -> object:
+        return _called_lazy(self._apply, *args, **kwargs)
 
 
 _PURE_ONLY: Final = "This @step function returned an effect or a stream. Declare that as its return type."
@@ -1598,18 +1650,30 @@ class Pure[A, B, E = Never]:
         return _entry(type(source))(self._work, source)
 
 
+def _called(
+    work: Callable[..., object], /, *args: object, **kwargs: object
+) -> object:
+    if args:
+        return work(*args, **kwargs)
+    return Pure(partial(work, **kwargs))
+
+
 @TakesSettings.register
 @final
-class PureStep[A, **P, B, E = Never]:
+class PureStep[A, **P, B, E = Never, W = Result[B, E] | B]:
     __slots__: Sequence[str] = ("_work",)
 
     def __init__(self, work: Ready[A, P, Result[B, E] | B], /) -> None:
         self._work: Final = work
 
-    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Pure[A, B, E]:
-        if args:
-            raise _KeywordSettingsError
-        return Pure(partial(self._work, **kwargs))
+    @overload
+    def __call__(self, value: A, /, *args: P.args, **kwargs: P.kwargs) -> W: ...
+
+    @overload
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Pure[A, B, E]: ...
+
+    def __call__(self, *args: object, **kwargs: object) -> object:
+        return _called(self._work, *args, **kwargs)
 
     @property
     def work(self) -> Callable[[A], Result[B, E] | B]:
@@ -1711,13 +1775,17 @@ class PureStep[A, **P, B, E = Never]:
 @NeedsSettings.register
 @final
 @stateful
-class PureSettings[A, **P, B, E = Never]:
+class PureSettings[A, **P, B, E = Never, W = Result[B, E] | B]:
     work: Callable[Concatenate[A, P], Result[B, E] | B]
 
-    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Pure[A, B, E]:
-        if args:
-            raise _KeywordSettingsError
-        return Pure(partial(self.work, **kwargs))
+    @overload
+    def __call__(self, value: A, /, *args: P.args, **kwargs: P.kwargs) -> W: ...
+
+    @overload
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Pure[A, B, E]: ...
+
+    def __call__(self, *args: object, **kwargs: object) -> object:
+        return _called(self.work, *args, **kwargs)
 
 
 _ONE_KIND: Final = (
@@ -1755,15 +1823,19 @@ def step[A, **P, T, H = Never, Q = Never](
 
 
 @overload
-def step[A, **P, B, E = Never](
-    work: Ready[A, P, Result[B, E] | B], /
-) -> PureStep[A, P, B, E]: ...
+def step[A, **P, B, E](
+    work: Callable[Concatenate[A, P], Result[B, E]], /
+) -> PureStep[A, P, B, E, Result[B, E]]: ...
 
 
 @overload
-def step[A, **P, B, E = Never](
-    work: Callable[Concatenate[A, P], Result[B, E] | B], /
-) -> PureSettings[A, P, B, E]: ...
+def step[A, **P, B](work: Ready[A, P, B], /) -> PureStep[A, P, B, Never, B]: ...
+
+
+@overload
+def step[A, **P, B](
+    work: Callable[Concatenate[A, P], B], /
+) -> PureSettings[A, P, B, Never, B]: ...
 
 
 def step[A, **P, B, E, R](

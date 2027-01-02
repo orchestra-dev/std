@@ -212,8 +212,7 @@ if __name__ == "__main__":
     wrong = Ok(4) >> len
     with pytest.raises(TypeError, match="len"):
         _ = wrong > run
-    with pytest.raises(TypeError, match="settings by keyword"):
-        _ = parse_step("7")
+    assert parse_step("7") == parse("7")
     with pytest.raises(TypeError, match="not callable"):
         _ = each(parse_step)(rows)
     with pytest.raises(TypeError, match="not callable"):
@@ -300,9 +299,9 @@ with pytest.raises(TypeError, match="settings before piping"):
     _ = ("a", "ab") >> pipe >> suffixed
 with pytest.raises(TypeError, match="unsupported operand"):
     _ = "ab" >> suffixed
-with pytest.raises(TypeError, match="settings by keyword"):
-    _ = padded("ab")
-with pytest.raises(TypeError, match="settings by keyword"):
+assert padded("ab") == "ab."
+assert suffixed("ab", suffix="!") == "ab!"
+with pytest.raises(TypeError, match="suffix"):
     _ = suffixed("ab")
 with pytest.raises(TypeError, match="unexpected keyword"):
     _ = "ab" >> padded(widht=4) > run

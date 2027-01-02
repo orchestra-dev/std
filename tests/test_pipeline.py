@@ -474,8 +474,8 @@ def check_invalid_operators(report: str) -> None:
 
 
 def check_invalid_settings(report: str) -> None:
-    assert report.count("Expected 0 positional arguments") == 4
-    assert 'No parameter named "widht"' in report
+    assert report.count("Expected 0 positional arguments") == 1
+    assert "Argument types: (Literal[4])" in report
     assert 'cannot be assigned to parameter "suffix"' in report
 
 
@@ -509,7 +509,7 @@ def test_type_checker_rejects_invalid_pipelines(tmp_path: Path) -> None:
     check_invalid_settings(printed)
     assert 'No parameter named "found"' in printed
     assert printed.count('cannot be assigned to parameter "writer"') == 2
-    assert printed.count('No overloads for "__call__"') == 4
+    assert printed.count('No overloads for "__call__"') == 6
     assert printed.count('No overloads for "__getitem__"') == 6
     assert printed.count('No overloads for "read"') == 2
     assert printed.count('No overloads for "write"') == 1
