@@ -1,7 +1,9 @@
 import socket
 from asyncio import Semaphore, get_running_loop
+from contextlib import asynccontextmanager, contextmanager, suppress
 from errno import EMSGSIZE
 from functools import partial
+from io import BytesIO
 from os import close, strerror
 from pathlib import Path
 from socket import (
@@ -15,11 +17,18 @@ from socket import (
     SOL_SOCKET,
     TCP_NODELAY,
     AddressFamily,
+    SocketKind,
     recv_fds,
     send_fds,
 )
-from typing import Final, Never, cast, final, overload
-lazy from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+from typing import Final, Never, TypeIs, assert_never, cast, final, overload
+lazy from collections.abc import (
+    AsyncGenerator,
+    Awaitable,
+    Callable,
+    Generator,
+    Sequence,
+)
 
 from anyio import wait_readable, wait_writable
 
@@ -27,10 +36,11 @@ from std import _subscription
 from std._scope import task_group
 from std._steps import require_step
 from std.codec import Utf8
-from std.effect import Effect, Ending, Scope, catching, effect
-from std.files import STDERR, unlinked
+from std.effect import Effect, Scope, catching, entered
+from std.files import STDERR
 from std.record import record, stateful
 from std.result import Err, Ok, Result, value
+from std.result import catching as attempted
 from std.schema import Malformed, to_bytes
 from std.stream import Pipeline, PureStep, Resource, Stream, stream
 
@@ -66,52 +76,76 @@ class Parcel:
     descriptor: int
 
 
+def _refill(buffer: BytesIO, data: bytes) -> None:
+    _ = buffer.seek(0)
+    _ = buffer.truncate()
+    _ = buffer.write(data)
+    _ = buffer.seek(0)
+
+
 @final
 @stateful
 class _Line:
     socket: socket.socket
     whole: bool
-    held: bytearray
+    held: BytesIO
+    begun: BytesIO
+
+    def fitting(self, data: bytes) -> bytes:
+        if self.whole and len(data) > _PIECE:
+            raise OSError(EMSGSIZE, strerror(EMSGSIZE))
+        return data
 
     async def received(self) -> bytes:
         loop = get_running_loop()
-        found = await loop.sock_recv(self.socket, _PIECE + 1)
-        if self.whole and len(found) > _PIECE:
-            raise OSError(EMSGSIZE, strerror(EMSGSIZE))
-        return found
+        return self.fitting(await loop.sock_recv(self.socket, _PIECE + 1))
 
     async def sent(self, data: bytes) -> None:
-        if self.whole and len(data) > _PIECE:
-            raise OSError(EMSGSIZE, strerror(EMSGSIZE))
-        await get_running_loop().sock_sendall(self.socket, data)
+        loop = get_running_loop()
+        await loop.sock_sendall(self.socket, self.fitting(data))
 
-    async def piece(self) -> bytes:
-        if self.held:
-            found = bytes(self.held)
-            self.held.clear()
-            return found
-        return await self.received()
-
-    async def row(self) -> bytes | None:
-        while (end := self.held.find(b"\n")) < 0:
-            more = await self.received()
-            if not more:
-                return await self.piece() if self.held else None
-            self.held.extend(more)
-        found = bytes(self.held[:end])
-        del self.held[: end + 1]
+    def row_begun(self) -> bytes:
+        found = self.begun.getvalue()
+        _refill(self.begun, b"")
         return found
 
+    async def piece(self) -> bytes:
+        found = self.row_begun() + self.held.read()
+        return found or await self.received()
+
+    async def row(self) -> bytes | None:
+        while not (part := self.held.readline()).endswith(b"\n"):
+            _ = self.begun.write(part)
+            more = await self.received()
+            if not more:
+                return self.row_begun() or None
+            _refill(self.held, more)
+        return self.row_begun() + part.removesuffix(b"\n")
+
     async def rest(self) -> bytes:
-        found = bytearray()
+        found = BytesIO()
         while piece := await self.piece():
-            found.extend(piece)
-        return bytes(found)
+            _ = found.write(piece)
+        return found.getvalue()
 
 
-def _line(opened: socket.socket, *, whole: bool) -> _Line:
-    opened.setblocking(False)
-    return _Line(socket=opened, whole=whole, held=bytearray())
+def _line(opened: socket.socket, *, address: Address) -> _Line:
+    match address:
+        case Tcp():
+            opened.setsockopt(IPPROTO_TCP, TCP_NODELAY, 1)
+        case _:
+            pass
+    opened.settimeout(0)
+    return _Line(
+        socket=opened,
+        whole=_keeps_messages(address),
+        held=BytesIO(),
+        begun=BytesIO(),
+    )
+
+
+def _keeps_messages(address: Address) -> TypeIs[Packets]:
+    return isinstance(address, Packets)
 
 
 @catching(OSError)
@@ -124,41 +158,34 @@ async def _rest(line: _Line) -> bytes:
     return await line.rest()
 
 
-@catching(OSError)
-async def _finished(line: _Line) -> None:
+@attempted(OSError)
+def _finished(line: _Line) -> None:
     line.socket.shutdown(SHUT_WR)
 
 
 @catching(OSError)
 async def _handed(data: bytes, *, line: _Line, descriptor: int) -> None:
-    if line.whole and len(data) > _PIECE:
-        raise OSError(EMSGSIZE, strerror(EMSGSIZE))
+    message = line.fitting(data)
     await wait_writable(line.socket)
-    sent = send_fds(line.socket, [data], [descriptor])
+    sent = send_fds(line.socket, [message], [descriptor])
     if not line.whole:
-        await line.sent(data[sent:])
+        await line.sent(message[sent:])
 
 
-@catching(OSError)
-async def _parcel(line: _Line) -> Parcel:
+@asynccontextmanager
+async def _parcel(line: _Line) -> AsyncGenerator[Parcel]:
     await wait_readable(line.socket)
-    found: tuple[bytes, list[int], int, object] = recv_fds(
-        line.socket, _PIECE, 1, MSG_CMSG_CLOEXEC
-    )
-    data, descriptors, *_ = found
-    match descriptors:
-        case [int() as descriptor]:
-            return Parcel(data=data, descriptor=descriptor)
-        case _:
-            for descriptor in descriptors:
-                close(descriptor)
-            message = "The message carried no single descriptor"
-            raise ConnectionError(message)
-
-
-@effect
-async def _dropped(parcel: Parcel, _: Ending) -> Result[None, Never]:
-    return Ok(close(parcel.descriptor))
+    data, descriptors, *_ = recv_fds(line.socket, _PIECE, 1, MSG_CMSG_CLOEXEC)
+    try:
+        match descriptors:
+            case [int() as descriptor]:
+                yield Parcel(data=data, descriptor=descriptor)
+            case _:
+                message = "The message carried no descriptor"
+                raise ConnectionError(message)
+    finally:
+        for descriptor in descriptors:
+            close(descriptor)
 
 
 @stream
@@ -204,11 +231,11 @@ class Connection:
 
     @property
     def finished(self) -> Effect[None, OSError]:
-        return _finished(self._line)
+        return Ok(self._line) >> _finished
 
     @property
     def parcel(self) -> Effect[Parcel, OSError, Scope]:
-        return _parcel(self._line).released(by=_dropped)
+        return entered(partial(_parcel, self._line), catching=OSError)
 
     def handing(self, descriptor: int, /) -> Resource[OSError, object]:
         return Resource(
@@ -227,106 +254,113 @@ class Listener:
 @record
 class _Place:
     family: AddressFamily
-    name: str | tuple[str, int]
+    name: str | tuple[object, ...]
 
 
-async def _places(address: Address, *, listening: bool) -> Sequence[_Place]:
+async def _found_places(
+    address: Address, *, flags: int = 0
+) -> Sequence[_Place]:
     match address:
         case Unix(path=path) | Packets(path=path):
             return (_Place(family=AddressFamily.AF_UNIX, name=str(path)),)
         case Tcp(host=host, port=port):
             found = await get_running_loop().getaddrinfo(
-                host,
-                port,
-                type=SOCK_STREAM,
-                flags=AI_PASSIVE if listening else 0,
+                host, port, type=SOCK_STREAM, flags=flags
             )
             return tuple(
-                _Place(family=family, name=(str(name[0]), int(name[1])))
+                _Place(family=family, name=name)
                 for family, _, _, _, name in found
             )
+        case _:
+            assert_never(address)
 
 
-def _whole(address: Address) -> bool:
-    return isinstance(address, Packets)
+_places: Final = catching(OSError)(_found_places)
 
 
-def _new(address: Address, *, place: _Place) -> socket.socket:
-    kind = SOCK_SEQPACKET if _whole(address) else SOCK_STREAM
-    opened = socket.socket(place.family, kind)
-    opened.setblocking(False)
-    return opened
+def _kind(address: Address) -> SocketKind:
+    return SOCK_SEQPACKET if _keeps_messages(address) else SOCK_STREAM
 
 
-async def _opened(address: Address) -> _Line:
-    failure = OSError("The address has no place to connect to")
-    for place in await _places(address, listening=False):
-        opened = _new(address, place=place)
-        try:
-            await get_running_loop().sock_connect(opened, place.name)
-            return _ready(opened, address=address)
-        except OSError as error:
-            opened.close()
-            failure = error
-        except BaseException:
-            opened.close()
-            raise
-    raise failure
+async def _joined(line: _Line, *, place: _Place) -> OSError | None:
+    try:
+        await get_running_loop().sock_connect(line.socket, place.name)
+    except OSError as error:
+        return error
+    return None
 
 
-def _ready(opened: socket.socket, *, address: Address) -> _Line:
-    if isinstance(address, Tcp):
-        opened.setsockopt(IPPROTO_TCP, TCP_NODELAY, 1)
-    return _line(opened, whole=_whole(address))
-
-
-@catching(OSError)
-async def _joined(address: Address) -> _Line:
-    return await _opened(address)
-
-
-@effect
-async def _hung_up(line: _Line, _: Ending) -> Result[None, Never]:
-    return Ok(line.socket.close())
+@asynccontextmanager
+async def _opened(
+    address: Address, *, places: Sequence[_Place]
+) -> AsyncGenerator[_Line]:
+    failures: list[OSError] = []
+    for place in places:
+        with socket.socket(place.family, _kind(address)) as opened:
+            line = _line(opened, address=address)
+            failure = await _joined(line, place=place)
+            if failure is None:
+                yield line
+                return
+            failures.append(failure)
+    *_, last = failures
+    raise last
 
 
 def _connected(address: Address) -> Effect[Connection, OSError, Scope]:
-    return _joined(address).released(by=_hung_up) >> Connection
+    def opened(places: Sequence[_Place]) -> Effect[_Line, OSError, Scope]:
+        return entered(
+            partial(_opened, address, places=places), catching=OSError
+        )
+
+    return _places(address) >> opened >> Connection
 
 
-@catching(OSError)
-async def _bound(address: Address) -> Listener:
-    place, *_ = await _places(address, listening=True)
-    opened = _new(address, place=place)
-    try:
+def _port(opened: socket.socket) -> int:
+    name = cast("tuple[object, int]", opened.getsockname())
+    _, port, *_ = name
+    return port
+
+
+@contextmanager
+def _bound(
+    address: Address, *, places: Sequence[_Place]
+) -> Generator[Listener]:
+    place, *_ = places
+    with socket.socket(place.family, _kind(address)) as opened:
+        opened.settimeout(0)
         match address:
-            case Tcp():
+            case Tcp(host=host):
                 opened.setsockopt(SOL_SOCKET, SO_REUSEADDR, 1)
                 opened.bind(place.name)
-                name = cast("tuple[object, int]", opened.getsockname())
-                _, port, *_ = name
-                at = Tcp(host=address.host, port=port)
-            case at:
+                opened.listen()
+                at = Tcp(host=host, port=_port(opened))
+                yield Listener(socket=opened, address=at)
+            case Unix(path=path) | Packets(path=path):
                 opened.bind(place.name)
-        opened.listen()
-    except BaseException:
-        opened.close()
-        raise
-    return Listener(socket=opened, address=at)
+                with _removed_after(path):
+                    opened.listen()
+                    yield Listener(socket=opened, address=address)
+            case _:
+                assert_never(address)
 
 
-@effect
-async def _stopped(listener: Listener, _: Ending) -> Result[None, Never]:
-    listener.socket.close()
-    match listener.address:
-        case Tcp():
-            return Ok(None)
-        case Unix(path=path) | Packets(path=path):
-            return await ((path >> unlinked).on(OSError) | Ok(None))
+@contextmanager
+def _removed_after(path: Path) -> Generator[None]:
+    try:
+        yield
+    finally:
+        with suppress(OSError):
+            path.unlink()
 
 
 def _listening(address: Address) -> Effect[Listener, OSError, Scope]:
-    return _bound(address).released(by=_stopped)
+    def bound(places: Sequence[_Place]) -> Effect[Listener, OSError, Scope]:
+        return entered(
+            partial(_bound, address, places=places), catching=OSError
+        )
+
+    return _places(address, flags=AI_PASSIVE) >> bound
 
 
 connected: Final = Pipeline(_connected)
@@ -344,7 +378,7 @@ async def _attended(
     async def attend(opened: socket.socket) -> None:
         try:
             with opened:
-                _ = await by(_ready(opened, address=listener.address))
+                _ = await by(_line(opened, address=listener.address))
         finally:
             places.release()
 
@@ -421,14 +455,14 @@ def accepting[S](
 
 @catching(OSError)
 async def _exchanged(request: bytes, *, address: Address) -> bytes:
-    line = await _opened(address)
-    with line.socket:
+    places = await _found_places(address)
+    async with _opened(address, places=places) as line:
         await line.sent(request)
         line.socket.shutdown(SHUT_WR)
         return await line.rest()
 
 
-def Peer(address: Address, /) -> Pipeline[bytes | str, bytes, _Lost]:
+def peer(address: Address, /) -> Pipeline[bytes | str, bytes, _Lost]:
     return Pipeline(to_bytes) >> partial(_exchanged, address=address)
 
 
@@ -445,12 +479,8 @@ def serving[S = Never](
     reply = cast("Pipeline[bytes, bytes | str, Never, S]", step)
 
     @catching(OSError)
-    async def talk(line: _Line) -> Result[None, Malformed]:
+    async def talk(line: _Line) -> Result[None, _Lost]:
         found = value(await (Ok(await line.rest()) >> reply))
-        match to_bytes(found):
-            case Ok(data):
-                return Ok(await line.sent(data))
-            case Err(error):
-                return Err(error)
+        return await (to_bytes(found) >> partial(_sent, line=line))
 
     return _serving(talk, at_once=at_once)

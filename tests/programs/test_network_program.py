@@ -2,18 +2,18 @@ from pathlib import Path
 from typing import Final, final
 
 from std.codec import Json, decode, encode
-from std.collections import FrozenList
+from std.collections import FrozenList, OrderedSequence
 from std.consumers import taken
 from std.effect import Scope, Steps, do
 from std.files import text
 from std.network import (
     Connection,
-    Peer,
     Tcp,
     Unix,
     accepting,
     connected,
     listening,
+    peer,
     serving,
 )
 from std.record import record
@@ -50,12 +50,13 @@ type Failure = OSError | Malformed
 @do
 def asked(
     at: Address,
-    jobs: FrozenList[Job],
+    jobs: OrderedSequence[Job],
 ) -> Steps[FrozenList[Job], Failure, Scope]:
     listener = yield from at >> listening
     _ = yield from (listener >> serving(answer)).forked()
-    ask = encode(Json(Job)) >> Peer(listener.address) >> decode(Json(Job))
-    return (yield from jobs >> ask ^ FrozenList)
+    ask = encode(Json(Job)) >> peer(listener.address) >> decode(Json(Job))
+    reply = yield from jobs >> ask ^ FrozenList
+    return reply
 
 
 def test_a_remote_call_is_an_ordinary_pipeline(tmp_path: Path) -> None:
@@ -69,7 +70,8 @@ def test_a_remote_call_is_an_ordinary_pipeline(tmp_path: Path) -> None:
 def asked_badly(at: Unix) -> Steps[str, Failure, Scope]:
     listener = yield from at >> listening
     _ = yield from (listener >> serving(answer)).forked()
-    return (yield from "not json" >> Peer(at) >> text)
+    reply = yield from "not json" >> peer(at) >> text
+    return reply
 
 
 def test_a_server_says_what_a_bad_request_gets(tmp_path: Path) -> None:
