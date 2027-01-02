@@ -605,7 +605,8 @@ def _in_turn(lock: Path, /) -> Steps[Path, Held | OSError, Scope]:
     turn = yield from taking.released(by=_ticket_returned)
     yield from (turn.mine >> waiting(exclusive()))
     for ticket in turn.earlier:
-        yield from locked[ticket >> waiting(exclusive())](ticket >> _cleared)
+        yield from (ticket >> waiting(exclusive()))
+        yield from (ticket >> _cleared)
     return lock
 
 

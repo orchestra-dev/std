@@ -1,5 +1,6 @@
 from asyncio import sleep
 from collections.abc import Callable
+from datetime import timedelta
 from functools import partial
 from pathlib import Path
 from typing import Final, Never, assert_type
@@ -87,7 +88,7 @@ def test_a_lock_can_wait_a_limited_number_of_times(tmp_path: Path) -> None:
     start = clock.now()
     busy = locked[lock >> exclusive()](inner) > run(clock=clock)
     assert busy == Err(Held(path=lock))
-    assert round((clock.now() - start).total_seconds(), 3) == 0.15
+    assert clock.now() - start == timedelta(seconds=0.15)
 
 
 def test_waiters_in_turn_are_served_in_the_order_they_came(
@@ -115,15 +116,14 @@ def test_a_ticket_left_by_an_ended_process_does_not_block(
     assert (left.parent >> ensured_directory > run) == Ok(None)
     assert (b"" >> File(left) > run) == Ok(b"")
     assert (tickets(lock) > run) == Ok(FrozenList(left))
-    seen = lock >> locked[turn](lambda path: tickets(path))
+    seen = lock >> locked[turn](tickets)
     assert (seen > run) == Ok(FrozenList(queue_of(lock) / "8"))
     assert (tickets(lock) > run) == Ok(FrozenList[Path]())
 
 
 def test_a_waiter_that_gives_up_leaves_the_queue(tmp_path: Path) -> None:
     lock = lock_file(tmp_path)
-    nothing = settled(Ok(None))
-    impatient = lock >> locked[turn](lambda _: nothing)
+    impatient = lock >> locked[turn](tickets)
     gave_up = locked[lock >> exclusive()](impatient.limited(seconds=1))
     assert (gave_up > run(clock=TestClock())) == Err(TimedOut(seconds=1))
     assert (tickets(lock) > run) == Ok(FrozenList[Path]())
