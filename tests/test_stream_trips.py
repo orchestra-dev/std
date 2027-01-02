@@ -10,7 +10,7 @@ from std._trips import observing
 from std.collections import FrozenList, FrozenOrderedDict
 from std.consumers import NoMatch, collect, find_where, fold
 from std.effect import Effect
-from std.files import optional, read, unlinked, write
+from std.files import File, optional, read, unlinked
 from std.record import error
 from std.result import Err, Ok
 from std.runtime import run
@@ -160,7 +160,12 @@ def _passed_on(
     text: str, /, *, folder: Path
 ) -> Effect[Path, OSError | Malformed]:
     total = int(text) + 1
-    return str(total) >> write(str, to=folder / f"{total}.txt")
+    path = folder / f"{total}.txt"
+    return str(total) >> File(path, str) >> partial(_placed, path)
+
+
+def _placed(path: Path, _text: str, /) -> Path:
+    return path
 
 
 def _zeros(folder: Path, count: int) -> FrozenList[Path]:

@@ -23,6 +23,7 @@ from std.effect import (
     variable,
 )
 from std.files import (
+    File,
     Held,
     ensured_directory,
     exclusive,
@@ -32,7 +33,6 @@ from std.files import (
     read,
     shared,
     with_suffix,
-    write,
 )
 from std.record import record
 from std.result import Err, Ok, Result, failing
@@ -70,7 +70,7 @@ ready_total: Final = retry(on=BelowTarget)[Spaced(seconds=1) >> take(2)](
 
 
 def publish_total(*, to: Path) -> Pipeline[Path, int, Failure | BelowTarget]:
-    return published[ready_total >> write(Json(int), to=to, mode="replace")](
+    return published[ready_total >> File(to, Json(int), mode="replace")](
         read(Json(int))
     )
 
@@ -122,7 +122,7 @@ def test_prepare_parent_before_locking_and_replacing_a_cache(
     tmp_path: Path,
 ) -> None:
     def replace(target: Path) -> Effect[Path, OSError]:
-        return b"new" >> write(bytes, to=target, mode="replace")
+        return b"new" >> File(target, bytes, mode="replace")
 
     guard = with_suffix(".lock") >> exclusive(wait=False)
     publish = prepare_parent >> locked[guard](replace)
@@ -201,9 +201,7 @@ def test_a_stream_returns_each_published_config_in_order(
 def test_one_document_and_a_stream_of_documents(tmp_path: Path) -> None:
     target = tmp_path / "settings.json"
     document = Json(FrozenList[Config])
-    publish = published[write(document, to=target, mode="replace")](
-        read(document)
-    )
+    publish = published[File(target, document, mode="replace")](read(document))
     rows = FrozenList((Config(name="sol"), Config(name="måne")))
     one = Ok(rows) >> publish
     _ = assert_type(one, Effect[FrozenList[Config], OSError | Malformed])
@@ -257,13 +255,11 @@ def test_writer_resources_last_through_the_check(tmp_path: Path) -> None:
         assert (yield from probed(source).exited()) == Err(Held(path=source))
         return (yield from (path >> file_size))
 
-    copy = published[held_contents >> write(bytes, to=target)](inspect)
+    copy = published[held_contents >> File(target, bytes)](inspect)
     direct = source >> copy
     _ = assert_type(direct, Effect[int, Held | OSError])
     assert (direct > run) == Ok(5)
-    from_env = (
-        step(variable) >> Path >> held_contents >> write(bytes, to=target)
-    )
+    from_env = step(variable) >> Path >> held_contents >> File(target, bytes)
     named = "INPUT" >> published[from_env](inspect)
     _ = assert_type(named, Effect[int, Unset | Held | OSError, Environment])
     assert run(named, environment={"INPUT": str(source)}) == Ok(5)
@@ -319,7 +315,7 @@ read_with_jitter: Final = retry(on=(Held, FileNotFoundError))[read_backoff](
 
 
 def publish_config(*, to: Path) -> Pipeline[Path, Config, Failure, Random]:
-    export = read_with_jitter >> write(Json(Config), to=to, mode="replace")
+    export = read_with_jitter >> File(to, Json(Config), mode="replace")
     return published[export](read(Json(Config)))
 
 
@@ -369,7 +365,7 @@ def test_body_resource_released_before_next_step(tmp_path: Path) -> None:
         return len(data)
 
     target = tmp_path / "log"
-    check = published[write(bytes, to=target, mode="append")](opened)
+    check = published[File(target, bytes, mode="append")](opened)
     result = b"item" >> check >> after
     _ = assert_type(result, Effect[int, OSError])
     assert run(result, core_limit=1) == Ok(4)
@@ -382,7 +378,7 @@ def test_body_resource_released_before_next_step(tmp_path: Path) -> None:
 
 def test_one_scope_per_append(tmp_path: Path) -> None:
     target = tmp_path / "log"
-    sizes = published[write(str, to=target, mode="append")](file_size)
+    sizes = published[File(target, str, mode="append")](file_size)
     rows = FrozenList(("å", "b", "cd")) >> sizes
     _ = assert_type(rows, Stream[int, OSError | Malformed])
     assert (rows ^ collect() > run) == Ok(FrozenList((2, 3, 5)))
@@ -391,7 +387,7 @@ def test_one_scope_per_append(tmp_path: Path) -> None:
 
 def test_each_accepts_a_checked_pipeline(tmp_path: Path) -> None:
     target = tmp_path / "merged"
-    publish = published[write(bytes, to=target, mode="append")](file_size)
+    publish = published[File(target, bytes, mode="append")](file_size)
     sized = Ok((b"one", b"two")) >> each(publish)
     _ = assert_type(sized, Effect[FrozenList[int], OSError])
     assert not target.exists()
@@ -414,7 +410,7 @@ def test_cancellation_releases_resources_and_keeps_the_publication(
         yield from slept(10)
 
     target = tmp_path / "report"
-    publish = published[write(bytes, to=target, mode="replace")](delayed)
+    publish = published[File(target, bytes, mode="replace")](delayed)
     plan = b"text" >> publish
     _ = assert_type(plan, Effect[None, OSError])
     assert run(plan.limited(seconds=1), clock=TestClock(), core_limit=1) == Err(
@@ -456,7 +452,7 @@ def test_plain_service_requirement_stays_visible(tmp_path: Path) -> None:
     def lookup(path: Path) -> Effect[str, Unset, Environment]:
         return variable(path.name)
 
-    named = published[write(str, to=tmp_path / "OUTPUT")](lookup)
+    named = published[File(tmp_path / "OUTPUT", str)](lookup)
     work = "sol" >> named
     _ = assert_type(work, Effect[str, OSError | Malformed | Unset, Environment])
     assert run(work, environment={"OUTPUT": "selected"}) == Ok("selected")
@@ -522,8 +518,8 @@ def test_each_converts_one_batch_before_replacing_a_document(
 ) -> None:
     target = tmp_path / "configs.json"
     documents = FrozenList(('name = "måne"', 'name = "sol"'))
-    publish = convert_configs >> write(
-        Json(FrozenList[Config]), to=target, mode="replace"
+    publish = convert_configs >> File(
+        target, Json(FrozenList[Config]), mode="replace"
     )
     plan = Ok(documents) >> publish
     _ = assert_type(plan, Effect[Path, OSError | Malformed])
@@ -554,7 +550,7 @@ def test_inventory_sorts_texts_before_decoding_and_publishes_once(
     publish = (
         Ok((first, second))
         >> sorted_inventory
-        >> write(Json, to=target, mode="replace")
+        >> File(target, Json, mode="replace")
     )
     _ = assert_type(publish, Effect[Path, OSError | Malformed])
     _ = first.write_text('{"id":2}')

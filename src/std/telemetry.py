@@ -33,7 +33,7 @@ from std.effect import (
     entered,
     variable,
 )
-from std.files import ensured_directory, write
+from std.files import File, ensured_directory
 from std.record import record, stateful
 from std.result import Err, Ok, Result, collected
 from std.schema import Malformed
@@ -324,7 +324,7 @@ def _batch(
     text = yield from Json.render({"resourceMetrics": [batch]})
     directory = yield from _directory(service, root=root)
     path = directory / f"metrics-{getpid()}.jsonl"
-    _ = yield from (text + "\n") >> write(str, to=path, mode="append")
+    _ = yield from (text + "\n") >> File(path, str, mode="append")
 
 
 @final

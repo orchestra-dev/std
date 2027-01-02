@@ -1,3 +1,4 @@
+from abc import ABC, abstractmethod
 from asyncio import Future, get_running_loop, sleep
 from contextlib import (
     AbstractAsyncContextManager,
@@ -80,6 +81,7 @@ from std._steps import (
     Fuses,
     NeedsSettings,
     Ready,
+    Receives,
     TakesSettings,
     require_body,
     require_callable,
@@ -1039,6 +1041,63 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
         if _composed(self._apply):
             return _applied_to(self._apply, started)
         return started >> self._apply
+
+
+class Receiving[T, E = Never](Receives, ABC):
+    @abstractmethod
+    def receiver(self) -> Pipeline[T, T, E]: ...
+
+    @override
+    def received(self, source: object, /) -> object:
+        return cast("Effect[T]", source) >> self.receiver()
+
+    @overload
+    def __rrshift__[F = Never, S = Never](
+        self, source: Result[T, F] | Effect[T, F, S], /
+    ) -> Effect[T, E | F, S]: ...
+
+    @overload
+    def __rrshift__(
+        self: Receiving[int, E], source: range, /
+    ) -> Stream[int, E]: ...
+
+    @overload
+    def __rrshift__[F = Never, S = Never](
+        self, source: _Items[T] | Stream[T, F, S], /
+    ) -> Stream[T, E | F, S]: ...
+
+    @overload
+    def __rrshift__[V: _Scalar](
+        self: Receiving[V, E], source: V, /
+    ) -> Effect[V, E]: ...
+
+    @overload
+    def __rrshift__[V, H, F, S](
+        self, source: Pipeline[V, Stream[T, H, S], F, S, _RequiresRows], /
+    ) -> _Rows[V, T, E | H | F, S]: ...
+
+    @overload
+    def __rrshift__[V, F, S, M: _RequiresRows = Never](
+        self, source: Pipeline[V, T, F, S, M], /
+    ) -> Pipeline[V, T, E | F, S, M]: ...
+
+    @overload
+    def __rrshift__[V, F, S](
+        self, source: Callable[[V], Stream[T, F, S]], /
+    ) -> _Rows[V, T, E | F, S]: ...
+
+    @overload
+    def __rrshift__[V, F = Never, S = Never](
+        self, source: _Action[V, T, F, S], /
+    ) -> Pipeline[V, T, E | F, S]: ...
+
+    @overload
+    def __rrshift__[V, F, S](
+        self, source: _Producing[V, T, F, S], /
+    ) -> Pipeline[V, T, E | F, S, _RequiresRows]: ...
+
+    def __rrshift__(self, source: object, /) -> object:
+        return self.received(source)
 
 
 @final

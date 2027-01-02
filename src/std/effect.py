@@ -20,6 +20,7 @@ from typing import (
     Self,
     TypeGuard,
     TypeIs,
+    cast,
     final,
     overload,
 )
@@ -52,7 +53,7 @@ from std._scope import (
     ran,
     released_after,
 )
-from std._steps import Fuses, TakesSettings, require_body
+from std._steps import Fuses, Receives, TakesSettings, require_body
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 from std.record import record, stateful
 from std.result import (
@@ -163,13 +164,22 @@ class _Fusing[T, U, F](Protocol):
     ) -> Callable[[], Awaitable[Result[U, E | F]]]: ...
 
 
+def _offered[U, F, R](
+    source: object, step: object, /
+) -> NotImplementedType | Effect[U, F, R]:
+    match step:
+        case Receives():
+            return cast("Effect[U, F, R]", step.received(source))
+        case _:
+            return NotImplemented
+
+
 def _fuses[T, U, F, S](
     step: Callable[[T], Effect[U, F, S] | Result[U, F] | U], /
 ) -> TypeGuard[_Fusing[T, U, F]]:
     return isinstance(step, Fuses)
 
 
-@final
 class Effect[T, E = Never, R = Never]:
     __slots__: Sequence[str] = ("_work",)
 
@@ -230,7 +240,7 @@ class Effect[T, E = Never, R = Never]:
     ) -> NotImplementedType | Effect[U, E | F, R | S]:
         require_body(step)
         if not callable(step) or isinstance(step, TakesSettings):
-            return NotImplemented
+            return _offered(self, step)
         if _fuses(step):
             return Effect(step.after(self._work))
         return Effect(_Chain(self._work, partial(_next, step)))

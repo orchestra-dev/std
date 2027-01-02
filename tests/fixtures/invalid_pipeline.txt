@@ -11,7 +11,7 @@ from std.collections import FrozenList
 from std.command import ToFile, command, command_lines, command_status, executed
 from std.consumers import collect, drain, find_where
 from std.effect import Effect, Random, Service, variable
-from std.files import exclusive, file_lines, file_size, locked, published, read, with_suffix, write
+from std.files import File, In, Out, exclusive, file_lines, file_size, locked, published, read, with_suffix
 from std.places import STDOUT
 from std.result import Err, Ok, Result
 from std.runtime import run, run_async
@@ -89,7 +89,7 @@ def invalid_bindings() -> None:
 def invalid_step() -> None:
     _ = (1, 2) >> pipe >> parse
     _ = FrozenList((1, 2)) >> parse
-    copy = read(bytes) >> write(bytes, to=Path("target"), mode="replace")
+    copy = read(bytes) >> File(Path("target"), bytes, mode="replace")
     _ = "source" >> copy
 
 
@@ -98,24 +98,23 @@ def invalid_stream_input(source: Path) -> None:
     _ = source >> numbers
     _ = Ok(source) >> numbers
     _ = source >> pipe >> numbers
-    _ = source >> (step(file_lines) >> write(str, to=Path("target")))
+    _ = source >> (step(file_lines) >> File(Path("target"), str))
 
 
 def invalid_conversions() -> None:
     _ = read(bytes) >> decode(Json(int))
     _ = read(str) >> decode(Utf8)
-    _ = read(Toml(int)) >> write(Json(str), to=Path("target"))
-    _ = read(Json(int)) >> write(bytes, to=Path("target"))
+    _ = read(Toml(int)) >> File(Path("target"), Json(str))
+    _ = read(Json(int)) >> File(Path("target"), bytes)
     _ = Ok(3) >> encode(Json(str))
-    _ = read(Json(str)) >> write(str, to="target")
-    _ = read(Json(str)) >> write(str)
-    _ = read(Json(str)) >> write(str, to=STDOUT, mode="append")
-    _ = read(str, at=STDOUT)
+    _ = read(Json(str)) >> File("target", str)
+    _ = read(Json(str)) >> Out(STDOUT, str, mode="append")
+    _ = In(STDOUT, str)
     _ = encode(int)
 
 
 def invalid_publication(choice: Result[Path, str], target: Path) -> None:
-    save = read(bytes) >> write(bytes, to=target)
+    save = read(bytes) >> File(target, bytes)
     checked = published[save](file_size)
     _ = choice >> checked >> read(bytes)
     _ = published[save](decode(Utf8))
@@ -130,12 +129,14 @@ if __name__ == "__main__":
         _ = read(int)
     with pytest.raises(TypeError, match="Select bytes, str or a text codec"):
         _ = read("JSON")
-    with pytest.raises(TypeError, match="read requires a Path"):
-        _ = read(str, at="document")
+    with pytest.raises(TypeError, match="File requires a Path"):
+        _ = File("document", str)
     with pytest.raises(TypeError, match="Select bytes, str or a text codec"):
-        _ = write(Utf8, to=Path("output"))
-    with pytest.raises(TypeError, match="write requires a Path"):
-        _ = write(str, to="output")
+        _ = File(Path("output"), Utf8)
+    with pytest.raises(TypeError, match="Out requires a Sink"):
+        _ = Out("output", str)
+    with pytest.raises(TypeError, match="In requires a Source"):
+        _ = In(STDOUT, str)
     argv = ("git", "rev-parse", "HEAD")
     log = Path(__file__).with_suffix(".log")
     with pytest.raises(TypeError, match="argument vector of strings"):
@@ -166,7 +167,7 @@ if __name__ == "__main__":
     with pytest.raises(TypeError, match="one-shot iterator"):
         _ = cursor >> parse_step
     with pytest.raises(TypeError, match="one-shot iterator"):
-        _ = cursor >> write(str, to=log)
+        _ = cursor >> File(log, str)
     assert tuple(cursor) == rows
     with pytest.raises(TypeError, match="one-shot iterator"):
         _ = streamed(row for row in rows)
@@ -194,7 +195,7 @@ if __name__ == "__main__":
     with pytest.raises(TypeError, match="Supply the body"):
         _ = retry[Times(count=1)] >> parse_step
     with pytest.raises(TypeError, match="Supply the body"):
-        _ = retry[Times(count=1)] >> write(str, to=log)
+        _ = retry[Times(count=1)] >> File(log, str)
     with pytest.raises(TypeError, match="Supply the body"):
         _ = retail[locked[exclusive()]]
     with pytest.raises(TypeError, match="Supply the body"):
@@ -209,7 +210,7 @@ if __name__ == "__main__":
         _ = log >> locked[with_suffix(".lock")](read(bytes)) > run
     with pytest.raises(TypeError, match="locked requires"):
         _ = locked[Path(__file__) >> read(bytes)](log >> read(bytes)) > run
-    copy = read(bytes) >> write(bytes, to=log, mode="replace")
+    copy = read(bytes) >> File(log, bytes, mode="replace")
     independent = log >> read(bytes)
     wrong = Ok(4) >> len
     with pytest.raises(TypeError, match="len"):
@@ -256,13 +257,11 @@ if __name__ == "__main__":
         _ = published[copy](independent)
     with pytest.raises(TypeError, match="Expected a step that accepts an input"):
         _ = each(independent)
-    with pytest.raises(TypeError, match="ends in write"):
+    with pytest.raises(TypeError, match="ends in one"):
         _ = published[independent](read(bytes))
     assert not log.exists()
-    with pytest.raises(TypeError, match="write requires a Path"):
-        _ = b"data" >> write(bytes, to="target")
-    with pytest.raises(TypeError, match="required keyword-only argument"):
-        _ = b"data" >> write(bytes)
+    with pytest.raises(TypeError, match="File requires a Path"):
+        _ = b"data" >> File("target", bytes)
     with pytest.raises(TypeError, match="unsupported operand"):
         _ = log >> pipe >> log
     with pytest.raises(TypeError):

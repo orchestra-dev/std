@@ -5,19 +5,19 @@ from typing import Final, final
 from std.capabilities import retry
 from std.codec import Json, Toml
 from std.files import (
+    File,
     Held,
     exclusive,
     locked,
     published,
     read,
     with_suffix,
-    write,
 )
 from std.record import record
 from std.runtime import exit_status, run
 from std.schedule import Linear, take
 from std.schema import Malformed
-from std.stream import Pipeline
+from std.stream import Pipeline, step
 
 
 @final
@@ -33,12 +33,19 @@ locked_config: Final = retry(on=(Held, FileNotFoundError))[
 ](locked[with_suffix(".lock") >> exclusive(wait=False)](read(Toml(Config))))
 
 
-def export_config(*, to: Path) -> Pipeline[Path, Path, Failure]:
-    return locked_config >> write(Json(Config), to=to, mode="replace")
+@step
+def located(_written: object, *, at: Path) -> Path:
+    return at
+
+
+def export_config(*, to: Path) -> Pipeline[Path, Config, Failure]:
+    return locked_config >> File(to, Json(Config), mode="replace")
 
 
 def checked_export(*, to: Path) -> Pipeline[Path, Config, Failure]:
-    return published[export_config(to=to)](read(Json(Config)))
+    return published[export_config(to=to)](
+        located(at=to) >> read(Json(Config))
+    )
 
 
 if __name__ == "__main__":

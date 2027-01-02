@@ -3,7 +3,7 @@ from typing import Final
 
 from std.codec import Json
 from std.effect import Effect
-from std.files import read, write
+from std.files import In, Out
 from std.places import STDERR, STDIN, STDOUT, Sink
 from std.runtime import exit_status, run
 from std.schema import Malformed
@@ -20,11 +20,9 @@ def doubled(count: int) -> int:
     return count * 2
 
 
-shout: Final = read(str, at=STDIN) >> shouted >> write(str, to=STDOUT)
-double: Final = (
-    read(Json(int), at=STDIN) >> doubled >> write(Json(int), to=STDOUT)
-)
-warn: Final = read(bytes, at=STDIN) >> write(bytes, to=STDERR)
+shout: Final = In(STDIN, str) >> shouted >> Out(STDOUT, str)
+double: Final = In(STDIN, Json(int)) >> doubled >> Out(STDOUT, Json(int))
+warn: Final = In(STDIN, bytes) >> Out(STDERR, bytes)
 
 
 def program(name: str, /) -> Effect[Sink, OSError | Malformed]:

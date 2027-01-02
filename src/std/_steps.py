@@ -42,6 +42,11 @@ class Fuses(ABC):
     def after(self, work: Never, /) -> object: ...
 
 
+class Receives(ABC):
+    @abstractmethod
+    def received(self, source: object, /) -> object: ...
+
+
 class Configures(ABC):
     @abstractmethod
     def bound(self, *args: Never) -> object: ...

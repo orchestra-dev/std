@@ -6,7 +6,7 @@ from std import blocking
 from std.collections import FrozenList
 from std.consumers import collect
 from std.effect import Effect, Steps, do, settled
-from std.files import read, write
+from std.files import File, read
 from std.result import Err, Ok, Result, catching
 from std.runtime import run
 from std.schema import Malformed
@@ -69,10 +69,10 @@ def test_pure_steps_join_a_lazy_pipeline() -> None:
 
 def test_a_pure_step_before_a_writer_stays_lazy(tmp_path: Path) -> None:
     target = tmp_path / "contents.md"
-    work = TEXT >> titles >> listing >> write(str, to=target, mode="replace")
-    _ = assert_type(work, Effect[Path, OSError | Malformed])
+    work = TEXT >> titles >> listing >> File(target, str, mode="replace")
+    _ = assert_type(work, Effect[str, OSError | Malformed])
     assert not target.exists()
-    assert (work > run) == Ok(target)
+    assert (work > run) == Ok("- One\n- Two\n")
     assert target.read_text() == "- One\n- Two\n"
 
 
