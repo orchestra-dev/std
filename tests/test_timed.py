@@ -35,7 +35,7 @@ def test_timed_times_a_whole_pipeline_and_a_pure_step() -> None:
 
 
 def test_a_failing_step_gives_its_error_and_no_time(tmp_path: Path) -> None:
-    found = tmp_path / "absent" >> timed(read(bytes)) > run
+    found = tmp_path / "absent" >> timed(read) > run
     assert isinstance(found, Err)
     assert isinstance(found.error, FileNotFoundError)
 
