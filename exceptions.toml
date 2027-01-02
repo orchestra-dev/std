@@ -103,3 +103,32 @@ reason = "interpreter-only: On first use _fill puts the methods dataclass genera
 path = ".github/workflows/standards.yml"
 rule = "workflows/verify-only"
 reason = "external-caller: GitHub builds the tree a pull request or the merge queue would put on main, and is the only caller that has it before main does. The pinned Standards only reads passes there, and the sessions that write std's changes cannot push passes, so the workflow runs the checks on that tree and then verifies them: on the pull request so a finding shows before queueing, and again in the queue. Each run executes every check, because the pinned Standards judges an exception unused from only the files a run executed and so fails correct changes when it reuses stored passes. Remove this when std pins a Standards that runs missing checks in the queue itself."
+
+[[exception]]
+path = "src/std/schema.py"
+rule = "structural-inheritance"
+names = ["Text", "Whole"]
+reason = "interpreter-only: A named value type has to be a real str or int, so that it works as a dict key, in a format string and wherever a plain value is expected. Only inheriting from the builtin gives that."
+
+[[exception]]
+path = "src/std/schema.py"
+rule = "FURB189"
+reason = "interpreter-only: Text inherits from str so that a named value type is a real str, as the structural-inheritance exception for Text explains. UserString is not a str."
+
+[[exception]]
+path = "src/std/schema.py"
+rule = "declarations-are-final"
+names = ["Text", "Whole"]
+reason = "interpreter-only: Text and Whole exist to be inherited from. Each named value type is a subclass that states its allowed values."
+
+[[exception]]
+path = "src/std/schema.py"
+rule = "declared-class-hooks"
+names = ["Text.__init_subclass__", "Whole.__init_subclass__"]
+reason = "interpreter-only: A named value type states its allowed values in the class line, as in class Frame(Whole, least=0). Python hands those keywords to __init_subclass__ and nowhere else."
+
+[[exception]]
+path = "tests/test_value_types.py"
+rule = "structural-inheritance"
+names = ["Revision", "Label", "Frame"]
+reason = "third-party-shape: The tests declare named value types, which inherit from Text and Whole. std's pinned Standards does not yet know the two bases; the newer Standards allows them and this entry goes when std moves to it."

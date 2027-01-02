@@ -1,20 +1,8 @@
 from collections.abc import Collection, Mapping
-from functools import cache, partial
-from typing import (
-    Annotated,
-    ClassVar,
-    Final,
-    Protocol,
-    Self,
-    TypeIs,
-    cast,
-    final,
-)
+from functools import partial
+from re import compile as compiled
+from typing import Annotated, ClassVar, Final, Protocol, Self, TypeIs, final
 lazy from collections.abc import Callable
-
-lazy from pydantic_core import SchemaValidator, ValidationError
-lazy from pydantic_core.core_schema import CoreSchema as Checked
-
 
 from std._pydantic import checked_set_length, configured
 from std._representations import Representation
@@ -41,23 +29,27 @@ class Malformed:
         return Malformed(message=f"{origin}: {self.message}")
 
 
-def _limits(**limits: object) -> Mapping[str, object]:
-    return {key: limit for key, limit in limits.items() if limit is not None}
+def _outside(size: int, /, *, least: int | None, most: int | None) -> bool:
+    below = least is not None and size < least
+    return below or (most is not None and size > most)
 
 
-@cache
-def _checker(kind: type[Text | Whole], /) -> SchemaValidator:
-    return SchemaValidator(cast("Checked", kind.allowed()))
-
-
-def _refused(kind: type, error: ValidationError, /) -> Malformed:
-    reasons = "; ".join(found["msg"] for found in error.errors())
-    return Malformed(message=f"not a {kind.__name__}: {reasons}")
+def _value_schema[T: Text | Whole](
+    kind: type[T], _source: object, _handler: object, /
+) -> CoreSchema:
+    return {
+        "type": "function-after",
+        "function": {"type": "no-info", "function": kind},
+        "schema": {"type": kind.plain, "strict": True},
+    }
 
 
 class Text(str):
     __slots__: tuple[()] = ()
-    _allowed: ClassVar[CoreSchema] = {"type": "str", "strict": True}
+    plain: ClassVar[str] = "str"
+    pattern: ClassVar[str | None] = None
+    least: ClassVar[int | None] = None
+    most: ClassVar[int | None] = None
 
     def __init_subclass__(
         cls,
@@ -66,78 +58,55 @@ class Text(str):
         least: int | None = None,
         most: int | None = None,
     ) -> None:
-        cls._allowed = {
-            **cls._allowed,
-            **_limits(
-                pattern=pattern and f"^(?:{pattern})$",
-                min_length=least,
-                max_length=most,
-            ),
-        }
+        cls.pattern = pattern
+        cls.least = least
+        cls.most = most
 
-    @classmethod
-    def allowed(cls) -> CoreSchema:
-        return cls._allowed
-
-    def __new__(cls, raw: str, /) -> Self:
-        return str.__new__(cls, cast("str", _checker(cls).validate_python(raw)))
+    def __init__(self, raw: str, /) -> None:
+        if _outside(len(raw), least=self.least, most=self.most):
+            message = f"{raw!r} has {len(raw)} characters"
+            raise ValueError(message)
+        if self.pattern is not None and not compiled(self.pattern).fullmatch(
+            raw
+        ):
+            message = f"{raw!r} does not match {self.pattern}"
+            raise ValueError(message)
 
     @classmethod
     def of(cls, raw: str, /) -> Result[Self, Malformed]:
         try:
             return Ok(cls(raw))
-        except ValidationError as error:
-            return Err(_refused(cls, error))
+        except ValueError as error:
+            return Err(Malformed(message=str(error)))
 
-    @classmethod
-    def __get_pydantic_core_schema__(
-        cls, _source: object, _handler: object, /
-    ) -> CoreSchema:
-        return {
-            "type": "function-after",
-            "function": {
-                "type": "no-info",
-                "function": partial(str.__new__, cls),
-            },
-            "schema": cls._allowed,
-        }
+    __get_pydantic_core_schema__: Final = classmethod(_value_schema)
 
 
 class Whole(int):
     __slots__: tuple[()] = ()
-    _allowed: ClassVar[CoreSchema] = {"type": "int", "strict": True}
+    plain: ClassVar[str] = "int"
+    least: ClassVar[int | None] = None
+    most: ClassVar[int | None] = None
 
     def __init_subclass__(
         cls, *, least: int | None = None, most: int | None = None
     ) -> None:
-        cls._allowed = {**cls._allowed, **_limits(ge=least, le=most)}
+        cls.least = least
+        cls.most = most
 
-    @classmethod
-    def allowed(cls) -> CoreSchema:
-        return cls._allowed
-
-    def __new__(cls, raw: int, /) -> Self:
-        return int.__new__(cls, cast("int", _checker(cls).validate_python(raw)))
+    def __init__(self, raw: int, /) -> None:
+        if _outside(raw, least=self.least, most=self.most):
+            message = f"{raw} is outside {self.least} to {self.most}"
+            raise ValueError(message)
 
     @classmethod
     def of(cls, raw: int, /) -> Result[Self, Malformed]:
         try:
             return Ok(cls(raw))
-        except ValidationError as error:
-            return Err(_refused(cls, error))
+        except ValueError as error:
+            return Err(Malformed(message=str(error)))
 
-    @classmethod
-    def __get_pydantic_core_schema__(
-        cls, _source: object, _handler: object, /
-    ) -> CoreSchema:
-        return {
-            "type": "function-after",
-            "function": {
-                "type": "no-info",
-                "function": partial(int.__new__, cls),
-            },
-            "schema": cls._allowed,
-        }
+    __get_pydantic_core_schema__: Final = classmethod(_value_schema)
 
 
 _LENGTHED: Final = FrozenOrderedSet(
