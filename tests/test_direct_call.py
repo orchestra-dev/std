@@ -104,7 +104,7 @@ def joined(first: str, second: str, third: str = "c") -> str:
 
 
 def later_joined(first: str, second: str, third: str = "c") -> Effect[str]:
-    return settled(Ok(joined(first, second, third)))
+    return settled(Ok(f"{first}{second}{third}"))
 
 
 def test_a_direct_call_keeps_the_order_of_its_arguments() -> None:
