@@ -59,7 +59,7 @@ def check(count: int) -> Effect[Finished, CommandFailed | OSError, Environment]:
         "--jobs",
         str(count),
     )
-    return Argv(*args) >> executed(stops=Stops.GROUP) >> checked
+    return Argv.of(*args) >> executed(stops=Stops.GROUP) >> checked
 
 
 @final

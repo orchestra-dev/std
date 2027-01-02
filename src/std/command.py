@@ -293,8 +293,9 @@ async def _executed(
 class Argv:
     words: FrozenList[str]
 
-    def __init__(self, *words: str) -> None:
-        object.__setattr__(self, "words", _arguments(words))
+    @staticmethod
+    def of(*words: str) -> Argv:
+        return Argv(words=_arguments(words))
 
 
 def _words(given: object, /) -> FrozenList[str]:

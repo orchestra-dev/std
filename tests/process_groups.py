@@ -71,7 +71,7 @@ def check_log(args: Sequence[str], *, folder: Path, append: bool) -> None:
     log = folder / "log"
     _ = log.write_bytes(b"prior\n")
     output = ToFile(path=log, mode="append" if append else "truncate")
-    routed = Argv(*args) >> executed(
+    routed = Argv.of(*args) >> executed(
         cwd=folder, stops=Stops.GROUP, stdout=output, stderr=MERGED
     )
     work = routed >> checked if append else routed
@@ -90,16 +90,16 @@ def exercised(folder: Path, *, mode: str) -> None:
             check_log(args, folder=folder, append=mode == "logged")
         case "status":
             status = (
-                Argv(*args)
+                Argv.of(*args)
                 >> shown(cwd=folder, stops=Stops.GROUP, env={})
                 >> status_of
             )
             assert run(interrupted(status, folder=folder)) == Ok(None)
         case "direct":
-            direct = Argv(*args) >> executed(cwd=folder) >> checked
+            direct = Argv.of(*args) >> executed(cwd=folder) >> checked
             assert run(interrupted(direct, folder=folder)) == Ok(None)
         case _:
-            captured = Argv(*args) >> executed(cwd=folder, stops=Stops.GROUP)
+            captured = Argv.of(*args) >> executed(cwd=folder, stops=Stops.GROUP)
             assert run(captured.limited(seconds=1)) == Err(TimedOut(seconds=1))
 
 
