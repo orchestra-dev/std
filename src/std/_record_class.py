@@ -354,14 +354,16 @@ def _with_kinds(
     original = cast("Mapping[str, object]", vars(source)).get(
         "__annotate_func__"
     )
-    if not kinds or not isinstance(original, FunctionType):
-        return
-    declared = cast(
-        "Callable[[int], dict[str, object]]",
-        partial(_declared, original=original, kinds=kinds, owner=built),
-    )
-    source.__annotate__ = declared
-    built.__annotate__ = declared
+    match original:
+        case FunctionType() if kinds:
+            declared = cast(
+                "Callable[[int], dict[str, object]]",
+                partial(_declared, original=original, kinds=kinds, owner=built),
+            )
+            source.__annotate__ = declared
+            built.__annotate__ = declared
+        case _:
+            pass
 
 
 def record_class[T](cls: type[T], /, *, eq: bool) -> type[T]:

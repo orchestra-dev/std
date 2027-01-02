@@ -56,5 +56,5 @@ def test_a_codec_refuses_a_value_outside_its_bounds() -> None:
 def test_kinds_names_each_field_with_a_kind() -> None:
     found = kinds(Service)
     assert tuple(found) == ("name", "ports", "ratio", "slug")
-    assert found["name"] == Length(least=1, most=5)
-    assert found["slug"] == Pattern(regex="^[a-z]+$")
+    assert found.get("name") == Length(least=1, most=5)
+    assert found.get("slug") == Pattern(regex="^[a-z]+$")

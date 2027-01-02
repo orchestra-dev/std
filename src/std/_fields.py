@@ -225,4 +225,6 @@ class Pattern:
 
 
 def kinds(kind: type, /) -> Mapping[str, object]:
-    return cast("Mapping[str, object]", getattr(kind, KINDS, frozendict()))
+    none: Mapping[str, object] = frozendict()
+    found: object = getattr(kind, KINDS, none)
+    return cast("Mapping[str, object]", found)
