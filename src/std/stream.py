@@ -8,7 +8,7 @@ from contextlib import (
     nullcontext,
 )
 from dataclasses import is_dataclass
-from functools import partial, wraps
+from functools import cache, partial, wraps
 from types import (
     BuiltinFunctionType,
     MethodDescriptorType,
@@ -78,6 +78,7 @@ from std._steps import (
     Configures,
     Declared,
     Fuses,
+    NeedsBody,
     NeedsSettings,
     Ready,
     TakesSettings,
@@ -89,10 +90,12 @@ from std._trips import Observing
 from std.collections import FrozenList, OrderedCollection
 from std.effect import (
     Attribute,
+    Clock,
     Effect,
     Steps,
     TimedOut,
     Tracer,
+    do,
     settled,
 )
 from std.record import amend, record, stateful, to
@@ -1221,16 +1224,27 @@ class _LazyStepError(TypeError):
 
 
 def _settled_now[B, E](found: Result[B, E] | B, /) -> Result[B, E]:
-    if isinstance(found, (Effect, Stream)):
-        raise _LazyStepError
-    return outcome(found)
+    match found:
+        case Ok() | Err():
+            return cast("Result[B, E]", found)
+        case Effect() | Stream():
+            raise _LazyStepError
+        case _:
+            return Ok(found)
 
 
 @final
-@stateful
 class _Then[A, T, B, E, F]:
-    previous: Callable[[A], Result[T, E] | T]
-    following: Callable[[T], Result[B, F] | B]
+    __slots__: Sequence[str] = ("following", "previous")
+
+    def __init__(
+        self,
+        *,
+        previous: Callable[[A], Result[T, E] | T],
+        following: Callable[[T], Result[B, F] | B],
+    ) -> None:
+        self.previous: Final = previous
+        self.following: Final = following
 
     def __call__(self, value: A, /) -> Result[B, E | F]:
         match _settled_now(self.previous(value)):
@@ -1325,15 +1339,6 @@ def _pure[A, B, E](
     return isinstance(following, (Pure, PureStep))
 
 
-def _piped[V, X, F, S](
-    source: _Input[X, F, S]
-    | _Producing[V, X, F, S]
-    | Pipeline[V, X, F, S, _RequiresRows],
-    /,
-) -> TypeIs[Pipeline[V, X, F, S, _RequiresRows]]:
-    return isinstance(source, Pipeline)
-
-
 def _after[V, X, B, E, F, S](
     work: Callable[[X], Result[B, E] | B],
     source: _Producing[V, X, F, S] | Pipeline[V, X, F, S, _RequiresRows],
@@ -1348,33 +1353,72 @@ def _continued[X, B, E, F, S](
     return source >> _lazy(work)
 
 
-def _entered[X, B, E, V, F, S](
-    work: Callable[[X], Result[B, E] | B],
-    source: _Input[X, F, S]
-    | _Producing[V, X, F, S]
-    | Pipeline[V, X, F, S, _RequiresRows],
-    /,
-) -> object:
-    if _piped(source) or _action(source):
-        return _after(work, source)
-    if not _is_operand(source):
-        return _entered_raw(work, source)
-    match source:
-        case Ok():
-            return _settled_now(work(source.value))
-        case Err():
-            return Err[E | F, B](source.error)
-        case _:
-            return _continued(work, source)
+def _entered_unready(_work: object, source: object, /) -> object:
+    return require_body(source)
 
 
-def _entered_raw[X, B, E](
-    work: Callable[[X], Result[B, E] | B], source: X | Collection[X], /
-) -> Result[B, E] | Stream[B, E]:
-    _require_reusable(source)
-    if _single_input(source) or not _collection(source):
-        return _settled_now(work(source))
+def _entered_ok[X, B, E](
+    work: Callable[[X], Result[B, E] | B], source: Ok[X], /
+) -> Result[B, E]:
+    return _settled_now(work(source.value))
+
+
+def _entered_err[B, F](_work: object, source: Err[F], /) -> Result[B, F]:
+    return Err[F, B](source.error)
+
+
+def _entered_spent(_work: object, source: object, /) -> object:
+    return _require_reusable(source)
+
+
+def _entered_value[X, B, E](
+    work: Callable[[X], Result[B, E] | B], source: X, /
+) -> Result[B, E]:
+    return _settled_now(work(source))
+
+
+def _entered_items[X, B, E](
+    work: Callable[[X], Result[B, E] | B], source: Collection[X], /
+) -> Stream[B, E]:
     return streamed(source) >> _lazy(work)
+
+
+type _Route = Callable[[object, object], object]
+
+
+def _routes(
+    *, single: bool
+) -> Sequence[tuple[tuple[type[object], ...], _Route]]:
+    called = () if single else (((Callable,), _after),)
+    gathered = () if single else (((Collection,), _entered_items),)
+    return cast(
+        "Sequence[tuple[tuple[type[object], ...], _Route]]",
+        (
+            ((Pipeline,), _after),
+            ((NeedsBody, NeedsSettings), _entered_unready),
+            *called,
+            ((Ok,), _entered_ok),
+            ((Err,), _entered_err),
+            ((Stream, Effect), _continued),
+            ((Iterator, AsyncIterator), _entered_spent),
+            *gathered,
+            ((object,), _entered_value),
+        ),
+    )
+
+
+def _single_kind(kind: type[object], /) -> bool:
+    return (
+        issubclass(kind, (str, bytes))
+        or issubclass(kind, cast("type[object]", PathLike))
+        or (not issubclass(kind, type) and is_dataclass(kind))
+    )
+
+
+@cache
+def _entry(kind: type[object], /) -> _Route:
+    routes = _routes(single=_single_kind(kind))
+    return next(route for kinds, route in routes if issubclass(kind, kinds))
 
 
 @final
@@ -1477,7 +1521,7 @@ class Pure[A, B, E = Never]:
         | Pipeline[V, X, F, S, _RequiresRows],
         /,
     ) -> object:
-        return _entered(self.work, source)
+        return _entry(type(source))(self._work, source)
 
 
 @TakesSettings.register
@@ -1586,7 +1630,7 @@ class PureStep[A, **P, B, E = Never]:
         | Pipeline[V, X, F, S, _RequiresRows],
         /,
     ) -> object:
-        return _entered(self.work, source)
+        return _entry(type(source))(self._work, source)
 
 
 @TakesSettings.register
@@ -2084,3 +2128,53 @@ def keyed[K, V, F = Never, S = Never](
         return _Pairing() >> step
     require_step(step, Pipeline)
     return Pipeline(partial(_paired, step=step))
+
+
+@final
+@record
+class Timed[V]:
+    value: V
+    seconds: float
+
+
+@do
+def _clocked[K, V, F, S](
+    item: K,
+    /,
+    *,
+    step: Callable[[K], Effect[V, F, S] | Result[V, F] | V]
+    | Pipeline[K, V, F, S],
+) -> Steps[Timed[V], F, S | Clock]:
+    clock = yield from Clock.need()
+    started = clock.now()
+    value = yield from (Ok(item) >> step)
+    seconds = (clock.now() - started).total_seconds()
+    return Timed(value=value, seconds=seconds)
+
+
+def timed[K, V, F = Never, S = Never](
+    step: Callable[[K], Effect[V, F, S] | Result[V, F] | V]
+    | Pipeline[K, V, F, S]
+    | _Immediate[K, V, F],
+    /,
+) -> Pipeline[K, Timed[V], F, S | Clock]:
+    if _pure(step):
+        return timed(_lazy(step.work))
+    require_step(step, Pipeline)
+    return Pipeline(partial(_clocked, step=step))
+
+
+@final
+@stateful
+class Kept[T]:
+    keeps: Callable[[T], bool]
+
+    def __rrshift__[U, E, R](
+        self: Kept[U], source: Stream[U, E, R], /
+    ) -> Stream[U, E, R]:
+        return source.kept(self.keeps)
+
+
+def kept[T](keeps: Callable[[T], bool], /) -> Kept[T]:
+    require_callable(keeps)
+    return Kept(keeps=keeps)
