@@ -5,7 +5,7 @@ from typing import Final, assert_type, final
 from std import blocking
 from std.collections import FrozenList
 from std.effect import Effect, Steps, do, settled
-from std.files import read, write
+from std.files import File, read, text
 from std.record import error, stateful
 from std.result import Err, Ok, Result, catching
 from std.runtime import run
@@ -60,7 +60,7 @@ def test_a_result_enters_a_pure_pipeline_as_a_result() -> None:
 
 
 def test_pure_steps_join_a_lazy_pipeline() -> None:
-    reading = read(str) >> titles >> listing
+    reading = read >> text >> titles >> listing
     _ = assert_type(reading, Pipeline[Path, str, OSError | Malformed])
     work = streamed((TEXT, "# Three\n")) >> titles >> listing
     _ = assert_type(work, Stream[str])
@@ -71,10 +71,10 @@ def test_pure_steps_join_a_lazy_pipeline() -> None:
 
 def test_a_pure_step_before_a_writer_stays_lazy(tmp_path: Path) -> None:
     target = tmp_path / "contents.md"
-    work = TEXT >> titles >> listing >> write(str, mode="replace") >> target
-    _ = assert_type(work, Effect[None, OSError | Malformed])
+    work = TEXT >> titles >> listing >> File(target)
+    _ = assert_type(work, Effect[str, OSError | Malformed])
     assert not target.exists()
-    assert (work > run) == Ok(None)
+    assert (work > run) == Ok("- One\n- Two\n")
     assert target.read_text() == "- One\n- Two\n"
 
 

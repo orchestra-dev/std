@@ -42,6 +42,11 @@ class Fuses(ABC):
     def after(self, work: Never, /) -> object: ...
 
 
+class Extends(ABC):
+    @abstractmethod
+    def extended(self, step: Never, /) -> object: ...
+
+
 class Configures(ABC):
     @abstractmethod
     def bound(self, *args: Never) -> object: ...

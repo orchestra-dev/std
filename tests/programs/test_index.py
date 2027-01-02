@@ -21,9 +21,9 @@ from std import (
     telemetry,
     testing,
 )
-from std.codec import Toml
+from std.codec import Toml, decode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.files import read
+from std.files import File, text
 from std.result import Ok
 from std.runtime import run
 from std.stream import step
@@ -104,13 +104,14 @@ def top_level(project: Project) -> FrozenOrderedSet[str]:
 
 
 def test_every_name_in_the_index_exists() -> None:
-    absent = ROOT / "README.md" >> read(str) >> absent_names > run
+    absent = File(ROOT / "README.md") >> text >> absent_names > run
     assert absent == Ok(FrozenList[str]())
 
 
 def test_every_public_module_has_a_line_and_a_program() -> None:
-    index = ROOT / "README.md" >> read(str)
-    public = ROOT / "pyproject.toml" >> read(Toml(Project)) >> top_level > run
+    index = File(ROOT / "README.md") >> text
+    project = File(ROOT / "pyproject.toml") >> decode(Toml(Project))
+    public = project >> top_level > run
     assert (index >> indexed_modules > run) == public
     assert public == Ok(FrozenOrderedSet.of(MODULES))
     found = index >> programs > run

@@ -12,6 +12,8 @@ std’s values cannot change, so a collection, result, effect or record of a nar
 
 Replace a superseded API in place. Remove the old spelling and update std’s own callers and examples together. Adopters move to the endorsed API when they upgrade. We maintain no compatibility aliases or backport branches.
 
+Build from primitives. A primitive does one thing to the outside world or one pure translation, and takes as few arguments as it can. Everything else std offers is a named pipeline of primitives, and it is written that way in std's own source. When a convenience cannot be written as a pipeline, add the missing primitive; do not add arguments to an existing one. Projects use the conveniences and compose their own in the same way.
+
 When proposing a public operation, show a real caller and try composing the existing API first. State the guarantee std supplies and the choice the caller keeps. If composition falls short, show where it fails and test the smallest change that fixes it.
 
 When we adopt a pattern, check the guidance adopters get from [Standards](https://github.com/orchestra-dev/standards). File any missing or conflicting rule with an example to flag, the working std replacement and a similar case the check should leave alone.
