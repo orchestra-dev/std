@@ -1,9 +1,8 @@
 from io import StringIO
 from pathlib import Path
 
-from std.codec import text
 from std.effect import Tracer
-from std.files import File
+from std.files import File, text
 from std.result import Err
 from std.runtime import TestClock, run
 from std.telemetry import printed

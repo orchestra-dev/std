@@ -2,11 +2,10 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import assert_type
 
-from std.codec import text
 from std.collections import FrozenOrderedDict
 from std.consumers import collect
 from std.effect import Effect
-from std.files import optional, read
+from std.files import optional, read, text
 from std.result import Err, Ok, Result
 from std.runtime import run
 from std.schema import Malformed

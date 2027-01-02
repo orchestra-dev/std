@@ -6,7 +6,8 @@ from typing import Never, override
 import pytest
 
 from std.capabilities import capability, retry
-from std.codec import Json, Toml, Utf8, decode, encode, text
+from std.codec import Json, Toml, Utf8, decode, encode
+from std.files import text
 from std.collections import FrozenList
 from std.command import ToFile, command, command_lines, command_status, executed
 from std.consumers import collect, drain, find_where

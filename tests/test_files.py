@@ -18,7 +18,7 @@ import pytest
 from std import _subscription
 from std._file_publication import publish_bytes
 from std.capabilities import capability, retry
-from std.codec import Json, Tags, Toml, decode, encode, text
+from std.codec import Json, Tags, Toml, decode, encode
 from std.collections import FrozenList
 from std.consumers import collect, find_where
 from std.effect import (
@@ -50,6 +50,7 @@ from std.files import (
     resolved_path,
     shared,
     temp_directory,
+    text,
     with_suffix,
 )
 from std.record import record
@@ -57,7 +58,7 @@ from std.result import Err, Ok, Result
 from std.runtime import TestClock, run
 from std.schedule import Linear, take
 from std.schema import Malformed
-from std.stream import Pipeline, Stream, pipe, streamed
+from std.stream import Pipeline, Resource, Stream, pipe, streamed
 from tests.tool_files import Config, export_config
 
 type Ending = Callable[[Path], Effect[object, object]]
@@ -582,19 +583,19 @@ def test_cleanup_failure_preserves_publication_outcome(tmp_path: Path) -> None:
     assert path.read_bytes() == b"winner"
 
 
-type Resource = type[File] | type[Log] | type[New]
+type Place = Callable[[Path], Resource[OSError]]
 
 
 @pytest.mark.parametrize("resource", [File, Log, New])
 def test_byte_operations_report_missing_parent(
-    resource: Resource, tmp_path: Path
+    resource: Place, tmp_path: Path
 ) -> None:
     result = run(b"" >> resource(tmp_path / "missing" / "data"))
     assert isinstance(result, Err)
     assert isinstance(result.error, FileNotFoundError)
 
 
-def size_limited_write(path: Path, resource: Resource) -> int | None:
+def size_limited_write(path: Path, resource: Place) -> int | None:
     previous_signal = signal(SIGXFSZ, SIG_IGN)
     soft_limit, hard_limit = getrlimit(RLIMIT_FSIZE)
     try:
@@ -617,7 +618,7 @@ def size_limited_write(path: Path, resource: Resource) -> int | None:
 )
 def test_failed_write_preserves_the_mode_guarantee(
     tmp_path: Path,
-    resource: Resource,
+    resource: Place,
     initial: bytes | None,
     expected: bytes | None,
     error_number: int,
@@ -803,14 +804,12 @@ def test_text_files_preserve_newlines_and_report_the_first_invalid_byte(
 
 @pytest.mark.parametrize("resource", [File, Log, New])
 def test_text_encoding_fails_before_publication(
-    tmp_path: Path, resource: Resource
+    tmp_path: Path, resource: Place
 ) -> None:
     target = tmp_path / "document"
     _ = target.write_bytes(b"unchanged")
     result = "å\ud800" >> resource(target) > run
-    assert result == Err(
-        Malformed(message=f"{target}: Invalid UTF-8 at character 1")
-    )
+    assert result == Err(Malformed(message="Invalid UTF-8 at character 1"))
     assert target.read_bytes() == b"unchanged"
 
 

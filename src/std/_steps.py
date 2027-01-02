@@ -42,9 +42,9 @@ class Fuses(ABC):
     def after(self, work: Never, /) -> object: ...
 
 
-class Receives(ABC):
+class Extends(ABC):
     @abstractmethod
-    def received(self, source: object, /) -> object: ...
+    def extended(self, step: Never, /) -> object: ...
 
 
 class Configures(ABC):

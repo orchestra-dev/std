@@ -1,9 +1,9 @@
 from sys import argv
 from typing import Final
 
-from std.codec import Json, decode, encode, text
+from std.codec import Json, decode, encode
 from std.effect import Effect
-from std.files import STDERR, STDIN, STDOUT
+from std.files import STDERR, STDIN, STDOUT, text
 from std.runtime import exit_status, run
 from std.schema import Malformed
 from std.stream import step

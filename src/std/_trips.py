@@ -16,11 +16,12 @@ from anyio.to_thread import run_sync
 from std import result
 from std._consume import Sharing
 from std._scope import real_work
-from std._steps import Fuses
+from std._steps import Extends, Fuses
 from std.collections import FrozenList
 from std.effect import Catch, Effect
 from std.record import stateful
 from std.result import Err, Ok, Result, outcome
+from std.schema import Malformed
 
 _TRIP_SECONDS: Final = 0.0005
 
@@ -58,9 +59,66 @@ class Both[A, M, T, F, G]:
 
 @final
 @stateful
+class Settling[A, B, E]:
+    work: Callable[[A], Result[B, E] | B]
+
+    def __call__(self, value: A, /) -> Result[B, E]:
+        return outcome(self.work(value))
+
+
+def _placed[F](error: F, /, *, origin: str) -> F:
+    match error:
+        case Malformed():
+            return cast("F", error.at(origin))
+        case _:
+            return error
+
+
+@final
+@stateful
+class _Sourced[A, M, T, F, G]:
+    first: Callable[[A], Result[M, F]]
+    second: Callable[[M], Result[T, G]]
+    origin: Callable[[A], str]
+
+    def __call__(self, value: A, /) -> Result[T, F | G]:
+        match self.first(value):
+            case Ok(found):
+                named = partial(_placed, origin=self.origin(value))
+                return self.second(found).failing_as(named)
+            case failure:
+                return Err(failure.error)
+
+
+def joined[A, M, T, F, G](
+    first: Callable[[A], Result[M, F]],
+    second: Callable[[M], Result[T, G]],
+    /,
+    *,
+    origin: Callable[[A], str] | None,
+) -> Callable[[A], Result[T, F | G]]:
+    if origin is None:
+        return Both(first=first, second=second)
+    return _Sourced(first=first, second=second, origin=origin)
+
+
+@Extends.register
+@final
+@stateful
 class Trip[A, E, T, F]:
     source: Callable[[], Awaitable[Result[A, E]]]
     run: Callable[[A], Result[T, F]]
+    origin: Callable[[A], str] | None = None
+
+    def extended[U, G](
+        self, step: Callable[[T], Result[U, G] | U], /
+    ) -> Trip[A, E, U, F | G]:
+        later = Settling(work=step)
+        return Trip(
+            source=self.source,
+            run=joined(self.run, later, origin=self.origin),
+            origin=self.origin,
+        )
 
     async def __call__(self) -> Result[T, E | F]:
         match await self.source():
@@ -80,10 +138,12 @@ def following[A, F, T, G](
     work: Callable[[], Awaitable[Result[A, F]]],
     ran: Callable[[A], Result[T, G]],
     /,
+    *,
+    origin: Callable[[A], str] | None = None,
 ) -> Callable[[], Awaitable[Result[T, F | G]]]:
     if _tripped(work):
         return Trip(source=work.source, run=Both(first=work.run, second=ran))
-    return Trip(source=work, run=ran)
+    return Trip(source=work, run=ran, origin=origin)
 
 
 @final
@@ -140,6 +200,7 @@ def _most(sharing: Sharing | None, /, *, total: int, left: int) -> int:
 @stateful
 class Observing[A, T, E]:
     ran: Callable[[A], Result[T, E]]
+    origin: Callable[[A], str] | None = None
 
     def __call__(self, value: A, /) -> Effect[T, E]:
         return Effect(partial(run, partial(self.ran, value), catching=()))
@@ -147,12 +208,15 @@ class Observing[A, T, E]:
     def after[F](
         self, work: Callable[[], Awaitable[Result[A, F]]], /
     ) -> Callable[[], Awaitable[Result[T, E | F]]]:
-        return following(work, self.ran)
+        return following(work, self.ran, origin=self.origin)
 
     def then[U, F](
         self, later: Observing[T, U, F], /
     ) -> Observing[A, U, E | F]:
-        return Observing(ran=Both(first=self.ran, second=later.ran))
+        return Observing(
+            ran=joined(self.ran, later.ran, origin=self.origin),
+            origin=self.origin,
+        )
 
     def keyed(self) -> Observing[A, tuple[A, T], E]:
         return Observing(ran=_Keyed(ran=self.ran))
@@ -189,6 +253,10 @@ class Observing[A, T, E]:
 
 
 def observing[A, T, X: Exception, E = Never](
-    work: Callable[[A], Result[T, E] | T], /, *, catching: Catch[X]
+    work: Callable[[A], Result[T, E] | T],
+    /,
+    *,
+    catching: Catch[X],
+    origin: Callable[[A], str] | None = None,
 ) -> Observing[A, T, E | X]:
-    return Observing(ran=guarded(catching)(work))
+    return Observing(ran=guarded(catching)(work), origin=origin)

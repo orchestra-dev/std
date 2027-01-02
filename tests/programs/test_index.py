@@ -20,9 +20,9 @@ from std import (
     telemetry,
     testing,
 )
-from std.codec import Toml, decode, text
+from std.codec import Toml, decode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.files import File
+from std.files import File, text
 from std.result import Ok
 from std.runtime import run
 from std.stream import step

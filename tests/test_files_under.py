@@ -1,9 +1,8 @@
 from pathlib import Path
 
-from std.codec import text
 from std.collections import FrozenOrderedDict
 from std.consumers import collect
-from std.files import files_under, read
+from std.files import files_under, read, text
 from std.result import Err, Ok
 from std.runtime import run
 from std.stream import kept, keyed

@@ -8,17 +8,17 @@ from typing import Final, assert_type, final
 
 from nodejs_wheel.executable import call_node
 
-from std.codec import Json, Utf8, decode, encode, text
+from std.codec import Json, Utf8, decode, encode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import command_status
 from std.consumers import Empty, collect, maximum
 from std.effect import Effect, Environment, Unset, settled, variable
-from std.files import File, Log, file_lines, read, temp_directory
+from std.files import File, Log, file_lines, read, temp_directory, text
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import run
 from std.schema import Malformed
-from std.stream import Pipeline, Stream, each, pipe, streamed
+from std.stream import Pipeline, Resource, Stream, each, pipe, streamed
 from tests.test_collections import TESTS, TYPE_CHECK_BUDGET_SECONDS
 from tests.test_consumers import parse
 
@@ -94,7 +94,7 @@ def test_binary_write_accepts_raw_and_upstream_bytes(tmp_path: Path) -> None:
     source = tmp_path / "source"
     snapshot = tmp_path / "snapshot"
     publish = File(snapshot)
-    _ = assert_type(publish, File)
+    _ = assert_type(publish, Resource[OSError])
     copy = source >> read >> File(snapshot)
     _ = assert_type(copy, Effect[bytes, OSError])
     assert isinstance(copy > run, Err)

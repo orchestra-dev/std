@@ -1,14 +1,14 @@
 from pathlib import Path
 from typing import assert_type, final
 
-from std.codec import Json, decode, encode, text
+from std.codec import Json, decode, encode
 from std.effect import Effect
-from std.files import File, Log, New, read
+from std.files import File, Log, New, read, text
 from std.record import record
 from std.result import Err, Ok
 from std.runtime import run
 from std.schema import Malformed
-from std.stream import step
+from std.stream import Resource, step
 
 
 @final
@@ -36,7 +36,7 @@ def test_a_step_translates_what_a_place_holds(tmp_path: Path) -> None:
     path = tmp_path / "config.json"
     _ = path.write_text('{"name":"lane"}')
     place = File(path)
-    _ = assert_type(place, File)
+    _ = assert_type(place, Resource[OSError])
     words = place >> text
     config = place >> decode(Json(Config))
     _ = assert_type(words, Effect[str, OSError | Malformed])

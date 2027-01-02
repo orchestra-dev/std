@@ -1,18 +1,19 @@
 from asyncio import Queue
+from functools import partial
 from pathlib import Path
 from sys import executable
-from typing import Final, assert_type, final, override
+from typing import assert_type
 
-from std.codec import Json, decode, encode, text
+from std.codec import Json, decode, encode
 from std.collections import FrozenList
 from std.command import Exited, executed
 from std.consumers import collect
 from std.effect import Effect, Environment, settled
-from std.files import STDOUT, File
+from std.files import STDOUT, File, text
 from std.result import Err, Ok
 from std.runtime import run
 from std.schema import Malformed
-from std.stream import Pipeline, Receiving, Stream
+from std.stream import Resource, Stream
 from tests.standard_streams import double, shout
 
 
@@ -62,32 +63,23 @@ def test_standard_error_is_its_own_place() -> None:
     )
 
 
-@final
-class Outbox(Receiving[OSError]):
-    def __init__(self, sent: Queue[bytes | str], /) -> None:
-        self._sent: Final = sent
-
-    @override
-    def receiver(self) -> Pipeline[bytes | str, bytes | str, OSError]:
-        return Pipeline(self._give)
-
-    def _give(self, data: bytes | str, /) -> Effect[bytes | str, OSError]:
-        self._sent.put_nowait(data)
-        return settled(Ok(data))
+def given(data: bytes, /, *, sent: Queue[bytes]) -> Effect[None, OSError]:
+    sent.put_nowait(data)
+    return settled(Ok(None))
 
 
 def test_a_receiving_end_takes_what_any_source_gives(tmp_path: Path) -> None:
-    sent = Queue[bytes | str]()
-    outbox = Outbox(sent)
+    sent = Queue[bytes]()
+    outbox = Resource(receiver=partial(given, sent=sent))
     inbox = settled(Ok(b'{"name":"lane"}'))
     relay = inbox >> decode(Json) >> encode(Json) >> outbox
     _ = assert_type(relay, Effect[str, Malformed | OSError])
     assert (relay > run) == Ok('{"name":"lane"}')
-    assert sent.get_nowait() == '{"name":"lane"}'
+    assert sent.get_nowait() == b'{"name":"lane"}'
     rows = FrozenList(("a", "b")) >> outbox
     _ = assert_type(rows, Stream[str, OSError | Malformed])
     assert (rows ^ collect() > run) == Ok(FrozenList(("a", "b")))
-    assert (sent.get_nowait(), sent.get_nowait()) == ("a", "b")
+    assert (sent.get_nowait(), sent.get_nowait()) == (b"a", b"b")
     assert sent.empty()
     copy = inbox >> File(tmp_path / "copy") >> outbox
     assert (copy > run) == Ok(b'{"name":"lane"}')

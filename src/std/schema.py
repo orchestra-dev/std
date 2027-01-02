@@ -28,34 +28,6 @@ class Malformed:
         return Malformed(message=f"{origin}: {self.message}")
 
 
-@final
-class Located(bytes):
-    origin: str = "data"
-
-    def __new__(cls, data: bytes, /, *, origin: str) -> Self:
-        found = super().__new__(cls, data)
-        found.origin = origin
-        return found
-
-
-@final
-class LocatedText(str):
-    origin: str = "data"
-
-    def __new__(cls, text: str, /, *, origin: str) -> Self:
-        found = super().__new__(cls, text)
-        found.origin = origin
-        return found
-
-
-def origin_of(data: object, /) -> str | None:
-    match data:
-        case Located() | LocatedText():
-            return data.origin
-        case _:
-            return None
-
-
 def to_bytes(value: bytes | str, /) -> Result[bytes, Malformed]:
     match value:
         case bytes():

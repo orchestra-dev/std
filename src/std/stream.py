@@ -1,4 +1,3 @@
-from abc import ABC, abstractmethod
 from asyncio import Future, get_running_loop, sleep
 from contextlib import (
     AbstractAsyncContextManager,
@@ -82,13 +81,12 @@ from std._steps import (
     NeedsBody,
     NeedsSettings,
     Ready,
-    Receives,
     TakesSettings,
     require_body,
     require_callable,
     require_step,
 )
-from std._trips import Observing
+from std._trips import Observing, Settling
 from std.collections import FrozenList, OrderedCollection
 from std.effect import (
     Attribute,
@@ -100,7 +98,7 @@ from std.effect import (
 )
 from std.record import record, replace, stateful
 from std.result import Err, Ok, ReflectedShift, Result, outcome
-from std.schema import Malformed
+from std.schema import Malformed, to_bytes
 
 type _Plan[T, E, R] = Stream[T, E, R] | Effect[T, E, R]
 type _Operand[T, E, R] = _Plan[T, E, R] | Result[T, E]
@@ -554,6 +552,11 @@ def _mapped[T, E, U, F, S](
 ) -> Subscription[U, E | F]:
     if _observes(step) and (carried := _carried(source, step)):
         return carried
+    if isinstance(step, Declared) and _carrying(source):
+        later = Observing(
+            ran=Settling(work=cast("Callable[[T], Result[U, F] | U]", step))
+        )
+        return _Carrying(values=source.values, stage=source.stage.then(later))
     if _mapped_source(source):
         if source.fused is not None and _fuses(step):
             fused: Pipeline[object, U, E | F, object] = source.fused >> step
@@ -932,7 +935,7 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
             following._apply if isinstance(following, Pipeline) else following
         )
         if _observing(self._apply) and isinstance(action, Declared):
-            settling = _Settling(
+            settling = Settling(
                 work=cast("Callable[[object], Result[U, F] | U]", action)
             )
             first = cast("Observing[A, object, E]", self._apply)
@@ -1052,32 +1055,111 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
 
 
 @final
+class _Gives: ...
+
+
+@final
+class _OnlyReceives: ...
+
+
+@final
 class _ReceivesOnlyError(TypeError):
     @override
     def __str__(self) -> str:
         return "This end only receives. Nothing flows out of it."
 
 
-def _giving(source: object, /) -> object:
-    match source:
-        case Effect():
-            return source
-        case Receives():
+@final
+@stateful
+class _Writing[E]:
+    give: Callable[[bytes], Effect[object, E]]
+
+    def __call__(
+        self, value: bytes | str, /
+    ) -> Effect[bytes | str, E | Malformed]:
+        return settled(to_bytes(value)) >> self.give >> partial(_written, value)
+
+
+def _written[T](value: T, _: object, /) -> Ok[T]:
+    return Ok(value)
+
+
+@final
+class Resource[E = Never, Source = _Gives]:
+    __slots__: Sequence[str] = ("_receiver", "_source")
+
+    @overload
+    def __init__[F](
+        self: Resource[F, _OnlyReceives],
+        *,
+        receiver: Callable[[bytes], Effect[object, F]],
+    ) -> None: ...
+
+    @overload
+    def __init__[F](
+        self: Resource[F, _Gives],
+        *,
+        receiver: Callable[[bytes], Effect[object, F]],
+        source: Effect[bytes, F],
+    ) -> None: ...
+
+    def __init__(
+        self,
+        *,
+        receiver: Callable[[bytes], Effect[object, E]],
+        source: Effect[bytes, E] | None = None,
+    ) -> None:
+        self._receiver: Final = Pipeline(_Writing(give=receiver))
+        self._source: Final = source
+
+    def receiver(self) -> Pipeline[bytes | str, bytes | str, E | Malformed]:
+        return self._receiver
+
+    def source(self) -> Effect[bytes, E]:
+        if self._source is None:
             raise _ReceivesOnlyError
-        case _:
-            return source
+        return self._source
 
+    @overload
+    def __rshift__[F](
+        self: Resource[E, _Gives], step: Resource[F, object], /
+    ) -> Effect[bytes, E | F]: ...
 
-class Receiving[E = Never](Receives, ABC):
-    @abstractmethod
-    def receiver(self) -> Pipeline[bytes | str, bytes | str, E | Malformed]: ...
+    @overload
+    def __rshift__[U, F = Never, S = Never](
+        self: Resource[E, _Gives], step: Pipeline[bytes, U, F, S], /
+    ) -> Effect[U, E | F, S]: ...
 
-    @override
-    def received(self, source: object, /) -> object:
-        return cast("Effect[bytes | str]", _giving(source)) >> self.receiver()
+    @overload
+    def __rshift__[U, F = Never](
+        self: Resource[E, _Gives],
+        step: Pure[bytes, U, F] | PureStep[bytes, [], U, F],
+        /,
+    ) -> Effect[U, E | F]: ...
 
-    def __rshift__(self, step: Never, /) -> Never:
-        raise _ReceivesOnlyError
+    @overload
+    def __rshift__[U, F = Never, S = Never](
+        self: Resource[E, _Gives],
+        step: Callable[[bytes], Effect[U, F, S] | Result[U, F]],
+        /,
+    ) -> Effect[U, E | F, S]: ...
+
+    @overload
+    def __rshift__[U, F = Never, S = Never](
+        self: Resource[E, _Gives],
+        step: Callable[[bytes], Effect[U, F, S] | Result[U, F] | U],
+        /,
+    ) -> Effect[U, E | F, S]: ...
+
+    def __rshift__(self, step: object, /) -> object:
+        return self.source() >> cast("Pipeline[bytes, object]", step)
+
+    def __gt__[X](
+        self: Resource[E, _Gives],
+        runner: Callable[[Effect[bytes, E]], X],
+        /,
+    ) -> X:
+        return runner(self.source())
 
     @overload
     def __rrshift__[T: bytes, F = Never, S = Never](
@@ -1156,7 +1238,11 @@ class Receiving[E = Never](Receives, ABC):
     ) -> Pipeline[V, T, E | Malformed | F, S, _RequiresRows]: ...
 
     def __rrshift__(self, source: object, /) -> object:
-        return self.received(source)
+        match source:
+            case Resource():
+                return source.source() >> self._receiver
+            case _:
+                return cast("Effect[bytes | str]", source) >> self._receiver
 
 
 @final
@@ -1349,20 +1435,6 @@ def _chained[A, B, E](
     work: Callable[[A], Result[B, E] | B], /
 ) -> TypeGuard[_Then[A, object, B, E, E]]:
     return isinstance(cast("object", work), _Then)
-
-
-@final
-@stateful
-class _Settling[A, B, E]:
-    work: Callable[[A], Result[B, E] | B]
-
-    def __call__(self, value: A, /) -> Result[B, E]:
-        found = cast("object", self.work(value))
-        match found:
-            case Ok() | Err():
-                return cast("Result[B, E]", found)
-            case _:
-                return Ok(cast("B", found))
 
 
 def _unremembered(work: object, /) -> object:

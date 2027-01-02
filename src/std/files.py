@@ -41,7 +41,7 @@ from std import _file_publication, _scope, _subscription, blocking
 from std._steps import NeedsBody, require_step
 from std._trips import observing
 from std.capabilities import Capability, Derived, Provider, capability, retry
-from std.codec import Utf8
+from std.codec import Utf8, decode
 from std.collections import FrozenList
 from std.effect import (
     Effect,
@@ -51,15 +51,14 @@ from std.effect import (
     Steps,
     do,
     entered,
-    settled,
 )
 from std.record import record, stateful
 from std.result import Err, Ok, Result
 from std.schedule import Spaced
-from std.schema import Located, Malformed, to_bytes
+from std.schema import Malformed
 from std.stream import (
     Pipeline,
-    Receiving,
+    Resource,
     Stream,
     stream,
     streamed,
@@ -324,7 +323,7 @@ file_size: Final = file_stat >> _size
 
 
 def _read_bytes(path: Path, /) -> bytes:
-    return Located(path.read_bytes(), origin=str(path))
+    return path.read_bytes()
 
 
 def _append(path: Path, data: bytes) -> None:
@@ -356,22 +355,6 @@ def _write_bytes(
             )
         case _:
             assert_never(mode)
-
-
-def _stored(
-    value: bytes | str, /, *, to: Path, mode: _Mode
-) -> Effect[bytes | str, OSError | Malformed]:
-    return (
-        settled(
-            to_bytes(value).failing_as(partial(Malformed.at, origin=str(to)))
-        )
-        >> partial(_write_bytes, to, mode=mode)
-        >> partial(_kept, value=value)
-    )
-
-
-def _kept[T](_: None, /, *, value: T) -> Ok[T]:
-    return Ok(value)
 
 
 def _converted[A, T](
@@ -452,11 +435,8 @@ def file_lines(
     return Stream(_subscription.in_scope(lines.subscribed))
 
 
-read: Final = Pipeline(observing(_read_bytes, catching=OSError))
-
-
-def _loaded(path: Path, /) -> Effect[bytes, OSError]:
-    return path >> read
+read: Final = Pipeline(observing(_read_bytes, catching=OSError, origin=str))
+text: Final = decode(Utf8)
 
 
 @final
@@ -470,6 +450,20 @@ class _ExpectedPathError(TypeError):
         return f"{self._resource} requires a Path."
 
 
+@final
+@stateful
+class _Place:
+    name: str
+    mode: _Mode
+
+    def __call__(self, path: Path, /) -> Resource[OSError]:
+        place = _file_place(path, resource=self.name)
+        return Resource(
+            receiver=partial(_write_bytes, place, mode=self.mode),
+            source=place >> read,
+        )
+
+
 def _file_place(place: object, /, *, resource: str) -> Path:
     match place:
         case Path():
@@ -478,39 +472,13 @@ def _file_place(place: object, /, *, resource: str) -> Path:
             raise _ExpectedPathError(resource)
 
 
-class _OnDisk(Effect[bytes, OSError], Receiving[OSError]):
-    def __init__(self, path: Path, /, *, mode: _Mode, resource: str) -> None:
-        place = _file_place(path, resource=resource)
-        super().__init__(partial(_loaded, place))
-        self._receiver: Final = Pipeline(partial(_stored, to=place, mode=mode))
-
-    @override
-    def receiver(
-        self,
-    ) -> Pipeline[bytes | str, bytes | str, OSError | Malformed]:
-        return self._receiver
-
-
-@final
-class File(_OnDisk):
-    def __init__(self, path: Path, /) -> None:
-        super().__init__(path, mode="replace", resource="File")
-
-
-@final
-class Log(_OnDisk):
-    def __init__(self, path: Path, /) -> None:
-        super().__init__(path, mode="append", resource="Log")
-
-
-@final
-class New(_OnDisk):
-    def __init__(self, path: Path, /) -> None:
-        super().__init__(path, mode="exclusive", resource="New")
+File: Final = _Place(name="File", mode="replace")
+Log: Final = _Place(name="Log", mode="append")
+New: Final = _Place(name="New", mode="exclusive")
 
 
 def _drained() -> bytes:
-    return Located(sys.stdin.buffer.read(), origin="standard input")
+    return sys.stdin.buffer.read()
 
 
 def _poured(data: bytes, /, *, error: bool) -> None:
@@ -523,31 +491,9 @@ def _sent(data: bytes, /, *, error: bool) -> Effect[None, OSError]:
     return blocking.call(partial(_poured, data, error=error), catching=OSError)
 
 
-def _given(
-    value: bytes | str, /, *, error: bool
-) -> Effect[bytes | str, OSError | Malformed]:
-    return (
-        settled(to_bytes(value))
-        >> partial(_sent, error=error)
-        >> partial(_kept, value=value)
-    )
-
-
-@final
-class _Standard(Receiving[OSError]):
-    def __init__(self, *, error: bool) -> None:
-        self._receiver: Final = Pipeline(partial(_given, error=error))
-
-    @override
-    def receiver(
-        self,
-    ) -> Pipeline[bytes | str, bytes | str, OSError | Malformed]:
-        return self._receiver
-
-
 STDIN: Final = blocking.call(_drained, catching=OSError)
-STDOUT: Final = _Standard(error=False)
-STDERR: Final = _Standard(error=True)
+STDOUT: Final = Resource(receiver=partial(_sent, error=False))
+STDERR: Final = Resource(receiver=partial(_sent, error=True))
 
 
 @final
@@ -663,7 +609,7 @@ def _writer[A, T, E, R](writer: object, /) -> Pipeline[A, T, E, R]:
     match writer:
         case Pipeline():
             return cast("Pipeline[A, T, E, R]", writer)
-        case _OnDisk():
+        case Resource():
             return cast("Pipeline[A, T, E, R]", writer.receiver())
         case _:
             raise _ExpectedWriterError
@@ -672,9 +618,9 @@ def _writer[A, T, E, R](writer: object, /) -> Pipeline[A, T, E, R]:
 @final
 class _Published:
     @overload
-    def __getitem__(
-        self, writer: File | Log | New, /
-    ) -> _Publication[bytes | str, bytes | str, OSError | Malformed, Never]: ...
+    def __getitem__[E](
+        self, writer: Resource[E, object], /
+    ) -> _Publication[bytes | str, bytes | str, E | Malformed, Never]: ...
 
     @overload
     def __getitem__[A, T, E](
@@ -687,7 +633,7 @@ class _Published:
     ) -> _Publication[A, T, E, R]: ...
 
     def __getitem__[A, T, E, R](
-        self, writer: Pipeline[A, T, E, Scope | R] | File | Log | New, /
+        self, writer: object, /
     ) -> _Publication[A, T, E, R]:
         return _Publication(writer=_writer(writer))
 

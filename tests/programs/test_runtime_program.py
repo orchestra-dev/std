@@ -1,8 +1,7 @@
 from pathlib import Path
 from typing import Final
 
-from std.codec import text
-from std.files import File
+from std.files import File, text
 from std.result import Ok
 from std.runtime import exit_status, run
 

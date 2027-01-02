@@ -7,11 +7,10 @@ from typing import Final, final
 
 from std import blocking
 from std._trips import observing
-from std.codec import text
 from std.collections import FrozenList, FrozenOrderedDict
 from std.consumers import NoMatch, collect, find_where, fold
 from std.effect import Effect
-from std.files import File, optional, read, unlinked
+from std.files import File, optional, read, text, unlinked
 from std.record import error
 from std.result import Err, Ok
 from std.runtime import run

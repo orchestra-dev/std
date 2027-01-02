@@ -3,11 +3,10 @@ from pathlib import Path
 from typing import Final, assert_type, final
 
 from std import blocking
-from std.codec import text
 from std.collections import FrozenList
 from std.consumers import collect
 from std.effect import Effect, Steps, do, settled
-from std.files import File, read
+from std.files import File, read, text
 from std.record import error, stateful
 from std.result import Err, Ok, Result, catching
 from std.runtime import run

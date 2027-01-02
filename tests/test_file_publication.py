@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Final, Never, assert_type, final
 
 from std.capabilities import retry
-from std.codec import Json, Toml, Utf8, decode, encode, text
+from std.codec import Json, Toml, Utf8, decode, encode
 from std.collections import FrozenList
 from std.consumers import collect
 from std.effect import (
@@ -33,6 +33,7 @@ from std.files import (
     published,
     read,
     shared,
+    text,
     with_suffix,
 )
 from std.record import record

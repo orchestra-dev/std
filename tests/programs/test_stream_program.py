@@ -2,10 +2,9 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Final
 
-from std.codec import text
 from std.collections import FrozenList, FrozenOrderedDict
 from std.consumers import collect
-from std.files import optional, read
+from std.files import optional, read, text
 from std.result import Err, Ok, Result
 from std.runtime import run
 from std.stream import keyed, otherwise, step, streamed

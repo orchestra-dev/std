@@ -15,14 +15,13 @@ from std._formats import _values
 from std._formats.syntax import JSON, TOML, Syntax
 from std._steps import Declared
 from std.codec import protobuf
-from std.codec._utf8 import ReadText, Utf8Codec, named
+from std.codec._utf8 import ReadText, Utf8Codec
 from std.record import is_record, stateful
 from std.result import Err, Ok, Result
-from std.schema import Malformed, origin_of
+from std.schema import Malformed
 lazy from std import _decode
 lazy from std._formats import yaml
 lazy from std.codec._model import rendered, rendered_plain, typed_value
-lazy from std.codec._text import text as text
 lazy from std.stream import Pipeline
 
 type Recoverable[T] = _decode.Recoverable[T]
@@ -133,10 +132,6 @@ def _is_decoder[Wire, T](
     return not isinstance(source, type) and isinstance(source, Decoder)
 
 
-def _textual(source: object, /) -> bool:
-    return isinstance(source, (Document, _Format, _YamlDocument))
-
-
 def _as_text(data: bytes | str, /) -> Result[str, Malformed]:
     match data:
         case bytes():
@@ -154,10 +149,9 @@ class _FromText[T]:
     def __call__(self, data: bytes | str, /) -> Result[T, Malformed]:
         match _as_text(data):
             case Ok(text):
-                found = self.parse(text)
+                return self.parse(text)
             case failure:
-                found = Err(failure.error)
-        return named(found, origin=origin_of(data))
+                return Err(failure.error)
 
 
 @Declared.register
@@ -167,7 +161,7 @@ class _FromWire[Wire, T]:
     parse: Callable[[Wire], Result[T, Malformed]]
 
     def __call__(self, data: Wire, /) -> Result[T, Malformed]:
-        return named(self.parse(data), origin=origin_of(data))
+        return self.parse(data)
 
 
 @Declared.register
@@ -218,16 +212,19 @@ def decode[Wire, T](
     if source is Utf8:
         return cast("Pipeline[Wire, T, Malformed]", Pipeline(ReadText()))
     if _is_decoder(source):
-        if _textual(source):
-            return Pipeline(
-                _FromText(
-                    parse=cast(
-                        "Callable[[str], Result[T, Malformed]]", source.parse
-                    )
-                )
-            )
-        return Pipeline(_FromWire(parse=source.parse))
+        return _decoding(source)
     return Pipeline(_Validator(schema=source))
+
+
+def _decoding[Wire, T](
+    source: Decoder[Wire, T], /
+) -> Pipeline[Wire, T, Malformed] | Pipeline[bytes | str, T, Malformed]:
+    match cast("object", source):
+        case Document() | _Format() | _YamlDocument():
+            parse = cast("Callable[[str], Result[T, Malformed]]", source.parse)
+            return Pipeline(_FromText(parse=parse))
+        case _:
+            return Pipeline(_FromWire(parse=source.parse))
 
 
 @overload

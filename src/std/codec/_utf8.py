@@ -1,10 +1,9 @@
-from functools import partial
 from typing import final
 
 from std._steps import Declared
 from std.record import stateful
 from std.result import Err, Ok, Result
-from std.schema import LocatedText, Malformed, origin_of
+from std.schema import Malformed
 
 
 @final
@@ -30,22 +29,9 @@ class Utf8Codec:
             )
 
 
-def named[T](
-    found: Result[T, Malformed], /, *, origin: str | None
-) -> Result[T, Malformed]:
-    if origin is None:
-        return found
-    return found.failing_as(partial(Malformed.at, origin=origin))
-
-
 @Declared.register
 @final
 @stateful
 class ReadText:
     def __call__(self, data: bytes, /) -> Result[str, Malformed]:
-        origin = origin_of(data)
-        match Utf8Codec.parse(data):
-            case Ok(found) if origin is not None:
-                return Ok(LocatedText(found, origin=origin))
-            case found:
-                return named(found, origin=origin)
+        return Utf8Codec.parse(data)

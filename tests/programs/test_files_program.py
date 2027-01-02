@@ -1,12 +1,12 @@
 from pathlib import Path
 
-from std.codec import text
 from std.files import (
     File,
     ensured_directory,
     file_size,
     optional,
     read,
+    text,
     unlinked,
 )
 from std.result import Ok

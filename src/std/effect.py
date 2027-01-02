@@ -20,7 +20,6 @@ from typing import (
     Self,
     TypeGuard,
     TypeIs,
-    cast,
     final,
     overload,
 )
@@ -53,7 +52,13 @@ from std._scope import (
     ran,
     released_after,
 )
-from std._steps import Fuses, Receives, TakesSettings, require_body
+from std._steps import (
+    Declared,
+    Extends,
+    Fuses,
+    TakesSettings,
+    require_body,
+)
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 from std.record import record, stateful
 from std.result import (
@@ -164,14 +169,22 @@ class _Fusing[T, U, F](Protocol):
     ) -> Callable[[], Awaitable[Result[U, E | F]]]: ...
 
 
-def _offered[U, F, R](
-    source: object, step: object, /
-) -> NotImplementedType | Effect[U, F, R]:
-    match step:
-        case Receives():
-            return cast("Effect[U, F, R]", step.received(source))
-        case _:
-            return NotImplemented
+class _Extending[T, E](Protocol):
+    def extended[U, F](
+        self, step: Callable[[T], Result[U, F] | U], /
+    ) -> Callable[[], Awaitable[Result[U, E | F]]]: ...
+
+
+def _extends[T, E](
+    work: Callable[[], Awaitable[Result[T, E]]], /
+) -> TypeGuard[_Extending[T, E]]:
+    return isinstance(work, Extends)
+
+
+def _declared[T, U, F, S](
+    step: Callable[[T], Effect[U, F, S] | Result[U, F] | U], /
+) -> TypeGuard[Callable[[T], Result[U, F] | U]]:
+    return isinstance(step, Declared)
 
 
 def _fuses[T, U, F, S](
@@ -180,6 +193,7 @@ def _fuses[T, U, F, S](
     return isinstance(step, Fuses)
 
 
+@final
 class Effect[T, E = Never, R = Never]:
     __slots__: Sequence[str] = ("_work",)
 
@@ -240,9 +254,11 @@ class Effect[T, E = Never, R = Never]:
     ) -> NotImplementedType | Effect[U, E | F, R | S]:
         require_body(step)
         if not callable(step) or isinstance(step, TakesSettings):
-            return _offered(self, step)
+            return NotImplemented
         if _fuses(step):
             return Effect(step.after(self._work))
+        if _declared(step) and _extends(self._work):
+            return Effect(self._work.extended(step))
         return Effect(_Chain(self._work, partial(_next, step)))
 
     @overload
