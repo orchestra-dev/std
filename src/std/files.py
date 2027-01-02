@@ -350,9 +350,9 @@ def _write_bytes(
 
 def _stored(
     value: bytes | str, /, *, to: Path, mode: _Mode
-) -> Effect[bytes | str, OSError | Malformed]:
+) -> Effect[bytes | str, OSError]:
     return (
-        settled(to_bytes(value))
+        settled(Ok(to_bytes(value)))
         >> partial(_write_bytes, to, mode=mode)
         >> partial(_kept, value=value)
     )
@@ -466,9 +466,7 @@ def _file_place(place: object, /, *, resource: str) -> Path:
             raise _ExpectedPathError(resource)
 
 
-class _OnDisk(
-    Effect[bytes, OSError], Receiving[bytes | str, OSError | Malformed]
-):
+class _OnDisk(Effect[bytes, OSError], Receiving[bytes | str, OSError]):
     def __init__(self, path: Path, /, *, mode: _Mode, resource: str) -> None:
         place = _file_place(path, resource=resource)
         super().__init__(partial(_loaded, place))
@@ -477,7 +475,7 @@ class _OnDisk(
     @override
     def receiver(
         self,
-    ) -> Pipeline[bytes | str, bytes | str, OSError | Malformed]:
+    ) -> Pipeline[bytes | str, bytes | str, OSError]:
         return self._receiver
 
 
@@ -578,7 +576,7 @@ class _Published:
     @overload
     def __getitem__(
         self, writer: File | Log | New, /
-    ) -> _Publication[bytes | str, bytes | str, OSError | Malformed, Never]: ...
+    ) -> _Publication[bytes | str, bytes | str, OSError, Never]: ...
 
     @overload
     def __getitem__[A, T, E](

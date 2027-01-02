@@ -19,8 +19,8 @@ def test_competing_installs_keep_one_complete_tool(tmp_path: Path) -> None:
     def install(
         folder: Path, *, version: bytes
     ) -> Steps[None, OSError | BrokenBarrierError]:
-        yield from version >> File(folder / "indexer", bytes)
-        yield from version >> File(folder / "manifest", bytes)
+        yield from version >> File(folder / "indexer")
+        yield from version >> File(folder / "manifest")
         _ = yield from ready
 
     first = staged_install(target, partial(install, version=b"first"))
@@ -43,7 +43,7 @@ def test_a_failed_rename_keeps_its_paths(tmp_path: Path) -> None:
 
 
 def installed(folder: Path) -> Effect[bytes, OSError]:
-    return b"tool" >> File(folder / "indexer", bytes)
+    return b"tool" >> File(folder / "indexer")
 
 
 def refused(_: Path) -> Effect[None, str]:

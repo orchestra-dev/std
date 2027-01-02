@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import assert_type, final
 
-from std.codec import Json
+from std.codec import text
 from std.effect import Effect
 from std.files import File, read
 from std.record import record
@@ -25,7 +25,7 @@ def shouted(text: str) -> str:
 def test_a_named_place_starts_a_pipeline(tmp_path: Path) -> None:
     source, target = tmp_path / "source", tmp_path / "target"
     _ = source.write_text("hello")
-    copy = File(source, str) >> shouted >> File(target, str)
+    copy = File(source) >> text >> shouted >> File(target)
     _ = assert_type(copy, Effect[str, OSError | Malformed])
     assert not target.exists()
     assert (copy > run) == Ok("HELLO")
@@ -35,9 +35,9 @@ def test_a_named_place_starts_a_pipeline(tmp_path: Path) -> None:
 def test_each_kind_of_content_reads_from_a_named_place(tmp_path: Path) -> None:
     path = tmp_path / "config.json"
     _ = path.write_text('{"name":"lane"}')
-    raw = File(path, bytes)
-    text = File(path, str)
-    config = File(path, Json(Config))
+    raw = File(path)
+    text = File(path)
+    config = File(path)
     _ = assert_type(raw, File[bytes, OSError])
     _ = assert_type(text, File[str])
     _ = assert_type(config, File[Config])
@@ -48,8 +48,8 @@ def test_each_kind_of_content_reads_from_a_named_place(tmp_path: Path) -> None:
 
 def test_a_named_place_reads_as_the_piped_path_does(tmp_path: Path) -> None:
     path = tmp_path / "document"
-    named = File(path, str)
-    piped = path >> read(str)
+    named = File(path)
+    piped = path >> read >> text
     assert (named > run).failing_as(type) == Err(FileNotFoundError)
     assert (piped > run).failing_as(type) == Err(FileNotFoundError)
     _ = path.write_bytes(b"\xff")
@@ -61,7 +61,7 @@ def test_a_named_place_reads_as_the_piped_path_does(tmp_path: Path) -> None:
 
 
 def test_a_write_hands_its_value_on(tmp_path: Path) -> None:
-    target = File(tmp_path / "config.json", Json(Config))
+    target = File(tmp_path / "config.json")
     config = Config(name="lane")
     saved = config >> target
     _ = assert_type(saved, Effect[Config, OSError | Malformed])
@@ -70,10 +70,10 @@ def test_a_write_hands_its_value_on(tmp_path: Path) -> None:
 
 
 def test_one_resource_serves_both_ends_of_a_pipe(tmp_path: Path) -> None:
-    notes = File(tmp_path / "notes", str)
+    notes = File(tmp_path / "notes")
     assert ("quiet" >> notes > run) == Ok("quiet")
     assert (notes >> shouted >> notes > run) == Ok("QUIET")
     assert (notes > run) == Ok("QUIET")
-    copy = notes >> File(tmp_path / "copy", str)
+    copy = notes >> File(tmp_path / "copy")
     assert (copy > run) == Ok("QUIET")
     assert (tmp_path / "copy").read_text() == "QUIET"

@@ -61,7 +61,7 @@ def interrupted(
     work: Effect[object, object, Environment], *, folder: Path
 ) -> Steps[None, OSError, Environment | Scope]:
     running = yield from work.forked()
-    ready = folder / "ready" >> read(bytes)
+    ready = folder / "ready" >> read
     yield from WAIT_FOR_READY(ready)
     yield from running.interrupted()
 

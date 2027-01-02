@@ -164,8 +164,8 @@ def test_resolving_dependencies_preserves_input_order(tmp_path: Path) -> None:
     places = dependencies >> resolved_path ^ collect()
     _ = assert_type(places, Effect[FrozenList[Path], OSError])
     assert (places > run) == Ok(FrozenList((pending, file)))
-    contents = alias >> resolved_path >> read(bytes)
-    assert (b"ready" >> File(file, bytes) > run) == Ok(b"ready")
+    contents = alias >> resolved_path >> read
+    assert (b"ready" >> File(file) > run) == Ok(b"ready")
     assert (contents > run) == Ok(b"ready")
 
 
@@ -246,7 +246,7 @@ def saved_after(
     prepare: Effect[None, OSError], *, data: bytes, target: Path
 ) -> Steps[None, OSError]:
     yield from prepare
-    yield from (data >> File(target, bytes, mode="replace"))
+    yield from (data >> File(target))
 
 
 def test_directory_preparation_is_lazy_and_reusable(tmp_path: Path) -> None:

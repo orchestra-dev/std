@@ -3,7 +3,7 @@ from sys import argv
 from typing import Final, final
 
 from std.capabilities import retry
-from std.codec import Json, Toml
+from std.codec import Json, Toml, decode, encode
 from std.files import (
     File,
     Held,
@@ -30,7 +30,11 @@ type Failure = Held | OSError | Malformed
 
 locked_config: Final = retry(on=(Held, FileNotFoundError))[
     Linear(seconds=0.002) >> take(2)
-](locked[with_suffix(".lock") >> exclusive(wait=False)](read(Toml(Config))))
+](
+    locked[with_suffix(".lock") >> exclusive(wait=False)](
+        read >> decode(Toml(Config))
+    )
+)
 
 
 @step
@@ -38,13 +42,13 @@ def located(_written: object, *, at: Path) -> Path:
     return at
 
 
-def export_config(*, to: Path) -> Pipeline[Path, Config, Failure]:
-    return locked_config >> File(to, Json(Config), mode="replace")
+def export_config(*, to: Path) -> Pipeline[Path, bytes | str, Failure]:
+    return locked_config >> encode(Json(Config)) >> File(to)
 
 
 def checked_export(*, to: Path) -> Pipeline[Path, Config, Failure]:
     return published[export_config(to=to)](
-        located(at=to) >> read(Json(Config))
+        located(at=to) >> read >> decode(Json(Config))
     )
 
 

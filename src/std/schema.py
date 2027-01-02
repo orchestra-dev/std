@@ -7,7 +7,7 @@ from std._pydantic import checked_set_length, configured
 from std._representations import Representation
 from std.collections import CoreSchema, FrozenOrderedSet, SchemaHandler
 from std.record import record
-from std.result import Err, Ok, Result
+from std.result import Result
 
 
 class TextRepresentable(Protocol):
@@ -56,19 +56,12 @@ def origin_of(data: object, /) -> str | None:
             return None
 
 
-def to_bytes(value: bytes | str, /) -> Result[bytes, Malformed]:
+def to_bytes(value: bytes | str, /) -> bytes:
     match value:
         case bytes():
-            return Ok(value)
+            return value
         case _:
-            try:
-                return Ok(value.encode("utf-8"))
-            except UnicodeEncodeError as error:
-                return Err(
-                    Malformed(
-                        message=f"Invalid UTF-8 at character {error.start}"
-                    )
-                )
+            return value.encode("utf-8")
 
 
 _LENGTHED: Final = FrozenOrderedSet((

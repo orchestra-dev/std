@@ -16,7 +16,7 @@ from std._formats import _values
 from std._formats.syntax import JSON, TOML, Syntax
 from std._steps import Declared
 from std.codec import protobuf
-from std.record import stateful
+from std.record import is_record, stateful
 from std.result import Err, Ok, Result
 from std.schema import LocatedText, Malformed, origin_of
 lazy from std import _decode
@@ -200,13 +200,17 @@ class _FromWire[Wire, T]:
         return _named(self.parse(data), origin=origin_of(data))
 
 
-def _read_text(data: bytes, /) -> Result[str, Malformed]:
-    origin = origin_of(data)
-    match Utf8.parse(data):
-        case Ok(found) if origin is not None:
-            return Ok(LocatedText(found, origin=origin))
-        case found:
-            return _named(found, origin=origin)
+@Declared.register
+@final
+@stateful
+class _ReadText:
+    def __call__(self, data: bytes, /) -> Result[str, Malformed]:
+        origin = origin_of(data)
+        match Utf8.parse(data):
+            case Ok(found) if origin is not None:
+                return Ok(LocatedText(found, origin=origin))
+            case found:
+                return _named(found, origin=origin)
 
 
 @Declared.register
@@ -226,7 +230,9 @@ class _RenderingAny[V]:
     syntax: _Format[V]
 
     def __call__(self, value: object, /) -> Result[str, Malformed]:
-        return self.syntax(type(value)).render(value)
+        if is_record(value):
+            return self.syntax(type(value)).render(value)
+        return self.syntax.render(cast("V", value))
 
 
 @overload
@@ -253,7 +259,7 @@ def decode[Wire, T](
     source: TypeForm[T] | Decoder[Wire, T], /
 ) -> Pipeline[Wire, T, Malformed] | Pipeline[bytes | str, T, Malformed]:
     if source is Utf8:
-        return cast("Pipeline[Wire, T, Malformed]", Pipeline(_read_text))
+        return cast("Pipeline[Wire, T, Malformed]", Pipeline(_ReadText()))
     if _is_decoder(source):
         if _textual(source):
             return Pipeline(

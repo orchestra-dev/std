@@ -2,6 +2,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import assert_type
 
+from std.codec import text
 from std.collections import FrozenOrderedDict
 from std.consumers import collect
 from std.effect import Effect
@@ -27,7 +28,7 @@ def whole(text: str, *, base: int = 10) -> Result[int, ValueError]:
 def texts(
     paths: Sequence[Path],
 ) -> Effect[FrozenOrderedDict[Path, str | None], OSError | Malformed]:
-    return streamed(paths) >> keyed(optional(read(str))) ^ collect(
+    return streamed(paths) >> keyed(optional(read >> text)) ^ collect(
         FrozenOrderedDict
     )
 

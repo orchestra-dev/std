@@ -8,12 +8,12 @@ from typing import Final, assert_type, final
 
 from nodejs_wheel.executable import call_node
 
-from std.codec import Json, Utf8, encode
+from std.codec import Json, Utf8, decode, encode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import command_status
 from std.consumers import Empty, collect, maximum
 from std.effect import Effect, Environment, Unset, settled, variable
-from std.files import File, file_lines, read, temp_directory
+from std.files import File, Log, file_lines, read, temp_directory
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import run
@@ -78,14 +78,14 @@ def test_precedence_and_recovery() -> None:
 
 def test_single_inputs_and_reusable_plan(tmp_path: Path) -> None:
     path = tmp_path / "payload"
-    plan = path >> read(bytes)
+    plan = path >> read
     _ = assert_type(plan, Effect[bytes, OSError])
     assert isinstance(plan > run, Err)
     _ = path.write_bytes(b"first")
     assert (plan > run) == Ok(b"first")
     _ = path.write_bytes(b"second")
-    assert (path >> read(bytes) > run) == Ok(b"second")
-    assert (path >> pipe >> read(bytes) > run) == Ok(b"second")
+    assert (path >> read > run) == Ok(b"second")
+    assert (path >> pipe >> read > run) == Ok(b"second")
     assert (plan > run) == Ok(b"second")
     assert (b"data" >> pipe >> len > run) == Ok(4)
 
@@ -93,9 +93,9 @@ def test_single_inputs_and_reusable_plan(tmp_path: Path) -> None:
 def test_binary_write_accepts_raw_and_upstream_bytes(tmp_path: Path) -> None:
     source = tmp_path / "source"
     snapshot = tmp_path / "snapshot"
-    publish = File(snapshot, bytes, mode="replace")
+    publish = File(snapshot)
     _ = assert_type(publish, File[bytes, OSError])
-    copy = source >> read(bytes) >> File(snapshot, bytes, mode="replace")
+    copy = source >> read >> File(snapshot)
     _ = assert_type(copy, Effect[bytes, OSError])
     assert isinstance(copy > run, Err)
     assert not snapshot.exists()
@@ -111,7 +111,7 @@ def test_binary_write_accepts_raw_and_upstream_bytes(tmp_path: Path) -> None:
 
 def test_binary_write_composes_with_a_reusable_step(tmp_path: Path) -> None:
     target = tmp_path / "snapshot"
-    copy = read(bytes) >> File(target, bytes, mode="replace")
+    copy = read >> File(target)
     _ = assert_type(copy, Pipeline[Path, bytes, OSError])
     first, second = tmp_path / "first", tmp_path / "second"
     _ = first.write_bytes(b"one")
@@ -124,7 +124,7 @@ def test_binary_write_composes_with_a_reusable_step(tmp_path: Path) -> None:
 
 def test_each_stream_item_appends_one_payload(tmp_path: Path) -> None:
     target = tmp_path / "log"
-    append = File(target, bytes, mode="append")
+    append = Log(target)
     log = streamed((b"one", b"two")) >> append
     _ = assert_type(log, Stream[bytes, OSError])
     assert not target.exists()
@@ -146,7 +146,7 @@ def encoded_row(row: tuple[str, int]) -> bytes:
 
 def test_a_named_writer_streams_tuple_rows(tmp_path: Path) -> None:
     target = tmp_path / "report"
-    report = Pipeline(encoded_row) >> File(target, bytes, mode="append")
+    report = Pipeline(encoded_row) >> Log(target)
     _ = assert_type(report, Pipeline[tuple[str, int], bytes, OSError])
     rows = (("one", 1), ("two", 2))
     first = rows >> report
@@ -165,7 +165,7 @@ def encoded_digit(digit: int) -> bytes:
 
 def test_a_named_writer_takes_a_range_as_a_stream(tmp_path: Path) -> None:
     target = tmp_path / "digits"
-    digits = Pipeline(encoded_digit) >> File(target, bytes, mode="append")
+    digits = Pipeline(encoded_digit) >> Log(target)
     log = range(3) >> digits
     _ = assert_type(log, Stream[bytes, OSError])
     assert (log ^ collect() > run) == Ok(FrozenList((b"0", b"1", b"2")))
@@ -174,7 +174,7 @@ def test_a_named_writer_takes_a_range_as_a_stream(tmp_path: Path) -> None:
 
 def test_a_failed_source_skips_publication(tmp_path: Path) -> None:
     target = tmp_path / "snapshot"
-    publish = File(target, bytes, mode="replace")
+    publish = File(target)
     ready = Ok(b"ready") >> publish
     _ = assert_type(ready, Effect[bytes, OSError])
     assert (ready > run) == Ok(b"ready")
@@ -191,7 +191,7 @@ def test_a_failed_source_skips_publication(tmp_path: Path) -> None:
 
 def test_a_composed_write_accepts_encoded_values(tmp_path: Path) -> None:
     target = tmp_path / "record"
-    save = encode(Utf8) >> File(target, bytes)
+    save = encode(Utf8) >> File(target)
     _ = assert_type(save, Pipeline[str, bytes, OSError | Malformed])
     assert ("record" >> save > run) == Ok(b"record")
     assert target.read_bytes() == b"record"
@@ -252,14 +252,14 @@ def test_a_callable_record_is_data_unless_made_a_step() -> None:
 def test_a_writer_accepts_a_callable_record(tmp_path: Path) -> None:
     job = Job(name="build")
     output = tmp_path / "job"
-    writer = File(output, Json(Job))
+    writer = File(output)
     direct = job >> writer
     _ = assert_type(direct, Effect[Job, OSError | Malformed])
     assert type(direct) is Effect
     for plan in (direct, job >> pipe >> writer):
         assert not output.exists()
         assert (plan > run) == Ok(job)
-        assert (output >> read(Json(Job)) > run) == Ok(job)
+        assert (output >> read >> decode(Json(Job)) > run) == Ok(job)
         output.unlink()
 
 
@@ -271,10 +271,10 @@ def test_a_record_class_still_composes_as_a_constructor(tmp_path: Path) -> None:
     _ = assert_type(label, Pipeline[str, str])
     assert ("build" >> label > run) == Ok("build")
     target = tmp_path / "job"
-    save = Job >> File(target, Json(Job))
+    save = Job >> encode(Json(Job)) >> File(target)
     _ = assert_type(save, Pipeline[str, Job, OSError | Malformed])
     assert ("check" >> save > run) == Ok(Job(name="check"))
-    assert (target >> read(Json(Job)) > run) == Ok(Job(name="check"))
+    assert (target >> read >> decode(Json(Job)) > run) == Ok(Job(name="check"))
 
 
 @final
@@ -319,7 +319,7 @@ def test_an_empty_collection_record_still_runs_the_writer(
 ) -> None:
     report = Report(name="checks", rows=FrozenList())
     target = tmp_path / "summary"
-    save = summarize >> File(target, str, mode="append")
+    save = summarize >> Log(target)
     work = report >> save
     _ = assert_type(work, Effect[str, OSError | Malformed])
     assert not target.exists()
@@ -382,7 +382,7 @@ def test_grouped_file_writer_takes_each_line(tmp_path: Path) -> None:
     output = tmp_path / "log"
     _ = keys.write_text("FIRST\nSECOND\n")
     paths = (keys,)
-    append = File(output, str, mode="append")
+    append = Log(output)
     save = Pipeline(file_lines) >> variable >> append
     inline = paths >> Pipeline(file_lines) >> variable >> append
     named = paths >> save
@@ -403,7 +403,7 @@ def test_streaming_lines_directly_to_a_writer_keeps_io_failures(
 ) -> None:
     source = tmp_path / "source"
     output = tmp_path / "output"
-    append = File(output, str, mode="append")
+    append = Log(output)
     joined = Pipeline(file_lines) >> append
     work = (source,) >> joined
     _ = assert_type(work, Stream[str, OSError | Malformed])
@@ -535,7 +535,7 @@ def test_ordered_set_mapping_and_views_start_from_their_items() -> None:
 
 def test_collection_effect_steps_run_lazily(tmp_path: Path) -> None:
     path = tmp_path / "input"
-    plan = FrozenList((path,)) >> read(bytes) ^ collect()
+    plan = FrozenList((path,)) >> read ^ collect()
     _ = assert_type(plan, Effect[FrozenList[bytes], OSError])
     _ = path.write_bytes(b"ready")
     assert (plan > run) == Ok(FrozenList((b"ready",)))
@@ -582,7 +582,7 @@ def test_regrouping_a_writer_keeps_its_input_and_destination(
     tmp_path: Path,
 ) -> None:
     target = tmp_path / "digits"
-    save = File(target, bytes, mode="replace")
+    save = File(target)
     encoded = encoded_digit >> save
     _ = assert_type(encoded, Pipeline[int, bytes, OSError])
     source = Ok(7)

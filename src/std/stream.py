@@ -929,6 +929,12 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
         action = (
             following._apply if isinstance(following, Pipeline) else following
         )
+        if _observing(self._apply) and isinstance(action, Declared):
+            settling = _Settling(
+                work=cast("Callable[[object], Result[U, F] | U]", action)
+            )
+            first = cast("Observing[A, object, E]", self._apply)
+            return Pipeline(first.then(Observing(ran=settling)))
         return Pipeline(
             _Composed[A, X, U, E | F | H, R | S | Q](
                 previous=self._apply, following=action
@@ -1279,6 +1285,20 @@ def _chained[A, B, E](
     work: Callable[[A], Result[B, E] | B], /
 ) -> TypeGuard[_Then[A, object, B, E, E]]:
     return isinstance(cast("object", work), _Then)
+
+
+@final
+@stateful
+class _Settling[A, B, E]:
+    work: Callable[[A], Result[B, E] | B]
+
+    def __call__(self, value: A, /) -> Result[B, E]:
+        found = cast("object", self.work(value))
+        match found:
+            case Ok() | Err():
+                return cast("Result[B, E]", found)
+            case _:
+                return Ok(cast("B", found))
 
 
 @Declared.register

@@ -7,6 +7,7 @@ from typing import Final, final
 
 from std import blocking
 from std._trips import observing
+from std.codec import text
 from std.collections import FrozenList, FrozenOrderedDict
 from std.consumers import NoMatch, collect, find_where, fold
 from std.effect import Effect
@@ -73,20 +74,20 @@ def test_collected_items_share_worker_trips_in_input_order() -> None:
 
 def test_collected_files_arrive_in_input_order(tmp_path: Path) -> None:
     paths = _files(tmp_path, 50)
-    texts = paths >> read(str) ^ collect() > run
+    texts = paths >> read >> text ^ collect() > run
     assert texts == Ok(FrozenList(str(number) for number in range(50)))
 
 
 def test_taking_one_item_reads_one_item(tmp_path: Path) -> None:
     paths = _files(tmp_path, 50)
-    first = (paths >> logged >> read(str)).taken(1) ^ collect() > run
+    first = (paths >> logged >> read >> text).taken(1) ^ collect() > run
     assert first == Ok(FrozenList(("0",)))
     assert _log(tmp_path) == FrozenList(("0.txt",))
 
 
 def test_a_search_reads_at_most_twice_what_it_used(tmp_path: Path) -> None:
     paths = _files(tmp_path, 50)
-    found = paths >> logged >> read(str) ^ find_where(partial(eq, "2")) > run
+    found = paths >> logged >> read >> text ^ find_where(partial(eq, "2")) > run
     assert found == Ok("2")
     assert _log(tmp_path)[:3] == FrozenList(("0.txt", "1.txt", "2.txt"))
     assert len(_log(tmp_path)) <= 6
@@ -96,7 +97,7 @@ def test_a_stream_that_stops_on_a_value_reads_at_most_twice_what_it_used(
     tmp_path: Path,
 ) -> None:
     paths = _files(tmp_path, 50)
-    kept = (paths >> logged >> read(str)).until(
+    kept = (paths >> logged >> read >> text).until(
         partial(eq, "3")
     ) ^ collect() > run
     assert kept == Ok(FrozenList(("0", "1", "2", "3")))
@@ -106,7 +107,7 @@ def test_a_stream_that_stops_on_a_value_reads_at_most_twice_what_it_used(
 def test_a_missing_file_stops_the_trip_where_it_fails(tmp_path: Path) -> None:
     paths = _files(tmp_path, 6)
     (tmp_path / "2.txt").unlink()
-    failed = paths >> logged >> read(str) ^ collect() > run
+    failed = paths >> logged >> read >> text ^ collect() > run
     assert isinstance(failed, Err)
     assert isinstance(failed.error, FileNotFoundError)
     assert _log(tmp_path) == FrozenList(("0.txt", "1.txt", "2.txt"))
@@ -117,10 +118,10 @@ def test_an_optional_read_travels_with_the_steps_around_it(
 ) -> None:
     paths = _files(tmp_path, 200)
     (tmp_path / "1.txt").unlink()
-    texts = paths >> optional(read(str)) ^ collect() > run
+    texts = paths >> optional(read >> text) ^ collect() > run
     assert isinstance(texts, Ok)
     assert texts.value[:3] == FrozenList(("0", None, "2"))
-    places = paths >> counted >> optional(read(str)) >> position ^ collect()
+    places = paths >> counted >> optional(read >> text) >> position ^ collect()
     found = places > run
     assert isinstance(found, Ok)
     assert max(found.value) > 1
@@ -151,20 +152,18 @@ def test_deleting_never_runs_ahead_of_a_failure(tmp_path: Path) -> None:
 
 def test_an_empty_collection_makes_no_trip() -> None:
     nothing = (
-        FrozenList[Path]() >> read(str) ^ find_where(partial(eq, "x")) > run
+        FrozenList[Path]() >> read >> text ^ find_where(partial(eq, "x")) > run
     )
     assert nothing == Err(NoMatch())
 
 
-def _passed_on(
-    text: str, /, *, folder: Path
-) -> Effect[Path, OSError | Malformed]:
+def _passed_on(text: str, /, *, folder: Path) -> Effect[Path, OSError]:
     total = int(text) + 1
     path = folder / f"{total}.txt"
-    return str(total) >> File(path, str) >> partial(_placed, path)
+    return str(total) >> File(path) >> partial(_placed, path)
 
 
-def _placed(path: Path, _text: str, /) -> Path:
+def _placed(path: Path, _text: bytes | str, /) -> Path:
     return path
 
 
@@ -178,7 +177,7 @@ def _zeros(folder: Path, count: int) -> FrozenList[Path]:
 def test_a_step_that_writes_is_seen_by_the_next_read(tmp_path: Path) -> None:
     paths = _zeros(tmp_path, 5)
     step = partial(_passed_on, folder=tmp_path)
-    assert isinstance(paths >> read(str) >> step ^ collect() > run, Ok)
+    assert isinstance(paths >> read >> text >> step ^ collect() > run, Ok)
     assert (tmp_path / "5.txt").read_text() == "5"
 
 
@@ -194,7 +193,7 @@ def test_a_step_that_first_writes_late_is_seen_by_the_next_read(
     paths = _zeros(tmp_path, 6)
     _ = (tmp_path / "2.txt").write_text("3")
     step = partial(_late, folder=tmp_path)
-    assert isinstance(paths >> read(str) >> step ^ collect() > run, Ok)
+    assert isinstance(paths >> read >> text >> step ^ collect() > run, Ok)
     assert (tmp_path / "6.txt").read_text() == "6"
 
 
@@ -229,7 +228,7 @@ def test_a_keyed_read_shares_trips_and_pairs_each_path_with_its_text(
 ) -> None:
     paths = _files(tmp_path, 3)
     (tmp_path / "1.txt").unlink()
-    texts = paths >> keyed(optional(read(str))) ^ collect(FrozenOrderedDict)
+    texts = paths >> keyed(optional(read >> text)) ^ collect(FrozenOrderedDict)
     assert (texts > run) == Ok(
         FrozenOrderedDict.of({
             tmp_path / "0.txt": "0",
@@ -260,12 +259,12 @@ def test_each_over_a_collection_shares_trips_for_a_read_step() -> None:
 def test_each_read_stops_at_the_first_missing_file(tmp_path: Path) -> None:
     paths = _files(tmp_path, 6)
     (tmp_path / "2.txt").unlink()
-    failed = Ok(paths) >> each(logged >> read(str)) > run
+    failed = Ok(paths) >> each(logged >> read >> text) > run
     assert isinstance(failed, Err)
     assert isinstance(failed.error, FileNotFoundError)
     assert _log(tmp_path) == FrozenList(("0.txt", "1.txt", "2.txt"))
     texts = Ok(FrozenList((tmp_path / "0.txt", tmp_path / "1.txt")))
-    assert (texts >> each(read(str)) > run) == Ok(FrozenList(("0", "1")))
+    assert (texts >> each(read >> text) > run) == Ok(FrozenList(("0", "1")))
 
 
 def test_a_failure_handler_leaves_successful_items_as_they_are() -> None:

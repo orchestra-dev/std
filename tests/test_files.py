@@ -18,7 +18,7 @@ import pytest
 from std import _subscription
 from std._file_publication import publish_bytes
 from std.capabilities import capability, retry
-from std.codec import Json, Tags, Toml, decode, encode
+from std.codec import Json, Tags, Toml, decode, encode, text
 from std.collections import FrozenList
 from std.consumers import collect, find_where
 from std.effect import (
@@ -39,6 +39,8 @@ from std.files import (
     File,
     FileKind,
     Held,
+    Log,
+    New,
     WriteMode,
     allocate_directory,
     exclusive,
@@ -73,10 +75,10 @@ def now(clock: ClockPort) -> datetime:
 
 @do
 def increment(total: Path, *, amount: int = 1) -> Steps[int, OSError]:
-    previous = yield from (total >> read(bytes) >> int)
+    previous = yield from (total >> read >> int)
     value = previous + amount
     contents = str(value).encode()
-    yield from (contents >> File(total, bytes))
+    yield from (contents >> File(total))
     return value
 
 
@@ -276,7 +278,7 @@ def test_a_completed_acquisition_cannot_guard_another_scope(
     previous = path >> exclusive() > run
     assert isinstance(previous, Ok)
     target = tmp_path / "output"
-    save = b"unprotected" >> File(target, bytes)
+    save = b"unprotected" >> File(target)
     with pytest.raises(TypeError, match="locked requires"):
         _ = locked[settled(previous)](save) > run
     assert not target.exists()
@@ -482,7 +484,7 @@ def test_an_unset_or_empty_tmpdir_uses_the_system_default() -> None:
 
 def test_binary_read_runs_lazily(tmp_path: Path) -> None:
     path = tmp_path / "payload"
-    load = path >> read(bytes)
+    load = path >> read
     missing = run(load)
     assert isinstance(missing, Err)
     assert isinstance(missing.error, FileNotFoundError)
@@ -496,19 +498,19 @@ def test_binary_write_runs_against_the_path_at_execution(
 ) -> None:
     path = tmp_path / "missing" / "payload"
     payload = bytes((255, 0))
-    save = payload >> File(path, bytes)
+    save = payload >> File(path)
     missing = run(save)
     assert isinstance(missing, Err)
     assert isinstance(missing.error, FileNotFoundError)
     path.parent.mkdir()
     assert run(save) == Ok(payload)
-    assert run(path >> read(bytes)) == Ok(payload)
+    assert run(path >> read) == Ok(payload)
 
 
 def test_binary_write_truncates_only_when_run(tmp_path: Path) -> None:
     path = tmp_path / "payload"
     _ = path.write_bytes(b"old")
-    empty = b"" >> File(path, bytes)
+    empty = b"" >> File(path)
     assert path.read_bytes() == b"old"
     assert run(empty) == Ok(b"")
     assert path.read_bytes() == b""
@@ -516,7 +518,7 @@ def test_binary_write_truncates_only_when_run(tmp_path: Path) -> None:
 
 def test_append_creates_and_retains_existing_bytes(tmp_path: Path) -> None:
     path = tmp_path / "log"
-    append = b"\xff" >> File(path, bytes, mode="append")
+    append = b"\xff" >> Log(path)
     assert not path.exists()
     assert run(append) == Ok(b"\xff")
     assert run(append) == Ok(b"\xff")
@@ -527,9 +529,9 @@ def test_replace_publishes_a_new_inode_with_existing_permissions(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "cache"
-    replace = b"new" >> File(path, bytes, mode="replace")
+    replace = b"new" >> File(path)
     assert not path.exists()
-    assert run(b"old" >> File(path, bytes, mode="replace")) == Ok(b"old")
+    assert run(b"old" >> File(path)) == Ok(b"old")
     assert path.stat().st_mode & 0o077 == 0
     path.chmod(0o640)
     with path.open("rb") as previous:
@@ -546,7 +548,7 @@ def test_replace_swaps_a_symlink_and_preserves_its_target(
     original.touch(mode=0o644)
     path = tmp_path / "cache"
     path.symlink_to(original)
-    assert run(b"new" >> File(path, bytes, mode="replace")) == Ok(b"new")
+    assert run(b"new" >> File(path)) == Ok(b"new")
     assert not path.is_symlink()
     assert path.read_bytes() == b"new"
     assert original.read_bytes() == b""
@@ -556,7 +558,7 @@ def test_create_preserves_the_first_complete_payload(tmp_path: Path) -> None:
     path = tmp_path / "marker"
 
     def attempt(payload: bytes) -> tuple[bytes, Result[bytes, OSError]]:
-        create = payload >> File(path, bytes, mode="exclusive")
+        create = payload >> New(path)
         return payload, run(create, core_limit=1)
 
     with ThreadPoolExecutor(max_workers=2) as workers:
@@ -641,7 +643,7 @@ def test_failed_replacement_leaves_a_directory_and_its_contents(
     target.mkdir()
     child = target / "original"
     _ = child.write_bytes(b"old")
-    result = run(b"new" >> File(target, bytes, mode="replace"))
+    result = run(b"new" >> File(target))
     assert isinstance(result, Err)
     assert isinstance(result.error, IsADirectoryError)
     assert tuple(tmp_path.iterdir()) == (target,)
@@ -661,10 +663,11 @@ def test_the_export_binds_each_source_and_destination_independently(
     assert not tuple(tmp_path.iterdir())
     _ = first.write_text('name = "first"')
     _ = second.write_text('name = "second"')
-    assert run(copy_left & copy_right, core_limit=1) == Ok(
-        (Config(name="first"), Config(name="second"))
-    )
-    decoded = read(Json(Config))
+    assert run(copy_left & copy_right, core_limit=1) == Ok((
+        Config(name="first"),
+        Config(name="second"),
+    ))
+    decoded = read >> decode(Json(Config))
     _ = assert_type(decoded, Pipeline[Path, Config, OSError | Malformed])
     assert (left >> decoded > run) == Ok(Config(name="first"))
     assert (right >> decoded > run) == Ok(Config(name="second"))
@@ -697,9 +700,7 @@ def test_the_reader_retries_a_busy_lock_then_a_missing_config(
     owner = holding(gate, seconds=0.002)
     writer = delayed(
         0.005,
-        locked[gate >> exclusive(wait=False)](
-            'name = "lane"' >> File(path, str, mode="replace")
-        ),
+        locked[gate >> exclusive(wait=False)]('name = "lane"' >> File(path)),
     )
     target = tmp_path / "tool.json"
     reader = delayed(0.001, path >> export_config(to=target))
@@ -707,7 +708,9 @@ def test_the_reader_retries_a_busy_lock_then_a_missing_config(
     start = clock.now()
     found = run((owner & writer) & reader, clock=clock, core_limit=1)
     assert found == Ok(((None, 'name = "lane"'), Config(name="lane")))
-    assert (target >> read(Json(Config)) > run) == Ok(Config(name="lane"))
+    assert (target >> read >> decode(Json(Config)) > run) == Ok(
+        Config(name="lane")
+    )
     assert clock.now() - start == timedelta(milliseconds=7)
     assert run(probed(gate), core_limit=1) == Ok(None)
 
@@ -722,7 +725,7 @@ def test_a_lock_pipeline_can_follow_a_link_and_keep_the_input_path(
     _ = actual.write_bytes(b"name = 3")
     load = alias >> locked[
         resolved_path >> with_suffix(".lock") >> shared(wait=False)
-    ](read(Toml(Config)))
+    ](read >> decode(Toml(Config)))
     _ = assert_type(load, Effect[Config, Held | OSError | Malformed])
     assert not gate.exists()
     assert run(locked[gate >> exclusive()](load), core_limit=1) == Err(
@@ -784,16 +787,16 @@ def test_text_files_preserve_newlines_and_report_the_first_invalid_byte(
 ) -> None:
     file = tmp_path / "mixed"
     text = "a\r\nb\nc\rå"
-    save = text >> File(file, str, mode="exclusive")
+    save = text >> New(file)
     _ = assert_type(save, Effect[str, OSError | Malformed])
     assert not file.exists()
     assert (save > run) == Ok(text)
-    assert (file >> read(str) > run) == Ok(text)
-    assert (file >> read(bytes) > run) == Ok(b"a\r\nb\nc\r\xc3\xa5")
-    assert (b"\xff" >> File(file, bytes, mode="append") > run) == Ok(b"\xff")
+    assert (file >> read >> text > run) == Ok(text)
+    assert (file >> read > run) == Ok(b"a\r\nb\nc\r\xc3\xa5")
+    assert (b"\xff" >> Log(file) > run) == Ok(b"\xff")
     error = Err(Malformed(message=f"{file}: Invalid UTF-8 at byte 9"))
-    assert (file >> read(str) > run) == error
-    assert (file >> read(Json(Config)) > run) == error
+    assert (file >> read >> text > run) == error
+    assert (file >> read >> decode(Json(Config)) > run) == error
 
 
 @pytest.mark.parametrize("mode", ["truncate", "exclusive", "replace", "append"])
@@ -815,18 +818,19 @@ def test_a_table_and_a_document_can_stop_at_different_steps(
     source = tmp_path / "source.toml"
     target = tmp_path / "target.json"
     config = Config(name="måne")
-    assert (config >> File(source, Toml(Config)) > run) == Ok(config)
+    assert (config >> encode(Toml(Config)) >> File(source) > run) == Ok(config)
     convert = (
-        read(Toml)
+        read
+        >> decode(Toml)
         >> decode(Config)
         >> File(target, Json(Config, tags=Tags.OMITTED), mode="replace")
     )
     _ = assert_type(convert, Pipeline[Path, Config, Malformed | OSError])
     assert (source >> convert > run) == Ok(config)
-    assert (target >> read(Json) > run) == Ok({"name": "måne"})
-    assert (target >> read(Json(Config)) > run) == Ok(config)
+    assert (target >> read >> decode(Json) > run) == Ok({"name": "måne"})
+    assert (target >> read >> decode(Json(Config)) > run) == Ok(config)
     assert (
-        target >> read(str) >> decode(Json(Config)) >> encode(Toml(Config))
+        target >> read >> text >> decode(Json(Config)) >> encode(Toml(Config))
         > run
     ) == Ok('name = "måne"\n')
 
@@ -836,7 +840,7 @@ def test_a_failed_conversion_preserves_the_destination_and_names_it(
 ) -> None:
     target = tmp_path / "target.toml"
     _ = target.write_bytes(b"previous")
-    save = File(target, Toml(FrozenList[int]), mode="replace")
+    save = File(target)
     _ = assert_type(save, File[FrozenList[int]])
     assert (Ok(FrozenList((1,))) >> save > run) == Err(
         Malformed(message=f"{target}: Invalid TOML value in FrozenList")
@@ -848,7 +852,7 @@ def test_text_steps_compose_with_a_stream_of_paths(tmp_path: Path) -> None:
     source = tmp_path / "row"
     target = tmp_path / "rows"
     _ = source.write_text("å\n")
-    append = read(str) >> File(target, str, mode="append")
+    append = read >> text >> Log(target)
     writes = (source, source) >> append
     _ = assert_type(writes, Stream[str, OSError | Malformed])
     assert (writes ^ collect() > run) == Ok(FrozenList(("å\n", "å\n")))
@@ -858,20 +862,20 @@ def test_text_steps_compose_with_a_stream_of_paths(tmp_path: Path) -> None:
 def test_a_toml_file_reads_into_its_schema(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
     _ = path.write_text('name = "lane"')
-    assert run(path >> read(Toml(Config))) == Ok(Config(name="lane"))
+    assert run(path >> read >> decode(Toml(Config))) == Ok(Config(name="lane"))
 
 
 def test_a_toml_file_refusal_starts_with_its_path(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
     _ = path.write_text("name = 3")
     refused = "Invalid TOML for Config: name: expected a valid string"
-    assert run(path >> read(Toml(Config))) == Err(
+    assert run(path >> read >> decode(Toml(Config))) == Err(
         Malformed(message=f"{path}: {refused}")
     )
 
 
 def test_a_missing_toml_file_is_not_found(tmp_path: Path) -> None:
-    match run(tmp_path / "absent.toml" >> read(Toml(Config))):
+    match run(tmp_path / "absent.toml" >> read >> decode(Toml(Config))):
         case Err(FileNotFoundError()):
             pass
         case other:

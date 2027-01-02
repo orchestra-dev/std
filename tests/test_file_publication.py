@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Final, Never, assert_type, final
 
 from std.capabilities import retry
-from std.codec import Json, Toml, Utf8, decode, encode
+from std.codec import Json, Toml, Utf8, decode, encode, text
 from std.collections import FrozenList
 from std.consumers import collect
 from std.effect import (
@@ -25,6 +25,7 @@ from std.effect import (
 from std.files import (
     File,
     Held,
+    Log,
     ensured_directory,
     exclusive,
     file_size,
@@ -46,7 +47,7 @@ from tests.test_schedule import scripted
 from tests.tool_files import Config, checked_export, export_config
 
 type Failure = Held | OSError | Malformed
-inspect_export: Final = read(bytes) >> decode(Utf8) >> decode(Json(Config))
+inspect_export: Final = read >> decode(Utf8) >> decode(Json(Config))
 
 
 def inspect_files(*, to: Path) -> Pipeline[Path, Config, Failure]:
@@ -65,13 +66,13 @@ def at_least_three(total: int) -> int | BelowTarget:
 
 
 ready_total: Final = retry(on=BelowTarget)[Spaced(seconds=1) >> take(2)](
-    locked[shared(wait=False)](read(Json(int))) >> at_least_three
+    locked[shared(wait=False)](read >> decode(Json(int))) >> at_least_three
 )
 
 
 def publish_total(*, to: Path) -> Pipeline[Path, int, Failure | BelowTarget]:
-    return published[ready_total >> File(to, Json(int), mode="replace")](
-        read(Json(int))
+    return published[ready_total >> encode(Json(int)) >> File(to)](
+        read >> decode(Json(int))
     )
 
 
@@ -122,7 +123,7 @@ def test_prepare_parent_before_locking_and_replacing_a_cache(
     tmp_path: Path,
 ) -> None:
     def replace(target: Path) -> Effect[Path, OSError]:
-        return b"new" >> File(target, bytes, mode="replace")
+        return b"new" >> File(target)
 
     guard = with_suffix(".lock") >> exclusive(wait=False)
     publish = prepare_parent >> locked[guard](replace)
@@ -179,7 +180,9 @@ def test_a_result_supplies_one_source_in_either_binding_order(
     _ = first.write_text('name = "one"')
     both_orders(Ok(first), target, expected=Ok(Config(name="one")))
     both_orders(Err("no input"), target, expected=Err("no input"))
-    assert (target >> read(Json(Config)) > run) == Ok(Config(name="one"))
+    assert (target >> read >> decode(Json(Config)) > run) == Ok(
+        Config(name="one")
+    )
 
 
 def test_a_stream_returns_each_published_config_in_order(
@@ -195,13 +198,15 @@ def test_a_stream_returns_each_published_config_in_order(
     assert (batch ^ collect() > run) == Ok(
         FrozenList((Config(name="one"), Config(name="two")))
     )
-    assert (target >> read(Json(Config)) > run) == Ok(Config(name="two"))
+    assert (target >> read >> decode(Json(Config)) > run) == Ok(
+        Config(name="two")
+    )
 
 
 def test_one_document_and_a_stream_of_documents(tmp_path: Path) -> None:
     target = tmp_path / "settings.json"
     document = Json(FrozenList[Config])
-    publish = published[File(target, document, mode="replace")](read(document))
+    publish = published[File(target)](read >> decode(document))
     rows = FrozenList((Config(name="sol"), Config(name="måne")))
     one = Ok(rows) >> publish
     _ = assert_type(one, Effect[FrozenList[Config], OSError | Malformed])
@@ -210,7 +215,9 @@ def test_one_document_and_a_stream_of_documents(tmp_path: Path) -> None:
     many = documents >> publish
     _ = assert_type(many, Stream[FrozenList[Config], OSError | Malformed])
     assert (many ^ collect() > run) == Ok(documents)
-    assert (target >> read(document) > run) == Ok(FrozenList[Config]())
+    assert (target >> read >> decode(document) > run) == Ok(
+        FrozenList[Config]()
+    )
 
 
 def test_failure_skips_body(tmp_path: Path) -> None:
@@ -230,7 +237,9 @@ def test_failure_skips_body(tmp_path: Path) -> None:
     result = source >> check_size(to=target) > run
     assert isinstance(result, Err)
     assert isinstance(result.error, Malformed)
-    assert (target >> read(Json(Config)) > run) == Ok(Config(name="old"))
+    assert (target >> read >> decode(Json(Config)) > run) == Ok(
+        Config(name="old")
+    )
     _ = source.write_text('name="sol"')
     failed = source >> check_size(to=tmp_path / "missing" / "file") > run
     assert failed.failing_as(type) == Err(FileNotFoundError)
@@ -242,7 +251,7 @@ def test_failure_skips_body(tmp_path: Path) -> None:
 @do
 def held_contents(path: Path) -> Steps[bytes, Held | OSError, Scope]:
     yield from (path >> shared(wait=False))
-    return (yield from (path >> read(bytes)))
+    return (yield from (path >> read))
 
 
 def test_writer_resources_last_through_the_check(tmp_path: Path) -> None:
@@ -255,11 +264,11 @@ def test_writer_resources_last_through_the_check(tmp_path: Path) -> None:
         assert (yield from probed(source).exited()) == Err(Held(path=source))
         return (yield from (path >> file_size))
 
-    copy = published[held_contents >> File(target, bytes)](inspect)
+    copy = published[held_contents >> File(target)](inspect)
     direct = source >> copy
     _ = assert_type(direct, Effect[int, Held | OSError])
     assert (direct > run) == Ok(5)
-    from_env = step(variable) >> Path >> held_contents >> File(target, bytes)
+    from_env = step(variable) >> Path >> held_contents >> File(target)
     named = "INPUT" >> published[from_env](inspect)
     _ = assert_type(named, Effect[int, Unset | Held | OSError, Environment])
     assert run(named, environment={"INPUT": str(source)}) == Ok(5)
@@ -283,7 +292,9 @@ def test_check_failure_does_not_retry_or_undo_write(tmp_path: Path) -> None:
     assert run(observed, clock=clock, core_limit=1).failing_as(type) == Err(
         FileNotFoundError
     )
-    assert (target >> read(Json(Config)) > run) == Ok(Config(name="sol"))
+    assert (target >> read >> decode(Json(Config)) > run) == Ok(
+        Config(name="sol")
+    )
     assert clock.now() == start
     assert seen.get_nowait() == target
     assert seen.empty()
@@ -302,7 +313,9 @@ def test_contention_never_checks_stale_data(tmp_path: Path) -> None:
         locked[lock >> exclusive()](plan), clock=clock, core_limit=1
     ) == Err(Held(path=lock))
     assert clock.now() - start == timedelta(milliseconds=6)
-    assert (target >> read(Json(Config)) > run) == Ok(Config(name="old"))
+    assert (target >> read >> decode(Json(Config)) > run) == Ok(
+        Config(name="old")
+    )
     assert (plan > run) == Ok(Config(name="new"))
 
 
@@ -310,13 +323,15 @@ read_backoff: Final = (
     Linear(seconds=0.002) >> jitter >> cap(seconds=0.004) >> take(2)
 )
 read_with_jitter: Final = retry(on=(Held, FileNotFoundError))[read_backoff](
-    locked[with_suffix(".lock") >> exclusive(wait=False)](read(Toml(Config)))
+    locked[with_suffix(".lock") >> exclusive(wait=False)](
+        read >> decode(Toml(Config))
+    )
 )
 
 
 def publish_config(*, to: Path) -> Pipeline[Path, Config, Failure, Random]:
-    export = read_with_jitter >> File(to, Json(Config), mode="replace")
-    return published[export](read(Json(Config)))
+    export = read_with_jitter >> encode(Json(Config)) >> File(to)
+    return published[export](read >> decode(Json(Config)))
 
 
 def test_varied_export_draws_only_for_retries_before_publication(
@@ -344,7 +359,9 @@ def test_varied_export_draws_only_for_retries_before_publication(
     assert clock.now() - start == timedelta(microseconds=5600)
     assert not target.exists()
     assert run(plan, clock=clock, random=draws) == Ok(Config(name="new"))
-    assert (target >> read(Json(Config)) > run) == Ok(Config(name="new"))
+    assert (target >> read >> decode(Json(Config)) > run) == Ok(
+        Config(name="new")
+    )
 
 
 def test_body_resource_released_before_next_step(tmp_path: Path) -> None:
@@ -358,14 +375,14 @@ def test_body_resource_released_before_next_step(tmp_path: Path) -> None:
     def opened(path: Path) -> Steps[bytes, OSError, Scope]:
         current = yield from settled(Ok(path)).released(by=close)
         events.put_nowait("reading " + current.name)
-        return (yield from (current >> read(bytes)))
+        return (yield from (current >> read))
 
     def after(data: bytes) -> int:
         events.put_nowait("next")
         return len(data)
 
     target = tmp_path / "log"
-    check = published[File(target, bytes, mode="append")](opened)
+    check = published[Log(target)](opened)
     result = b"item" >> check >> after
     _ = assert_type(result, Effect[int, OSError])
     assert run(result, core_limit=1) == Ok(4)
@@ -378,16 +395,16 @@ def test_body_resource_released_before_next_step(tmp_path: Path) -> None:
 
 def test_one_scope_per_append(tmp_path: Path) -> None:
     target = tmp_path / "log"
-    sizes = published[File(target, str, mode="append")](file_size)
+    sizes = published[Log(target)](file_size)
     rows = FrozenList(("å", "b", "cd")) >> sizes
     _ = assert_type(rows, Stream[int, OSError | Malformed])
     assert (rows ^ collect() > run) == Ok(FrozenList((2, 3, 5)))
-    assert (target >> read(str) > run) == Ok("åbcd")
+    assert (target >> read >> text > run) == Ok("åbcd")
 
 
 def test_each_accepts_a_checked_pipeline(tmp_path: Path) -> None:
     target = tmp_path / "merged"
-    publish = published[File(target, bytes, mode="append")](file_size)
+    publish = published[Log(target)](file_size)
     sized = Ok((b"one", b"two")) >> each(publish)
     _ = assert_type(sized, Effect[FrozenList[int], OSError])
     assert not target.exists()
@@ -410,7 +427,7 @@ def test_cancellation_releases_resources_and_keeps_the_publication(
         yield from slept(10)
 
     target = tmp_path / "report"
-    publish = published[File(target, bytes, mode="replace")](delayed)
+    publish = published[File(target)](delayed)
     plan = b"text" >> publish
     _ = assert_type(plan, Effect[None, OSError])
     assert run(plan.limited(seconds=1), clock=TestClock(), core_limit=1) == Err(
@@ -429,7 +446,7 @@ def test_service_requirements_cross_the_scope(tmp_path: Path) -> None:
     @do
     def report(path: Path) -> Steps[str, Failure | Unset, Environment | Scope]:
         yield from (path.with_suffix(".lock") >> shared(wait=False))
-        config = yield from (path >> read(Json(Config)))
+        config = yield from (path >> read >> decode(Json(Config)))
         prefix = yield from variable("PREFIX")
         return f"{prefix}/{config.name}"
 
@@ -452,7 +469,7 @@ def test_plain_service_requirement_stays_visible(tmp_path: Path) -> None:
     def lookup(path: Path) -> Effect[str, Unset, Environment]:
         return variable(path.name)
 
-    named = published[File(tmp_path / "OUTPUT", str)](lookup)
+    named = published[File(tmp_path / "OUTPUT")](lookup)
     work = "sol" >> named
     _ = assert_type(work, Effect[str, OSError | Malformed | Unset, Environment])
     assert run(work, environment={"OUTPUT": "selected"}) == Ok("selected")
@@ -467,7 +484,7 @@ rendered: Final = as_toml >> normalized
 
 
 def round_trip(*, to: Path) -> Pipeline[Path, str, Failure]:
-    return published[export_config(to=to)](read(str) >> rendered)
+    return published[export_config(to=to)](read >> text >> rendered)
 
 
 def test_one_conversion_serves_the_export_and_a_cached_document(
@@ -480,7 +497,7 @@ def test_one_conversion_serves_the_export_and_a_cached_document(
     assert not target.exists()
     _ = source.write_text('name="måne"')
     assert (plan > run) == Ok('name = "måne"')
-    cached = target >> read(str) > run
+    cached = target >> read >> text > run
     inline = (
         cached >> decode(Json(Config)) >> encode(Toml(Config)) >> normalized
     )
@@ -518,14 +535,14 @@ def test_each_converts_one_batch_before_replacing_a_document(
 ) -> None:
     target = tmp_path / "configs.json"
     documents = FrozenList(('name = "måne"', 'name = "sol"'))
-    publish = convert_configs >> File(
-        target, Json(FrozenList[Config]), mode="replace"
+    publish = (
+        convert_configs >> encode(Json(FrozenList[Config])) >> File(target)
     )
     plan = Ok(documents) >> publish
     _ = assert_type(plan, Effect[Path, OSError | Malformed])
     assert not target.exists()
     assert (plan > run) == Ok(target)
-    current = target >> read(Json(FrozenList[Config]))
+    current = target >> read >> decode(Json(FrozenList[Config]))
     expected = Ok(FrozenList((Config(name="måne"), Config(name="sol"))))
     assert (current > run) == expected
     before = target.read_bytes()
@@ -538,7 +555,7 @@ def test_each_converts_one_batch_before_replacing_a_document(
 
 
 sorted_inventory: Final = (
-    each(read(str), at_once=4) >> sorted >> each(decode(Json))
+    each(read >> text, at_once=4) >> sorted >> each(decode(Json))
 )
 
 
@@ -548,9 +565,7 @@ def test_inventory_sorts_texts_before_decoding_and_publishes_once(
     first, second = tmp_path / "a.json", tmp_path / "b.json"
     target = tmp_path / "inventory.json"
     publish = (
-        Ok((first, second))
-        >> sorted_inventory
-        >> File(target, Json, mode="replace")
+        Ok((first, second)) >> sorted_inventory >> encode(Json) >> File(target)
     )
     _ = assert_type(publish, Effect[Path, OSError | Malformed])
     _ = first.write_text('{"id":2}')
