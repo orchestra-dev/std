@@ -13,6 +13,7 @@ from std.result import Err, Ok
 from std.runtime import run
 from std.schema import Malformed
 from std.stream import Resource, Stream
+from tests.launching import HELPERS
 from tests.standard_streams import double, shout
 
 
@@ -26,7 +27,7 @@ def program(
     *,
     given: bytes,
 ) -> Effect[Exited, OSError, Environment]:
-    return Argv.of(*arguments(name)) >> executed(stdin=given)
+    return Argv.of(*arguments(name)) >> executed(stdin=given, env_add=HELPERS)
 
 
 def exited(

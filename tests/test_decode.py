@@ -48,12 +48,9 @@ from std.schema import (
     pascal,
 )
 from tests.core_records import Case
+from tests.launching import HELPERS
 lazy from std.effect import Effect, Environment
 
-HELPERS: Final = FrozenOrderedDict((
-    "PYTHONPATH",
-    str(Path(__file__).parent.parent),
-))
 TABLE: Final = '{"a": 1}'
 A_IS_ONE: Final = Ok(FrozenOrderedDict.of({"a": 1}))
 

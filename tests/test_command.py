@@ -12,7 +12,7 @@ from anyio.lowlevel import checkpoint
 from hypothesis import given, strategies
 
 from std._line_framing import framed
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList
 from std.command import (
     CAPTURE,
     DISCARD,
@@ -39,12 +39,9 @@ from std.effect import Effect, Environment, TimedOut
 from std.result import Err, Ok, Result, raised
 from std.runtime import run
 from std.stream import Pipeline, Stream
+from tests.launching import HELPERS
 lazy from std.collections import OrderedSequence
 
-HELPERS: Final = FrozenOrderedDict((
-    "PYTHONPATH",
-    str(Path(__file__).parent.parent),
-))
 PROFILE: Final = (
     executable,
     "-c",

@@ -1,11 +1,10 @@
 from pathlib import Path
 from stat import S_IMODE
 from sys import executable, platform
-from typing import Final
 
 import pytest
 
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList
 from std.command import (
     Argv,
     CommandFailed,
@@ -14,11 +13,7 @@ from std.command import (
 )
 from std.result import Err, Ok
 from std.runtime import run
-
-HELPERS: Final = FrozenOrderedDict((
-    "PYTHONPATH",
-    str(Path(__file__).parent.parent),
-))
+from tests.launching import HELPERS
 
 
 def test_detached_validates_argv_before_opening_the_log(tmp_path: Path) -> None:
