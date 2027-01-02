@@ -91,7 +91,7 @@ def test_two_streams_update_a_total_one_item_at_a_time(tmp_path: Path) -> None:
     left = left_items >> update
     right = right_items >> update
     plan = (left + right) ^ FrozenList
-    _ = assert_type(plan, Effect[FrozenList[int], Held | OSError])
+    _ = assert_type(plan, Effect[FrozenList[int], OSError])
     assert total.read_bytes() == b"0"
 
     found = plan > run
