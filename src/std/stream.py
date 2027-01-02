@@ -90,10 +90,12 @@ from std._trips import Observing
 from std.collections import FrozenList, OrderedCollection
 from std.effect import (
     Attribute,
+    Clock,
     Effect,
     Steps,
     TimedOut,
     Tracer,
+    do,
     settled,
 )
 from std.record import record, replace, stateful
@@ -2122,6 +2124,40 @@ def keyed[K, V, F = Never, S = Never](
         return _Pairing() >> step
     require_step(step, Pipeline)
     return Pipeline(partial(_paired, step=step))
+
+
+@final
+@record
+class Timed[V]:
+    value: V
+    seconds: float
+
+
+@do
+def _clocked[K, V, F, S](
+    item: K,
+    /,
+    *,
+    step: Callable[[K], Effect[V, F, S] | Result[V, F] | V]
+    | Pipeline[K, V, F, S],
+) -> Steps[Timed[V], F, S | Clock]:
+    clock = yield from Clock.need()
+    started = clock.now()
+    value = yield from (Ok(item) >> step)
+    seconds = (clock.now() - started).total_seconds()
+    return Timed(value=value, seconds=seconds)
+
+
+def timed[K, V, F = Never, S = Never](
+    step: Callable[[K], Effect[V, F, S] | Result[V, F] | V]
+    | Pipeline[K, V, F, S]
+    | _Immediate[K, V, F],
+    /,
+) -> Pipeline[K, Timed[V], F, S | Clock]:
+    if _pure(step):
+        return timed(_lazy(step.work))
+    require_step(step, Pipeline)
+    return Pipeline(partial(_clocked, step=step))
 
 
 @final
