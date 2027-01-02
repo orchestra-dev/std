@@ -1,5 +1,6 @@
 from typing import Final
 
-from std.codec import Utf8, decode
+from std.codec._utf8 import ReadText
+from std.stream import Pipeline
 
-text: Final = decode(Utf8)
+text: Final = Pipeline(ReadText())

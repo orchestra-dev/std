@@ -1,5 +1,4 @@
 from enum import Enum, auto
-from functools import partial
 from typing import (
     Final,
     Protocol,
@@ -16,9 +15,10 @@ from std._formats import _values
 from std._formats.syntax import JSON, TOML, Syntax
 from std._steps import Declared
 from std.codec import protobuf
+from std.codec._utf8 import ReadText, Utf8Codec, named
 from std.record import is_record, stateful
 from std.result import Err, Ok, Result
-from std.schema import LocatedText, Malformed, origin_of
+from std.schema import Malformed, origin_of
 lazy from std import _decode
 lazy from std._formats import yaml
 lazy from std.codec._model import rendered, rendered_plain, typed_value
@@ -120,34 +120,11 @@ class _Format[V]:
         return Document(syntax=self.syntax, schema=schema, tags=tags)
 
 
-@final
-class _Utf8:
-    @staticmethod
-    def parse(data: bytes, /, *, offset: int = 0) -> Result[str, Malformed]:
-        try:
-            return Ok(data.decode("utf-8"))
-        except UnicodeDecodeError as error:
-            return Err(
-                Malformed(
-                    message=f"Invalid UTF-8 at byte {offset + error.start}"
-                )
-            )
-
-    @staticmethod
-    def render(text: str, /) -> Result[bytes, Malformed]:
-        try:
-            return Ok(text.encode("utf-8"))
-        except UnicodeEncodeError as error:
-            return Err(
-                Malformed(message=f"Invalid UTF-8 at character {error.start}")
-            )
-
-
 Protobuf: Final = protobuf.Protobuf
 Json: Final = _Format[JsonValue](syntax=JSON)
 Toml: Final = _Format[TomlTable](syntax=TOML)
 Yaml: Final = _Yaml()
-Utf8: Final = _Utf8()
+Utf8: Final = Utf8Codec()
 
 
 def _is_decoder[Wire, T](
@@ -158,14 +135,6 @@ def _is_decoder[Wire, T](
 
 def _textual(source: object, /) -> bool:
     return isinstance(source, (Document, _Format, _YamlDocument))
-
-
-def _named[T](
-    found: Result[T, Malformed], /, *, origin: str | None
-) -> Result[T, Malformed]:
-    if origin is None:
-        return found
-    return found.failing_as(partial(Malformed.at, origin=origin))
 
 
 def _as_text(data: bytes | str, /) -> Result[str, Malformed]:
@@ -188,7 +157,7 @@ class _FromText[T]:
                 found = self.parse(text)
             case failure:
                 found = Err(failure.error)
-        return _named(found, origin=origin_of(data))
+        return named(found, origin=origin_of(data))
 
 
 @Declared.register
@@ -198,20 +167,7 @@ class _FromWire[Wire, T]:
     parse: Callable[[Wire], Result[T, Malformed]]
 
     def __call__(self, data: Wire, /) -> Result[T, Malformed]:
-        return _named(self.parse(data), origin=origin_of(data))
-
-
-@Declared.register
-@final
-@stateful
-class _ReadText:
-    def __call__(self, data: bytes, /) -> Result[str, Malformed]:
-        origin = origin_of(data)
-        match Utf8.parse(data):
-            case Ok(found) if origin is not None:
-                return Ok(LocatedText(found, origin=origin))
-            case found:
-                return _named(found, origin=origin)
+        return named(self.parse(data), origin=origin_of(data))
 
 
 @Declared.register
@@ -260,7 +216,7 @@ def decode[Wire, T](
     source: TypeForm[T] | Decoder[Wire, T], /
 ) -> Pipeline[Wire, T, Malformed] | Pipeline[bytes | str, T, Malformed]:
     if source is Utf8:
-        return cast("Pipeline[Wire, T, Malformed]", Pipeline(_ReadText()))
+        return cast("Pipeline[Wire, T, Malformed]", Pipeline(ReadText()))
     if _is_decoder(source):
         if _textual(source):
             return Pipeline(
