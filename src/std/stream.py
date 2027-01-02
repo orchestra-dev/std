@@ -55,10 +55,13 @@ from std import _batch, _subscription
 from std._consume import (
     Collect,
     FindWhere,
+    Ordered,
     Reduction,
     Reflected,
     Sharing,
     Subscription,
+    Taken,
+    Until,
     materialized,
     shared,
 )
@@ -87,7 +90,12 @@ from std._steps import (
     require_step,
 )
 from std._trips import Observing
-from std.collections import FrozenList, OrderedCollection
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedCollection,
+)
 from std.effect import (
     Attribute,
     Clock,
@@ -120,6 +128,9 @@ type _Advance = Callable[
 type _Reads[T, E, R] = Callable[[], Iterator[Effect[T, E, R] | Result[T, E]]]
 
 
+_COLLECTIONS: Final = (FrozenList, FrozenOrderedSet, FrozenOrderedDict)
+
+
 @final
 class Stream[T, E = Never, R = Never]:
     __slots__: Sequence[str] = ("_subscription",)
@@ -140,16 +151,58 @@ class Stream[T, E = Never, R = Never]:
     def __xor__[F](self, finish: FindWhere[T, F], /) -> Effect[T, E | F, R]: ...
 
     @overload
+    def __xor__(
+        self, finish: Ordered[T] | Taken | Until[T], /
+    ) -> Gathering[T, E, R]: ...
+
+    @overload
     def __xor__[Out](
         self, finish: Reduction[T, Out], /
     ) -> Effect[Out, E, R]: ...
 
+    @overload
+    def __xor__(
+        self, finish: type[FrozenList[object]], /
+    ) -> Effect[FrozenList[T], E, R]: ...
+
+    @overload
+    def __xor__(
+        self, finish: type[FrozenOrderedSet[object]], /
+    ) -> Effect[FrozenOrderedSet[T], E, R]: ...
+
+    @overload
+    def __xor__[K, V, G, S](
+        self: Stream[tuple[K, V], G, S],
+        finish: type[FrozenOrderedDict[object, object]],
+        /,
+    ) -> Effect[FrozenOrderedDict[K, V], G, S]: ...
+
     def __xor__[F](
         self,
-        finish: Collect | FindWhere[T, F] | Reduction[T, object] | Reflected,
+        finish: Collect
+        | FindWhere[T, F]
+        | Ordered[T]
+        | Taken
+        | Until[T]
+        | Reduction[T, object]
+        | type[object]
+        | Reflected,
         /,
-    ) -> NotImplementedType | Effect[object, object, object]:
+    ) -> (
+        NotImplementedType | Gathering[T, E, R] | Effect[object, object, object]
+    ):
         match finish:
+            case Ordered() | Taken() | Until():
+                return Gathering(source=self) ^ finish
+            case type() if finish in _COLLECTIONS:
+                gathered: Effect[FrozenList[T], E, R] = _subscription.consumed(
+                    self._subscription,
+                    by=materialized,
+                    sharing=Sharing(every=True),
+                )
+                return gathered >> cast(
+                    "Callable[[FrozenList[T]], object]", finish
+                )
             case Reduction():
                 collected: Effect[FrozenList[T], E, R] = _subscription.consumed(
                     self._subscription,
@@ -2128,6 +2181,125 @@ def keyed[K, V, F = Never, S = Never](
         return _Pairing() >> step
     require_step(step, Pipeline)
     return Pipeline(partial(_paired, step=step))
+
+
+type _Arrange = Callable[[Iterable[object]], Iterable[object]]
+
+
+@final
+@stateful
+class _Arranged:
+    earlier: _Arrange
+    later: _Arrange
+
+    def __call__(self, items: Iterable[object], /) -> Iterable[object]:
+        return self.later(self.earlier(items))
+
+
+@final
+@stateful
+class _Closed[Out]:
+    arrange: _Arrange
+    close: Callable[[Iterable[object]], Out]
+
+    def __call__(self, items: Iterable[object], /) -> Out:
+        return self.close(self.arrange(items))
+
+
+@final
+@stateful
+class Gathering[T, E = Never, R = Never]:
+    source: Stream[T, E, R]
+    arrange: _Arrange = iter
+    rearranged: bool = False
+
+    def _then[U](
+        self, later: Callable[[Iterable[U]], Iterable[object]], /
+    ) -> Gathering[T, E, R]:
+        return Gathering(
+            source=self.source,
+            arrange=_Arranged(
+                earlier=self.arrange, later=cast("_Arrange", later)
+            ),
+            rearranged=True,
+        )
+
+    def _closed[U, Out](
+        self, close: Callable[[Iterable[U]], Out], /
+    ) -> Effect[Out, E, R]:
+        return (self.source ^ Collect()) >> _Closed(
+            arrange=self.arrange,
+            close=cast("Callable[[Iterable[object]], Out]", close),
+        )
+
+    @overload
+    def __xor__(
+        self, part: Ordered[T] | Taken | Until[T], /
+    ) -> Gathering[T, E, R]: ...
+
+    @overload
+    def __xor__(
+        self, part: type[FrozenList[object]], /
+    ) -> Effect[FrozenList[T], E, R]: ...
+
+    @overload
+    def __xor__(
+        self, part: type[FrozenOrderedSet[object]], /
+    ) -> Effect[FrozenOrderedSet[T], E, R]: ...
+
+    @overload
+    def __xor__[K, V, G, S](
+        self: Gathering[tuple[K, V], G, S],
+        part: type[FrozenOrderedDict[object, object]],
+        /,
+    ) -> Effect[FrozenOrderedDict[K, V], G, S]: ...
+
+    @overload
+    def __xor__[Out](self, part: Reduction[T, Out], /) -> Effect[Out, E, R]: ...
+
+    def __xor__(
+        self,
+        part: Ordered[T]
+        | Taken
+        | Until[T]
+        | type[object]
+        | Reduction[T, object],
+        /,
+    ) -> Gathering[T, E, R] | Effect[object, object, object]:
+        match part:
+            case Ordered():
+                return self._then(part.arranged)
+            case Taken() | Until():
+                return self._limited(part)
+            case Reduction():
+                return self._closed(part.reduced)
+            case _:
+                return self._closed(_closing(part))
+
+    def _limited(self, part: Taken | Until[T], /) -> Gathering[T, E, R]:
+        if self.rearranged:
+            return self._then(part.arranged)
+        match part:
+            case Taken():
+                return replace(self, source=self.source.taken(part.count))
+            case _:
+                return replace(self, source=self.source.until(part.stops))
+
+
+@final
+class _NoCollectionError(TypeError):
+    @override
+    def __str__(self) -> str:
+        return (
+            "Close the collection step with FrozenList, FrozenOrderedSet, "
+            "FrozenOrderedDict or a reduction."
+        )
+
+
+def _closing(found: type[object], /) -> Callable[[Iterable[object]], object]:
+    if found not in {FrozenList, FrozenOrderedSet, FrozenOrderedDict}:
+        raise _NoCollectionError
+    return cast("Callable[[Iterable[object]], object]", found)
 
 
 @final
