@@ -1,18 +1,8 @@
 [[exception]]
 path = "src/std/collections.py"
-rule = "FURB180"
-reason = "third-party-shape: typeshed types ABC.__slots__ as tuple[()], so basedpyright rejects a slotted subclass of ABC such as OrderedSet; the abstract collections take metaclass=ABCMeta instead"
-
-[[exception]]
-path = "src/std/collections.py"
 rule = "the-core-touches-nothing"
-names = ["FrozenOrderedSet.__hash__", "FrozenOrderedDict.__hash__", "Relation.__hash__"]
+names = ["FrozenOrderedSet.__hash__"]
 reason = "interpreter-only: A collection's own hash has to equal the hash of an equal frozenset or frozendict, so __hash__ asks the interpreter for that hash."
-
-[[exception]]
-path = "src/std/_pydantic.py"
-rule = "B010"
-reason = "third-party-shape: pydantic reads a class's config only from its __pydantic_config__ attribute, so configured, which record and keyed share, must set it on the decorated class; B010's suggested assignment fails no-reflection and basedpyright"
 
 [[exception]]
 path = "src/std/_record_class.py"
@@ -29,26 +19,14 @@ reason = "interpreter-only: A record's generated methods are made on first use, 
 [[exception]]
 path = "src/std/_[er][re][rc]o*.py"
 rule = "no-reflection"
-names = ["rebuilt", "_forms", "_own_names", "_inherited_names", "_keeps_hash", "_functions", "_rebind", "record_class", "_with_kinds"]
-reason = "interpreter-only: The record builder reads the interpreter's own attributes of the declared class: its annotate function, bases, slots, closures and docstring. third-party-shape: An @error constructor takes keyword arguments. Pickle supplies positional args, so rebuilt calls the exception class's __new__ without running __init__ again."
+names = ["_forms", "_own_names", "_inherited_names", "_keeps_hash", "_functions", "_rebind", "record_class", "_with_kinds"]
+reason = "interpreter-only: The record builder reads the interpreter's own attributes of the declared class: its annotate function, bases, slots, closures and docstring."
 
 [[exception]]
 path = "src/std/_[er][re][rc]o*.py"
 rule = "namespaces-are-declared"
-names = ["keeps_declared_fields", "error_parts", "rebuilt", "_fill", "_forms", "_own_names", "_base_names", "_keeps_hash", "_rebind", "record_class", "_Form.__getattr__", "_own_kinds", "_with_kinds"]
+names = ["_fill", "_forms", "_own_names", "_base_names", "_keeps_hash", "_rebind", "record_class", "_Form.__getattr__", "_own_kinds", "_with_kinds"]
 reason = "interpreter-only: The record builder reads the declared class body to copy its members into the record class, and a stand-in value answers for any name so the field names can be read without evaluating the annotations. third-party-shape: The @error reducer copies the exception's instance attributes, including any added after construction. Workers check that the dictionary contains every declared field before sending the exception."
-
-[[exception]]
-path = "src/std/consumers.py"
-rule = "name-each-value"
-names = ["Fold._reduce"]
-reason = "shell-effect: Each successful asynchronous pull replaces the accumulator with the result of the next step."
-
-[[exception]]
-path = "src/std/consumers.py"
-rule = "fold-the-accumulator"
-names = ["Fold._reduce"]
-reason = "shell-effect: functools.reduce cannot pull an async iterator. Fold stops at the first error so the subscription can close the source."
 
 [[exception]]
 path = "src/std/_*.py"
@@ -62,24 +40,9 @@ rule = "guarded-vendor-calls"
 reason = "third-party-shape: the execution scope constructs AnyIO task groups, zero-buffer channels and cancellation shields. Runtime setup and cleanup failures propagate as defects. The strategy builders in std.testing only compose and register Hypothesis strategies, whose failures reach the test as raised; an entry takes one glob with no list or brace form, so the path's character classes cover exactly _scope.py and testing.py"
 
 [[exception]]
-path = "src/std/_workers.py"
-rule = "S403"
-reason = "third-party-shape: workers use AnyIO's private child-process channel with pickle framing. The call's pickle must decode inside that frame to isolate import failures."
-
-[[exception]]
-path = "src/std/_workers.py"
-rule = "S301"
-reason = "third-party-shape: the decoder reads the caller's own request and its dedicated AnyIO child's reply. The process protocol needs to carry arbitrary Python callables and supported exceptions."
-
-[[exception]]
 path = "src/std/**/__init__.py"
 rule = "RUF067"
 reason = "interpreter-only: The codec initializer defines the pipeline steps and loads the record backend lazily so importing either format for its field annotations needs only core std. The std package initializer installs the lazy shift operator before collections and results bind it."
-
-[[exception]]
-path = "**/[_fpt]*[_abci][bcfghlo][eir][elnos]*.py"
-rule = "IMM007"
-reason = "interpreter-only: key[acquire], stage[beside], locked[acquire], published[writer] and retry[schedule] select the resource or policy for a body. The pinned checker treats these scopes in files.py, _cores.py, _child_process.py and the tests and examples as collection indexing."
 
 [[exception]]
 path = "src/std/stream.py"
@@ -100,6 +63,148 @@ names = ["_fill", "_own_kinds", "test_a_record_refuses_assignment_to_any_name", 
 reason = "interpreter-only: On first use _fill puts the methods dataclass generated onto the record class it completes, in place of the descriptors that stood in for them. The two tests assign to and delete from a record to show that it refuses both."
 
 [[exception]]
-path = ".github/workflows/standards.yml"
+path = ".github/workflows/pull-request.yml"
 rule = "workflows/verify-only"
-reason = "external-caller: GitHub builds the tree a pull request or the merge queue would put on main, and is the only caller that has it before main does. The pinned Standards only reads passes there, and the sessions that write std's changes cannot push passes, so the workflow runs the checks on that tree and then verifies them: on the pull request so a finding shows before queueing, and again in the queue. Each run executes every check, because the pinned Standards judges an exception unused from only the files a run executed and so fails correct changes when it reuses stored passes. Remove this when std pins a Standards that runs missing checks in the queue itself."
+reason = "external-caller: A pull request runs every check before it is queued, so a finding shows in minutes instead of ejecting the change, and everything behind it, from the merge queue. The sessions that write std's changes cannot push passes, so GitHub is the only caller that can run them."
+
+[[exception]]
+path = "**/*.py"
+rule = "immutable-literals"
+reason = "interpreter-only: std builds the frozen collections and the record classes, so its source fills a list or dict before freezing it. Its tests hand those same plain containers to std to check what it does with them."
+
+[[exception]]
+path = "tests/**/*.py"
+rule = "test-shell-boundary"
+reason = "interpreter-only: Every std module that runs, streams or stores is a shell module by this rule's definition. A test of std has no other module to fake, because the shell is what it tests."
+
+[[exception]]
+path = "**/*.py"
+rule = "immutable-constructors"
+reason = "interpreter-only: std builds the frozen collections and the record classes, so it calls the mutable constructors once before freezing the result. The tests pass the same containers in."
+
+[[exception]]
+path = "**/*.py"
+rule = "variadic-tuple"
+reason = "interpreter-only: FrozenList stores a tuple, and the interpreter's own slots, bases and arguments are tuples of any length. FrozenList can't be built from itself."
+
+[[exception]]
+path = "**/*.py"
+rule = "IMM004"
+reason = "interpreter-only: FrozenOrderedSet has to equal and hash like the built-in frozenset, and std accepts one wherever a caller passes it. Both need the built-in name."
+
+[[exception]]
+path = "**/*.py"
+rule = "IMM005"
+reason = "interpreter-only: std defines OrderedCollection and OrderedSet on top of the standard abstract classes, and its codec recognises those classes in a declared type."
+
+[[exception]]
+path = "**/*.py"
+rule = "IMM006"
+reason = "interpreter-only: FrozenOrderedDict stores a built-in frozendict, and modules that std.collections itself imports can't import the std name back."
+
+[[exception]]
+path = "src/std/**/*.py"
+rule = "PLR0904"
+reason = "interpreter-only: Effect, Stream, Result and the collections are the pipeline types, and each operator and step is a method on them because Python finds operators only on the class."
+
+[[exception]]
+path = "src/std/**/*.py"
+rule = "class-method-count"
+reason = "interpreter-only: Effect, Stream and the collections carry Python's operator and container methods, which Python finds only on the class, so they can't move to another owner."
+
+[[exception]]
+path = "**/*.py"
+rule = "record-field-value-type"
+reason = "interpreter-only: The runtime's own records hold the live things it runs: a schedule, an open scope, or an error of any type. The tests build records like them."
+
+[[exception]]
+path = "**/*.py"
+rule = "records-come-from-std"
+reason = "interpreter-only: std.record is built on the standard dataclasses module, so std has to import it. One test checks a plain dataclass beside a record."
+
+[[exception]]
+path = "src/std/*record*.py"
+rule = "no-dataclass"
+reason = "interpreter-only: std.record builds its classes with the dataclass decorator."
+
+[[exception]]
+path = "**/*.py"
+rule = "no-fromkeys"
+reason = "interpreter-only: dict.fromkeys drops duplicates in order. FrozenOrderedSet, the advised replacement, is built on it, and a test compares the two."
+
+[[exception]]
+path = "src/std/*[sa].py"
+rule = "PUR003"
+reason = "interpreter-only: scanned and keyed take the caller's function because a pipeline step is a function applied later, and plain values can't stand in for it."
+
+[[exception]]
+path = "src/std/[cf]*[ds].py"
+rule = "acquire-in-with"
+reason = "shell-effect: std's own scope releases the child process and the file lock, including when the work is cancelled. Its callers get the with-block form that the rule asks for."
+
+[[exception]]
+path = "src/std/effect.py"
+rule = "effects-are-collaborators"
+reason = "shell-effect: Effect.traced stamps a span with the clock. The capabilities that would supply a clock are built on Effect."
+
+[[exception]]
+path = "**/*.py"
+rule = "no-try-except"
+reason = "interpreter-only: std implements @catching, the scopes and the codecs, and each of them has to catch the exception that it turns into a value. In the tests, a few cases catch what a plain generator or task raises, to check std against it."
+
+[[exception]]
+path = "**/*.py"
+rule = "no-collections-module"
+reason = "interpreter-only: std.collections is built on the standard collections module and can't import itself, and the steps accept any standard iterable. The tests pass those standard types to std."
+
+[[exception]]
+path = "**/*.py"
+rule = "std-codecs"
+reason = "third-party-shape: std's codecs are the one place that calls pydantic. Two tests use pydantic directly to check that std's types work with it."
+
+[[exception]]
+path = "src/std/*.py"
+rule = "direct-io"
+reason = "shell-effect: These modules implement the file and command steps that the rule tells everyone else to use, so the real file and process calls are made here."
+
+[[exception]]
+path = "src/std/**/*.py"
+rule = "bool-parameter"
+reason = "interpreter-only: The wait setting of shared, exclusive and reserved_cores is public API, and a lock waiting policy is to replace it. The others are private keywords that carry wait, flock's and dataclass's own flags, or a loop's mode."
+
+[[exception]]
+path = "**/*.py"
+rule = "stringly-typed-field"
+reason = "third-party-shape: A span carries the trace and span ids that OpenTelemetry defines as hex text. In the tests, these records are sample data for the codecs and the workers, and plain text is the field type under test."
+
+[[exception]]
+path = "src/std/*.py"
+rule = "filesystem-path-type"
+reason = "interpreter-only: open's opener receives the path as text, and a digest or a stream accepts any PathLike beside plain text."
+
+[[exception]]
+path = "src/std/_*.py"
+rule = "measure-through-telemetry"
+reason = "interpreter-only: std times a step to decide whether a worker or a cache pays for itself. A span would cost more than the step it measures, and telemetry is built on these modules."
+
+[[exception]]
+path = "src/std/stream.py"
+rule = "name-each-value"
+names = ["_applied_to"]
+reason = "interpreter-only: Joining a long pipeline advances one pending piece at a time in a loop, because recursion would overflow the stack."
+
+[[exception]]
+path = "**/*.py"
+rule = "cli-main"
+reason = "interpreter-only: The command launcher is one file that python runs with -I -S before any package is importable, so it can't be a __main__ module. In the tests, each of these modules is a child program that a test starts with python -m, and it also holds the steps the workers import by name."
+
+[[exception]]
+path = "tests/test_decode.py"
+rule = "bool-field"
+reason = "interpreter-only: The test checks that a TOML boolean decodes into a bool field and that other text does not."
+
+[[exception]]
+path = "tests/test_files.py"
+rule = "retry-with-schedule"
+names = ["interrupted_once"]
+reason = "interpreter-only: The test gives the event loop one turn at a time until the worker is done, and a schedule would move the test clock it checks."

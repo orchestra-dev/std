@@ -29,6 +29,8 @@ def _shift_items[T, U, E](
 ) -> object:
     if not _takes(step):
         return NotImplemented
-    if isinstance(items, Collection):
-        return streamed(items) >> step
-    return settled(items) >> step
+    match items:
+        case Collection():
+            return streamed(items) >> step
+        case _:
+            return settled(items) >> step

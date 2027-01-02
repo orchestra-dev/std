@@ -27,58 +27,56 @@ from tests.moved_steps import (
 
 
 @pytest.mark.parametrize(
-    ("step", "eligible"),
+    ("step", "expected"),
     [
-        (where, True),
-        (partial(partial(where)), True),
-        (where_logged, True),
-        (where_later, False),
-        (where_maybe_later, False),
-        (where_awaited, False),
-        (where_stepped, False),
-        (where_logged_later, False),
-        (partial(where_later), False),
-        (closure(1), False),
-        (len, False),
-        (print_call_graph, False),
+        (where, Decision.SAMPLE),
+        (partial(partial(where)), Decision.SAMPLE),
+        (where_logged, Decision.SAMPLE),
+        (where_later, Decision.STAY),
+        (where_maybe_later, Decision.STAY),
+        (where_awaited, Decision.STAY),
+        (where_stepped, Decision.STAY),
+        (where_logged_later, Decision.STAY),
+        (partial(where_later), Decision.STAY),
+        (closure(1), Decision.STAY),
+        (len, Decision.STAY),
+        (print_call_graph, Decision.STAY),
     ],
 )
 def test_only_eligible_steps_are_sampled(
     step: object,
     *,
-    eligible: bool,
+    expected: Decision,
 ) -> None:
     placement = Placement(known=KnownSteps())
-    assert may_move(step) is eligible
-    assert placement.decided(step, key=step_key(step)) is (
-        Decision.SAMPLE if eligible else Decision.STAY
-    )
+    assert may_move(step) is (expected is Decision.SAMPLE)
+    assert placement.decided(step, key=step_key(step)) is expected
 
 
 @pytest.mark.parametrize(
-    ("name", "eligible"),
+    ("name", "expected"),
     [
-        ("plain", True),
-        ("result", True),
-        ("union", True),
-        ("alias", True),
-        ("wrapped", True),
-        ("bound method", True),
-        ("unresolved parameter", True),
-        ("effect", False),
-        ("result or effect", False),
-        ("unresolved return", False),
-        ("return that raises while resolving", False),
+        ("plain", Decision.SAMPLE),
+        ("result", Decision.SAMPLE),
+        ("union", Decision.SAMPLE),
+        ("alias", Decision.SAMPLE),
+        ("wrapped", Decision.SAMPLE),
+        ("bound method", Decision.SAMPLE),
+        ("unresolved parameter", Decision.SAMPLE),
+        ("effect", Decision.STAY),
+        ("result or effect", Decision.STAY),
+        ("unresolved return", Decision.STAY),
+        ("return that raises while resolving", Decision.STAY),
     ],
 )
 def test_return_annotation_controls_eligibility(
     name: str,
     *,
-    eligible: bool,
+    expected: Decision,
 ) -> None:
     step = DECLARED.get(name)
     assert step is not None
-    assert may_move(step) is eligible
+    assert may_move(step) is (expected is Decision.SAMPLE)
 
 
 @pytest.mark.parametrize(

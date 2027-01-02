@@ -19,7 +19,7 @@ from contextvars import ContextVar
 from functools import partial, reduce
 from itertools import accumulate
 from traceback import format_exception
-from typing import Final, Never, Protocol, assert_type, final, override
+from typing import Final, Literal, Never, Protocol, assert_type, final, override
 lazy from asyncio import AbstractEventLoop
 lazy from collections.abc import (
     AsyncGenerator,
@@ -60,6 +60,7 @@ from std.record import error, record
 from std.result import Defect, Err, Ok, Partition, Result, outcome
 from std.runtime import TestClock, run
 from std.stream import Pipeline, each
+lazy from std.collections import OrderedSequence
 
 
 @final
@@ -254,23 +255,21 @@ def blocked_worker(
 async def cancelled_thread(
     *,
     problem: Exception | None,
-    continue_after: bool = True,
+    after: Literal["continue", "end"] = "continue",
 ) -> Result[None, Never]:
     started = asyncio.Event()
-    following = Queue[None]()
-    released = Queue[Ending]()
+    following, released = Queue[None](), Queue[Ending]()
     proceed = concurrent.futures.Future[None]()
 
-    work = blocking.call(
-        partial(
-            blocked_worker,
-            get_running_loop(),
-            started=started,
-            proceed=proceed,
-            problem=problem,
-        )
-    ).released(by=partial(ending_noted, released))
-    plan = work >> following.put_nowait if continue_after else work
+    worker = partial(
+        blocked_worker,
+        get_running_loop(),
+        started=started,
+        proceed=proceed,
+        problem=problem,
+    )
+    work = blocking.call(worker).released(by=partial(ending_noted, released))
+    plan = work if after == "end" else work >> following.put_nowait
     async with create_task_group() as group:
         task = group.start_soon(ran, _subscription.effect_scope(plan))
         try:
@@ -287,12 +286,12 @@ async def cancelled_thread(
     return Ok(None)
 
 
-@pytest.mark.parametrize("continue_after", [True, False])
+@pytest.mark.parametrize("after", ["continue", "end"])
 def test_interrupted_blocking_calls_release_and_skip_the_next_step(
     *,
-    continue_after: bool,
+    after: Literal["continue", "end"],
 ) -> None:
-    work = cancelled_thread(problem=None, continue_after=continue_after)
+    work = cancelled_thread(problem=None, after=after)
     assert (work > run(core_limit=1)) == Ok(None)
 
 
@@ -531,8 +530,8 @@ async def logged(number: int, *, log: Queue[Event]) -> Result[int, int]:
     return await small(number)
 
 
-def events(log: Queue[Event]) -> tuple[Event, ...]:
-    return tuple(log.get_nowait() for _ in range(log.qsize()))
+def events(log: Queue[Event]) -> OrderedSequence[Event]:
+    return FrozenList.of(log.get_nowait() for _ in range(log.qsize()))
 
 
 def most_at_once(log: Queue[Event]) -> int:
@@ -638,7 +637,8 @@ def test_cancelling_each_closes_the_iterator_without_pulling_more() -> None:
             journal.put_nowait("closed")
 
     def wait(number: int) -> Effect[int, str]:
-        return stalled().ensuring(noted(journal, str(number)))
+        note = noted(journal, str(number))
+        return stalled().ensuring(note)
 
     work = 0 >> Pipeline(rows) >> each(wait, at_once=2)
     assert (work.limited(seconds=1) > run(clock=TestClock())) == Err(
@@ -675,8 +675,8 @@ async def started_then_slept(
     return await sleep(seconds, Ok(seconds))
 
 
-def start_times(starts: Queue[float]) -> tuple[float, ...]:
-    return tuple(starts.get_nowait() for _ in range(starts.qsize()))
+def start_times(starts: Queue[float]) -> OrderedSequence[float]:
+    return FrozenList.of(starts.get_nowait() for _ in range(starts.qsize()))
 
 
 def test_each_spaced_starts_its_steps_that_far_apart() -> None:
@@ -741,9 +741,8 @@ def test_each_starts_all_steps_together_with_at_once_none() -> None:
 
 def test_partitioned_spaced_starts_its_effects_that_far_apart() -> None:
     starts = Queue[float]()
-    found = partitioned(
-        map(partial(started_then_slept, starts=starts), (1, 1)), spaced=3
-    )
+    works = map(partial(started_then_slept, starts=starts), (1, 1))
+    found = partitioned(works, spaced=3)
     assert (found > run(clock=TestClock())) == Ok(
         Partition(values=FrozenList(1, 1), errors=FrozenList())
     )
@@ -752,23 +751,24 @@ def test_partitioned_spaced_starts_its_effects_that_far_apart() -> None:
 
 def test_gathered_runs_no_more_effects_at_once_than_its_bound() -> None:
     log = Queue[Event]()
-    assert (
-        collected(map(partial(logged, log=log), (2, 0, 1)), at_once=1) > run
-    ) == Ok(FrozenList(2, 0, 1))
+    works = map(partial(logged, log=log), (2, 0, 1))
+    assert (collected(works, at_once=1) > run) == Ok(FrozenList(2, 0, 1))
     assert most_at_once(log) == 1
 
 
 @effect
 async def tasks_alive(_: int, *, alive: Queue[int]) -> Result[int, Never]:
-    alive.put_nowait(len(all_tasks()))
+    count = len(all_tasks())
+    alive.put_nowait(count)
     return await sleep(0, Ok(0))
 
 
 def most_tasks_alive(inputs: int, *, at_once: int) -> int:
     alive = Queue[int]()
+    works = map(partial(tasks_alive, alive=alive), range(inputs))
     _ = (
         collected(
-            map(partial(tasks_alive, alive=alive), range(inputs)),
+            works,
             at_once=at_once,
         )
         > run
@@ -847,7 +847,8 @@ def test_partitioned_keeps_values_and_failures_in_order() -> None:
 
 def test_partitioned_runs_every_effect_past_a_failure() -> None:
     log = Queue[Event]()
-    split = partitioned(map(partial(logged, log=log), (3, 1, 4)), at_once=1)
+    works = map(partial(logged, log=log), (3, 1, 4))
+    split = partitioned(works, at_once=1)
     assert (split > run) == Ok(
         Partition(values=FrozenList(1), errors=FrozenList(3, 4))
     )
@@ -863,7 +864,8 @@ def test_partitioned_runs_every_effect_past_a_failure() -> None:
 
 def test_partitioned_runs_no_more_effects_at_once_than_its_bound() -> None:
     log = Queue[Event]()
-    split = partitioned(map(partial(logged, log=log), (3, 1, 4, 2)), at_once=2)
+    works = map(partial(logged, log=log), (3, 1, 4, 2))
+    split = partitioned(works, at_once=2)
     assert (split > run) == Ok(
         Partition(values=FrozenList(1, 2), errors=FrozenList(3, 4))
     )
@@ -1437,13 +1439,14 @@ def test_a_missing_service_fails_with_a_lookup_error() -> None:
 type Journal = Queue[str]
 
 
-def read[T](journal: Queue[T]) -> FrozenList[T]:
+def read[T](journal: Queue[T]) -> OrderedSequence[T]:
     return FrozenList.of(journal.get_nowait() for _ in range(journal.qsize()))
 
 
 @effect
 async def noted(journal: Journal, entry: str) -> Result[None, Never]:
-    return await sleep(0, Ok(journal.put_nowait(entry)))
+    written = Ok(journal.put_nowait(entry))
+    return await sleep(0, written)
 
 
 @effect
@@ -1530,7 +1533,8 @@ def timed_release(
 def two_resources(journal: Journal) -> Steps[str, str, Scope]:
     first = yield from resource(journal, "first")
     second = yield from resource(journal, "second")
-    return (yield from used(journal, f"{first} and {second}"))
+    used_both = yield from used(journal, f"{first} and {second}")
+    return used_both
 
 
 def test_scoped_releases_in_reverse_order_once_the_work_succeeds() -> None:
@@ -1626,9 +1630,8 @@ def test_scoped_takes_the_scope_out_of_the_requirements() -> None:
 
 def test_a_release_sees_the_services_of_its_acquire() -> None:
     journal: Journal = Queue()
-    acquired = at(4).provide(
-        halved(8).released(by=partial(timed_release, journal))
-    )
+    work = halved(8).released(by=partial(timed_release, journal))
+    acquired = at(4).provide(work)
     assert (acquired > run, read(journal)) == (Ok(4), FrozenList("4"))
 
 
@@ -1707,7 +1710,8 @@ async def ending_noted(
     _: object,
     ending: Ending,
 ) -> Result[None, Never]:
-    return await sleep(0, Ok(endings.put_nowait(ending)))
+    written = Ok(endings.put_nowait(ending))
+    return await sleep(0, written)
 
 
 def watched(endings: Endings) -> Effect[int, str, Scope]:
@@ -1960,9 +1964,10 @@ def test_a_failed_build_fails_and_releases_what_was_built() -> None:
 def test_a_build_and_its_release_see_the_services_outside() -> None:
     journal: Journal = Queue()
     built = Registry.built_by(timed_registry(journal))
+    work = built.provide(sized("uv"))
     assert (
-        at(2).provide(built.provide(sized("uv"))) > run,
-        at(3).provide(built.provide(sized("uv"))) > run,
+        at(2).provide(work) > run,
+        at(3).provide(work) > run,
         read(journal),
     ) == (Ok(2), Err(3), FrozenList("2"))
 
@@ -2016,16 +2021,18 @@ def test_providing_a_build_trades_its_tag_for_its_needs_and_failures() -> None:
 def test_joined_builds_see_only_the_services_outside() -> None:
     journal: Journal = Queue()
     building = Registry.built_by(timed_registry(journal))
+    work = sized("uv")
     assert (
-        at(2).provide((at(1) & building).provide(sized("uv"))) > run,
-        at(2).provide((building & at(1)).provide(sized("uv"))) > run,
-        at(2).provide((at(1) >> building).provide(sized("uv"))) > run,
+        at(2).provide((at(1) & building).provide(work)) > run,
+        at(2).provide((building & at(1)).provide(work)) > run,
+        at(2).provide((at(1) >> building).provide(work)) > run,
     ) == (Ok(2), Ok(2), Ok(1))
 
 
 def test_a_build_fed_by_services_needs_nothing() -> None:
     journal: Journal = Queue()
-    fed = Registry.built_by(at(1).provide(timed_registry(journal)))
+    timed = at(1).provide(timed_registry(journal))
+    fed = Registry.built_by(timed)
     _ = assert_type(fed, FedRegistry)
     assert (fed.provide(sized("uv")) > run) == Ok(1)
 
@@ -2087,7 +2094,8 @@ def interrupting(journal: Journal, ready: Ready) -> Steps[None, str, Scope]:
     ).forked()
     _ = yield from signal_seen(ready)
     yield from fork.interrupted()
-    return (yield from noted(journal, "next"))
+    written = yield from noted(journal, "next")
+    return written
 
 
 def test_an_interrupted_fork_releases_before_the_next_step() -> None:
@@ -2115,7 +2123,8 @@ def test_interrupting_a_finished_fork_does_nothing() -> None:
 def joined_after_interrupting() -> Steps[int, str | Cancelled, Scope]:
     fork = yield from stalled().forked()
     yield from fork.interrupted()
-    return (yield from fork.joined())
+    joined = yield from fork.joined()
+    return joined
 
 
 def test_joining_an_interrupted_fork_returns_a_typed_failure() -> None:
@@ -2136,7 +2145,8 @@ def test_child_cancellation_ends_its_scope_with_cancellation() -> None:
     @do
     def wait_for_child() -> Steps[int, str, Scope]:
         yield from interrupted
-        return (yield from stalled())
+        never_reached = yield from stalled()
+        return never_reached
 
     with pytest.raises(CancelledError):
         _ = wait_for_child() > run
@@ -2150,7 +2160,8 @@ def exploding(ready: Ready, _: int) -> Effect[int, Never]:
 @do
 def unjoined(ready: Ready) -> Steps[int, Never, Scope]:
     _ = yield from (settled(Ok(4)) >> partial(exploding, ready)).forked()
-    return (yield from signal_seen(ready))
+    signal = yield from signal_seen(ready)
+    return signal
 
 
 def test_a_fork_that_raised_unjoined_raises_when_its_scope_ends() -> None:
@@ -2252,7 +2263,8 @@ def test_a_chain_of_twenty_thousand_steps_runs(
     link: Callable[[Effect[int, int], int], Effect[int, int]],
     ended: Result[int, int],
 ) -> None:
-    chain = reduce(link, range(20_000), settled(Ok(0)))
+    start = settled(Ok(0))
+    chain = reduce(link, range(20_000), start)
     assert (chain > run) == ended
 
 
@@ -2265,7 +2277,8 @@ def noted_now(journal: Journal, entry: str) -> Result[str, Never]:
 @do
 def noted_twice(journal: Journal, name: str) -> Steps[str, Never]:
     yield from noted_now(journal, f"{name} once")
-    return (yield from noted_now(journal, f"{name} twice"))
+    second_note = yield from noted_now(journal, f"{name} twice")
+    return second_note
 
 
 def test_an_effect_that_never_waits_still_yields_to_the_event_loop() -> None:

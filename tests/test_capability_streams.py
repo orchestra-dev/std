@@ -41,7 +41,8 @@ def needed(_: int) -> Effect[int, Never, Value]:
 def test_provided_reuses_one_service_through_each_subscription() -> None:
     events = Queue[str]()
     source = streamed(range(3)) >> needed
-    found: Stream[int] = Provider(Value.built_by(built(events)))(source)
+    value = Value.built_by(built(events))
+    found: Stream[int] = Provider(value)(source)
     _ = assert_type(found, Stream[int])
     for _ in range(2):
         assert (found ^ FrozenList > run) == Ok(FrozenList(7, 7, 7))
@@ -56,7 +57,8 @@ def test_provided_reuses_one_service_through_each_subscription() -> None:
 def test_provided_releases_on_early_stop() -> None:
     events = Queue[str]()
     source = streamed(range(3)) >> needed
-    found: Stream[int] = Provider(Value.built_by(built(events)))(source)
+    value = Value.built_by(built(events))
+    found: Stream[int] = Provider(value)(source)
     assert (found ^ taken(1) ^ FrozenList > run) == Ok(FrozenList(7))
     assert tuple(events.get_nowait() for _ in range(events.qsize())) == (
         "acquired",
@@ -72,7 +74,8 @@ def test_provided_releases_on_cancellation() -> None:
         yield await sleep(10, Ok(1))
 
     source = delayed() >> needed
-    found: Stream[int] = Provider(Value.built_by(built(events)))(source)
+    value = Value.built_by(built(events))
+    found: Stream[int] = Provider(value)(source)
     assert (
         (found ^ FrozenList).limited(seconds=1) > run(clock=TestClock())
     ) == Err(TimedOut(seconds=1))
@@ -94,7 +97,8 @@ def test_provided_exposes_build_failure_as_stream_failure() -> None:
         return needed(value)
 
     source = streamed(range(1)) >> read
-    found = Provider(Value.built_by(failed()))(source)
+    value = Value.built_by(failed())
+    found = Provider(value)(source)
     _ = assert_type(found, Stream[int, str])
     assert (found ^ FrozenList > run) == Err("could not build")
     assert (found ^ taken(0) ^ FrozenList > run) == Ok(FrozenList())

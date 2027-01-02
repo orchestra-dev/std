@@ -16,11 +16,12 @@ from anyio.to_thread import run_sync
 from std import result
 from std._consume import Sharing
 from std._scope import real_work
-from std._steps import Fuses
+from std._steps import Extends, Fuses
 from std.collections import FrozenList
 from std.effect import Catch, Effect
 from std.record import stateful
 from std.result import Err, Ok, Result, outcome
+from std.schema import Malformed
 
 _TRIP_SECONDS: Final = 0.0005
 
@@ -39,9 +40,11 @@ async def run[T, E, X: Exception](
 
 
 def guarded[X: Exception](caught: Catch[X], /) -> result.Catching[X]:
-    if isinstance(caught, tuple):
-        return result.catching(*caught)
-    return result.catching(caught)
+    match caught:
+        case tuple():
+            return result.catching(*caught)
+        case _:
+            return result.catching(caught)
 
 
 @final
@@ -60,9 +63,68 @@ class Both[A, M, T, F, G]:
 
 @final
 @stateful
+class Settling[A, B, E]:
+    work: Callable[[A], Result[B, E] | B]
+
+    def __call__(self, value: A, /) -> Result[B, E]:
+        return outcome(self.work(value))
+
+
+def _placed[F](error: F, /, *, origin: str) -> F:
+    match error:
+        case Malformed():
+            return cast("F", error.at(origin))
+        case _:
+            return error
+
+
+@final
+@stateful
+class _Sourced[A, M, T, F, G]:
+    first: Callable[[A], Result[M, F]]
+    second: Callable[[M], Result[T, G]]
+    origin: Callable[[A], str]
+
+    def __call__(self, value: A, /) -> Result[T, F | G]:
+        match self.first(value):
+            case Ok(found):
+                named = partial(_placed, origin=self.origin(value))
+                return self.second(found).failing_as(named)
+            case failure:
+                return Err(failure.error)
+
+
+def joined[A, M, T, F, G](
+    first: Callable[[A], Result[M, F]],
+    second: Callable[[M], Result[T, G]],
+    /,
+    *,
+    origin: Callable[[A], str] | None,
+) -> Callable[[A], Result[T, F | G]]:
+    if origin is None:
+        return Both(first=first, second=second)
+    return _Sourced(first=first, second=second, origin=origin)
+
+
+@Extends.register
+@final
+@stateful
 class Trip[A, E, T, F]:
     source: Callable[[], Awaitable[Result[A, E]]]
     run: Callable[[A], Result[T, F]]
+    origin: Callable[[A], str] | None = None
+
+    def extended[U, G](
+        self,
+        step: Callable[[T], Result[U, G] | U],
+        /,
+    ) -> Trip[A, E, U, F | G]:
+        later = Settling(work=step)
+        return Trip(
+            source=self.source,
+            run=joined(self.run, later, origin=self.origin),
+            origin=self.origin,
+        )
 
     async def __call__(self) -> Result[T, E | F]:
         match await self.source():
@@ -83,10 +145,12 @@ def following[A, F, T, G](
     work: Callable[[], Awaitable[Result[A, F]]],
     ran: Callable[[A], Result[T, G]],
     /,
+    *,
+    origin: Callable[[A], str] | None = None,
 ) -> Callable[[], Awaitable[Result[T, F | G]]]:
     if _tripped(work):
         return Trip(source=work.source, run=Both(first=work.run, second=ran))
-    return Trip(source=work, run=ran)
+    return Trip(source=work, run=ran, origin=origin)
 
 
 @final
@@ -97,10 +161,11 @@ class _Recovered[A, T, E, X, U, F]:
     handle: Result[U, F]
 
     def __call__(self, value: A, /) -> Result[T | U, E | F]:
-        found = self.ran(value)
-        if isinstance(found, Err) and isinstance(found.error, self.kind):
-            return self.handle
-        return cast("Result[T | U, E | F]", found)
+        match self.ran(value):
+            case Err(error) if isinstance(error, self.kind):
+                return self.handle
+            case found:
+                return cast("Result[T | U, E | F]", found)
 
 
 @final
@@ -127,8 +192,11 @@ def _carry[A, T, E](
     for value in islice(waiting, most):
         found = ran(value)
         _ = note(found)
-        if isinstance(found, Err) or perf_counter() >= until:
-            break
+        match found:
+            case Ok() if perf_counter() < until:
+                pass
+            case _:
+                break
     return Ok(None)
 
 
@@ -143,23 +211,28 @@ def _most(sharing: Sharing | None, /, *, total: int, left: int) -> int:
 @stateful
 class Observing[A, T, E]:
     ran: Callable[[A], Result[T, E]]
+    origin: Callable[[A], str] | None = None
 
     def __call__(self, value: A, /) -> Effect[T, E]:
-        return Effect(partial(run, partial(self.ran, value), catching=()))
+        work = partial(self.ran, value)
+        return Effect(partial(run, work, catching=()))
 
     def after[F](
         self,
         work: Callable[[], Awaitable[Result[A, F]]],
         /,
     ) -> Callable[[], Awaitable[Result[T, E | F]]]:
-        return following(work, self.ran)
+        return following(work, self.ran, origin=self.origin)
 
     def then[U, F](
         self,
         later: Observing[T, U, F],
         /,
     ) -> Observing[A, U, E | F]:
-        return Observing(ran=Both(first=self.ran, second=later.ran))
+        return Observing(
+            ran=joined(self.ran, later.ran, origin=self.origin),
+            origin=self.origin,
+        )
 
     def keyed(self) -> Observing[A, tuple[A, T], E]:
         return Observing(ran=_Keyed(ran=self.ran))
@@ -195,8 +268,11 @@ class Observing[A, T, E]:
             ended = await run(trip, catching=Exception)
             for found in carried:
                 yield found
-            if isinstance(ended, Err):
-                raise ended.error
+            match ended:
+                case Err(error):
+                    raise error
+                case _:
+                    pass
 
 
 def observing[A, T, X: Exception, E = Never](
@@ -204,5 +280,6 @@ def observing[A, T, X: Exception, E = Never](
     /,
     *,
     catching: Catch[X],
+    origin: Callable[[A], str] | None = None,
 ) -> Observing[A, T, E | X]:
-    return Observing(ran=guarded(catching)(work))
+    return Observing(ran=guarded(catching)(work), origin=origin)

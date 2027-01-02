@@ -29,6 +29,7 @@ from std.result import Defect, Err, Ok, Result
 from std.runtime import TestClock, run
 from std.stream import streamed
 from std.telemetry import exported_to
+lazy from std.collections import OrderedSequence
 
 type Spans = Queue[Span]
 
@@ -45,7 +46,7 @@ class BrokenError(Exception):
     reason: str
 
 
-def read(spans: Spans) -> FrozenList[Span]:
+def read(spans: Spans) -> OrderedSequence[Span]:
     return FrozenList.of(spans.get_nowait() for _ in range(spans.qsize()))
 
 
@@ -293,7 +294,8 @@ def test_exporter_failure_preserves_host_cancellation() -> None:
 def quartered(number: int) -> Steps[int, str, Tracer]:
     half = yield from halved(number).traced("first")
     yield from annotated({"half": half})
-    return (yield from halved(half).traced("second"))
+    quarter = yield from halved(half).traced("second")
+    return quarter
 
 
 def test_spans_in_a_do_block_nest_under_the_enclosing_span() -> None:
@@ -327,7 +329,8 @@ def test_spans_on_both_sides_of_and_nest_under_the_enclosing_span() -> None:
     @do
     def right() -> Steps[int, str, Tracer]:
         yield from annotated({"side": "right"})
-        return (yield from halved(6).traced("right"))
+        half = yield from halved(6).traced("right")
+        return half
 
     both = halved(4).traced("left") & right()
     result, spans = recorded(both.traced("both"))
@@ -353,13 +356,13 @@ def test_gathered_spans_nest_under_the_enclosing_span() -> None:
 @do
 def forked_halving(number: int) -> Steps[int, str | Cancelled, Tracer | Scope]:
     fork = yield from halved(number).traced("forked").forked()
-    return (yield from fork.joined())
+    joined = yield from fork.joined()
+    return joined
 
 
 def test_a_forked_span_nests_under_the_span_that_forked_it() -> None:
-    result, spans = recorded(
-        _subscription.effect_scope(forked_halving(4).traced("forking"))
-    )
+    traced = forked_halving(4).traced("forking")
+    result, spans = recorded(_subscription.effect_scope(traced))
     forked, forking = read(spans)
     assert (result, forked.name, forking.name) == (Ok(2), "forked", "forking")
     assert (forked.parent_id, forked.trace_id) == (

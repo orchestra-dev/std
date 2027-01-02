@@ -186,31 +186,39 @@ _SCOPE: Final = _Scope()
 
 def _forms(cls: type, /) -> Mapping[str, object]:
     body = cast("Mapping[str, object]", vars(cls))
-    annotate = body.get("__annotate_func__")
-    if not isinstance(annotate, FunctionType):
-        written = body.get("__annotations__")
-        return (
-            cast("Mapping[str, object]", written) if written is not None else {}
-        )
-    closure = tuple(
-        CellType(_SCOPE if name == _CLASS_SCOPE else _FIELD)
-        for name in annotate.__code__.co_freevars
-    )
-    return cast(
-        "Mapping[str, object]",
-        FunctionType(annotate.__code__, {}, closure=closure)(
-            Format.VALUE_WITH_FAKE_GLOBALS
-        ),
-    )
+    match body.get("__annotate_func__"):
+        case FunctionType() as annotate:
+            closure = tuple(
+                CellType(_SCOPE if name == _CLASS_SCOPE else _FIELD)
+                for name in annotate.__code__.co_freevars
+            )
+            return cast(
+                "Mapping[str, object]",
+                FunctionType(annotate.__code__, {}, closure=closure)(
+                    Format.VALUE_WITH_FAKE_GLOBALS
+                ),
+            )
+        case _:
+            written = body.get("__annotations__")
+            return (
+                cast("Mapping[str, object]", written)
+                if written is not None
+                else {}
+            )
 
 
 def _is_field(form: object, /, *, owner: str) -> bool:
-    if form is _UNSUPPORTED or (isinstance(form, str) and "KW_ONLY" in form):
+    match form:
+        case str():
+            unsupported = "KW_ONLY" in form
+            class_variable = "ClassVar" in form
+        case _:
+            unsupported = form is _UNSUPPORTED
+            class_variable = form is _CLASS_VARIABLE
+    if unsupported:
         message = f"{owner} is not a field a record can hold"
         raise TypeError(message)
-    return form is not _CLASS_VARIABLE and not (
-        isinstance(form, str) and "ClassVar" in form
-    )
+    return not class_variable
 
 
 def _own_names(cls: type, /) -> Sequence[str]:
@@ -278,7 +286,8 @@ def _holds(cell: CellType, source: type, /) -> bool:
 
 def _rebind(source: type, built: type, /) -> None:
     body = cast("Mapping[str, object]", vars(source))
-    functions = chain.from_iterable(map(_functions, body.values()))
+    found = map(_functions, body.values())
+    functions = chain.from_iterable(found)
     cells = (
         cell for function in functions for cell in function.__closure__ or ()
     )
@@ -385,3 +394,14 @@ def record_class[T](cls: type[T], /, *, eq: bool) -> type[T]:
     _with_kinds(cls, built, kinds=kinds)
     _rebind(cls, built)
     return built
+
+
+def fill_record(new: object, values: Mapping[str, object], /) -> None:
+    kind = type(new)
+    held = cast("object", getattr(kind, _NAMES, ()))
+    names = cast("Sequence[str]", held)
+    if set(values) != set(names):
+        message = f"{type(new).__qualname__} takes exactly its fields: {', '.join(names)}"
+        raise TypeError(message)
+    for name, value in values.items():
+        _STORE(new, name, value)

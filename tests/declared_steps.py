@@ -53,11 +53,13 @@ def beside_a_refusing_parameter(
 
 
 def as_effect(main: int) -> Effect[bool, Never]:
-    return settled(Ok(moved(main)))
+    place = moved(main)
+    return settled(Ok(place))
 
 
 def as_result_or_effect(main: int) -> Result[bool, Never] | Effect[bool, Never]:
-    return settled(Ok(moved(main)))
+    place = moved(main)
+    return settled(Ok(place))
 
 
 def refusing(main: int) -> Refusing[bool] | bool:

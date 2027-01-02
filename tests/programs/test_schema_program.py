@@ -1,10 +1,9 @@
 from typing import final
 
 from std.codec import validated
-from std.fields import Length, Pattern, Range
 from std.record import record
 from std.result import Err, Ok
-from std.schema import Malformed, kebab, keyed
+from std.schema import Length, Malformed, Pattern, Range, kebab, keyed
 
 
 @final

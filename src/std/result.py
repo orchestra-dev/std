@@ -15,7 +15,6 @@ lazy from collections.abc import (
     Callable,
     Generator,
     Iterable,
-    Iterator,
     Sequence,
 )
 
@@ -317,9 +316,11 @@ class FailureError(Exception):
 
 
 def value[T](found: Result[T, Never], /) -> T:
-    if isinstance(found, Ok):
-        return found.value
-    assert_never(found.error)
+    match found:
+        case Ok():
+            return found.value
+        case _:
+            assert_never(found.error)
 
 
 def raised[T, E](found: Result[T, E], /) -> T:
@@ -366,7 +367,8 @@ def failing[X: DataclassInstance](kind: type[X], /) -> _Failing[X]:
     def decorate[**P, T](work: Callable[P, T | X]) -> Callable[P, Result[T, X]]:
         @wraps(work)
         def made(*args: P.args, **kwargs: P.kwargs) -> Result[T, X]:
-            match _split(Err(work(*args, **kwargs)), kind=kind):
+            found = work(*args, **kwargs)
+            match _split(Err(found), kind=kind):
                 case Ok(failure):
                     return Err(failure)
                 case returned:
@@ -415,26 +417,15 @@ def _unless_failed[T, E, F](
             return kept
 
 
-def _through_failure[T, E](
-    found: Iterable[Result[T, E]],
-) -> Iterator[Result[T, E]]:
-    for item in found:
-        yield item
-        if isinstance(item, Err):
-            return
-
-
 def collected[T, E](found: Iterable[Result[T, E]]) -> Result[FrozenList[T], E]:
-    items = FrozenList.of(_through_failure(found))
-    match next(reversed(items), None):
-        case Err(error):
-            return Err(error)
-        case _:
-            return Ok(
-                FrozenList.of(
-                    item.value for item in items if isinstance(item, Ok)
-                )
-            )
+    values = list[T]()
+    for item in found:
+        match item:
+            case Err(error):
+                return Err(error)
+            case _:
+                values.append(item.value)
+    return Ok(FrozenList.of(values))
 
 
 @final

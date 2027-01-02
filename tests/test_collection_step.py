@@ -6,7 +6,7 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.consumers import ordered, taken, tallied, until
 from std.effect import Effect
-from std.files import files_under, read
+from std.files import files_under, read, text
 from std.result import Ok
 from std.runtime import run
 from std.schema import Malformed
@@ -59,7 +59,7 @@ def test_a_stream_closes_straight_into_a_collection() -> None:
 def test_the_two_largest_files_of_a_folder(tmp_path: Path) -> None:
     root = tree(tmp_path)
     largest = (
-        files_under(root) >> kept(python) >> keyed(read(str))
+        files_under(root) >> kept(python) >> keyed(read >> text)
         ^ ordered(by=size)
         ^ taken(2)
         ^ FrozenOrderedDict

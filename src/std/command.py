@@ -16,7 +16,6 @@ from typing import (
     Unpack,
     cast,
     final,
-    overload,
     override,
 )
 lazy from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
@@ -36,13 +35,11 @@ from std.effect import (
     entered,
     settled,
 )
-from std.record import record
+from std.record import fill, record
 from std.result import Err, Ok, Result, failing
 from std.stream import Pipeline, Stream, step, stream, streamed
 
 _line_limit: Final = 1 << 20
-
-type _Words[S: str = str] = tuple[S, ...] | list[S] | OrderedSequence[S]
 
 
 @final
@@ -261,13 +258,12 @@ async def _executed(
     stderr: _Errors = CAPTURE,
     stops: Stops = Stops.COMMAND,
 ) -> Exited:
-    if (
-        isinstance(stdout, ToFile)
-        and isinstance(stderr, ToFile)
-        and _same_file(stdout.path, stderr.path)
-    ):
-        message = "Use stderr=MERGED for a single output file"
-        raise ValueError(message)
+    match stdout, stderr:
+        case ToFile(), ToFile() if _same_file(stdout.path, stderr.path):
+            message = "Use stderr=MERGED for a single output file"
+            raise ValueError(message)
+        case _:
+            pass
     source, given = _input(stdin)
     with ExitStack() as files:
         output = 2 if stdout is PARENT_STDERR else _destination(stdout, files)
@@ -293,9 +289,8 @@ async def _executed(
 class Argv:
     words: FrozenList[str]
 
-    @staticmethod
-    def of(*words: str) -> Argv:
-        return Argv(words=_arguments(words))
+    def __init__(self, *words: str) -> None:
+        fill(self, {"words": _arguments(words)})
 
 
 def _words(given: object, /) -> FrozenList[str]:
@@ -369,10 +364,9 @@ def _failed(
     status: int,
 ) -> Err[CommandFailed]:
     _ = errors.seek(0)
+    stderr = _text(errors.read())
     return Err(
-        CommandFailed(
-            argv=invocation.argv, status=status, stderr=_text(errors.read())
-        )
+        CommandFailed(argv=invocation.argv, status=status, stderr=stderr)
     )
 
 
@@ -398,11 +392,13 @@ async def _lines(
         async for line in framed(
             _child_process.chunks(output), _line_limit, overlong=overlong
         ):
-            if isinstance(line, Err):
-                await resources.aclose()
-                yield line
-                return
-            yield line
+            match line:
+                case Ok():
+                    yield line
+                case _:
+                    await resources.aclose()
+                    yield line
+                    return
         status = await _child_process.waited(child)
     finally:
         await resources.aclose()
@@ -414,38 +410,15 @@ async def _lines(
 class _ErrorOutput(Service[IO[bytes]]): ...
 
 
-@overload
-def command_lines[S: str](
-    argv: _Words[S],
-    /,
-    *,
-    cwd: Path | None = None,
-    stops: Stops = Stops.COMMAND,
-    env: Mapping[str, str],
-    env_add: None = None,
-) -> Stream[str, CommandFailed | LineTooLong | OSError]: ...
-
-
-@overload
-def command_lines[S: str](
-    argv: _Words[S],
-    /,
-    *,
-    cwd: Path | None = None,
-    stops: Stops = Stops.COMMAND,
-    env: None = None,
-    env_add: Mapping[str, str] | None = None,
-) -> Stream[str, CommandFailed | LineTooLong | OSError, Environment]: ...
-
-
-def command_lines[S: str](
-    argv: _Words[S],
+@step
+def command_lines(
+    given: Argv,
     /,
     *,
     stops: Stops = Stops.COMMAND,
     **options: Unpack[_Options],
 ) -> Stream[str, CommandFailed | LineTooLong | OSError, Environment]:
-    planned = _planned(argv, **options)
+    planned = _planned(_words(given), **options)
 
     def lines(
         invocation: _Invocation,
@@ -530,38 +503,13 @@ async def _spawn(
     )
 
 
-@overload
-def detached[S: str](
-    argv: _Words[S],
+@step
+def detached(
+    given: Argv,
     /,
     *,
     log: Path,
-    cwd: Path | None = None,
-    env: Mapping[str, str],
-    env_add: None = None,
-) -> Effect[None, CommandFailed | OSError]: ...
-
-
-@overload
-def detached[S: str](
-    argv: _Words[S],
-    /,
-    *,
-    log: Path,
-    cwd: Path | None = None,
-    env: None = None,
-    env_add: Mapping[str, str] | None = None,
-) -> Effect[None, CommandFailed | OSError, Environment]: ...
-
-
-def detached[S: str](
-    argv: _Words[S],
-    /,
-    *,
-    log: Path,
-    cwd: Path | None = None,
-    env: Mapping[str, str] | None = None,
-    env_add: Mapping[str, str] | None = None,
+    **options: Unpack[_Options],
 ) -> Effect[None, CommandFailed | OSError, Environment]:
-    planned = _planned(argv, cwd=cwd, env=env, env_add=env_add)
+    planned = _planned(_words(given), **options)
     return planned >> partial(_spawn, log=log)

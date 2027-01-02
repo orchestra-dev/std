@@ -3,14 +3,15 @@ from pathlib import Path
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict
-from std.files import optional, read
+from std.files import optional, read, text
 from std.result import Err, Ok, Result
 from std.runtime import run
 from std.stream import keyed, otherwise, step, streamed
+lazy from std.collections import OrderedSequence
 
 
 @step
-def titles(text: str, *, marker: str = "# ") -> FrozenList[str]:
+def titles(text: str, *, marker: str = "# ") -> OrderedSequence[str]:
     return FrozenList.of(
         line.removeprefix(marker)
         for line in text.splitlines()
@@ -25,7 +26,8 @@ def at_least(
     count: int,
 ) -> Result[FrozenList[str], ValueError]:
     if len(found) < count:
-        return Err(ValueError(len(found)))
+        short = len(found)
+        return Err(ValueError(short))
     return Ok(FrozenList.of(found))
 
 
@@ -41,7 +43,7 @@ def test_the_same_steps_follow_a_file_read_on_every_path(
 ) -> None:
     notes, absent = tmp_path / "notes.md", tmp_path / "absent.md"
     _ = notes.write_text(NOTES)
-    contents = optional(read(str)) >> otherwise("") >> titles
+    contents = optional(read >> text) >> otherwise("") >> titles
     found = streamed((notes, absent)) >> keyed(contents) ^ FrozenOrderedDict
     assert (found > run) == Ok(
         FrozenOrderedDict(

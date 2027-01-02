@@ -1,4 +1,5 @@
 import os
+import sys
 from enum import Enum, auto
 from errno import EIO
 from functools import partial
@@ -20,8 +21,8 @@ from typing import (
     Final,
     Literal,
     Never,
-    TypeIs,
     assert_never,
+    cast,
     final,
     overload,
     override,
@@ -40,18 +41,25 @@ from std import _file_publication, _scope, _subscription, blocking
 from std._steps import NeedsBody, require_step
 from std._trips import observing
 from std.capabilities import Capability, Derived, Provider, capability, retry
-from std.codec import Codec, Utf8
+from std.codec import Utf8, decode
 from std.collections import FrozenList
-from std.effect import Effect, Ending, Environment, Scope, Steps, do, entered
+from std.effect import (
+    Effect,
+    Ending,
+    Environment,
+    Scope,
+    Steps,
+    do,
+    entered,
+)
 from std.record import record, stateful
 from std.result import Err, Ok, Result
 from std.schedule import Spaced
 from std.schema import Malformed
 from std.stream import (
     Pipeline,
-    PipelineWriter,
+    Resource,
     Stream,
-    pipe,
     stream,
     streamed,
 )
@@ -115,9 +123,8 @@ def _lock(
             partial(os.open, path, O_RDWR | O_CREAT, 0o644), catching=OSError
         )
         descriptor = yield from opened.released(by=_closed_lock)
-        yield from _wait_for_lock(
-            Effect(partial(_tried, descriptor, path=path, shared=shared))
-        )
+        attempt = Effect(partial(_tried, descriptor, path=path, shared=shared))
+        yield from _wait_for_lock(attempt)
     else:
         tried = blocking.call(
             partial(_opened_lock, path, shared=shared), catching=OSError
@@ -152,12 +159,11 @@ class _ExpectedLockError(TypeError):
 
 
 def _checked_lock(found: object) -> Ok[_Lock]:
-    if (
-        isinstance(found, _Lock)
-        and found.owner is _scope.current_scope.get().identity
-    ):
-        return Ok(found)
-    raise _ExpectedLockError
+    match found:
+        case _Lock() if found.owner is _scope.current_scope.get().identity:
+            return Ok(found)
+        case _:
+            raise _ExpectedLockError
 
 
 def _current_lock(found: object) -> Effect[_Lock]:
@@ -340,26 +346,13 @@ def _read_bytes(path: Path, /) -> bytes:
     return path.read_bytes()
 
 
-def _read_converted[T](
-    path: Path,
-    /,
-    *,
-    convert: Callable[[bytes], Result[T, Malformed]],
-) -> Result[T, Malformed]:
-    return _converted(path.read_bytes(), path=path, convert=convert)
-
-
-def _truncate(path: Path, data: bytes) -> None:
-    _ = path.write_bytes(data)
-
-
 def _append(path: Path, data: bytes) -> None:
     with path.open("ab", buffering=0) as handle:
         if handle.write(data) != len(data):
             raise OSError(EIO, "short append", path)
 
 
-type WriteMode = Literal["truncate", "append", "exclusive", "replace"]
+type _Mode = Literal["append", "exclusive", "replace"]
 
 
 def _write_bytes(
@@ -367,13 +360,9 @@ def _write_bytes(
     data: bytes,
     /,
     *,
-    mode: WriteMode,
+    mode: _Mode,
 ) -> Effect[None, OSError]:
     match mode:
-        case "truncate":
-            return blocking.call(
-                partial(_truncate, target, data), catching=OSError
-            )
         case "append":
             return blocking.call(
                 partial(_append, target, data), catching=OSError
@@ -392,77 +381,15 @@ def _write_bytes(
             assert_never(mode)
 
 
-@final
-class _ExpectedPathError(TypeError):
-    @override
-    def __str__(self) -> str:
-        return "write requires a Path after >>."
-
-
-def _destination(path: object) -> Path:
-    if isinstance(path, Path):
-        return path
-    raise _ExpectedPathError
-
-
-def _binary_writer(*, mode: WriteMode) -> PipelineWriter[bytes, Path, OSError]:
-    def bind(target: Path) -> Pipeline[bytes, None, OSError]:
-        return Pipeline(partial(_write_bytes, _destination(target), mode=mode))
-
-    return PipelineWriter(bind)
-
-
-def _bytes(target: object) -> TypeIs[type[bytes]]:
-    return isinstance(target, type) and issubclass(target, bytes)
-
-
-def _text(target: object) -> TypeIs[type[str]]:
-    return isinstance(target, type) and issubclass(target, str)
-
-
-@final
-@stateful
-class _DocumentBytes[T]:
-    text: Codec[str, T]
-
-    def parse(self, data: bytes, /) -> Result[T, Malformed]:
-        match Utf8.parse(data):
-            case Ok(text):
-                return self.text.parse(text)
-            case failure:
-                return Err(failure.error)
-
-    def render(self, value: T, /) -> Result[bytes, Malformed]:
-        match self.text.render(value):
-            case Ok(text):
-                return Utf8.render(text)
-            case failure:
-                return Err(failure.error)
-
-
-def _is_text_codec(target: object) -> bool:
-    return (
-        target is not Utf8
-        and not isinstance(target, type)
-        and isinstance(target, Codec)
-    )
-
-
-def _file_codec[T](target: Codec[str, T], /) -> _DocumentBytes[T]:
-    if not _is_text_codec(target):
-        message = "Select bytes, str or a text codec."
-        raise TypeError(message)
-    return _DocumentBytes(text=target)
-
-
 def _converted[A, T](
     data: A,
     /,
     *,
-    path: Path,
+    origin: str,
     convert: Callable[[A], Result[T, Malformed]],
 ) -> Result[T, Malformed]:
-    return convert(data).failing_as(partial(Malformed.at, origin=str(path)))
+    located = partial(Malformed.at, origin=origin)
+    return convert(data).failing_as(located)
 
 
 _block_size: Final = 1 << 16
@@ -485,7 +412,7 @@ class _FileLines:
         self._offset += len(data)
         return _converted(
             data.removesuffix(b"\n").removesuffix(b"\r"),
-            path=self._path,
+            origin=str(self._path),
             convert=partial(Utf8.parse, offset=start),
         )
 
@@ -517,11 +444,12 @@ async def _lines(
     while isinstance(block := await read_block, Ok) and block.value:
         for line in lines.feed(block.value):
             yield line
-    if isinstance(block, Err):
-        yield Err(block.error)
-        return
-    for last in lines.finish():
-        yield last
+    match block:
+        case Err(error):
+            yield Err(error)
+        case _:
+            for last in lines.finish():
+                yield last
 
 
 def file_lines(
@@ -537,6 +465,62 @@ def file_lines(
     size = block_size if block_size > 0 else _block_size
     lines = streamed(file) >> partial(_lines, path=path, block_size=size)
     return Stream(_subscription.in_scope(lines.subscribed))
+
+
+read: Final = Pipeline(observing(_read_bytes, catching=OSError, origin=str))
+text: Final = decode(Utf8)
+
+
+@final
+class _ExpectedPathError(TypeError):
+    @override
+    def __str__(self) -> str:
+        return "File, Log and New require a Path."
+
+
+@final
+@stateful
+class _Place:
+    mode: _Mode
+
+    def __call__(self, path: Path, /) -> Resource[OSError]:
+        place = _file_place(path)
+        return Resource(
+            receiver=partial(_write_bytes, place, mode=self.mode),
+            source=place >> read,
+        )
+
+
+def _file_place(place: object, /) -> Path:
+    match place:
+        case Path():
+            return place
+        case _:
+            raise _ExpectedPathError
+
+
+File: Final = _Place(mode="replace")
+Log: Final = _Place(mode="append")
+New: Final = _Place(mode="exclusive")
+
+
+def _drained() -> bytes:
+    return sys.stdin.buffer.read()
+
+
+def _poured(data: bytes, /, *, error: bool) -> None:
+    stream = (sys.stderr if error else sys.stdout).buffer
+    _ = stream.write(data)
+    _ = stream.flush()
+
+
+def _sent(data: bytes, /, *, error: bool) -> Effect[None, OSError]:
+    return blocking.call(partial(_poured, data, error=error), catching=OSError)
+
+
+STDIN: Final = blocking.call(_drained, catching=OSError)
+STDOUT: Final = Resource(receiver=partial(_sent, error=False))
+STDERR: Final = Resource(receiver=partial(_sent, error=True))
 
 
 @final
@@ -568,213 +552,134 @@ def _entry_name(entry: DirEntry[str], /) -> str:
 
 
 async def _walked(folder: Path, /) -> AsyncGenerator[Result[Path, OSError]]:
-    listed = await blocking.call(partial(_listing, folder), catching=OSError)
-    if isinstance(listed, Err):
-        yield Err(listed.error)
-        return
-    for file in listed.value.files:
+    match await blocking.call(partial(_listing, folder), catching=OSError):
+        case Err(error):
+            yield Err(error)
+            return
+        case listed:
+            listing = listed.value
+    for file in listing.files:
         yield Ok(file)
-    for below in listed.value.folders:
+    for below in listing.folders:
         async for item in _walked(below):
             yield item
-            if isinstance(item, Err):
-                return
+            match item:
+                case Err():
+                    return
+                case _:
+                    pass
 
 
 files_under: Final = stream(_walked)
 
 
-def _reader[T](
-    convert: Callable[[bytes], Result[T, Malformed]],
-) -> Pipeline[Path, T, OSError | Malformed]:
-    at = partial(_read_converted, convert=convert)
-    return Pipeline(observing(at, catching=OSError))
+@overload
+def optional[B, E, R](step: Effect[B, E, R], /) -> Effect[B | None, E, R]: ...
 
 
 @overload
-def read(source: type[bytes], /) -> Pipeline[Path, bytes, OSError]: ...
-
-
-@overload
-def read(source: type[str], /) -> Pipeline[Path, str, OSError | Malformed]: ...
-
-
-@overload
-def read[T](
-    source: Codec[str, T],
-    /,
-) -> Pipeline[Path, T, OSError | Malformed]: ...
-
-
-def read[T](
-    source: type[bytes | str] | Codec[str, T],
-    /,
-) -> (
-    Pipeline[Path, bytes, OSError]
-    | Pipeline[Path, str, OSError | Malformed]
-    | Pipeline[Path, T, OSError | Malformed]
-):
-    if _bytes(source):
-        return Pipeline(observing(_read_bytes, catching=OSError))
-    if _text(source):
-        return _reader(Utf8.parse)
-    return _reader(_file_codec(source).parse)
-
-
 def optional[A, B, E, R](
     step: Pipeline[A, B, E, R],
     /,
-) -> Pipeline[A, B | None, E, R]:
+) -> Pipeline[A, B | None, E, R]: ...
+
+
+def optional[A, B, E, R](
+    step: Pipeline[A, B, E, R] | Effect[B, E, R],
+    /,
+) -> Pipeline[A, B | None, E, R] | Effect[B | None, E, R]:
     return step.on(FileNotFoundError) | Ok(None)
-
-
-def _writer[T](
-    convert: Callable[[T], Result[bytes, Malformed]],
-    *,
-    mode: WriteMode,
-) -> PipelineWriter[T, Path, OSError | Malformed]:
-    def bind(path: Path) -> Pipeline[T, None, OSError | Malformed]:
-        target = _destination(path)
-        return Pipeline(
-            partial(_converted, path=target, convert=convert)
-        ) >> partial(_write_bytes, target, mode=mode)
-
-    return PipelineWriter(bind)
-
-
-@overload
-def write(
-    target: type[bytes],
-    /,
-    *,
-    mode: WriteMode = "truncate",
-) -> PipelineWriter[bytes, Path, OSError]: ...
-
-
-@overload
-def write(
-    target: type[str],
-    /,
-    *,
-    mode: WriteMode = "truncate",
-) -> PipelineWriter[str, Path, OSError | Malformed]: ...
-
-
-@overload
-def write[T](
-    target: Codec[str, T],
-    /,
-    *,
-    mode: WriteMode = "truncate",
-) -> PipelineWriter[T, Path, OSError | Malformed]: ...
-
-
-def write[T](
-    target: type[bytes | str] | Codec[str, T],
-    /,
-    *,
-    mode: WriteMode = "truncate",
-) -> (
-    PipelineWriter[bytes, Path, OSError]
-    | PipelineWriter[str, Path, OSError | Malformed]
-    | PipelineWriter[T, Path, OSError | Malformed]
-):
-    if _bytes(target):
-        return _binary_writer(mode=mode)
-    if _text(target):
-        return _writer(Utf8.render, mode=mode)
-    return _writer(_file_codec(target).render, mode=mode)
 
 
 @NeedsBody.register
 @final
 @stateful
-class _Publication[A, E, R]:
-    writer: PipelineWriter[A, Path, E, Scope | R]
+class _Publication[A, T, E, R]:
+    writer: Pipeline[A, T, E, Scope | R]
 
     @overload
     def __call__[B, F = Never](
         self,
-        body: Callable[[Path], Effect[B, F, Scope]]
-        | Pipeline[Path, B, F, Scope],
+        body: Callable[[T], Effect[B, F, Scope]] | Pipeline[T, B, F, Scope],
         /,
-    ) -> PipelineWriter[A, Path, E | F, R, B]: ...
+    ) -> Pipeline[A, B, E | F, R]: ...
 
     @overload
     def __call__[B, F = Never, S = Never](
         self,
-        body: Callable[[Path], Effect[B, F, Scope | S]]
-        | Pipeline[Path, B, F, Scope | S],
+        body: Callable[[T], Effect[B, F, Scope | S]]
+        | Pipeline[T, B, F, Scope | S],
         /,
-    ) -> PipelineWriter[A, Path, E | F, R | S, B]: ...
+    ) -> Pipeline[A, B, E | F, R | S]: ...
 
     @overload
     def __call__[B, F = Never](
         self,
-        body: Callable[[Path], Result[B, F] | B],
+        body: Callable[[T], Result[B, F] | B],
         /,
-    ) -> PipelineWriter[A, Path, E | F, R, B]: ...
+    ) -> Pipeline[A, B, E | F, R]: ...
 
     def __call__[B, F = Never, S = Never](
         self,
-        body: Callable[[Path], Effect[B, F, Scope | S] | Result[B, F] | B]
-        | Pipeline[Path, B, F, Scope | S],
+        body: Callable[[T], Effect[B, F, Scope | S] | Result[B, F] | B]
+        | Pipeline[T, B, F, Scope | S],
         /,
-    ) -> PipelineWriter[A, Path, E | F, R | S, B]:
+    ) -> Pipeline[A, B, E | F, R | S]:
         require_step(body, Pipeline)
+        checked = self.writer >> body
 
-        def bind(target: Path) -> Pipeline[A, B, E | F, R | S]:
-            publish = self.writer >> target
-            check = target >> pipe >> body
+        def within(source: A) -> Effect[B, E | F, R | S]:
+            return _subscription.effect_scope(Ok(source) >> checked)
 
-            @do
-            def checked(source: A) -> Steps[B, E | F, Scope | R | S]:
-                yield from (Ok(source) >> publish)
-                return (yield from check)
-
-            def within(source: A) -> Effect[B, E | F, R | S]:
-                return _subscription.effect_scope(checked(source))
-
-            return Pipeline(within)
-
-        return PipelineWriter(bind)
+        return Pipeline(within)
 
 
 @final
 class _ExpectedWriterError(TypeError):
     @override
     def __str__(self) -> str:
-        return "Supply a writer with an open destination."
+        return "Supply a resource or a pipeline that ends in one."
 
 
-def _require_writer(writer: object) -> None:
-    if not isinstance(writer, PipelineWriter):
-        raise _ExpectedWriterError
+def _writer[A, T, E, R](writer: object, /) -> Pipeline[A, T, E, R]:
+    match writer:
+        case Pipeline():
+            return cast("Pipeline[A, T, E, R]", writer)
+        case Resource():
+            return cast("Pipeline[A, T, E, R]", writer.receiver())
+        case _:
+            raise _ExpectedWriterError
 
 
 @final
 class _Published:
     @overload
-    def __getitem__[A, E](
+    def __getitem__[E](
         self,
-        writer: PipelineWriter[A, Path, E, Scope],
+        writer: Resource[E, object],
         /,
-    ) -> _Publication[A, E, Never]: ...
+    ) -> _Publication[bytes | str, bytes | str, E | Malformed, Never]: ...
 
     @overload
-    def __getitem__[A, E, R](
+    def __getitem__[A, T, E](
         self,
-        writer: PipelineWriter[A, Path, E, Scope | R],
+        writer: Pipeline[A, T, E, Scope],
         /,
-    ) -> _Publication[A, E, R]: ...
+    ) -> _Publication[A, T, E, Never]: ...
 
-    def __getitem__[A, E, R](
+    @overload
+    def __getitem__[A, T, E, R](
         self,
-        writer: PipelineWriter[A, Path, E, Scope | R],
+        writer: Pipeline[A, T, E, Scope | R],
         /,
-    ) -> _Publication[A, E, R]:
-        _require_writer(writer)
-        return _Publication(writer=writer)
+    ) -> _Publication[A, T, E, R]: ...
+
+    def __getitem__[A, T, E, R](
+        self,
+        writer: object,
+        /,
+    ) -> _Publication[A, T, E, R]:
+        return _Publication(writer=_writer(writer))
 
 
 published: Final = _Published()

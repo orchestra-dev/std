@@ -2,10 +2,9 @@ from typing import Final, assert_type, final
 
 from std.codec import Json
 from std.collections import FrozenList
-from std.fields import Length, Pattern, Range, kinds
 from std.record import record
 from std.result import Err, Ok
-from std.schema import Malformed
+from std.schema import Length, Malformed, Pattern, Range, kinds
 
 
 @final

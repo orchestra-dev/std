@@ -1,5 +1,6 @@
 from asyncio import Event, Queue, sleep
 from contextlib import asynccontextmanager, contextmanager, suppress
+from enum import Enum
 from functools import partial
 from typing import Final, Never, final
 lazy from collections.abc import AsyncGenerator, Generator, Sequence
@@ -25,6 +26,7 @@ from std.effect import (
 from std.record import error, record, stateful
 from std.result import Defect, Err, FailureError, Ok, Result
 from std.runtime import TestClock, run
+lazy from std.collections import OrderedSequence
 
 
 @final
@@ -39,12 +41,22 @@ class AcquireCrashedError(Exception):
     index: int
 
 
+class Outcome(Enum):
+    SUCCEEDS = "succeeds"
+    FAILS = "fails"
+
+
+class Waiter(Enum):
+    STAYS = "stays"
+    LEAVES = "leaves"
+
+
 @final
 @record
 class Acquisition:
-    fails: bool
-    abandoned: bool
-    release_fails: bool
+    work: Outcome
+    waiter: Waiter
+    release: Outcome
     ticks: int
 
 
@@ -70,21 +82,21 @@ class Answer:
     ended: Exit[int, int | TimedOut]
 
 
-def slots_of(cases: Sequence[Acquisition]) -> FrozenList[Slot]:
+def slots_of(cases: Sequence[Acquisition]) -> OrderedSequence[Slot]:
     return FrozenList.of(
         Slot(index=index, case=case, opened=Event())
         for index, case in enumerate(cases)
     )
 
 
-def drained(journal: Queue[int]) -> FrozenList[int]:
+def drained(journal: Queue[int]) -> OrderedSequence[int]:
     return FrozenList.of(journal.get_nowait() for _ in range(journal.qsize()))
 
 
 @effect
 async def acquired_once_open(history: History, slot: Slot) -> Result[int, int]:
     _ = await slot.opened.wait()
-    if slot.case.fails:
+    if slot.case.work is Outcome.FAILS:
         return Err(slot.index)
     history.owned.put_nowait(slot.index)
     return Ok(slot.index)
@@ -102,17 +114,17 @@ async def let_go(
     index: int,
     _: Ending,
     *,
-    fails: bool,
+    outcome: Outcome,
 ) -> Result[None, Never]:
     history.released.put_nowait(index)
-    if fails:
+    if outcome is Outcome.FAILS:
         raise ReleaseFailedError(index=index)
     return await sleep(0, Ok(None))
 
 
 def held(history: History, slot: Slot) -> Effect[int, int, Scope]:
     return acquired_once_open(history, slot).released(
-        by=partial(let_go, history, fails=slot.case.release_fails)
+        by=partial(let_go, history, outcome=slot.case.release)
     )
 
 
@@ -120,7 +132,7 @@ def waited(
     history: History,
     slot: Slot,
 ) -> Effect[Exit[int, int | TimedOut], Never, Scope]:
-    if slot.case.abandoned:
+    if slot.case.waiter is Waiter.LEAVES:
         return held(history, slot).limited(seconds=0).exited()
     return held(history, slot).exited()
 
@@ -163,28 +175,36 @@ def histories(
     @do
     def collect_after_start() -> Steps[Closed, Never, Scope]:
         yield from opening
-        return (
-            yield from _subscription.effect_scope(collected(waiters)).exited()
-        )
+        closed = yield from _subscription.effect_scope(
+            collected(waiters)
+        ).exited()
+        return closed
 
     return _subscription.effect_scope(collect_after_start())
 
 
 def received(slot: Slot) -> Exit[int, int | TimedOut]:
-    return Err(slot.index) if slot.case.fails else Ok(slot.index)
+    return (
+        Err(slot.index) if slot.case.work is Outcome.FAILS else Ok(slot.index)
+    )
 
 
 def expected(answer: Answer) -> bool:
-    return answer.slot.case.abandoned or answer.ended == received(answer.slot)
+    return answer.slot.case.waiter is Waiter.LEAVES or answer.ended == received(
+        answer.slot
+    )
 
 
+OUTCOMES: Final = strategies.sampled_from(Outcome)
+WAITERS: Final = strategies.sampled_from(Waiter)
+TICKS: Final = strategies.integers(0, 3)
 acquisitions: Final = strategies.lists(
     strategies.builds(
         Acquisition,
-        fails=strategies.booleans(),
-        abandoned=strategies.booleans(),
-        release_fails=strategies.booleans(),
-        ticks=strategies.integers(0, 3),
+        work=OUTCOMES,
+        waiter=WAITERS,
+        release=OUTCOMES,
+        ticks=TICKS,
     ),
     max_size=6,
 )
@@ -218,7 +238,7 @@ def test_a_scope_releases_every_acquisition_once_in_reverse_completion(
     closed = (histories(history, slots, order=order) > run).value
     owned = drained(history.owned)
     failing = FrozenOrderedSet.of(
-        slot.index for slot in slots if slot.case.release_fails
+        slot.index for slot in slots if slot.case.release is Outcome.FAILS
     )
     failures = tuple(
         ReleaseFailedError(index=index)
@@ -229,9 +249,12 @@ def test_a_scope_releases_every_acquisition_once_in_reverse_completion(
     required = {
         slot.index
         for slot in slots
-        if not slot.case.fails and not slot.case.abandoned
+        if slot.case.work is Outcome.SUCCEEDS
+        and slot.case.waiter is Waiter.STAYS
     }
-    permitted = {slot.index for slot in slots if not slot.case.fails}
+    permitted = {
+        slot.index for slot in slots if slot.case.work is Outcome.SUCCEEDS
+    }
     assert required <= set(owned) <= permitted
     assert len(owned) == len(set(owned))
     assert drained(history.released) == FrozenList.of(reversed(owned))
@@ -239,7 +262,10 @@ def test_a_scope_releases_every_acquisition_once_in_reverse_completion(
 
 def test_a_cancelled_acquisition_ends_with_its_caller() -> None:
     case = Acquisition(
-        fails=False, abandoned=True, release_fails=False, ticks=0
+        work=Outcome.SUCCEEDS,
+        waiter=Waiter.LEAVES,
+        release=Outcome.SUCCEEDS,
+        ticks=0,
     )
     slot = Slot(index=0, case=case, opened=Event())
     history = History(owned=Queue(), released=Queue())
@@ -256,12 +282,17 @@ def test_a_cancelled_acquisition_ends_with_its_caller() -> None:
 
 def test_a_defect_during_acquisition_reaches_its_caller() -> None:
     case = Acquisition(
-        fails=False, abandoned=False, release_fails=False, ticks=0
+        work=Outcome.SUCCEEDS,
+        waiter=Waiter.STAYS,
+        release=Outcome.SUCCEEDS,
+        ticks=0,
     )
     slot = Slot(index=0, case=case, opened=Event())
     slot.opened.set()
     history = History(owned=Queue(), released=Queue())
-    found = crashing(slot).released(by=partial(let_go, history, fails=False))
+    found = crashing(slot).released(
+        by=partial(let_go, history, outcome=Outcome.SUCCEEDS)
+    )
     assert (_subscription.effect_scope(found).exited() > run) == Ok(
         Defect(exception=AcquireCrashedError(index=0))
     )
@@ -270,7 +301,10 @@ def test_a_defect_during_acquisition_reaches_its_caller() -> None:
 
 def test_a_scope_keeps_a_failed_result_alongside_a_release_failure() -> None:
     case = Acquisition(
-        fails=False, abandoned=False, release_fails=True, ticks=0
+        work=Outcome.SUCCEEDS,
+        waiter=Waiter.STAYS,
+        release=Outcome.FAILS,
+        ticks=0,
     )
     slot = Slot(index=0, case=case, opened=Event())
     slot.opened.set()
@@ -315,14 +349,19 @@ async def propagate_release_failure(
     _: None,
     ending: Ending,
 ) -> Result[None, Never]:
-    if isinstance(ending, Defect):
-        raise ending.exception
-    return await sleep(0, Ok(None))
+    match ending:
+        case Defect(exception=problem):
+            raise problem
+        case _:
+            return await sleep(0, Ok(None))
 
 
 def test_a_scope_keeps_release_failures_across_entered_managers() -> None:
     case = Acquisition(
-        fails=False, abandoned=False, release_fails=True, ticks=0
+        work=Outcome.SUCCEEDS,
+        waiter=Waiter.STAYS,
+        release=Outcome.FAILS,
+        ticks=0,
     )
     slot = Slot(index=1, case=case, opened=Event())
     slot.opened.set()
@@ -337,7 +376,8 @@ def test_a_scope_keeps_release_failures_across_entered_managers() -> None:
     def nested() -> Steps[int, OSError | int, Scope]:
         yield from first
         yield from second
-        return (yield from held(history, slot))
+        opened = yield from held(history, slot)
+        return opened
 
     match (_subscription.effect_scope(nested()).exited() > run).value:
         case Defect(exception=ExceptionGroup() as failure):
@@ -365,7 +405,10 @@ def test_a_scope_reports_a_suppressed_release_failure(
     failures: Sequence[BaseException],
 ) -> None:
     case = Acquisition(
-        fails=False, abandoned=False, release_fails=True, ticks=0
+        work=Outcome.SUCCEEDS,
+        waiter=Waiter.STAYS,
+        release=Outcome.FAILS,
+        ticks=0,
     )
     slot = Slot(index=0, case=case, opened=Event())
     slot.opened.set()
@@ -394,7 +437,10 @@ def test_a_scope_keeps_a_body_exception_when_its_release_suppresses_it() -> (
     None
 ):
     case = Acquisition(
-        fails=False, abandoned=False, release_fails=False, ticks=0
+        work=Outcome.SUCCEEDS,
+        waiter=Waiter.STAYS,
+        release=Outcome.SUCCEEDS,
+        ticks=0,
     )
     slot = Slot(index=0, case=case, opened=Event())
     slot.opened.set()
@@ -403,7 +449,8 @@ def test_a_scope_keeps_a_body_exception_when_its_release_suppresses_it() -> (
     @do
     def crash() -> Steps[int, OSError, Scope]:
         yield from outside
-        return (yield from crashing(slot))
+        never_reached = yield from crashing(slot)
+        return never_reached
 
     assert (_subscription.effect_scope(crash()).exited() > run) == Ok(
         Defect(exception=AcquireCrashedError(index=0))

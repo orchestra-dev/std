@@ -8,9 +8,8 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import CommandFailed, Finished
 from std.effect import Cancelled, Span, Succeeded, TimedOut, Unset
-from std.fields import Length, Pattern, Range
 from std.result import Defect, Err, Ok, Partition
-from std.schema import Malformed
+from std.schema import Length, Malformed, Pattern, Range
 
 VALUES: Final = FrozenList(
     FrozenList(1, "a"),

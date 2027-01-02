@@ -14,6 +14,7 @@ from std.result import Err, Ok, Result, raised
 from std.runtime import run
 from std.schema import Malformed
 from std.stream import Pipeline
+lazy from std.collections import OrderedSequence
 
 _INFO: Final = Protobuf(SourceCodeInfo)
 _UNKNOWN: Final = (
@@ -21,7 +22,7 @@ _UNKNOWN: Final = (
 )
 
 
-def _paths(info: SourceCodeInfo) -> FrozenList[FrozenList[int]]:
+def _paths(info: SourceCodeInfo) -> OrderedSequence[FrozenList[int]]:
     return FrozenList.of(FrozenList.of(item.path) for item in info.location)
 
 
@@ -40,9 +41,10 @@ def test_generated_messages_keep_mixed_packed_and_signed_values_in_order(
     _ = assert_type(found, Result[SourceCodeInfo, Malformed])
     assert isinstance(found, Ok)
     assert _UNKNOWN in found.value.SerializeToString()
-    paths = read(bytes) >> decode(_INFO) >> _paths
+    paths = read >> decode(_INFO) >> _paths
     _ = assert_type(
-        paths, Pipeline[Path, FrozenList[FrozenList[int]], OSError | Malformed]
+        paths,
+        Pipeline[Path, OrderedSequence[FrozenList[int]], OSError | Malformed],
     )
     path = tmp_path / "source.pb"
     assert (path >> paths > run).failing_as(type) == Err(FileNotFoundError)

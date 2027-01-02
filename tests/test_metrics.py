@@ -79,16 +79,16 @@ def test_survivor_pipeline_appends_only_complete_batches(
 def test_telemetry_needs_an_absolute_home_by_default(
     environment: Mapping[str, str],
 ) -> None:
-    work = settled(Ok(counter("runs", delta=0))) ^ write_metrics("standards")
+    count = Ok(counter("runs", delta=0))
+    work = settled(count) ^ write_metrics("standards")
     missing = Err(Unset(name="HOME"))
     assert (work > run(environment=environment)) == missing
     assert (written("standards") > run(environment=environment)) == missing
 
 
 def test_one_reading_can_be_written_without_home(tmp_path: Path) -> None:
-    work = settled(Ok(counter("runs", delta=0))) ^ write_metrics(
-        "standards", root=tmp_path
-    )
+    count = Ok(counter("runs", delta=0))
+    work = settled(count) ^ write_metrics("standards", root=tmp_path)
     traced = Tracer.built_by(written("standards", root=tmp_path)).provide(
         work.traced("run")
     )

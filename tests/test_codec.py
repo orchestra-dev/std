@@ -21,11 +21,10 @@ from std.codec import (
     validated,
 )
 from std.collections import FrozenList, FrozenOrderedDict
-from std.fields import Length, Range
 from std.record import record
 from std.result import Err, Ok, Result
 from std.runtime import run
-from std.schema import Malformed, keyed
+from std.schema import Length, Malformed, Range, keyed
 from std.stream import Pipeline
 from tests.codec_records import (
     Created,
