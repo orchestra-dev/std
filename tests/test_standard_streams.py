@@ -23,7 +23,7 @@ def arguments(name: str, /) -> FrozenList[str]:
 def program(
     name: str, /, *, given: bytes
 ) -> Effect[Exited, OSError, Environment]:
-    return Argv.of(*arguments(name)) >> executed(stdin=given)
+    return Argv(*arguments(name)) >> executed(stdin=given)
 
 
 def exited(

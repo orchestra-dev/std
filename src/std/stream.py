@@ -969,6 +969,17 @@ class _Composed[A, T, B, E, R]:
         return Ok(value) >> Pipeline(self)
 
 
+def _gives_stream(apply: object, /) -> bool:
+    match apply:
+        case partial():
+            return _gives_stream(cast("object", apply.func))
+        case _Composed():
+            return _gives_stream(cast("object", apply.following))
+        case _:
+            declared = declared_result(apply) if callable(apply) else None
+            return (get_origin(declared) or declared) is Stream
+
+
 def _composed[A, B, E, R](
     step: _Action[A, B, E, R],
 ) -> TypeIs[_Composed[A, object, B, E, R]]:
@@ -1139,6 +1150,11 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
     ) -> Stream[B, E | F, R | S]: ...
 
     @overload
+    def __rrshift__[X: _Scalar, T, H, Q](
+        self: Pipeline[X, Stream[T, H, Q], E, R, Needs], source: X, /
+    ) -> Stream[T, E | H, R | Q]: ...
+
+    @overload
     def __rrshift__[X: _Scalar](
         self: Pipeline[X, B, E, R],
         source: X,
@@ -1190,7 +1206,10 @@ class Pipeline[A, B, E = Never, R = Never, Needs: _RequiresRows = Never]:
                     previous=source, following=self._apply
                 )
             )
-        return self._applied(_started(source))
+        started = _started(source)
+        if _is_operand(source) or not _gives_stream(self._apply):
+            return self._applied(started)
+        return self._applied(streamed(cast("Effect[X]", started)))
 
     def _beside[K, V, F, S, M: _RequiresRows](
         self: Pipeline[K, V, F, S, M],
