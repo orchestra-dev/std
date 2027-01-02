@@ -3,7 +3,7 @@ from typing import Final
 
 from std.codec import Json, decode, encode, text
 from std.effect import Effect
-from std.places import STDERR, STDIN, STDOUT
+from std.files import STDERR, STDIN, STDOUT
 from std.runtime import exit_status, run
 from std.schema import Malformed
 from std.stream import step

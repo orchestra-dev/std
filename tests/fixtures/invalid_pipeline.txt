@@ -11,8 +11,7 @@ from std.collections import FrozenList
 from std.command import ToFile, command, command_lines, command_status, executed
 from std.consumers import collect, drain, find_where
 from std.effect import Effect, Random, Service, variable
-from std.files import File, Log, New, exclusive, file_lines, file_size, locked, published, read, with_suffix
-from std.places import STDIN, STDOUT
+from std.files import STDIN, STDOUT, File, Log, New, exclusive, file_lines, file_size, locked, published, read, with_suffix
 from std.result import Err, Ok, Result
 from std.runtime import run, run_async
 from std.schedule import Jittered, Linear, Schedule, Times, jitter, take

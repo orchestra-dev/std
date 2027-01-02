@@ -8,8 +8,7 @@ from std.collections import FrozenList
 from std.command import Exited, executed
 from std.consumers import collect
 from std.effect import Effect, Environment, settled
-from std.files import File
-from std.places import STDOUT
+from std.files import STDOUT, File
 from std.result import Err, Ok
 from std.runtime import run
 from std.schema import Malformed

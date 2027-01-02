@@ -1,8 +1,17 @@
 import os
+import sys
 from enum import Enum, auto
 from errno import EIO
 from functools import partial
-from os import O_CREAT, O_RDWR, close, rename, stat_result
+from os import (
+    O_CREAT,
+    O_RDWR,
+    DirEntry,
+    close,
+    rename,
+    scandir,
+    stat_result,
+)
 from os.path import ALLOW_MISSING, realpath
 from pathlib import Path
 from shutil import rmtree
@@ -33,6 +42,7 @@ from std._steps import NeedsBody, require_step
 from std._trips import observing
 from std.capabilities import Capability, Derived, Provider, capability, retry
 from std.codec import Utf8
+from std.collections import FrozenList
 from std.effect import (
     Effect,
     Ending,
@@ -497,6 +507,92 @@ class Log(_OnDisk):
 class New(_OnDisk):
     def __init__(self, path: Path, /) -> None:
         super().__init__(path, mode="exclusive", resource="New")
+
+
+def _drained() -> bytes:
+    return Located(sys.stdin.buffer.read(), origin="standard input")
+
+
+def _poured(data: bytes, /, *, error: bool) -> None:
+    stream = (sys.stderr if error else sys.stdout).buffer
+    _ = stream.write(data)
+    _ = stream.flush()
+
+
+def _sent(data: bytes, /, *, error: bool) -> Effect[None, OSError]:
+    return blocking.call(partial(_poured, data, error=error), catching=OSError)
+
+
+def _given(
+    value: bytes | str, /, *, error: bool
+) -> Effect[bytes | str, OSError | Malformed]:
+    return (
+        settled(to_bytes(value))
+        >> partial(_sent, error=error)
+        >> partial(_kept, value=value)
+    )
+
+
+@final
+class _Standard(Receiving[OSError]):
+    def __init__(self, *, error: bool) -> None:
+        self._receiver: Final = Pipeline(partial(_given, error=error))
+
+    @override
+    def receiver(
+        self,
+    ) -> Pipeline[bytes | str, bytes | str, OSError | Malformed]:
+        return self._receiver
+
+
+STDIN: Final = blocking.call(_drained, catching=OSError)
+STDOUT: Final = _Standard(error=False)
+STDERR: Final = _Standard(error=True)
+
+
+@final
+@record
+class _Listing:
+    files: FrozenList[Path]
+    folders: FrozenList[Path]
+
+
+def _is_folder(entry: DirEntry[str], /) -> bool:
+    return entry.is_dir(follow_symlinks=False)
+
+
+def _listing(folder: Path, /) -> _Listing:
+    with scandir(folder) as entries:
+        found = FrozenList(sorted(entries, key=_entry_name))
+    return _Listing(
+        files=FrozenList(
+            Path(entry.path) for entry in found if not _is_folder(entry)
+        ),
+        folders=FrozenList(
+            Path(entry.path) for entry in found if _is_folder(entry)
+        ),
+    )
+
+
+def _entry_name(entry: DirEntry[str], /) -> str:
+    return entry.name
+
+
+async def _walked(folder: Path, /) -> AsyncGenerator[Result[Path, OSError]]:
+    listed = await blocking.call(partial(_listing, folder), catching=OSError)
+    if isinstance(listed, Err):
+        yield Err(listed.error)
+        return
+    for file in listed.value.files:
+        yield Ok(file)
+    for below in listed.value.folders:
+        async for item in _walked(below):
+            yield item
+            if isinstance(item, Err):
+                return
+
+
+files_under: Final = stream(_walked)
 
 
 @overload

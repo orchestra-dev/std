@@ -8,6 +8,7 @@ KEPT_ENTRIES: Final = 1 << 16
 LOOKUPS_REPAID: Final = 2
 COSTLY: Final = 16
 PROBATION: Final = 4096
+COMPOSITIONS: Final = 1024
 ONE_SHOT: Final = ("Iterator", "Iterable", "Generator")
 
 
@@ -133,3 +134,46 @@ def remembered[A, **P, T](
     if any(word in str(returns) for word in ONE_SHOT):
         return work
     return Memo(work)
+
+
+@final
+class _Shared:
+    __slots__: Sequence[str] = ("memo",)
+
+    def __init__(self) -> None:
+        self.memo: object = None
+
+
+@lru_cache(maxsize=COMPOSITIONS)
+def _shared(*args: object) -> _Shared:
+    _ = args
+    return _Shared()
+
+
+def _part(work: object, /) -> object:
+    match work:
+        case partial():
+            return (work.func, *work.keywords.items())
+        case _:
+            return work
+
+
+def _remembers(work: object, /) -> bool:
+    match work:
+        case partial():
+            return isinstance(work.func, Memo)
+        case _:
+            return isinstance(work, Memo)
+
+
+def composed[A, T](
+    joined: Callable[[A], T], /, *, previous: object, following: object
+) -> Callable[[A], T]:
+    if not _remembers(following):
+        return joined
+    try:
+        shared = _shared(_part(previous), _part(following))
+    except TypeError:
+        return joined
+    shared.memo = shared.memo or Memo(joined)
+    return cast("Callable[[A], T]", shared.memo)
