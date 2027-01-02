@@ -3,9 +3,7 @@ from functools import partial
 from typing import Annotated, Protocol, Self, final
 lazy from collections.abc import Callable
 
-from std._kinds import Length as Length
-from std._kinds import Pattern as Pattern
-from std._kinds import Range as Range
+from std._kinds import Length, Pattern, Range
 from std._pydantic import configured
 from std._representations import Representation
 from std.record import record

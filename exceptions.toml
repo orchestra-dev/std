@@ -15,16 +15,6 @@ rule = "B010"
 reason = "third-party-shape: pydantic reads a class's config only from its __pydantic_config__ attribute, so configured, which record and keyed share, must set it on the decorated class; B010's suggested assignment fails no-reflection and basedpyright"
 
 [[exception]]
-path = "src/std/schema.py"
-rule = "PLC0414"
-reason = "external-caller: Length, Range and Pattern are defined below std.record, which names them as field specifiers, and std.schema is their public home. `from module import Name as Name` is the explicit public re-export that the current Standards prescribes for an interface module; the pinned one still reports it. Remove this entry when std's pin moves."
-
-[[exception]]
-path = "src/std/schema.py"
-rule = "imports-keep-their-names"
-reason = "external-caller: Length, Range and Pattern are defined below std.record, which names them as field specifiers, and std.schema is their public home. `from module import Name as Name` is the explicit public re-export that the current Standards prescribes for an interface module; the pinned one still reports it. Remove this entry when std's pin moves."
-
-[[exception]]
 path = "src/std/_record_class.py"
 rule = "classes-are-named"
 names = ["record_class"]
