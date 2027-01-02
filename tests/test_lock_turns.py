@@ -14,22 +14,24 @@ from std.effect import Effect, Steps, TimedOut, do, effect, settled
 from std.files import (
     File,
     Held,
+    at_front,
     ensured_directory,
     exclusive,
     files_under,
-    in_turn,
+    in_line,
     locked,
     shared,
     waiting,
 )
+from std.record import error, stateful
 from std.result import Err, Ok, Result
 from std.runtime import TestClock, run
 from std.schedule import Spaced, take
-from std.stream import Pipeline
+from std.stream import Pipeline, aside
 
 type Note = Callable[[str], None]
 
-turn: Final = in_turn >> waiting(exclusive())
+turn: Final = in_line >> waiting(at_front >> exclusive())
 
 
 @effect
@@ -63,7 +65,7 @@ def arriving(
     at: float,
     name: str,
     note: Note,
-) -> Steps[str, Held | OSError]:
+) -> Steps[str, OSError]:
     yield from slept(at)
     work = partial(worked, name=name, note=note)
     done = yield from (lock >> locked[turn](work))
@@ -138,17 +140,17 @@ def test_telling_the_user_is_a_recovery_from_a_busy_lock(
     told = list[str]()
     work = partial(worked, name="built", note=told.append)
 
-    def queued(held: Held) -> Effect[str, Held | OSError]:
+    def queued(held: Held) -> Effect[str, OSError]:
         told.append(f"waiting for {held.path.name}")
         return held.path >> locked[turn](work)
 
     build = locked[exclusive()](work).on(Held) | queued
-    _ = assert_type(build, Pipeline[Path, str, OSError | Held])
+    _ = assert_type(build, Pipeline[Path, str, OSError])
     assert (lock >> build > run(clock=TestClock())) == Ok("built")
     assert told == ["built"]
 
     @do
-    def later() -> Steps[str, Held | OSError]:
+    def later() -> Steps[str, OSError]:
         yield from slept(0.5)
         done = yield from (lock >> build)
         return done
@@ -185,3 +187,70 @@ def test_a_lock_file_follows_the_umask(tmp_path: Path) -> None:
     finally:
         _ = umask(before)
     assert S_IMODE(lock.stat().st_mode) == 0o664
+
+
+@error
+class Cancelled:
+    attempts: int
+
+
+@stateful
+class Request:
+    note: Note
+    looks: list[None]
+    patience: int
+
+    def told(self, _: object) -> Effect[None]:
+        self.note("queued")
+        return settled(Ok(None))
+
+    def wanted(self, _: object) -> Effect[None, Cancelled]:
+        attempts = len(self.looks) + 1
+        self.looks.append(None)
+        if attempts > self.patience:
+            return settled(Err(Cancelled(attempts=attempts)))
+        return settled(Ok(None))
+
+
+def patient[A, T, E, R](
+    attempt: Pipeline[A, T, Held | E, R],
+    *,
+    request: Request,
+) -> Pipeline[A, T, E | Cancelled, R]:
+    told: Pipeline[A, object] = Pipeline(request.told)
+    wanted: Pipeline[A, object, Cancelled] = Pipeline(request.wanted)
+
+    def tried(value: A) -> Effect[T, E | Cancelled, R]:
+        def queued(_: Held) -> Effect[T, E | Cancelled, R]:
+            again = waiting(aside(wanted) >> attempt)
+            return Ok(value) >> aside(told) >> again
+
+        return (Ok(value) >> attempt).on(Held) | queued
+
+    return Pipeline(tried)
+
+
+def test_a_caller_can_speak_once_and_stop_while_in_line(
+    tmp_path: Path,
+) -> None:
+    lock = lock_file(tmp_path)
+    notes = list[str]()
+    request = Request(note=notes.append, looks=[], patience=3)
+    mine = in_line >> patient(at_front >> exclusive(), request=request)
+    queued = lock >> locked[mine](tickets)
+    first = partial(worked, name="first", note=notes.append)
+
+    @do
+    def later() -> Steps[object, OSError | Cancelled]:
+        yield from slept(0.5)
+        found = yield from queued
+        return found
+
+    both = (lock >> locked[turn](first)) & later()
+    assert (both > run(clock=TestClock())) == Err(Cancelled(attempts=4))
+    assert notes == ["first", "queued"]
+    assert (tickets(lock) > run) == Ok(FrozenList[Path]())
+    calm = Request(note=notes.append, looks=[], patience=0)
+    free = in_line >> patient(at_front >> exclusive(), request=calm)
+    assert isinstance(lock >> locked[free](tickets) > run, Ok)
+    assert notes == ["first", "queued"]

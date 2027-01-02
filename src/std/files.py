@@ -75,7 +75,41 @@ class Held:
     path: Path
 
 
-waiting: Final = retry(on=Held)[Spaced(seconds=0.05)]
+_repeated: Final = retry(on=Held)[Spaced(seconds=0.05)]
+
+
+def _unended(held: Held) -> Never:
+    raise AssertionError(held)
+
+
+@overload
+def waiting[T, E = Never, R = Never](
+    attempt: Effect[T, Held | E, R],
+    /,
+) -> Effect[T, E, R]: ...
+
+
+@overload
+def waiting[A, T, E = Never, R = Never](
+    attempt: Pipeline[A, T, Held | E, R],
+    /,
+) -> Pipeline[A, T, E, R]: ...
+
+
+def waiting[A, T, E, R](
+    attempt: Effect[T, Held | E, R] | Pipeline[A, T, Held | E, R],
+    /,
+) -> Effect[T, E, R] | Pipeline[A, T, E, R]:
+    match attempt:
+        case Effect():
+            return cast(
+                "Effect[T, E, R]", _repeated(attempt).on(Held) | _unended
+            )
+        case _:
+            require_step(attempt, Pipeline)
+            return cast(
+                "Pipeline[A, T, E, R]", _repeated(attempt).on(Held) | _unended
+            )
 
 
 def _tried(
@@ -565,9 +599,9 @@ files_under: Final = stream(_walked)
 
 @final
 @record
-class _Turn:
+class _Ticket:
+    lock: Path
     mine: Path
-    earlier: FrozenList[Path]
 
 
 def _is_ticket(file: Path, /) -> bool:
@@ -578,21 +612,32 @@ def _place_in_queue(ticket: Path, /) -> int:
     return int(ticket.name)
 
 
+def _own_folder(kind: FileKind, *, folder: Path) -> Result[None, OSError]:
+    if kind is FileKind.DIRECTORY:
+        return Ok(None)
+    reason = strerror(ENOTDIR)
+    refused = NotADirectoryError(ENOTDIR, reason, folder)
+    return Err(refused)
+
+
 @do
-def _ticket_taken(queue: Path, /) -> Steps[_Turn, OSError]:
-    tickets = files_under(queue) >> kept(_is_ticket)
-    earlier = yield from (tickets ^ ordered(by=_place_in_queue) ^ FrozenList)
-    last = max(map(_place_in_queue, earlier), default=0)
+def _ticket_taken(lock: Path, /) -> Steps[_Ticket, OSError]:
+    queue = lock.with_name(f"{lock.name}.queue")
+    yield from (queue >> ensured_directory)
+    kind = queue >> link_stat >> _kind
+    yield from (kind >> partial(_own_folder, folder=queue))
+    tickets = yield from (files_under(queue) >> kept(_is_ticket) ^ FrozenList)
+    last = max(map(_place_in_queue, tickets), default=0)
     mine = queue / str(last + 1)
     yield from (b"" >> New(mine))
-    return _Turn(mine=mine, earlier=earlier)
+    return _Ticket(lock=lock, mine=mine)
 
 
 _cleared: Final = unlinked.on(FileNotFoundError) | Ok(None)
 
 
-def _ticket_returned(turn: _Turn, _: Ending) -> Effect[object]:
-    return (turn.mine >> unlinked) | Ok(None)
+def _ticket_returned(ticket: _Ticket, _: Ending) -> Effect[object]:
+    return (ticket.mine >> unlinked) | Ok(None)
 
 
 _take_ticket: Final = retry(on=FileExistsError)[Spaced(seconds=0)](
@@ -600,28 +645,32 @@ _take_ticket: Final = retry(on=FileExistsError)[Spaced(seconds=0)](
 )
 
 
-def _own_folder(kind: FileKind, *, folder: Path) -> Result[None, OSError]:
-    if kind is FileKind.DIRECTORY:
-        return Ok(None)
-    return Err(NotADirectoryError(ENOTDIR, strerror(ENOTDIR), str(folder)))
+@do
+def _in_line(lock: Path, /) -> Steps[_Ticket, OSError, Scope]:
+    taking = lock >> _take_ticket
+    ticket = yield from taking.released(by=_ticket_returned)
+    yield from (ticket.mine >> waiting(exclusive()))
+    return ticket
+
+
+in_line: Final = Pipeline(_in_line)
 
 
 @do
-def _in_turn(lock: Path, /) -> Steps[Path, Held | OSError, Scope]:
-    queue = lock.with_name(f"{lock.name}.queue")
-    yield from (queue >> ensured_directory)
-    kind = queue >> link_stat >> _kind
-    yield from (kind >> partial(_own_folder, folder=queue))
-    taking = queue >> _take_ticket
-    turn = yield from taking.released(by=_ticket_returned)
-    yield from (turn.mine >> waiting(exclusive()))
-    for ticket in turn.earlier:
-        yield from (ticket >> waiting(exclusive()))
-        yield from (ticket >> _cleared)
-    return lock
+def _at_front(ticket: _Ticket, /) -> Steps[Path, Held | OSError]:
+    place = _place_in_queue(ticket.mine)
+
+    def is_ahead(other: Path) -> bool:
+        return _is_ticket(other) and _place_in_queue(other) < place
+
+    ahead = files_under(ticket.mine.parent) >> kept(is_ahead)
+    tickets = yield from (ahead ^ ordered(by=_place_in_queue) ^ FrozenList)
+    for other in reversed(tickets):
+        yield from (other >> locked[exclusive()](_cleared))
+    return ticket.lock
 
 
-in_turn: Final = Pipeline(_in_turn)
+at_front: Final = Pipeline(_at_front)
 
 
 @overload
