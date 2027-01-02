@@ -13,26 +13,26 @@ reason = "interpreter-only: A record is one slotted class built from the declare
 [[exception]]
 path = "src/std/[_s][rc][eh]*.py"
 rule = "declared-class-hooks"
-names = ["_Pending.__get__", "_Frozen.__setattr__", "_Frozen.__delattr__", "Text.__init_subclass__", "Whole.__init_subclass__"]
-reason = "interpreter-only: A record's generated methods are made on first use, so a descriptor stands in for each until then. A record refuses assignment and deletion of every name through the two attribute hooks. In std.schema, a named value type states its allowed values in the class line, as in class Frame(Whole, least=0), and Python hands those keywords to __init_subclass__ and nowhere else."
+names = ["_Pending.__get__", "_Frozen.__setattr__", "_Frozen.__delattr__", "_Frozen.__init_subclass__", "Text.__init_subclass__", "Whole.__init_subclass__"]
+reason = "interpreter-only: A record's generated methods are made on first use, so a descriptor stands in for each until then. A record refuses assignment and deletion of every name through the two attribute hooks, and refuses subclasses through the hook Python runs when a class is extended. In std.schema, a named value type states its allowed values in the class line, as in class Frame(Whole, least=0), and Python hands those keywords to __init_subclass__ and nowhere else."
 
 [[exception]]
 path = "src/std/_[er][re][rc]o*.py"
 rule = "no-reflection"
-names = ["_forms", "_own_names", "_inherited_names", "_keeps_hash", "_functions", "_rebind", "record_class", "_with_kinds"]
+names = ["_forms", "_own_names", "_inherited_names", "_functions", "_rebind", "record_class", "_with_kinds"]
 reason = "interpreter-only: The record builder reads the interpreter's own attributes of the declared class: its annotate function, bases, slots, closures and docstring."
 
 [[exception]]
 path = "src/std/_[er][re][rc]o*.py"
 rule = "namespaces-are-declared"
-names = ["_fill", "_forms", "_own_names", "_base_names", "_keeps_hash", "_rebind", "record_class", "_Form.__getattr__", "_own_kinds", "_with_kinds"]
+names = ["_fill", "_forms", "_own_names", "_base_names", "_rebind", "record_class", "_Form.__getattr__", "_own_kinds", "_with_kinds"]
 reason = "interpreter-only: The record builder reads the declared class body to copy its members into the record class, and a stand-in value answers for any name so the field names can be read without evaluating the annotations. third-party-shape: The @error reducer copies the exception's instance attributes, including any added after construction. Workers check that the dictionary contains every declared field before sending the exception."
 
 [[exception]]
 path = "src/std/_*.py"
 rule = "unused"
-names = ["Reflected.__rxor__", "_shift_items", "_Frozen.__delattr__", "_Frozen.__setstate__", "_Form.__or__", "_Form.__ror__", "_Form.__getattr__", "_with_kinds.__annotate__"]
-reason = "interpreter-only: Python dispatches ^ to the consumer's reflected operator. Singledispatch invokes _shift_items for ordered collections and results. The interpreter calls the record hooks for deletion and copying, and the operators and attribute hook of the stand-in annotation values."
+names = ["Reflected.__rxor__", "_shift_items", "_Frozen.__delattr__", "_Frozen.__setstate__", "_Frozen.__init_subclass__", "_Form.__or__", "_Form.__ror__", "_Form.__getattr__", "_with_kinds.__annotate__"]
+reason = "interpreter-only: Python dispatches ^ to the consumer's reflected operator. Singledispatch invokes _shift_items for ordered collections and results. The interpreter calls the record hooks for deletion, copying and subclassing, and the operators and attribute hook of the stand-in annotation values."
 
 [[exception]]
 path = "src/std/[_t][se][cs][ot]*.py"
