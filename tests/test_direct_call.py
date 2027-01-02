@@ -1,4 +1,4 @@
-from typing import Final, assert_type, final
+from typing import Final, assert_type
 
 from std.codec import Json, decode
 from std.collections import FrozenList
@@ -10,21 +10,18 @@ from std.schema import Malformed
 from std.stream import Stream, step, streamed
 
 
-@final
 @record
 class Assignment:
     project: str
     issue: str
 
 
-@final
 @record(unknown="ignore")
 class Response:
     revision: str
     title: str
 
 
-@final
 @record
 class Brief:
     name: str

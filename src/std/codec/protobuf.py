@@ -16,7 +16,6 @@ _LENGTH_DELIMITED: Final = 2
 _END_GROUP: Final = 4
 
 
-@final
 @record
 class Field:
     number: int

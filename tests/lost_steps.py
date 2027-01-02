@@ -15,7 +15,6 @@ EXIT_STATUS: Final = 42
 IN_PLACE_RESULT: Final = 17
 
 
-@final
 @record
 class Call:
     number: int
@@ -51,14 +50,12 @@ class SlottedDeclaredError(Exception):
         return self.path
 
 
-@final
 @record
 class DeclaredFields:
     path: str
     code: int
 
 
-@final
 @record
 class DeclaredCall:
     call: Call
@@ -91,7 +88,6 @@ def unreadable() -> Never:
     raise ValueError(Place.IN_PLACE)
 
 
-@final
 @record
 class Unreadable:
     @override

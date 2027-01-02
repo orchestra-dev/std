@@ -1,6 +1,6 @@
 from pathlib import Path
 from sys import argv
-from typing import Final, final
+from typing import Final
 
 from std.capabilities import retry
 from std.codec import Json, Toml, decode, encode
@@ -20,7 +20,6 @@ from std.schema import Malformed
 from std.stream import Pipeline, step
 
 
-@final
 @record
 class Config:
     name: str

@@ -9,7 +9,6 @@ from typing import (
     Literal,
     TypeAliasType,
     cast,
-    final,
     get_args,
     get_origin,
     get_type_hints,
@@ -32,13 +31,11 @@ _HELP: Final = ("-h", "--help")
 _END: Final = "--"
 
 
-@final
 @record
 class Usage:
     message: str
 
 
-@final
 @record
 class Help:
     message: str
@@ -80,7 +77,6 @@ def _typed(text: str, /, *, form: object, label: str) -> Result[object, str]:
         return Err(f"{label}: {_plain(error)}")
 
 
-@final
 @record
 class _Word:
     name: str
@@ -205,7 +201,6 @@ def _listed(lines: Iterable[tuple[str, str]], /) -> str:
     )
 
 
-@final
 @record
 class _Said:
     label: str
@@ -213,7 +208,6 @@ class _Said:
     text: str | None
 
 
-@final
 @record
 class _Given:
     word: _Word
@@ -294,7 +288,6 @@ def _typed_value(said: _Said, /) -> Steps[_Given, str]:
             return unplaced
 
 
-@final
 @record
 class _Filled:
     name: str
@@ -337,7 +330,6 @@ def _joined(
             return Err(f"{word.spelling} is given twice")
 
 
-@final
 @record
 class _Variant:
     schema: type
@@ -378,7 +370,6 @@ class _Variant:
         return built
 
 
-@final
 @record
 class _Choice:
     name: str
@@ -451,7 +442,6 @@ def _options(texts: Iterable[str], /) -> FrozenList[str]:
     return FrozenList.of(before)
 
 
-@final
 @record
 class _Command:
     name: str

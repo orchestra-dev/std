@@ -19,13 +19,11 @@ from std.runtime import run
 from std.stream import Stream, step, streamed
 
 
-@final
 @record
 class Price:
     cents: int
 
 
-@final
 @record
 class Discount:
     cents: int
@@ -102,7 +100,6 @@ def test_fixed_value_handles_effect_and_callable_bodies() -> None:
     ))
 
 
-@final
 @record
 class NestedDiscounts:
     before: Discount

@@ -303,7 +303,6 @@ def refused[E](found: E | None, /) -> Result[None, E]:
     return Err(found) if found is not None else Ok(None)
 
 
-@final
 @record
 class Defect:
     exception: BaseException
@@ -428,7 +427,6 @@ def collected[T, E](found: Iterable[Result[T, E]]) -> Result[FrozenList[T], E]:
     return Ok(FrozenList.of(values))
 
 
-@final
 @record
 class Partition[T, E]:
     values: FrozenList[T]

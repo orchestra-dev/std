@@ -10,7 +10,6 @@ from typing import (
     TypedDict,
     TypeForm,
     assert_type,
-    final,
 )
 lazy from collections.abc import Callable, Mapping, Sequence
 
@@ -81,20 +80,17 @@ type ReleaseDay = date
 type ReleaseName = Annotated[str, Length(least=4)]
 
 
-@final
 @record
 class Milestones:
     planned: ReleaseDay | ReleaseName
     shipped: ReleaseName | ReleaseDay
 
 
-@final
 @record
 class Owner:
     name: str
 
 
-@final
 @record
 class Tool:
     version: int
@@ -102,13 +98,11 @@ class Tool:
     built: datetime
 
 
-@final
 @record
 class Scores:
     points: FrozenList[int]
 
 
-@final
 @record
 class Impact:
     command: Literal["impact"]
@@ -120,7 +114,6 @@ class Impact:
     depth: Literal[1, 2] = 1
 
 
-@final
 @record
 class Show:
     command: Literal["show"]
@@ -142,19 +135,16 @@ class Right(TypedDict, closed=True):
     kind: int
 
 
-@final
 @record
 class Fault:
     case: str
 
 
-@final
 @record
 class Faults:
     fault: FrozenList[Fault]
 
 
-@final
 @record
 class Renamed:
     wire: Annotated[int, Field(alias="wire-key")]
@@ -168,32 +158,27 @@ class Levels(TypedDict, closed=True):
     overrides: Mapping[str, Level]
 
 
-@final
 @record
 class Choices:
     levels: FrozenList[Level]
 
 
-@final
 @record
 class Twos:
     twos: FrozenList[Literal[2]]
 
 
-@final
 @record
 class Two:
     two: Literal[2]
 
 
-@final
 @record
 class Leaf:
     name: str
     count: int
 
 
-@final
 @record
 class Tree:
     name: str
@@ -204,13 +189,11 @@ class Tree:
     child: Leaf | None = None
 
 
-@final
 @record
 class Measured:
     level: float
 
 
-@final
 @keyed(kebab)
 @record
 class Wired:
@@ -314,7 +297,6 @@ def test_toml_keeps_infinity_and_dates() -> None:
     )
 
 
-@final
 @record
 class Batch:
     ids: frozenset[int]
@@ -322,7 +304,6 @@ class Batch:
     labels: FrozenList[str] = FrozenList()
 
 
-@final
 @record
 class Manifest:
     batch: toml.Text[Batch]
@@ -360,7 +341,6 @@ def test_toml_can_read_an_array_of_dates_as_a_set() -> None:
 
 
 def test_toml_wire_scalars_keep_their_conversions_beside_native_dates() -> None:
-    @final
     @record
     class Invoice:
         file: Path
@@ -721,12 +701,10 @@ def test_a_record_rejects_an_undeclared_key() -> None:
 
 
 def test_configured_records_reject_undeclared_keys_by_default() -> None:
-    @final
     @record()
     class Defaults:
         name: str
 
-    @final
     @record(unknown="forbid")
     class Explicit:
         name: str
@@ -741,13 +719,11 @@ def test_configured_records_reject_undeclared_keys_by_default() -> None:
 
 
 def test_a_report_reads_only_its_declared_fields() -> None:
-    @final
     @keyed(camel)
     @record(unknown="ignore")
     class Finding:
         rule_id: str
 
-    @final
     @record(unknown="ignore")
     @keyed(kebab)
     class Report:
@@ -895,7 +871,6 @@ def test_a_field_named_default_still_checks_exact_literals() -> None:
 
 
 def test_default_mappings_that_resemble_schemas_remain_data() -> None:
-    @final
     @record
     class Settings:
         default: FrozenOrderedDict[str, str] = FrozenOrderedDict.of({
@@ -1050,7 +1025,6 @@ def test_repeated_lengths_keep_both_stricter_bounds(
     first: Length,
     second: Length,
 ) -> None:
-    @final
     @record
     class Bounded:
         text: Annotated[str, first, second]
@@ -1069,7 +1043,6 @@ def test_repeated_lengths_keep_both_stricter_bounds(
 
 
 def test_contradictory_lengths_admit_no_value() -> None:
-    @final
     @record
     class Bounded:
         text: Annotated[str, Length(least=2), Length(most=1)]
@@ -1081,7 +1054,6 @@ def test_contradictory_lengths_admit_no_value() -> None:
 type PairOfIds = Annotated[FrozenOrderedSet[int], Length(least=2, most=2)]
 
 
-@final
 @record
 class Selection:
     ids: PairOfIds
@@ -1148,7 +1120,6 @@ def test_contradictory_ranges_admit_no_value() -> None:
 type StartingWithZ = Annotated[str, Pattern(regex="^z")]
 
 
-@final
 @record
 class Identifier:
     name: Annotated[StartingWithZ, Pattern(regex="a$"), Length(most=3)]
@@ -1219,7 +1190,6 @@ def test_a_length_bounds_the_items_inside_a_frozen_list() -> None:
 
 
 def test_a_constraint_on_a_type_it_cannot_bound_is_malformed() -> None:
-    @final
     @record
     class Miscounted:
         count: Annotated[int, Length(most=1)]
@@ -1230,7 +1200,6 @@ def test_a_constraint_on_a_type_it_cannot_bound_is_malformed() -> None:
 
 
 def test_keyed_preserves_strict_records_in_either_decorator_order() -> None:
-    @final
     @record
     @keyed(kebab)
     class Renamed:
@@ -1260,7 +1229,6 @@ def test_a_case_converter_renames_a_python_name(
 
 
 def test_a_renaming_map_renames_only_the_fields_it_lists() -> None:
-    @final
     @keyed({"kind_name": "kind"})
     @record
     class Listed:

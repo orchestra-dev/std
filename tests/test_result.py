@@ -336,7 +336,6 @@ def test_on_failure_runs_a_step_on_an_error_and_keeps_it() -> None:
     ) == (Err(4), Err("3 is odd"), Ok(2))
 
 
-@final
 @record
 class Odd:
     number: int
@@ -378,7 +377,6 @@ def test_failing_keeps_the_name_of_the_function() -> None:
     assert halving.__name__ == "halving"
 
 
-@final
 @record
 class Unknown:
     name: str
@@ -470,13 +468,11 @@ def test_catching_keeps_a_failure_the_function_returns() -> None:
     assert (caught_half(3), caught_half(8)) == (Err("3 is odd"), Ok(4))
 
 
-@final
 @record
 class Bad:
     text: str
 
 
-@final
 @record
 class TooBig:
     total: int

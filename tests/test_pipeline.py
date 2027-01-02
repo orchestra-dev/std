@@ -4,7 +4,7 @@ from dataclasses import field
 from importlib.resources import files
 from pathlib import Path
 from sys import executable
-from typing import Final, assert_type, final
+from typing import Final, assert_type
 
 from nodejs_wheel.executable import call_node
 
@@ -202,7 +202,6 @@ def test_a_composed_write_accepts_encoded_values(tmp_path: Path) -> None:
     assert target.read_bytes() == b"record"
 
 
-@final
 @record
 class Label:
     text: str
@@ -225,7 +224,6 @@ def test_records_and_existing_sources() -> None:
     assert (Err("stop") >> pipe > run) == Err("stop")
 
 
-@final
 @record
 class Job:
     name: str = field(kw_only=False)
@@ -282,7 +280,6 @@ def test_a_record_class_still_composes_as_a_constructor(tmp_path: Path) -> None:
     assert (target >> read >> decode(Json(Job)) > run) == Ok(Job(name="check"))
 
 
-@final
 @record
 class Report:
     name: str

@@ -64,7 +64,6 @@ class _ReleaseJournal:
         return True
 
 
-@final
 @stateful
 class Releases:
     pending: LifoQueue[Release]
@@ -145,7 +144,6 @@ def _release_failure(
     return BaseExceptionGroup("scope releases failed", failures)
 
 
-@final
 @stateful
 class Opened:
     identity: object

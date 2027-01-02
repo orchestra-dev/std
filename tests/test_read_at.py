@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import assert_type, final
+from typing import assert_type
 
 from std.codec import Json, decode, encode
 from std.effect import Effect
@@ -11,7 +11,6 @@ from std.schema import Malformed
 from std.stream import Resource, step
 
 
-@final
 @record
 class Config:
     name: str

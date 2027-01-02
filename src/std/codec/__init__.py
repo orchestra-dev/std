@@ -51,7 +51,6 @@ def validated[T](value: object, schema: TypeForm[T], /) -> Result[T, Malformed]:
     return typed_value(value, target=schema, origin="data")
 
 
-@final
 @stateful
 class _Validator[T]:
     schema: TypeForm[T]
@@ -74,7 +73,6 @@ def _decoded[T](
             return Err(failure.error)
 
 
-@final
 @stateful
 class _YamlDocument[T]:
     schema: TypeForm[T]
@@ -89,7 +87,6 @@ class _Yaml:
         return _YamlDocument(schema=schema)
 
 
-@final
 @stateful
 class Document[T, V]:
     syntax: Syntax[V]
@@ -107,7 +104,6 @@ class Document[T, V]:
         return rendered(value, target=self.schema, syntax=self.syntax)
 
 
-@final
 @stateful
 class _Format[V]:
     syntax: Syntax[V]
@@ -132,7 +128,6 @@ def _unfit(reason: str, /) -> Malformed:
     return Malformed(message=reason)
 
 
-@final
 @stateful
 class _FromVariables[T]:
     schema: type[T]
@@ -172,7 +167,6 @@ def _as_text(data: bytes | str, /) -> Result[str, Malformed]:
 
 
 @Declared.register
-@final
 @stateful
 class _FromText[T]:
     parse: Callable[[str], Result[T, Malformed]]
@@ -186,7 +180,6 @@ class _FromText[T]:
 
 
 @Declared.register
-@final
 @stateful
 class _FromWire[Wire, T]:
     parse: Callable[[Wire], Result[T, Malformed]]
@@ -196,7 +189,6 @@ class _FromWire[Wire, T]:
 
 
 @Declared.register
-@final
 @stateful
 class _Rendering[T, Wire]:
     render: Callable[[T], Result[Wire, Malformed]]
@@ -206,7 +198,6 @@ class _Rendering[T, Wire]:
 
 
 @Declared.register
-@final
 @stateful
 class _RenderingAny[V]:
     syntax: _Format[V]

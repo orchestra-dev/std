@@ -65,7 +65,6 @@ def observed(found: Carried[object, object]) -> Observed:
             return found
 
 
-@final
 @record
 class Missing:
     name: str

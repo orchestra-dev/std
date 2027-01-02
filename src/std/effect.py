@@ -77,13 +77,11 @@ from std.result import (
 )
 
 
-@final
 @record
 class TimedOut:
     seconds: float
 
 
-@final
 @record
 class Cancelled: ...
 
@@ -471,7 +469,6 @@ class Random(Service[RandomPort]): ...
 class Environment(Service[Mapping[str, str]]): ...
 
 
-@final
 @record
 class Unset:
     name: str
@@ -488,12 +485,10 @@ def variable(name: str, /) -> Effect[str, Unset, Environment]:
 type Attribute = str | bool | int | float
 
 
-@final
 @record
 class Succeeded: ...
 
 
-@final
 @record
 class Failed:
     error_type: str
@@ -502,7 +497,6 @@ class Failed:
 type SpanEnding = Succeeded | Failed | Defect | Cancelled
 
 
-@final
 @record
 class Span:
     trace_id: str
@@ -1108,13 +1102,11 @@ def partitioned[T, E, R = Never](
     )
 
 
-@final
 @record
 class _Left[T]:
     value: T
 
 
-@final
 @record
 class _Right[U]:
     value: U
@@ -1227,7 +1219,6 @@ def _ending(raised: BaseException | None) -> Ending:
             return Defect(exception=raised)
 
 
-@final
 @stateful
 class _Release:
     release: Callable[[Ending], Effect[object, Never, object]]

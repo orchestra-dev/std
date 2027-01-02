@@ -1,7 +1,7 @@
 from collections.abc import Mapping
 from functools import partial
 from re import fullmatch
-from typing import Annotated, ClassVar, Final, Protocol, Self, final
+from typing import Annotated, ClassVar, Final, Protocol, Self
 lazy from collections.abc import Callable
 
 from std._fields import Length as Length
@@ -24,7 +24,6 @@ class TextRepresentable(Protocol):
 type TextForm[T: TextRepresentable] = Annotated[T, Representation.TEXT_FORM]
 
 
-@final
 @record
 class Malformed:
     message: str
