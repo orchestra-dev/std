@@ -2,7 +2,7 @@ from collections.abc import Callable
 from enum import Enum, auto
 from functools import wraps
 from os import getpid
-from typing import Final, Literal, Never, final
+from typing import Final, Literal, Never
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import Effect, Steps, do, effect, settled
@@ -18,7 +18,6 @@ class Place(Enum):
     IN_PLACE = auto()
 
 
-@final
 @record
 class Report:
     where: Place
@@ -26,7 +25,6 @@ class Report:
     table: FrozenOrderedDict[str, int]
 
 
-@final
 @record
 class Replaced:
     following: Place

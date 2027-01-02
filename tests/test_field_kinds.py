@@ -1,4 +1,4 @@
-from typing import Final, assert_type, final
+from typing import Final, assert_type
 
 from std.codec import Json
 from std.collections import FrozenList
@@ -7,7 +7,6 @@ from std.result import Err, Ok
 from std.schema import Length, Malformed, Pattern, Range, kinds
 
 
-@final
 @record
 class Service:
     name: Length[str] = Length(least=1, most=5)

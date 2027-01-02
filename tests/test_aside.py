@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import assert_type, final
+from typing import assert_type
 
 from std.codec import Json, encode
 from std.collections import FrozenList
@@ -12,7 +12,6 @@ from std.schema import Malformed
 from std.stream import Pipeline, aside, step
 
 
-@final
 @record
 class Config:
     name: str

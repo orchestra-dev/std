@@ -1,4 +1,4 @@
-from typing import Literal, Self, final
+from typing import Literal, Self
 
 from std.codec import json, toml
 from std.record import record
@@ -6,7 +6,6 @@ from std.result import Err, Ok, Result
 from std.schema import TextForm
 
 
-@final
 @record
 class Reference:
     module: str
@@ -23,26 +22,22 @@ class Reference:
         return f"{self.module}::{self.symbol}"
 
 
-@final
 @record
 class Edit:
     source: TextForm[Reference]
     target: TextForm[Reference] | None = None
 
 
-@final
 @record
 class Entry:
     edit: json.Text[Edit]
 
 
-@final
 @record
 class Created:
     id: int
 
 
-@final
 @record
 class Deleted:
     id: int
@@ -51,20 +46,17 @@ class Deleted:
 type Event = Created | Deleted
 
 
-@final
 @record
 class EventEntry:
     event: Event
 
 
-@final
 @record
 class Ready:
     id: int
     kind: Literal["ready"]
 
 
-@final
 @record
 class Waiting:
     id: int
@@ -74,19 +66,16 @@ class Waiting:
 type Status = Ready | Waiting
 
 
-@final
 @record
 class StatusEntry:
     status: Status
 
 
-@final
 @record
 class EmbeddedEvent:
     event: json.Text[Event]
 
 
-@final
 @record
 class TomlEntry:
     edit: toml.Text[Edit]

@@ -1,5 +1,5 @@
 from asyncio import Queue
-from typing import Never, assert_type, final
+from typing import Never, assert_type
 
 from std.collections import FrozenList
 from std.consumers import Empty, NoMatch, drain, find_where, maximum
@@ -25,7 +25,6 @@ from std.schedule import (
 )
 
 
-@final
 @record
 class FixedRandom:
     drawn: float
@@ -115,7 +114,6 @@ def test_grouping_schedule_steps_keeps_the_delays_and_services() -> None:
     )
 
 
-@final
 @stateful
 class Scripted:
     samples: Queue[float]

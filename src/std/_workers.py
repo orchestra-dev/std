@@ -64,7 +64,6 @@ class RemoteStepError(Exception):
         )
 
 
-@final
 @record
 class _Raised:
     diagnostic: RemoteStepError
@@ -80,7 +79,6 @@ class _Raised:
         return self.diagnostic
 
 
-@final
 @record
 class _UnreadableCall:
     raised: _Raised

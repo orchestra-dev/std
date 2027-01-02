@@ -1,4 +1,4 @@
-from typing import Final, Literal, TypeIs, final
+from typing import Final, Literal, TypeIs
 lazy from collections.abc import Callable
 
 from std._formats import json, toml
@@ -13,7 +13,6 @@ from std.result import Result
 from std.schema import Malformed
 
 
-@final
 @stateful
 class Syntax[V]:
     name: Literal["JSON", "TOML"]

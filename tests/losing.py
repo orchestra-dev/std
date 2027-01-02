@@ -2,7 +2,7 @@ from collections.abc import Callable, Sequence
 from os import getpid
 from pathlib import Path
 from sys import argv, stdout
-from typing import Final, Literal, Never, TypeForm, final
+from typing import Final, Literal, Never, TypeForm
 
 from std import _subscription
 from std.codec import Json, encode
@@ -56,7 +56,6 @@ CORE_LIMIT: Final = 2
 INPUTS: Final = 3
 
 
-@final
 @record
 class Lost:
     ended: str
@@ -64,7 +63,6 @@ class Lost:
     later: Place
 
 
-@final
 @record
 class Raising:
     raised: str
@@ -73,7 +71,6 @@ class Raising:
     later: Place
 
 
-@final
 @record
 class GeneratedReport:
     expected: FrozenList[DeclaredFields]
@@ -284,7 +281,6 @@ def raising_in_place(step: Callable[[Call], int], *, folder: Path) -> str:
     return described((flow > run(core_limit=1)).value)
 
 
-@final
 @record
 class MissingModuleRecovery:
     module: str

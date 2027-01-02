@@ -7,7 +7,6 @@ from typing import (
     TypeForm,
     TypeIs,
     cast,
-    final,
     get_args,
 )
 lazy from collections.abc import (
@@ -190,7 +189,6 @@ def _read_text(
             )
 
 
-@final
 @stateful
 class _FieldForm:
     read: Callable[[str], object]
@@ -377,7 +375,6 @@ def _literal_fields(record: DataclassSchema) -> Mapping[str, Sequence[object]]:
             return {}
 
 
-@final
 @stateful
 class _Discriminator:
     field: str
@@ -917,7 +914,6 @@ def _transform(
     return node
 
 
-@final
 @stateful
 class _Wire:
     definitions: Mapping[str, CoreSchema]
@@ -1100,7 +1096,6 @@ def _definitions(schema: CoreSchema, /) -> Mapping[str, CoreSchema]:
             return {}
 
 
-@final
 @stateful
 class _Codec:
     validator: SchemaValidator

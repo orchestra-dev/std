@@ -2,7 +2,6 @@ from asyncio import CancelledError
 from itertools import chain, islice
 from operator import attrgetter
 from sys import maxsize
-from typing import final
 lazy from collections.abc import Awaitable, Iterable, Iterator
 
 lazy from anyio.abc import TaskGroup
@@ -23,7 +22,6 @@ def bounded(at_once: int | None) -> int | None:
     return min(at_once, maxsize) if at_once is not None else None
 
 
-@final
 @record
 class _Done[T, E]:
     index: int

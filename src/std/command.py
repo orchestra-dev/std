@@ -54,7 +54,6 @@ class Stops(Enum):
     GROUP = auto()
 
 
-@final
 @record
 class _Invocation:
     argv: FrozenList[str]
@@ -112,7 +111,6 @@ def _planned(
     return Environment.need() >> inherited
 
 
-@final
 @record
 class Exited:
     argv: FrozenList[str]
@@ -121,7 +119,6 @@ class Exited:
     stderr: bytes
 
 
-@final
 @record
 class Finished:
     argv: FrozenList[str]
@@ -129,7 +126,6 @@ class Finished:
     stderr: str
 
 
-@final
 @record
 class CommandFailed:
     argv: FrozenList[str]
@@ -138,7 +134,6 @@ class CommandFailed:
     stdout: str = ""
 
 
-@final
 @record
 class LineTooLong:
     limit: int
@@ -155,7 +150,6 @@ PARENT_STDERR: Final = sentinel("PARENT_STDERR")
 MERGED: Final = sentinel("MERGED")
 
 
-@final
 @record
 class ToFile:
     path: Path
@@ -284,7 +278,6 @@ async def _executed(
     )
 
 
-@final
 @record
 class Argv:
     words: FrozenList[str]

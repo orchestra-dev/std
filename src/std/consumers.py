@@ -28,7 +28,6 @@ from std.result import Err, Ok, Result, outcome
 from std.stream import Stream, streamed
 
 
-@final
 @record
 class NoMatch: ...
 
@@ -37,7 +36,6 @@ class Comparable(Protocol):
     def __lt__(self, other: Self, /) -> bool: ...
 
 
-@final
 @record
 class Empty: ...
 
@@ -90,7 +88,6 @@ def find_where[T](accepts: Callable[[T], bool], /) -> FindWhere[T, NoMatch]:
     return FindWhere(accepts, missing=NoMatch)
 
 
-@final
 @stateful
 class Fold[A, T]:
     initial: Callable[[], A]
@@ -183,7 +180,6 @@ def tallied() -> Tallied:
     return Tallied()
 
 
-@final
 @stateful
 class Grouped[T, K]:
     by: Callable[[T], K]
@@ -216,7 +212,6 @@ def grouped[T, K](*, by: Callable[[T], K]) -> Grouped[T, K]:
     return Grouped(by=by)
 
 
-@final
 @stateful
 class Totalled[T, K, N: (int, float)]:
     by: Callable[[T], K]
@@ -260,7 +255,6 @@ def _repeats[T](items: Iterable[T], /) -> Iterator[T]:
             yield item
 
 
-@final
 @stateful
 class Duplicated:
     at_most: int | None

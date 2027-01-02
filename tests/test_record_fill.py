@@ -1,12 +1,9 @@
-from typing import final
-
 import pytest
 
 from std.collections import FrozenList
 from std.record import fill, record
 
 
-@final
 @record
 class Words:
     items: FrozenList[str]
@@ -16,7 +13,6 @@ class Words:
         fill(self, {"items": FrozenList.of(items), "count": len(items)})
 
 
-@final
 @record
 class Partial:
     items: FrozenList[str]

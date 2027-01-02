@@ -22,7 +22,6 @@ type Subscription[T, E] = Callable[
 ]
 
 
-@final
 @stateful
 class Sharing:
     every: bool
@@ -94,7 +93,6 @@ class FindWhere[T, F]:
         return Err(self._missing())
 
 
-@final
 @stateful
 class Ordered[T]:
     by: Callable[[T], SupportsRichComparison]
@@ -103,7 +101,6 @@ class Ordered[T]:
         return FrozenList.of(sorted(items, key=self.by))
 
 
-@final
 @stateful
 class Taken:
     count: int
@@ -112,7 +109,6 @@ class Taken:
         return islice(items, self.count)
 
 
-@final
 @stateful
 class Until[T]:
     stops: Callable[[T], bool]

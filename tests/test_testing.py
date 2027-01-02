@@ -1,4 +1,4 @@
-from typing import Never, assert_never, final, override
+from typing import Never, assert_never, override
 
 import pytest
 from hypothesis import find, given, strategies
@@ -11,7 +11,6 @@ from std.runtime import run
 from std.testing import register_strategies
 
 
-@final
 @record
 class Example:
     values: FrozenList[int]
@@ -46,7 +45,6 @@ def test_generated_record_round_trips_through_json(
     )
 
 
-@final
 @record
 class Outcomes:
     result: Result[int, str]
@@ -93,7 +91,6 @@ def test_bare_mapping_draws_a_none_key_and_value() -> None:
     })
 
 
-@final
 @record
 class Unhashable:
     value: int
@@ -103,7 +100,6 @@ class Unhashable:
         raise TypeError
 
 
-@final
 @record
 class HashableExamples:
     mixed_set: FrozenOrderedSet[int | Unhashable | tuple[Unhashable]]

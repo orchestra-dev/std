@@ -67,7 +67,6 @@ from std.stream import (
 )
 
 
-@final
 @record
 class Held:
     path: Path
@@ -106,7 +105,6 @@ def _closed_lock(descriptor: int, _: Ending) -> Effect[None, Never]:
     return blocking.call(partial(close, descriptor))
 
 
-@final
 @stateful
 class _Lock:
     owner: object
@@ -465,7 +463,6 @@ class _ExpectedPathError(TypeError):
         return "File, Log and New require a Path."
 
 
-@final
 @stateful
 class _Place:
     mode: _Mode
@@ -510,7 +507,6 @@ STDOUT: Final = Resource(receiver=partial(_sent, error=False))
 STDERR: Final = Resource(receiver=partial(_sent, error=True))
 
 
-@final
 @record
 class _Listing:
     files: FrozenList[Path]
@@ -560,7 +556,6 @@ async def _walked(folder: Path, /) -> AsyncGenerator[Result[Path, OSError]]:
 files_under: Final = stream(_walked)
 
 
-@final
 @record
 class _Turn:
     mine: Path
@@ -650,7 +645,6 @@ def _body[T, B, F, S](
 
 
 @NeedsBody.register
-@final
 @stateful
 class _Publication[A, T, E, R]:
     writer: Pipeline[A, T, E, Scope | R]

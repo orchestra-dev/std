@@ -52,7 +52,6 @@ def read(journal: Journal) -> OrderedSequence[str]:
     return FrozenList.of(journal.get_nowait() for _ in range(journal.qsize()))
 
 
-@final
 @record
 class Unreadable:
     line: int
@@ -767,7 +766,6 @@ def _handle(journal: Journal, name: str) -> _Handle:
     return _Handle(journal=journal, name=name)
 
 
-@final
 @stateful
 class _Handle:
     journal: Journal

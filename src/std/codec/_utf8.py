@@ -30,7 +30,6 @@ class Utf8Codec:
 
 
 @Declared.register
-@final
 @stateful
 class ReadText:
     def __call__(self, data: bytes, /) -> Result[str, Malformed]:

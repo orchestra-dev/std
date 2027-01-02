@@ -1,5 +1,3 @@
-from typing import final
-
 import pytest
 from hypothesis import given, strategies
 
@@ -11,7 +9,6 @@ from std.runtime import run
 from std.testing import register_strategies
 
 
-@final
 @record
 class Inventory:
     names: FrozenList[str]

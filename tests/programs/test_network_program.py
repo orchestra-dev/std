@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Final, final
+from typing import Final
 
 from std.codec import Json, decode, encode
 from std.collections import FrozenList, OrderedSequence
@@ -24,7 +24,6 @@ from std.stream import step
 lazy from std.network import Address
 
 
-@final
 @record
 class Job:
     name: str

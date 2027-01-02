@@ -34,7 +34,6 @@ def call[T, E, X: Exception](
 
 
 @Fuses.register
-@final
 @stateful
 class _Stage[A, T, E, X: Exception]:
     work: Callable[[A], Result[T, E] | T]
@@ -56,7 +55,6 @@ class _Stage[A, T, E, X: Exception]:
 
 @Fuses.register
 @Configures.register
-@final
 @stateful
 class _Configurable[A, **P, T, E, X: Exception]:
     work: (

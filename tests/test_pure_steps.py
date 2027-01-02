@@ -188,7 +188,6 @@ def test_a_pure_step_stays_marked_inside_a_lazy_pipeline() -> None:
     assert (joined > run) == Ok((("One", "Two"),))
 
 
-@final
 @stateful
 class Heading:
     text: str

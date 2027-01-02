@@ -46,20 +46,17 @@ from std.stream import Pipeline, PureStep, Resource, Stream, stream
 _PIECE: Final = 1 << 16
 
 
-@final
 @record
 class Tcp:
     host: str
     port: int
 
 
-@final
 @record
 class Unix:
     path: Path
 
 
-@final
 @record
 class Packets:
     path: Path
@@ -68,7 +65,6 @@ class Packets:
 type Address = Tcp | Unix | Packets
 
 
-@final
 @record
 class Parcel:
     data: bytes
@@ -82,7 +78,6 @@ def _refill(buffer: BytesIO, data: bytes) -> None:
     _ = buffer.seek(0)
 
 
-@final
 @stateful
 class _Line:
     socket: socket.socket
@@ -251,14 +246,12 @@ class Connection:
         )
 
 
-@final
 @stateful
 class Listener:
     socket: socket.socket
     address: Address
 
 
-@final
 @record
 class _Place:
     family: AddressFamily

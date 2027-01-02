@@ -4,7 +4,7 @@ from io import StringIO
 from os import getpid
 from pathlib import Path
 from re import fullmatch
-from typing import Final, Never, NotRequired, TypedDict, final
+from typing import Final, Never, NotRequired, TypedDict
 
 import pytest
 
@@ -206,7 +206,6 @@ def test_printed_and_written_both_take_a_traced_step(
     assert len(traces_of(tmp_path, "app").read_text().splitlines()) == 1
 
 
-@final
 @record
 class Refused: ...
 

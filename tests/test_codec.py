@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 from math import isnan, nan
-from typing import Annotated, Final, Literal, assert_type, final
+from typing import Annotated, Final, Literal, assert_type
 lazy from collections.abc import Mapping
 
 from hypothesis import example, given, strategies
@@ -45,13 +45,11 @@ REFERENCE: Final = Reference(module="billing.py", symbol="total")
 ENTRY: Final = Entry(edit=Edit(source=REFERENCE))
 
 
-@final
 @record
 class DatedInner:
     name: str
 
 
-@final
 @record
 class Dated:
     at: datetime
@@ -195,7 +193,6 @@ def test_external_tag_preserves_records_with_identical_fields() -> None:
     assert isinstance(encoded >> decode(Json(Event)) > run, Err)
 
 
-@final
 @record
 class History:
     previous: FrozenList[json.External[Event]]
@@ -258,7 +255,6 @@ def test_external_tag_selects_only_its_declared_record() -> None:
 
 
 def test_external_schema_requires_distinct_record_names() -> None:
-    @final
     @record
     class Deleted:
         reason: str
@@ -273,7 +269,6 @@ def test_external_schema_requires_distinct_record_names() -> None:
 def test_external_schema_requires_a_union_of_records_without_type_fields() -> (
     None
 ):
-    @final
     @keyed({"label": "$type"})
     @record
     class Tagged:
@@ -307,7 +302,6 @@ def test_nested_record_unions_keep_their_own_order() -> None:
     assert first.parse(text) == Ok(FrozenList(Created(id=1)))
 
 
-@final
 @record
 class Reserved:
     id: Annotated[int, Range(least=1, most=10)]
@@ -328,7 +322,6 @@ def test_untagged_records_must_pass_every_constraint_before_selection() -> None:
 
 
 def test_a_partial_record_can_shadow_a_later_detailed_record() -> None:
-    @final
     @record(unknown="ignore")
     class Summary:
         id: int
@@ -353,14 +346,12 @@ def test_untagged_records_keep_their_order_among_scalar_members() -> None:
 
 
 def test_foreign_literal_tags_use_the_declared_wire_key() -> None:
-    @final
     @keyed({"action": "eventType"})
     @record
     class Add:
         action: Literal["added"]
         id: int
 
-    @final
     @keyed({"action": "eventType"})
     @record
     class Remove:
@@ -479,7 +470,6 @@ def test_raw_toml_pair_preserves_a_table_with_native_dates() -> None:
 
 
 def test_inline_constraints_apply_after_decoding_embedded_json() -> None:
-    @final
     @record
     class Inline:
         value: json.Text[Annotated[str, Length(least=5)]]
@@ -494,7 +484,6 @@ def test_inline_constraints_apply_after_decoding_embedded_json() -> None:
 
 
 def test_toml_refuses_a_null_field_that_omission_would_change() -> None:
-    @final
     @record
     class Row:
         name: str | None = "unnamed"
@@ -575,7 +564,6 @@ def test_toml_pair_round_trips_and_normalizes_comments(
     assert (decoded >> encode(Toml) > run) == encoded
 
 
-@final
 @record
 class EmbeddedDocuments:
     json_data: json.Text[JsonValue]

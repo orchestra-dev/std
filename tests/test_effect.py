@@ -93,7 +93,6 @@ async def stalled() -> Result[int, str]:
     return await sleep(3600, Ok(0))
 
 
-@final
 @record
 class Odd:
     number: int
@@ -1233,7 +1232,6 @@ class Registry(Service[RegistryPort]): ...
 class Label(Service[LabelPort]): ...
 
 
-@final
 @record
 class FixedClock:
     time: float
@@ -1242,7 +1240,6 @@ class FixedClock:
         return self.time
 
 
-@final
 @record
 class ToolRegistry:
     sizes: FrozenOrderedDict[str, int]
@@ -1251,7 +1248,6 @@ class ToolRegistry:
         return self.sizes.get(name)
 
 
-@final
 @record
 class Brackets:
     opening: str
