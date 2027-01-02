@@ -7,6 +7,7 @@ from types import NoneType, UnionType
 from typing import (
     Final,
     Literal,
+    TypeAliasType,
     cast,
     final,
     get_args,
@@ -51,6 +52,23 @@ def _plain(error: ValidationError, /) -> str:
 
 def _forms(schema: type, /) -> Mapping[str, object]:
     return get_type_hints(schema)
+
+
+def _opened(form: object, /) -> object:
+    match form:
+        case TypeAliasType(__value__=object() as named):
+            return _opened(named)
+        case _:
+            return form
+
+
+def _members(form: object, /) -> Iterator[type]:
+    match opened := _opened(form):
+        case UnionType():
+            for each in cast("tuple[object, ...]", get_args(opened)):
+                yield from _members(each)
+        case _:
+            yield cast("type", opened)
 
 
 def _typed(text: str, /, *, form: object, label: str) -> Result[object, str]:
@@ -524,13 +542,12 @@ def _option_words(schema: type, /) -> Iterator[_Word]:
 
 
 def _choice(name: str, /, *, form: object, default: object) -> _Choice:
-    schemas = cast("tuple[type, ...]", get_args(form))
     return _Choice(
         name=name,
         default=default,
         variants=FrozenList.of(
             _Variant(schema=each, words=FrozenList.of(_option_words(each)))
-            for each in schemas
+            for each in _members(form)
             if each is not NoneType
         ),
     )
@@ -540,7 +557,7 @@ def _parts(schema: type, /) -> Iterator[_Part]:
     forms = _forms(schema)
     styles = kinds(schema)
     for field in fields(schema):
-        form = forms.get(field.name)
+        form = _opened(forms.get(field.name))
         match styles.get(field.name):
             case OneOf():
                 yield _choice(field.name, form=form, default=field.default)
@@ -606,9 +623,10 @@ def read_arguments(
     schema: object,
     name: str,
 ) -> Result[object, Usage | Help]:
-    match schema:
-        case UnionType():
-            schemas = cast("tuple[type, ...]", get_args(schema))
+    match FrozenList.of(_members(schema)):
+        case [single]:
+            return _command(single, name=name).read(texts)
+        case schemas:
             return _chosen(
                 texts,
                 name=name,
@@ -616,8 +634,6 @@ def read_arguments(
                     _command_name(each): each for each in schemas
                 }),
             )
-        case _:
-            return _command(cast("type", schema), name=name).read(texts)
 
 
 @do

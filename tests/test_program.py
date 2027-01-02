@@ -219,6 +219,34 @@ def test_a_module_run_as_a_package_is_named_after_it() -> None:
     assert refusal(line >> parsed(Show)).startswith("checks: ")
 
 
+type Copying = CopyFiles | Show
+type Work = Copying | Publish
+type Shape = Literal["line", "ring"]
+
+
+@final
+@record
+class Draw:
+    shape: Option[Shape] = Option()
+
+
+def test_a_named_union_of_commands_reads_like_the_union() -> None:
+    assert Argv("do", "show", "--name", "x") >> parsed(Work) == Ok(
+        Show(name="x")
+    )
+    shown = Argv("do", "--help") >> parsed(Work)
+    assert shown == Argv("do", "--help") >> parsed(CopyFiles | Show | Publish)
+
+
+def test_a_named_type_shows_its_choices() -> None:
+    assert Argv("draw", "--shape", "ring") >> parsed(Draw) == Ok(
+        Draw(shape="ring")
+    )
+    shown = Argv("draw", "--help") >> parsed(Draw)
+    assert isinstance(shown, Err)
+    assert "--shape line|ring" in shown.error.message
+
+
 @pytest.mark.parametrize(
     ("words", "scope"),
     [
