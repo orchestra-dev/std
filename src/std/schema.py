@@ -38,6 +38,16 @@ def _outside(size: int, /, *, least: int | None, most: int | None) -> bool:
     return below or (most is not None and size > most)
 
 
+def _bounds(least: int | None, most: int | None, /) -> str:
+    match least, most:
+        case int(), int():
+            return f"between {least} and {most}"
+        case int(), _:
+            return f"at least {least}"
+        case _:
+            return f"at most {most}"
+
+
 def _value_schema(kind: type[Text | Whole], _handler: object, /) -> CoreSchema:
     return {
         "type": "function-after",
@@ -66,10 +76,10 @@ class Text(str):
 
     def __init__(self, raw: str, /) -> None:
         if _outside(len(raw), least=self.least, most=self.most):
-            message = f"{raw!r} has {len(raw)} characters"
+            message = f"must have {_bounds(self.least, self.most)} characters"
             raise ValueError(message)
         if self.pattern is not None and not fullmatch(self.pattern, raw):
-            message = f"{raw!r} does not match {self.pattern}"
+            message = f"must match {self.pattern}"
             raise ValueError(message)
 
     @classmethod
@@ -99,7 +109,7 @@ class Whole(int):
 
     def __init__(self, raw: int, /) -> None:
         if _outside(raw, least=self.least, most=self.most):
-            message = f"{raw} is outside {self.least} to {self.most}"
+            message = f"must be {_bounds(self.least, self.most)}"
             raise ValueError(message)
 
     @classmethod

@@ -12,7 +12,7 @@ from typing import (
 )
 
 from std._error_parts import by_parts
-from std._fields import Length, Pattern, Range
+from std._fields import Flag, Length, OneOf, Option, Pattern, Positional, Range
 from std._plain import holds_fields, plain, rebuilt
 from std._pydantic import configured
 from std._record_class import fill_record, record_class
@@ -73,7 +73,16 @@ def record[T](
 @dataclass_transform(
     frozen_default=True,
     kw_only_default=True,
-    field_specifiers=(field, Length, Range, Pattern),
+    field_specifiers=(
+        field,
+        Length,
+        Range,
+        Pattern,
+        Positional,
+        Option,
+        Flag,
+        OneOf,
+    ),
     skip_replace=True,
 )
 def record[T](
@@ -90,7 +99,16 @@ def record[T](
     frozen_default=True,
     kw_only_default=True,
     eq_default=False,
-    field_specifiers=(field, Length, Range, Pattern),
+    field_specifiers=(
+        field,
+        Length,
+        Range,
+        Pattern,
+        Positional,
+        Option,
+        Flag,
+        OneOf,
+    ),
     skip_replace=True,
 )
 def stateful[T](cls: type[T]) -> type[T]:

@@ -32,7 +32,7 @@ def test_of_gives_the_named_type_or_says_why_not() -> None:
     found = Revision.of("abc1234")
     _ = assert_type(found, Result[Revision, Malformed])
     assert found == Ok(Revision("abc1234"))
-    refused = Malformed(message="'main' does not match [0-9a-f]{7,40}")
+    refused = Malformed(message="must match [0-9a-f]{7,40}")
     assert Revision.of("main") == Err(refused)
 
 
@@ -53,9 +53,9 @@ def test_whole_numbers_are_bounded() -> None:
 
 
 def test_the_constructor_refuses_what_of_refuses() -> None:
-    with pytest.raises(ValueError, match="does not match"):
+    with pytest.raises(ValueError, match="must match"):
         _ = Revision("nope")
-    with pytest.raises(ValueError, match="is outside 0 to 9999"):
+    with pytest.raises(ValueError, match="must be between 0 and 9999"):
         _ = Frame(-1)
 
 
